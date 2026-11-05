@@ -48,17 +48,9 @@ impl BrowserEngine {
     pub fn new(profile: BrowserProfile, test_mode: bool) -> Self {
         let web_context = WebContext::default().unwrap_or_default();
 
-        let is_low_mem = crate::browser::performance::detect_meminfo_ratio()
-            .map(crate::browser::performance::low_memory)
-            .unwrap_or(false);
-
-        // Under normal memory: WebBrowser cache model enables full in-memory caching.
-        // Under low memory: DocumentBrowser model avoids holding large page trees in RAM.
-        if is_low_mem {
-            web_context.set_cache_model(CacheModel::DocumentBrowser);
-        } else {
-            web_context.set_cache_model(CacheModel::WebBrowser);
-        }
+        // DocumentBrowser maintains a fast resource cache for active documents while preventing
+        // WebKit from hoarding dead DOM trees and unreferenced bitmaps in RAM across web processes.
+        web_context.set_cache_model(CacheModel::DocumentBrowser);
 
         // Internal pages are served from memory over `take://`; no file:// access needed.
         scheme_handler::register(&web_context);
@@ -99,27 +91,8 @@ impl BrowserEngine {
         work_user_content_manager.add_script(&token_script);
         hardened_user_content_manager.add_script(&token_script);
 
-        // Inject local Bergamot WASM page translator & floating selection popup into web pages
-        let translator_script = UserScript::new(
-            crate::browser::translator::PAGE_TRANSLATOR_SCRIPT,
-            UserContentInjectedFrames::TopFrame,
-            UserScriptInjectionTime::End,
-            &[],
-            &["take://*"],
-        );
-        work_user_content_manager.add_script(&translator_script);
-        hardened_user_content_manager.add_script(&translator_script);
-
-        // Inject Reader Mode (DOM article extractor, dark/sepia themes, clean typography)
-        let reader_script = UserScript::new(
-            crate::browser::reader::READER_MODE_SCRIPT,
-            UserContentInjectedFrames::TopFrame,
-            UserScriptInjectionTime::End,
-            &[],
-            &["take://*"],
-        );
-        work_user_content_manager.add_script(&reader_script);
-        hardened_user_content_manager.add_script(&reader_script);
+        // Note: Reader Mode and Bergamot WASM translator scripts are lazily injected on-demand
+        // via evaluate_javascript when the user requests them, saving memory and CPU on every page.
 
         // Inject MPRIS media playback listener for audio/video media session events
         let media_script = UserScript::new(
@@ -153,10 +126,10 @@ impl BrowserEngine {
             s.set_enable_2d_canvas_acceleration(true);
             s.set_enable_webgl(true);
             s.set_enable_javascript(true);
-            s.set_enable_developer_extras(true);
+            s.set_enable_developer_extras(test_mode || cfg!(debug_assertions));
             s.set_enable_smooth_scrolling(true);
             s.set_enable_back_forward_navigation_gestures(true);
-            s.set_enable_page_cache(!is_low_mem);
+            s.set_enable_page_cache(false);
             s.set_enable_site_specific_quirks(true);
             s.set_enable_encrypted_media(true);
             s.set_enable_media_capabilities(true);

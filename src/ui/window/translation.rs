@@ -68,9 +68,18 @@ impl Inner {
         *self.translate_download_cancellable.borrow_mut() = Some(cancellable.clone());
 
         let weak_this = Rc::downgrade(self);
-        let web_view = tab.web_view.clone();
+        let Some(web_view) = tab.view() else {
+            return;
+        };
         let action_owned = action.to_string();
         let request_id_owned = request_id.to_string();
+
+        // Ensure page translator script is injected lazily on demand
+        let init_js = format!(
+            "if (!window.__TakeTranslator) {{ {} }}",
+            crate::browser::translator::PAGE_TRANSLATOR_SCRIPT
+        );
+        web_view.evaluate_javascript(&init_js, None, None, None::<&gio::Cancellable>, |_| {});
 
         glib::spawn_future_local(async move {
             let weak_progress = weak_this.clone();

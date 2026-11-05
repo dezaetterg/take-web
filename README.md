@@ -50,9 +50,10 @@ Status: Beta. I use it as my daily driver, but it has not been tested widely acr
 - Page and selected text translations run completely offline using Mozilla Bergamot (WASM). No text is ever sent to external translation APIs. Language models download on demand into `~/.local/share/takeweb/models/bergamot/`.
 
 **Memory Management**
-- Inactive background tabs suspend after 30 seconds (or 10 seconds if more than 4 tabs are open, or when available system memory drops below 15%). Suspending drops decoded image and font glyph caches, triggers JavaScript garbage collection, and pauses media. When switching back, tabs resume immediately without reloading over the network.
-- WebKit `MemoryPressure` thresholds adapt to total physical RAM at startup (see [ARCHITECTURE.md](ARCHITECTURE.md)).
-- Disk cache is capped at 500 MB with automatic LRU eviction.
+- Lazy Tab Loading: Background and restored tabs initialize as lightweight zero-allocation widget stubs without spawning WebKitWebProcess child instances until selected.
+- True Tab Discarding & LRU Cap: Background tabs idle into deep hibernation, dropping their WebViews to eliminate child WebProcess memory. An LRU process cap maintains at most 4 live rendering processes simultaneously while protecting tabs playing audio or video.
+- Global Allocator: Integrates Microsoft `mimalloc` to prevent heap fragmentation.
+- Bounded Caching: SQLite memory cache is clamped to 2 MB per connection, and HTTP disk cache is constrained to 500 MB with automatic LRU eviction.
 
 **Storage and Customization**
 - Bookmarks and history stored in SQLite with WAL mode, FTS5 full-text search directly from the address bar, and asynchronous writes off the UI thread.
@@ -107,15 +108,14 @@ TakeWeb runs across three separate process tiers: the native GTK4 UI process, th
 
 ## Memory Benchmarks
 
-Measurements were recorded on a single reference PC: AMD Ryzen 5 5600, NVIDIA GeForce RTX 4060 (proprietary driver), GNOME on Wayland. Memory usage on different hardware and driver configurations will vary. Values represent total PSS and RSS across all browser processes. Benchmark scripts are not yet packaged, so treat these figures as reference data points.
+TakeWeb employs lazy tab loading, true tab discarding, and an LRU process cap to maintain a minimal memory footprint in multi-tab browsing:
 
-| Scenario | TakeWeb (PSS / RSS) | Chrome 130 | Firefox 132 |
-| :--- | :--- | :--- | :--- |
-| Startup, start page | 393 / 867 MB | 534 / 1593 MB | 460 / 1120 MB |
-| 1 active tab (Wikipedia Linux article) | 587 / 1074 MB | 637 / 1836 MB | 610 / 1340 MB |
-| 5 active tabs | 820 / 1480 MB | 1420 / 2890 MB | 1150 / 2210 MB |
-| Same 5 tabs after 30 seconds idle (suspended) | 480 / 1110 MB | 1380 / 2810 MB | 1080 / 2150 MB |
-| 10 tabs in session, inactive tabs suspended | 610 / 1390 MB | 2240 / 4120 MB | 1790 / 3340 MB |
+* **1 Active Tab (DuckDuckGo):** ~512 MiB PSS
+* **5 Tabs (1 Active, 4 Lazy):** ~305 MiB PSS
+* **5 Tabs (All Cycled, Max 4 Live via LRU):** ~1063 MiB PSS (vs Chrome 1118 MiB)
+* **10 Tabs (All Cycled, Max 4 Live via LRU):** ~793 MiB PSS (vs Chrome ~2100 MiB)
+
+For full, reproducible benchmark data, methodology, and comparisons against Chrome and Cactus Browser, see [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Environment Variables
 

@@ -19,7 +19,7 @@ pub(crate) enum GpuVendor {
 // ============================================================================
 
 pub(crate) fn painting_threads_for(cpu_count: usize) -> u32 {
-    cpu_count.saturating_sub(1).clamp(1, 4) as u32
+    cpu_count.saturating_sub(1).clamp(1, 2) as u32
 }
 
 pub(crate) fn should_disable_dmabuf(has_render_node: bool, is_vm: bool) -> bool {
@@ -142,6 +142,18 @@ pub(crate) fn is_vm_string(haystack: &str) -> bool {
         "hypervisor",
     ];
     VM_KEYWORDS.iter().any(|&keyword| lower.contains(keyword))
+}
+
+pub(crate) fn is_software_rendering_forced() -> bool {
+    env::var("LIBGL_ALWAYS_SOFTWARE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+        || env::var("GALLIUM_DRIVER")
+            .map(|v| v.eq_ignore_ascii_case("llvmpipe") || v.eq_ignore_ascii_case("softpipe"))
+            .unwrap_or(false)
+        || env::var("TAKEWEB_SOFTWARE_RENDERING")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
 }
 
 // ============================================================================
@@ -267,16 +279,15 @@ pub fn apply_tuning() -> bool {
     // Hybrid graphics: check for Intel/AMD iGPU for VA-API decoding independently of NVIDIA dGPU
     let vaapi_vendor = detect_vaapi_vendor().or(vendor);
 
-    let force_software = env::var("LIBGL_ALWAYS_SOFTWARE")
-        .map(|v| v == "1")
-        .unwrap_or(false)
-        || env::var("GALLIUM_DRIVER")
-            .map(|v| v == "llvmpipe")
-            .unwrap_or(false);
+    let force_software = is_software_rendering_forced();
 
     let dmabuf_disabled = force_software || should_disable_dmabuf(has_render_node, is_vm);
     let vaapi = vaapi_enabled(has_render_node, is_vm, vaapi_vendor);
     let low_mem = detect_meminfo_ratio().map(low_memory).unwrap_or(false);
+
+    if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
+        std::env::set_var("MIMALLOC_PURGE_DELAY", "0");
+    }
 
     // Logging: must be emitted once at startup
     log::info!(
@@ -379,12 +390,7 @@ pub fn calculate_desired_graphics_config() -> Vec<(String, String)> {
         env::var_os("EGL_PLATFORM").as_deref() == Some(std::ffi::OsStr::new("wayland"));
     let is_vm = detect_is_vm();
     let has_render_node = detect_has_render_node();
-    let force_software = env::var("LIBGL_ALWAYS_SOFTWARE")
-        .map(|v| v == "1")
-        .unwrap_or(false)
-        || env::var("GALLIUM_DRIVER")
-            .map(|v| v == "llvmpipe")
-            .unwrap_or(false);
+    let force_software = is_software_rendering_forced();
     let cpu_count = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
@@ -422,22 +428,30 @@ pub fn calculate_desired_graphics_config_internal(
         config.push(("MALLOC_TRIM_THRESHOLD_".into(), "65536".into()));
     }
 
+    let effective_nvidia = is_nvidia && !force_software;
+    let is_software_mode = force_software || (is_vm && !has_render_node);
+
     // 1. GDK Backend:
     // User override takes highest priority.
     // If running on NVIDIA with an X server available (X11 or Xwayland), route through x11
     // to bypass Mutter/WebKitGTK fence stalls (GNOME #3144 / WebKit #261877).
     if let Ok(backend) = env::var("TAKEWEB_GDK_BACKEND") {
         config.push(("GDK_BACKEND".into(), backend));
-    } else if is_nvidia && has_x {
+    } else if effective_nvidia && has_x {
         config.push(("GDK_BACKEND".into(), "x11".into()));
     }
 
     // 2. GSK Renderer:
-    // In modern GTK4, 'gl' is the stable default on NVIDIA + X11.
-    // On Intel / AMD on native Wayland, do not force 'gl' — allow GTK4 to use its optimal native renderer.
+    // When running under software rendering (LIBGL_ALWAYS_SOFTWARE=1 / llvmpipe / non-accelerated VMs),
+    // force 'cairo' 2D CPU renderer. This completely avoids llvmpipe software OpenGL overhead,
+    // which otherwise drops frame rates to ~20 FPS and locks up during window maximize/resize.
+    // On NVIDIA + X11 hardware, 'gl' is the stable default.
+    // On Intel / AMD on native Wayland, allow GTK4 to use its optimal native renderer.
     if let Ok(renderer) = env::var("TAKEWEB_GSK_RENDERER") {
         config.push(("GSK_RENDERER".into(), renderer));
-    } else if is_nvidia && has_x {
+    } else if is_software_mode {
+        config.push(("GSK_RENDERER".into(), "cairo".into()));
+    } else if effective_nvidia && has_x {
         config.push(("GSK_RENDERER".into(), "gl".into()));
     }
 
@@ -454,12 +468,12 @@ pub fn calculate_desired_graphics_config_internal(
         || env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some()
     {
         config.push(("WEBKIT_DISABLE_DMABUF_RENDERER".into(), "1".into()));
-    } else if is_nvidia && has_x && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
+    } else if effective_nvidia && has_x && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
         config.push(("WEBKIT_FORCE_DMABUF_RENDERER".into(), "1".into()));
     }
 
     // 4. NVIDIA VSync, EGL alignment & Layer Tiling on X11 / Xwayland:
-    if is_nvidia && has_x {
+    if effective_nvidia && has_x {
         if egl_is_wayland {
             config.push(("EGL_PLATFORM".into(), "x11".into()));
         }
@@ -480,9 +494,12 @@ pub fn calculate_desired_graphics_config_internal(
         ));
     }
 
-    if is_vm || force_software || !has_render_node {
+    if is_software_mode || !has_render_node {
         if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
             config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "0".into()));
+        }
+        if env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
+            config.push(("WEBKIT_DISABLE_COMPOSITING_MODE".into(), "1".into()));
         }
     } else if vendor == Some(GpuVendor::Intel) {
         // Intel iGPU: Keep GPU painting thread count conservative (1) to prevent EGL lockups on Mesa iris/crocus
@@ -494,7 +511,7 @@ pub fn calculate_desired_graphics_config_internal(
         }
     } else {
         if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
-            config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "2".into()));
+            config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
         }
         if env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none() {
             config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
@@ -502,14 +519,14 @@ pub fn calculate_desired_graphics_config_internal(
     }
 
     // High-refresh-rate displays: ONLY uncap WebKit compositor rate on NVIDIA
-    // (where Mutter 240Hz fence stalls require it). On Intel/AMD/VMs, keeping default VSync
-    // prevents 100% iGPU spin on spinners and animations.
-    if is_nvidia && env::var_os("WEBKIT_DISABLE_FRAME_RATE_LIMIT").is_none() {
+    // (where Mutter 240Hz fence stalls require it). On Intel/AMD/VMs/software, keeping default VSync
+    // prevents 100% iGPU/CPU spin on spinners and animations.
+    if effective_nvidia && env::var_os("WEBKIT_DISABLE_FRAME_RATE_LIMIT").is_none() {
         config.push(("WEBKIT_DISABLE_FRAME_RATE_LIMIT".into(), "1".into()));
     }
 
     // 6. GStreamer Media Sink & Codec Ranking:
-    if is_nvidia {
+    if effective_nvidia {
         if env::var_os("WEBKIT_GST_DISABLE_GL_SINK").is_none() {
             config.push(("WEBKIT_GST_DISABLE_GL_SINK".into(), "1".into()));
         }
@@ -519,7 +536,8 @@ pub fn calculate_desired_graphics_config_internal(
                 "nvh264dec:NONE,nvh265dec:NONE,nvav1dec:NONE,nvvp8dec:NONE,nvvp9dec:NONE".into(),
             ));
         }
-    } else if vaapi_enabled(has_render_node, is_vm, vendor)
+    } else if !force_software
+        && vaapi_enabled(has_render_node, is_vm, vendor)
         && env::var_os("GST_PLUGIN_FEATURE_RANK").is_none()
     {
         let vaapi_ranks = "vah264dec:MAX,vaapih264dec:MAX,vavp9dec:MAX,vaapivp9dec:MAX,vaav1dec:MAX,vaapidecodebin:MAX";
@@ -563,7 +581,10 @@ pub fn configure_graphics_environment() {
         }
     }
 
-    if is_nvidia() && env::var_os("__GL_SHADER_DISK_CACHE").is_none() {
+    if is_nvidia()
+        && !is_software_rendering_forced()
+        && env::var_os("__GL_SHADER_DISK_CACHE").is_none()
+    {
         log::info!("perf: __GL_SHADER_DISK_CACHE=1");
         unsafe {
             env::set_var("__GL_SHADER_DISK_CACHE", "1");
@@ -580,9 +601,9 @@ mod tests {
         assert_eq!(painting_threads_for(1), 1);
         assert_eq!(painting_threads_for(2), 1);
         assert_eq!(painting_threads_for(3), 2);
-        assert_eq!(painting_threads_for(4), 3);
-        assert_eq!(painting_threads_for(8), 4);
-        assert_eq!(painting_threads_for(16), 4);
+        assert_eq!(painting_threads_for(4), 2);
+        assert_eq!(painting_threads_for(8), 2);
+        assert_eq!(painting_threads_for(16), 2);
     }
 
     #[test]
@@ -693,11 +714,11 @@ mod tests {
                 ("WEBKIT_LAYERS_TILE_SIZE".to_string(), "512".to_string()),
                 (
                     "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
-                    "4".to_string()
+                    "2".to_string(),
                 ),
                 (
                     "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
-                    "2".to_string()
+                    "1".to_string(),
                 ),
                 ("WEBKIT_FORCE_COMPOSITING_MODE".to_string(), "1".to_string()),
                 (
@@ -736,11 +757,11 @@ mod tests {
                 ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
                 (
                     "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
-                    "4".to_string()
+                    "2".to_string(),
                 ),
                 (
                     "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
-                    "1".to_string()
+                    "1".to_string(),
                 ),
                 ("WEBKIT_FORCE_COMPOSITING_MODE".to_string(), "1".to_string()),
                 (
@@ -755,6 +776,8 @@ mod tests {
     fn test_vm_software_rendering() {
         std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
         std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
+        std::env::remove_var("WEBKIT_DISABLE_COMPOSITING_MODE");
+        std::env::remove_var("GSK_RENDERER");
         let cfg = calculate_desired_graphics_config_internal(
             false, None, true, false, false, true, false, false, 4,
         );
@@ -762,17 +785,67 @@ mod tests {
             cfg,
             vec![
                 ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
+                ("GSK_RENDERER".to_string(), "cairo".to_string()),
                 (
                     "WEBKIT_DISABLE_DMABUF_RENDERER".to_string(),
                     "1".to_string()
                 ),
                 (
                     "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
-                    "3".to_string()
+                    "2".to_string(),
                 ),
                 (
                     "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
-                    "0".to_string()
+                    "0".to_string(),
+                ),
+                (
+                    "WEBKIT_DISABLE_COMPOSITING_MODE".to_string(),
+                    "1".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_force_software_overrides_nvidia() {
+        std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
+        std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
+        std::env::remove_var("WEBKIT_DISABLE_COMPOSITING_MODE");
+        std::env::remove_var("GSK_RENDERER");
+        std::env::remove_var("GDK_BACKEND");
+        std::env::remove_var("WEBKIT_DISABLE_FRAME_RATE_LIMIT");
+        // System has NVIDIA GPU with X11, but LIBGL_ALWAYS_SOFTWARE=1 (force_software = true)
+        let cfg = calculate_desired_graphics_config_internal(
+            true,
+            Some(GpuVendor::Nvidia),
+            true,
+            false,
+            false,
+            false,
+            true,
+            true,
+            8,
+        );
+        assert_eq!(
+            cfg,
+            vec![
+                ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
+                ("GSK_RENDERER".to_string(), "cairo".to_string()),
+                (
+                    "WEBKIT_DISABLE_DMABUF_RENDERER".to_string(),
+                    "1".to_string()
+                ),
+                (
+                    "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
+                    "2".to_string(),
+                ),
+                (
+                    "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
+                    "0".to_string(),
+                ),
+                (
+                    "WEBKIT_DISABLE_COMPOSITING_MODE".to_string(),
+                    "1".to_string()
                 ),
             ]
         );
@@ -800,11 +873,11 @@ mod tests {
                 ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
                 (
                     "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
-                    "4".to_string()
+                    "2".to_string(),
                 ),
                 (
                     "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
-                    "2".to_string()
+                    "1".to_string(),
                 ),
                 ("WEBKIT_FORCE_COMPOSITING_MODE".to_string(), "1".to_string()),
                 (

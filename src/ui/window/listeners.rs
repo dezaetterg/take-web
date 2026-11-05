@@ -30,16 +30,18 @@ pub(super) fn setup_window_listeners(
                         }
                     }
                     if let Some(tab) = this.current_tab() {
-                        if let Some(ucm) = tab.web_view.user_content_manager() {
-                            if is_exception {
-                                ucm.remove_filter_by_id("take_default_filters");
-                            } else if let Some(ref filter) =
-                                *this.engine.borrow().content_filter().borrow()
-                            {
-                                ucm.add_filter(filter);
+                        if let Some(view) = tab.view() {
+                            if let Some(ucm) = view.user_content_manager() {
+                                if is_exception {
+                                    ucm.remove_filter_by_id("take_default_filters");
+                                } else if let Some(ref filter) =
+                                    *this.engine.borrow().content_filter().borrow()
+                                {
+                                    ucm.add_filter(filter);
+                                }
                             }
+                            view.reload();
                         }
-                        tab.web_view.reload();
                     }
                 }
             });
@@ -50,19 +52,16 @@ pub(super) fn setup_window_listeners(
             if let Some(this) = weak_clear.upgrade() {
                 let domain_owned = domain.to_string();
                 if let Some(tab) = this.current_tab() {
+                    let maybe_view = tab.view();
                     let js = "try { localStorage.clear(); sessionStorage.clear(); } catch(e){}";
-                    tab.web_view.evaluate_javascript(
-                        js,
-                        None,
-                        None,
-                        None::<&gio::Cancellable>,
-                        |_| {},
-                    );
+                    if let Some(ref view) = maybe_view {
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
 
                     let engine = this.engine.borrow();
                     let session = engine.network_manager().session();
                     if let Some(dm) = session.website_data_manager() {
-                        let view = tab.web_view.clone();
+                        let view_opt = maybe_view.clone();
                         let dm_clone = dm.clone();
                         dm.fetch(
                             webkit6::WebsiteDataTypes::ALL,
@@ -82,10 +81,12 @@ pub(super) fn setup_window_listeners(
                                         .collect();
                                     if !matched.is_empty() {
                                         let (tx, rx) = tokio::sync::oneshot::channel();
-                                        let view_clone = view.clone();
+                                        let v_opt = view_opt.clone();
                                         glib::spawn_future_local(async move {
                                             if rx.await.is_ok() {
-                                                view_clone.reload();
+                                                if let Some(v) = v_opt {
+                                                    v.reload();
+                                                }
                                             }
                                         });
                                         dm_clone.remove(
@@ -96,16 +97,16 @@ pub(super) fn setup_window_listeners(
                                                 let _ = tx.send(());
                                             },
                                         );
-                                    } else {
-                                        view.reload();
+                                    } else if let Some(v) = view_opt {
+                                        v.reload();
                                     }
-                                } else {
-                                    view.reload();
+                                } else if let Some(v) = view_opt {
+                                    v.reload();
                                 }
                             },
                         );
-                    } else {
-                        tab.web_view.reload();
+                    } else if let Some(v) = maybe_view {
+                        v.reload();
                     }
                     this.toast(&crate::i18n::tr_fmt(
                         "app.domain_cleared",
@@ -148,13 +149,15 @@ pub(super) fn setup_window_listeners(
                             target_lang,
                             true,
                         );
-                        tab.web_view.evaluate_javascript(
-                            &js,
-                            None,
-                            None,
-                            None::<&gio::Cancellable>,
-                            |_| {},
-                        );
+                        if let Some(view) = tab.view() {
+                            view.evaluate_javascript(
+                                &js,
+                                None,
+                                None,
+                                None::<&gio::Cancellable>,
+                                |_| {},
+                            );
+                        }
                         this.toast(crate::i18n::tr("translate_status_translating"));
                     }
                 }
@@ -171,13 +174,15 @@ pub(super) fn setup_window_listeners(
                     let js = crate::browser::translator::build_download_error_js(crate::i18n::tr(
                         "translate_status_cancelled",
                     ));
-                    tab.web_view.evaluate_javascript(
-                        &js,
-                        None,
-                        None,
-                        None::<&gio::Cancellable>,
-                        |_| {},
-                    );
+                    if let Some(view) = tab.view() {
+                        view.evaluate_javascript(
+                            &js,
+                            None,
+                            None,
+                            None::<&gio::Cancellable>,
+                            |_| {},
+                        );
+                    }
                 }
                 this.toast(crate::i18n::tr("translate_status_cancelled"));
             }
@@ -212,13 +217,9 @@ pub(super) fn setup_window_listeners(
             if let Some(this) = weak_restore_tr.upgrade() {
                 if let Some(tab) = this.current_tab() {
                     let js = crate::browser::translator::build_restore_page_js();
-                    tab.web_view.evaluate_javascript(
-                        js,
-                        None,
-                        None,
-                        None::<&gio::Cancellable>,
-                        |_| {},
-                    );
+                    if let Some(view) = tab.view() {
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
                     this.toast(crate::i18n::tr("translate_status_restored"));
                 }
             }
@@ -312,7 +313,9 @@ pub(super) fn setup_window_listeners(
                 if let Some(tab) = this.current_tab() {
                     tab.clear_crashed();
                     log::info!("Reloading crashed tab #{}", tab.id);
-                    tab.web_view.reload();
+                    if let Some(view) = tab.view() {
+                        view.reload();
+                    }
                 }
             }
         });
@@ -459,13 +462,15 @@ pub(super) fn setup_window_listeners(
             if this.window.is_fullscreen() {
                 this.leave_fullscreen();
                 if let Some(tab) = this.current_tab() {
-                    tab.web_view.evaluate_javascript(
-                        "if (document.fullscreenElement) { document.exitFullscreen(); }",
-                        None::<&str>,
-                        None::<&str>,
-                        None::<&gio::Cancellable>,
-                        |_| (),
-                    );
+                    if let Some(view) = tab.view() {
+                        view.evaluate_javascript(
+                            "if (document.fullscreenElement) { document.exitFullscreen(); }",
+                            None::<&str>,
+                            None::<&str>,
+                            None::<&gio::Cancellable>,
+                            |_| (),
+                        );
+                    }
                 }
                 return glib::Propagation::Stop;
             }
@@ -595,16 +600,18 @@ pub(super) fn setup_window_listeners(
                         })
                         .unwrap_or_default();
                     if let Some(tab) = this.current_tab() {
-                        this.translator_inflight_requests
-                            .borrow_mut()
-                            .insert(request_id.clone(), tab.web_view.clone());
-                        let js = crate::browser::translator::build_host_run_job_js(
-                            &request_id,
-                            &pairs,
-                            is_pivot,
-                            &texts,
-                        );
-                        this.dispatch_to_translator_host(js);
+                        if let Some(view) = tab.view() {
+                            this.translator_inflight_requests
+                                .borrow_mut()
+                                .insert(request_id.clone(), view);
+                            let js = crate::browser::translator::build_host_run_job_js(
+                                &request_id,
+                                &pairs,
+                                is_pivot,
+                                &texts,
+                            );
+                            this.dispatch_to_translator_host(js);
+                        }
                     }
                 }
                 "pageLanguageDetected" => {
@@ -773,10 +780,13 @@ pub(super) fn setup_window_listeners(
                     } else {
                         this.toast(crate::i18n::tr("app.bookmark_added"));
                         for tab in this.tabs.borrow().iter() {
-                            if let Some(uri) = tab.web_view.uri() {
-                                if uri.starts_with("take://start") || uri.starts_with("about:start")
-                                {
-                                    this.push_start_page_data(&tab.web_view);
+                            if let Some(view) = tab.view() {
+                                if let Some(uri) = view.uri() {
+                                    if uri.starts_with("take://start")
+                                        || uri.starts_with("about:start")
+                                    {
+                                        this.push_start_page_data(&view);
+                                    }
                                 }
                             }
                         }

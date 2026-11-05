@@ -34,12 +34,13 @@ impl BrowserDatabase {
         let conn = Connection::open(path)?;
         // WAL lets the background writer and UI-thread readers use separate connections
         // without blocking each other; NORMAL sync is crash-safe under WAL.
+        // PRAGMA cache_size = -2000 limits SQLite memory cache to at most ~2 MB per connection.
         conn.execute_batch(
             r#"
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
             PRAGMA busy_timeout = 3000;
-            PRAGMA cache_size = -16384;
+            PRAGMA cache_size = -2000;
             PRAGMA temp_store = MEMORY;
             "#,
         )?;
@@ -50,6 +51,7 @@ impl BrowserDatabase {
 
     pub fn in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
+        conn.execute_batch("PRAGMA cache_size = -2000;")?;
         let db = Self { conn };
         db.init_schema()?;
         Ok(db)

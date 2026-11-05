@@ -247,14 +247,14 @@ tabbar.take-tab-bar,
 tabbar.take-tab-bar > revealer,
 tabbar.take-tab-bar > revealer > box {
     background-color: @take_bg_header;
-    box-shadow: none !important;
-    border: none !important;
-    border-bottom: none !important;
-    outline: none !important;
+    box-shadow: none;
+    border: none;
+    border-bottom: none;
+    outline: none;
 }
 
 tabbar.take-tab-bar > revealer > box {
-    border-bottom: none !important;
+    border-bottom: none;
     padding: 4px 8px 6px 8px;
     min-height: 34px;
     margin: 0;
@@ -263,9 +263,9 @@ tabbar.take-tab-bar > revealer > box {
 toolbarview > .top-bar,
 toolbarview > top-bar {
     background-color: @take_bg_header;
-    border: none !important;
-    border-bottom: none !important;
-    box-shadow: none !important;
+    border: none;
+    border-bottom: none;
+    box-shadow: none;
     padding: 0;
     margin: 0;
 }
@@ -1248,9 +1248,9 @@ toolbarview undershoot.bottom {
 window.take-browser-window.light-mode headerbar.take-headerbar {
     background-color: #f0f2f5;
     background-image: linear-gradient(to bottom, #ffffff, #f0f2f5);
-    box-shadow: none !important;
-    border: none !important;
-    border-bottom: none !important;
+    box-shadow: none;
+    border: none;
+    border-bottom: none;
 }
 
 window.take-browser-window.light-mode .take-nav-button {
@@ -1327,22 +1327,22 @@ window.take-browser-window.light-mode tabbar.take-tab-bar,
 window.take-browser-window.light-mode tabbar.take-tab-bar > revealer,
 window.take-browser-window.light-mode tabbar.take-tab-bar > revealer > box {
     background-color: #f0f2f5;
-    border: none !important;
-    border-bottom: none !important;
+    border: none;
+    border-bottom: none;
     border-top: none;
     border-left: none;
     border-right: none;
-    box-shadow: none !important;
-    outline: none !important;
+    box-shadow: none;
+    outline: none;
     margin: 0;
 }
 
 window.take-browser-window.light-mode toolbarview > .top-bar,
 window.take-browser-window.light-mode toolbarview > top-bar {
     background-color: #f0f2f5;
-    border: none !important;
-    border-bottom: none !important;
-    box-shadow: none !important;
+    border: none;
+    border-bottom: none;
+    box-shadow: none;
     padding: 0;
     margin: 0;
 }
@@ -1409,11 +1409,11 @@ window.take-browser-window.light-mode scrolledwindow.take-sidebar-container,
 scrolledwindow.take-sidebar-container.light-mode,
 window.take-browser-window.light-mode .take-sidebar-container:backdrop,
 .take-sidebar-container.light-mode:backdrop {
-    background: #f6f8fa !important;
-    background-color: #f6f8fa !important;
-    background-image: none !important;
-    border-right: 1px solid rgba(0, 0, 0, 0.08) !important;
-    box-shadow: none !important;
+    background: #f6f8fa;
+    background-color: #f6f8fa;
+    background-image: none;
+    border-right: 1px solid rgba(0, 0, 0, 0.08);
+    box-shadow: none;
 }
 
 window.take-browser-window.light-mode overlaysplitview > separator {
@@ -1427,9 +1427,9 @@ window.take-browser-window.light-mode .take-sidebar-container scrolledwindow,
 window.take-browser-window.light-mode .take-sidebar-container > viewport,
 .take-sidebar-container.light-mode scrolledwindow,
 .take-sidebar-container.light-mode > viewport {
-    background: #f6f8fa !important;
-    background-color: #f6f8fa !important;
-    background-image: none !important;
+    background: #f6f8fa;
+    background-color: #f6f8fa;
+    background-image: none;
 }
 
 window.take-browser-window.light-mode .take-sidebar-section-title {

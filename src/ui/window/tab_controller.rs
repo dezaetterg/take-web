@@ -46,6 +46,19 @@ impl Inner {
             None if self.open_tabs_related.get() => active_tab.as_ref().map(|t| &t.page),
             None => None,
         };
+        if !select {
+            self.is_creating_tab.set(true);
+            let tab = Rc::new(BrowserTab::new_lazy(
+                url,
+                target_view,
+                effective_parent,
+                is_priv,
+            ));
+            self.is_creating_tab.set(false);
+            self.register_tab(&tab);
+            return tab;
+        }
+
         self.is_creating_tab.set(true);
         let tab = Rc::new(if is_priv {
             BrowserTab::new_private(&self.engine.borrow(), target_view, effective_parent)
@@ -54,13 +67,12 @@ impl Inner {
         });
         self.is_creating_tab.set(false);
         self.register_tab(&tab);
-        self.engine
-            .borrow()
-            .apply_settings_for_uri(&tab.web_view, url);
-        tab.load_url(url);
-        if select {
-            target_view.set_selected_page(&tab.page);
+        if let Some(view) = tab.view() {
+            self.engine.borrow().apply_settings_for_uri(&view, url);
         }
+        tab.load_url(url);
+        target_view.set_selected_page(&tab.page);
+        self.enforce_max_live_tabs();
         tab
     }
 
@@ -256,10 +268,11 @@ impl Inner {
             return;
         }
         let is_selected = self.tab_view().selected_page().as_ref() == Some(&tab.page);
-        self.memory_manager
-            .register_tab(tab.id, &tab.web_view, is_selected);
+        if let Some(view) = tab.view() {
+            self.memory_manager.register_tab(tab.id, &view, is_selected);
+            self.attach_tab_signals(tab, &view);
+        }
         self.tabs.borrow_mut().push(Rc::clone(tab));
-        self.attach_tab_signals(tab);
 
         let weak = Rc::downgrade(self);
         tab.page.connect_notify_local(None, move |_, _| {
@@ -270,9 +283,168 @@ impl Inner {
         self.schedule_refresh();
     }
 
-    pub(super) fn attach_tab_signals(self: &Rc<Self>, tab: &Rc<BrowserTab>) {
+    pub(super) fn discard_tab(self: &Rc<Self>, tab_id: u64) {
+        let tabs = self.tabs.borrow();
+        let Some(tab) = tabs.iter().find(|t| t.id == tab_id).cloned() else {
+            return;
+        };
+        // Safety invariant: never discard the currently active/selected tab!
+        if self.tab_view().selected_page().as_ref() == Some(&tab.page) {
+            log::debug!("Skipping discard for currently active tab #{}", tab.id);
+            return;
+        }
+        if tab.is_discarded() {
+            return;
+        }
+
+        if let Some(view) = tab.view() {
+            if view.is_playing_audio() {
+                log::debug!(
+                    "Skipping discard for tab #{} because audio is playing",
+                    tab.id
+                );
+                return;
+            }
+        }
+
+        let Some(view) = tab.web_view.borrow_mut().take() else {
+            return;
+        };
+
+        let url = tab.logical_url();
+        let page_title = tab.page.title().to_string();
+        let title = if page_title.trim().is_empty() {
+            url.clone()
+        } else {
+            page_title
+        };
+
+        self.memory_manager.unregister_tab(tab.id);
+        tab.container.remove(&view);
+
+        *tab.discarded_state.borrow_mut() = Some(crate::ui::tab::DiscardedTabState {
+            url: url.clone(),
+            title,
+            scroll_x: 0,
+            scroll_y: 0,
+        });
+
+        tab.page.set_icon(Some(&gtk4::gio::ThemedIcon::from_names(&[
+            "weather-few-clouds-symbolic",
+            "cloud-symbolic",
+            "web-browser-symbolic",
+        ])));
+        tab.page.set_live_thumbnail(false);
+        log::info!(
+            "Tab #{} ({url}) discarded: WebView detached and dropped to eliminate child WebKitWebProcess memory",
+            tab.id
+        );
+    }
+
+    pub(super) fn restore_tab(self: &Rc<Self>, tab: &Rc<BrowserTab>) {
+        if !tab.is_discarded() {
+            return;
+        }
+
+        let state = tab.discarded_state.borrow_mut().take();
+        let url = if let Some(s) = state {
+            s.url
+        } else {
+            tab.logical_url()
+        };
+
+        let is_priv = tab.is_private || self.is_private_mode.get();
+        let new_view = if is_priv {
+            self.engine.borrow().create_private_web_view()
+        } else {
+            self.engine.borrow().create_web_view()
+        };
+
+        new_view.add_css_class("take-web-view");
+        if is_priv {
+            new_view.add_css_class("take-private-web-view");
+        }
+        new_view.set_background_color(&gtk4::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0));
+        new_view.set_hexpand(true);
+        new_view.set_vexpand(true);
+
+        tab.container.append(&new_view);
+        tab.connect_internal_signals(&new_view);
+        *tab.web_view.borrow_mut() = Some(new_view.clone());
+
+        let is_selected = self.tab_view().selected_page().as_ref() == Some(&tab.page);
+        self.memory_manager
+            .register_tab(tab.id, &new_view, is_selected);
+        self.attach_tab_signals(tab, &new_view);
+
+        self.engine.borrow().apply_settings_for_uri(&new_view, &url);
+        tab.load_url(&url);
+        tab.last_active.set(std::time::Instant::now());
+        log::info!("Tab #{} restored from discard, reloading {}", tab.id, url);
+
+        self.enforce_max_live_tabs();
+    }
+
+    /// Enforces the LRU cap on live (non-discarded) WebViews.
+    /// If live tabs count exceeds max_live_tabs (default 3), the least recently used inactive tab
+    /// is discarded to free its WebKitWebProcess memory.
+    pub(super) fn enforce_max_live_tabs(self: &Rc<Self>) {
+        let max_live_tabs: usize = std::env::var("TAKEWEB_MAX_LIVE_TABS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3);
+
+        let tabs = self.tabs.borrow().clone();
+        let selected_page = self.tab_view().selected_page();
+
+        let total_live = tabs
+            .iter()
+            .filter(|t| t.web_view.borrow().is_some() && !t.is_discarded())
+            .count();
+
+        if total_live <= max_live_tabs {
+            return;
+        }
+
+        // Candidates for discard: live, not selected, not playing audio
+        let mut candidates: Vec<Rc<BrowserTab>> = tabs
+            .into_iter()
+            .filter(|tab| {
+                if tab.web_view.borrow().is_none() || tab.is_discarded() {
+                    return false;
+                }
+                if selected_page.as_ref() == Some(&tab.page) {
+                    return false;
+                }
+                if let Some(view) = tab.view() {
+                    if view.is_playing_audio() {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect();
+
+        // Sort by last_active ascending (oldest first = LRU)
+        candidates.sort_by_key(|t| t.last_active.get());
+
+        let need_to_discard = total_live.saturating_sub(max_live_tabs);
+        for tab in candidates.into_iter().take(need_to_discard) {
+            log::info!(
+                "LRU Process Cap reached ({total_live} > {max_live_tabs}): discarding tab #{} ({})",
+                tab.id,
+                tab.logical_url()
+            );
+            self.discard_tab(tab.id);
+        }
+    }
+
+    pub(super) fn attach_tab_signals(
+        self: &Rc<Self>,
+        tab: &Rc<BrowserTab>,
+        view: &webkit6::WebView,
+    ) {
         let page_weak = tab.page.downgrade();
-        let view = &tab.web_view;
 
         let chrome_update = {
             let weak = Rc::downgrade(self);
@@ -416,7 +588,7 @@ impl Inner {
                             this.record_history_visit(&title, &logical);
                         }
                         this.trigger_auto_translate_if_needed(&tab_load, &logical);
-                        tab_load.web_view.evaluate_javascript(
+                        view.evaluate_javascript(
                             "if (window.__TakeTranslator && window.__TakeTranslator.detectPageLanguage) { window.__TakeTranslator.detectPageLanguage(); }",
                             None,
                             None,
@@ -511,6 +683,7 @@ impl Inner {
             if select {
                 target_view.set_selected_page(&tab.page);
             }
+            this.enforce_max_live_tabs();
             Some(web_view.upcast())
         });
 
@@ -618,7 +791,9 @@ impl Inner {
                                 if uri == "take://trackers" || uri == "take://privacy" || uri == "take://start" || uri == "take://settings" {
                                     if let Some(this) = weak_policy.upgrade() {
                                         if let Some(tab) = this.current_tab() {
-                                            this.engine.borrow().apply_settings_for_uri(&tab.web_view, &uri);
+                                            if let Some(view) = tab.view() {
+                                                this.engine.borrow().apply_settings_for_uri(&view, &uri);
+                                            }
                                             tab.load_url(&uri);
                                             decision.ignore();
                                             return true;
@@ -1000,9 +1175,9 @@ impl Inner {
             if let Some(tab) = stashed {
                 this.register_tab(&tab);
             } else if this.tab_for_page(page).is_none() {
-                if let Ok(web_view) = page.child().downcast::<webkit6::WebView>() {
+                if let Ok(container) = page.child().downcast::<gtk4::Box>() {
                     let tab = Rc::new(BrowserTab::from_transferred(
-                        web_view,
+                        container,
                         page.clone(),
                         is_priv,
                     ));
@@ -1029,14 +1204,19 @@ impl Inner {
         tab_view.connect_selected_page_notify(move |_| {
             if let Some(this) = weak.upgrade() {
                 if let Some(tab) = this.current_tab() {
+                    tab.last_active.set(std::time::Instant::now());
+                    if tab.is_discarded() {
+                        this.restore_tab(&tab);
+                    }
+                    this.enforce_max_live_tabs();
                     this.update_crash_banner(tab.crashed_reason());
                     this.memory_manager.switch_to_tab(tab.id);
                     if let Some(menu) = this.app_menu.borrow().as_ref() {
-                        let zoom = tab.web_view.zoom_level();
+                        let zoom = tab.view().map(|v| v.zoom_level()).unwrap_or(1.0);
                         menu.set_zoom_text(&format!("{}%", (zoom * 100.0).round() as i32));
                     }
                     if this.find_bar.is_visible() {
-                        this.find_bar.update_view(Some(&tab.web_view));
+                        this.find_bar.update_view(tab.view().as_ref());
                     }
                 } else {
                     this.update_crash_banner(None);
@@ -1076,7 +1256,8 @@ impl Inner {
             if let Some(page) = page {
                 let muted = this
                     .tab_for_page(page)
-                    .map(|tab| tab.web_view.is_muted())
+                    .and_then(|tab| tab.view())
+                    .map(|v| v.is_muted())
                     .unwrap_or(false);
                 view.set_menu_model(Some(&tab_menu(page.is_pinned(), muted)));
             }
@@ -1390,7 +1571,8 @@ impl Inner {
         *self.context_page.borrow_mut() = Some(page.clone());
         let muted = self
             .tab_for_page(page)
-            .map(|tab| tab.web_view.is_muted())
+            .and_then(|tab| tab.view())
+            .map(|v| v.is_muted())
             .unwrap_or(false);
 
         let popover = PopoverMenu::from_model(Some(&tab_menu(page.is_pinned(), muted)));

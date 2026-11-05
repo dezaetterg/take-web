@@ -472,6 +472,16 @@ impl BrowserWindow {
                 });
         }
 
+        // Connect tab discarding callback to truly drop WebView and destroy child WebKitWebProcess
+        {
+            let weak_inner = Rc::downgrade(&inner);
+            inner.memory_manager.set_on_discard_tab(move |tab_id| {
+                if let Some(this) = weak_inner.upgrade() {
+                    this.discard_tab(tab_id);
+                }
+            });
+        }
+
         // Track focus when clicking left pane in Split View
         for tv in [&inner.normal_tab_view, &inner.private_tab_view] {
             let click_left = gtk4::GestureClick::new();
@@ -551,6 +561,18 @@ impl BrowserWindow {
 
             inner.refresh_library();
             inner.refresh_tabs_and_groups();
+
+            if std::env::var("TAKEWEB_TEST_CYCLE_TABS").is_ok() {
+                let inner_cycle = Rc::clone(&inner);
+                glib::timeout_add_seconds_local(3, move || {
+                    let n = inner_cycle.tab_view().n_pages();
+                    for i in 0..n {
+                        let page = inner_cycle.tab_view().nth_page(i);
+                        inner_cycle.tab_view().set_selected_page(&page);
+                    }
+                    glib::ControlFlow::Break
+                });
+            }
 
             if target.is_none() && !is_test_suite && startup_action == "restore" {
                 let session_path = SessionManager::default_session_path();
@@ -717,7 +739,9 @@ impl Inner {
     pub(super) fn refresh_settings_pages(&self) {
         for tab in self.tabs.borrow().iter() {
             if tab.logical_url().starts_with(SETTINGS_URL) {
-                self.push_settings_page_data(&tab.web_view);
+                if let Some(view) = tab.view() {
+                    self.push_settings_page_data(&view);
+                }
             }
         }
     }

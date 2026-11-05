@@ -23,7 +23,9 @@ impl Inner {
                 this.suppress_omnibox_search.set(false);
                 this.open_in_current_tab(&url);
                 if let Some(tab) = this.current_tab() {
-                    tab.web_view.grab_focus();
+                    if let Some(view) = tab.view() {
+                        view.grab_focus();
+                    }
                 }
             }
         });
@@ -104,7 +106,9 @@ impl Inner {
                         this.suppress_omnibox_search.set(false);
                         this.open_in_current_tab(&url);
                         if let Some(tab) = this.current_tab() {
-                            tab.web_view.grab_focus();
+                            if let Some(view) = tab.view() {
+                                view.grab_focus();
+                            }
                         }
                         glib::Propagation::Stop
                     } else {
@@ -141,7 +145,9 @@ impl Inner {
                     }
                 }
                 if let Some(tab) = this.current_tab() {
-                    tab.web_view.go_back();
+                    if let Some(view) = tab.view() {
+                        view.go_back();
+                    }
                 }
             }
         });
@@ -156,7 +162,9 @@ impl Inner {
                     }
                 }
                 if let Some(tab) = this.current_tab() {
-                    tab.web_view.go_forward();
+                    if let Some(view) = tab.view() {
+                        view.go_forward();
+                    }
                 }
             }
         });
@@ -219,19 +227,33 @@ impl Inner {
         let Some(tab) = self.current_tab() else {
             return;
         };
-        let view = &tab.web_view;
+        let maybe_view = tab.view();
         let url = tab.logical_url();
 
         self.omnibox_popup.close();
         self.suppress_omnibox_search.set(true);
         self.header.set_address(&url);
         self.suppress_omnibox_search.set(false);
-        self.header.back_button.set_sensitive(view.can_go_back());
+        self.header.back_button.set_sensitive(
+            maybe_view
+                .as_ref()
+                .map(|v| v.can_go_back())
+                .unwrap_or(false),
+        );
+        self.header.forward_button.set_sensitive(
+            maybe_view
+                .as_ref()
+                .map(|v| v.can_go_forward())
+                .unwrap_or(false),
+        );
         self.header
-            .forward_button
-            .set_sensitive(view.can_go_forward());
-        self.header.set_loading(view.is_loading());
-        self.header.set_progress(view.estimated_load_progress());
+            .set_loading(maybe_view.as_ref().map(|v| v.is_loading()).unwrap_or(false));
+        self.header.set_progress(
+            maybe_view
+                .as_ref()
+                .map(|v| v.estimated_load_progress())
+                .unwrap_or(1.0),
+        );
         self.header.set_bookmarked(self.is_bookmarked(&url));
 
         let title = if url == START_URL {
@@ -243,7 +265,11 @@ impl Inner {
         } else if url == SETTINGS_URL || url.starts_with("take://settings") {
             format!("{} — Take Web", crate::i18n::tr("tab.settings_title"))
         } else {
-            match view.title().filter(|t| !t.is_empty()) {
+            match maybe_view
+                .as_ref()
+                .and_then(|v| v.title())
+                .filter(|t| !t.is_empty())
+            {
                 Some(title) => {
                     if self.is_app_mode.get() {
                         title.to_string()
@@ -251,7 +277,17 @@ impl Inner {
                         format!("{title} — Take Web")
                     }
                 }
-                None => "Take Web".to_string(),
+                None => {
+                    if let Some(ref state) = *tab.discarded_state.borrow() {
+                        if !state.title.is_empty() {
+                            format!("{} — Take Web", state.title)
+                        } else {
+                            "Take Web".to_string()
+                        }
+                    } else {
+                        "Take Web".to_string()
+                    }
+                }
             }
         };
         self.window.set_title(Some(&title));
@@ -313,11 +349,13 @@ impl Inner {
             }
         }
         if let Some(tab) = self.current_tab() {
-            self.engine
-                .borrow()
-                .apply_settings_for_uri(&tab.web_view, &target);
+            if let Some(view) = tab.view() {
+                self.engine.borrow().apply_settings_for_uri(&view, &target);
+            }
             tab.load_url(&target);
-            tab.web_view.grab_focus();
+            if let Some(view) = tab.view() {
+                view.grab_focus();
+            }
         }
     }
 
@@ -333,10 +371,12 @@ impl Inner {
             }
         }
         if let Some(tab) = self.current_tab() {
-            if tab.web_view.is_loading() {
-                tab.web_view.stop_loading();
-            } else {
-                tab.web_view.reload();
+            if let Some(view) = tab.view() {
+                if view.is_loading() {
+                    view.stop_loading();
+                } else {
+                    view.reload();
+                }
             }
         }
     }
@@ -351,9 +391,9 @@ impl Inner {
         }
         match self.current_tab() {
             Some(tab) => {
-                self.engine
-                    .borrow()
-                    .apply_settings_for_uri(&tab.web_view, url);
+                if let Some(view) = tab.view() {
+                    self.engine.borrow().apply_settings_for_uri(&view, url);
+                }
                 tab.load_url(url);
             }
             None => {
@@ -363,7 +403,9 @@ impl Inner {
     }
 
     pub(super) fn set_zoom_for_tab(&self, tab: &Rc<BrowserTab>, zoom: f64) {
-        tab.web_view.set_zoom_level(zoom);
+        if let Some(view) = tab.view() {
+            view.set_zoom_level(zoom);
+        }
         if let Some(menu) = self.app_menu.borrow().as_ref() {
             menu.set_zoom_text(&format!("{}%", (zoom * 100.0).round() as i32));
         }
@@ -382,7 +424,7 @@ impl Inner {
 
     pub(super) fn zoom_in(self: &Rc<Self>) {
         if let Some(tab) = self.current_tab() {
-            let current = tab.web_view.zoom_level();
+            let current = tab.view().map(|v| v.zoom_level()).unwrap_or(1.0);
             let next = (current + 0.1).min(3.0);
             self.set_zoom_for_tab(&tab, next);
         }
@@ -390,7 +432,7 @@ impl Inner {
 
     pub(super) fn zoom_out(self: &Rc<Self>) {
         if let Some(tab) = self.current_tab() {
-            let current = tab.web_view.zoom_level();
+            let current = tab.view().map(|v| v.zoom_level()).unwrap_or(1.0);
             let next = (current - 0.1).max(0.3);
             self.set_zoom_for_tab(&tab, next);
         }

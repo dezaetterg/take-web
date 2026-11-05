@@ -13,6 +13,9 @@ use ui::BrowserWindow;
 
 const APP_ID: &str = "io.github.dezaetterg.TakeWeb";
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> glib::ExitCode {
     if std::env::args().any(|arg| arg == "--version" || arg == "-v") {
         println!("takeweb {}", env!("CARGO_PKG_VERSION"));
@@ -136,8 +139,10 @@ fn main() -> glib::ExitCode {
         flags |= gtk4::gio::ApplicationFlags::NON_UNIQUE;
     }
 
+    let app_id = std::env::var("TAKEWEB_APP_ID").unwrap_or_else(|_| APP_ID.to_string());
+
     let app = adw::Application::builder()
-        .application_id(APP_ID)
+        .application_id(&app_id)
         .flags(flags)
         .build();
 

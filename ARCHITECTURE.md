@@ -52,23 +52,36 @@ Executes untrusted web code within a Bubblewrap (`bwrap`) Linux sandbox:
 
 TakeWeb implements an aggressive resource scheduling model designed to keep RAM footprint low even during prolonged browsing sessions with dozens of open tabs.
 
-### 2.1. MemoryManager Algorithm
-The lifecycle of every tab is tracked through the `TrackedTab` state machine:
-* **Active tab:** Visible to the user; prioritized with full compositor rendering.
-* **Background tab:** When a tab loses focus, its transition timestamp is recorded with `Instant::now()`.
-* **Polling schedule:** Every 5 seconds, the scheduler evaluates the idle duration of background tabs:
-  * **Default timeout:** 30 seconds of inactivity.
-  * **Emergency timeout:** 10 seconds of inactivity (triggered automatically if system free RAM falls below 15% or if more than 4 background tabs are open).
+### 2.1. Global Memory Allocator (`mimalloc`)
+TakeWeb designates Microsoft's `mimalloc` as the global memory allocator (`#[global_allocator] static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;`). In multi-threaded GUI runtimes that heavily interact with C libraries (GLib, GTK4, WebKitGTK), standard `glibc` malloc suffers from memory fragmentation and unbounded per-thread arena retention. `mimalloc` enforces strict page recycling and returns free memory to the operating system promptly.
 
-When a background tab exceeds its timeout threshold, `suspend_tab_internal` is executed:
-1. `view.set_visible(false)` disables frame rendering passes in the compositor.
-2. WebKit decodes and font caches are purged via `WebKitWebsiteDataManager::clear(WebsiteDataTypes::MEMORY_CACHE)`.
-3. Garbage collection is triggered in the JavaScriptCore heap (`window.gc()`).
-4. Active audio/video playback elements are paused while preserving their media playback timestamps.
+### 2.2. Lazy Tab Loading
+When multiple URLs are opened at startup, restored from a previous browsing session, or opened in the background from links, TakeWeb defers `WebView` allocation. The browser constructs a lightweight `BrowserTab::new_lazy` container:
+* Only the tab header, title (parsed from domain/URL), and a status cloud icon (`weather-few-clouds-symbolic`) are registered in Libadwaita's `TabView`.
+* Zero `WebKitWebProcess` or Bubblewrap sandbox instances are spawned.
+* When the user activates the tab, `restore_tab` dynamically attaches a fresh `WebView`, applies profile security settings, and initiates page navigation.
 
-When the user selects the suspended tab again, `resume_tab_internal` immediately wakes the renderer without triggering a network reload.
+### 2.3. True Tab Discarding (Deep Hibernation)
+When a background tab exceeds its idle threshold or is evicted by the LRU process cap:
+1. The tab's `WebView` widget is removed from its parent GTK container and dropped.
+2. WebKitGTK destroys the associated `WebKitWebProcess` child, terminating all JIT-compiled JavaScript, Skia texture buffers, and DOM trees.
+3. Tab metadata (URL, page title, scroll position) is preserved in `DiscardedTabState`.
+4. The tab icon transitions to a cloud indicator, signaling that the tab is dormant.
+5. Upon user selection, `restore_tab` re-instantiates the `WebView` and reloads the saved state seamlessly.
 
-### 2.2. WebKit Memory Pressure Calibration
+### 2.4. LRU Process Cap (`MAX_LIVE_TABS = 4`)
+To prevent memory inflation during extended browsing sessions, TakeWeb enforces a strict process cap:
+* The browser tracks the most recent access timestamp (`last_active`) for every tab.
+* If the count of active (non-discarded) `WebView` instances exceeds `MAX_LIVE_TABS = 4`, `enforce_max_live_tabs` identifies candidate tabs for eviction.
+* **Safety Invariant:** The currently selected tab and any tab currently playing HTML5 audio or video (`view.is_playing_audio()`) are strictly protected from eviction.
+* The least recently used eligible inactive tab is evicted via `discard_tab`, keeping active session memory bounded below ~1 GB PSS even when 10+ tabs have been visited.
+
+### 2.5. On-Demand Script Injection and Bounded Caching
+* **Lazy Script Evaluation:** Reader Mode (Readability) and local machine translation (Bergamot WASM) scripts (~2000 lines of JavaScript) are omitted from the initial `UserContentManager` bundle. They are evaluated on-demand via `evaluate_javascript` only when invoked.
+* **SQLite Memory Limit:** Embedded database connections configure `PRAGMA cache_size = -2000`, capping SQLite page cache to at most ~2 MB per connection.
+* **HTTP Disk Cache:** Bounded to 500 MB with asynchronous background LRU rotation.
+
+### 2.6. WebKit Memory Pressure Calibration
 During startup, `detect_memory_pressure_plan` inspects `/proc/meminfo` and tunes WebKit's native memory pressure thresholds based on available physical RAM:
 
 | System Physical RAM | WebKit Memory Limit | Conservative Warning | Strict Pressure Threshold | Critical Process Kill |
@@ -105,8 +118,8 @@ WebKitGTK defaults to software rendering when proprietary NVIDIA drivers are det
 Under Wayland sessions with proprietary NVIDIA drivers, buffer swapping between WebKitGTK and GNOME's Mutter compositor can hit synchronization lockups (GNOME Issue #3144), capping framerates at 20–30 FPS. TakeWeb resolves this by routing the window through the Xwayland bridge (`GDK_BACKEND=x11`, `GSK_RENDERER=gl`) while disabling client-side vblank stalls (`__GL_SYNC_TO_VBLANK=0`). The Wayland compositor handles final presentation, delivering a smooth 60–144+ FPS.
 
 ### 3.3. Multi-Threaded Rasterization
-* `WEBKIT_SKIA_CPU_PAINTING_THREADS=4`: Parallel CPU tile rasterization and image decoding across worker cores.
-* `WEBKIT_SKIA_GPU_PAINTING_THREADS=2`: Dedicated GPU texture upload threads.
+* `WEBKIT_SKIA_CPU_PAINTING_THREADS=2`: Parallel CPU tile rasterization clamped to 1–2 worker cores to conserve memory while maintaining smooth 60 FPS scrolling.
+* `WEBKIT_SKIA_GPU_PAINTING_THREADS=1`: Conservative single GPU texture upload thread preventing EGL context lockups.
 * `WEBKIT_LAYERS_TILE_SIZE=512`: Fixed 512px tile size reducing context switches on 2K and 4K displays.
 * `WEBKIT_DISABLE_FRAME_RATE_LIMIT=1`: Unlocks the WebKit frame rate ceiling for high-refresh-rate displays (120, 144, 240 Hz).
 

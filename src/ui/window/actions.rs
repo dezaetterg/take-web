@@ -97,7 +97,9 @@ impl Inner {
             }
             AppMenuAction::FindInPage => {
                 if let Some(tab) = self.current_tab() {
-                    self.find_bar.show_for_view(&tab.web_view);
+                    if let Some(view) = tab.view() {
+                        self.find_bar.show_for_view(&view);
+                    }
                 }
             }
             AppMenuAction::TranslatePage => {
@@ -134,7 +136,10 @@ impl Inner {
 
     pub(super) fn print_current_tab(self: &Rc<Self>) {
         if let Some(tab) = self.current_tab() {
-            let print_op = PrintOperation::new(&tab.web_view);
+            let Some(view) = tab.view() else {
+                return;
+            };
+            let print_op = PrintOperation::new(&view);
             let weak = Rc::downgrade(self);
             print_op.connect_failed(move |_, err| {
                 if let Some(this) = weak.upgrade() {
@@ -242,8 +247,9 @@ impl Inner {
         let theme_str = if is_dark { "dark" } else { "light" };
         let js = format!("if (document.documentElement) document.documentElement.setAttribute('data-theme', '{theme_str}');");
         for tab in self.tabs.borrow().iter() {
-            tab.web_view
-                .evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+            if let Some(view) = tab.view() {
+                view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+            }
         }
     }
 
@@ -294,7 +300,9 @@ impl Inner {
         }
 
         for tab in self.tabs.borrow().iter() {
-            dismiss_child_popovers(tab.web_view.upcast_ref());
+            if let Some(view) = tab.view() {
+                dismiss_child_popovers(view.upcast_ref());
+            }
         }
         if let Some(ref view) = *self.split_web_view.borrow() {
             dismiss_child_popovers(view.upcast_ref());
@@ -464,10 +472,12 @@ impl Inner {
     pub(super) fn refresh_privacy_pages(&self) {
         for tab in self.tabs.borrow().iter() {
             let logical = tab.logical_url();
-            if logical == START_URL {
-                self.push_start_page_data(&tab.web_view);
-            } else if logical == TRACKERS_URL || logical == PRIVACY_URL {
-                self.push_trackers_page_data(&tab.web_view);
+            if let Some(view) = tab.view() {
+                if logical == START_URL {
+                    self.push_start_page_data(&view);
+                } else if logical == TRACKERS_URL || logical == PRIVACY_URL {
+                    self.push_trackers_page_data(&view);
+                }
             }
         }
     }
@@ -622,7 +632,9 @@ impl Inner {
                 if let Ok(zoom_num) = value.parse::<f64>() {
                     let zoom_level = zoom_num / 100.0;
                     if let Some(tab) = self.current_tab() {
-                        tab.web_view.set_zoom_level(zoom_level);
+                        if let Some(view) = tab.view() {
+                            view.set_zoom_level(zoom_level);
+                        }
                     }
                 }
             }
@@ -670,9 +682,9 @@ impl Inner {
                 self.engine.borrow().set_javascript_enabled(enabled);
                 for tab in self.tabs.borrow().iter() {
                     let logical = tab.logical_url();
-                    self.engine
-                        .borrow()
-                        .apply_settings_for_uri(&tab.web_view, &logical);
+                    if let Some(view) = tab.view() {
+                        self.engine.borrow().apply_settings_for_uri(&view, &logical);
+                    }
                 }
             }
             "block_autoplay" => {
@@ -808,17 +820,23 @@ impl Inner {
             make("focus-address", |this| this.header.focus_address()),
             make("reload", |this| {
                 if let Some(tab) = this.current_tab() {
-                    tab.web_view.reload();
+                    if let Some(view) = tab.view() {
+                        view.reload();
+                    }
                 }
             }),
             make("go-back", |this| {
                 if let Some(tab) = this.current_tab() {
-                    tab.web_view.go_back();
+                    if let Some(view) = tab.view() {
+                        view.go_back();
+                    }
                 }
             }),
             make("go-forward", |this| {
                 if let Some(tab) = this.current_tab() {
-                    tab.web_view.go_forward();
+                    if let Some(view) = tab.view() {
+                        view.go_forward();
+                    }
                 }
             }),
             make("toggle-sidebar", |this| {
@@ -828,7 +846,9 @@ impl Inner {
             make("reading-list", |this| this.add_current_to_reading_list()),
             make("find", |this| {
                 if let Some(tab) = this.current_tab() {
-                    this.find_bar.show_for_view(&tab.web_view);
+                    if let Some(view) = tab.view() {
+                        this.find_bar.show_for_view(&view);
+                    }
                 }
             }),
             make("translate-page", |this| {
@@ -1105,7 +1125,9 @@ impl Inner {
         for tab in self.tabs.borrow().iter() {
             let logical = tab.logical_url();
             if logical == START_URL {
-                self.push_start_page_data(&tab.web_view);
+                if let Some(view) = tab.view() {
+                    self.push_start_page_data(&view);
+                }
             }
         }
     }
@@ -1129,8 +1151,8 @@ impl Inner {
             .as_ref()
             .map(|b| b.title.clone())
             .or_else(|| {
-                tab.web_view
-                    .title()
+                tab.view()
+                    .and_then(|v| v.title())
                     .map(|t| t.to_string())
                     .filter(|t| !t.is_empty())
             })
@@ -1232,15 +1254,17 @@ impl Inner {
 
         let domain = host_of(&url).unwrap_or_else(|| url.clone());
         let title = tab
-            .web_view
-            .title()
+            .view()
+            .and_then(|v| v.title())
             .map(|t| t.to_string())
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| domain.clone());
 
-        let web_view = tab.web_view.clone();
+        let Some(web_view) = tab.view() else {
+            return;
+        };
         let weak = Rc::downgrade(self);
-        tab.web_view.evaluate_javascript(
+        web_view.clone().evaluate_javascript(
             PREVIEW_SCRIPT,
             None,
             None,
@@ -1328,7 +1352,9 @@ impl Inner {
     pub(super) fn find_tab_by_url_or_current(self: &Rc<Self>, url: &str) -> Option<Rc<BrowserTab>> {
         if !url.is_empty() {
             for tab in self.tabs.borrow().iter() {
-                if tab.logical_url() == url || tab.web_view.uri().as_deref() == Some(url) {
+                if tab.logical_url() == url
+                    || tab.view().and_then(|v| v.uri()).as_deref() == Some(url)
+                {
                     return Some(Rc::clone(tab));
                 }
             }
@@ -1429,13 +1455,13 @@ impl Inner {
             return;
         }
 
-        tab.web_view.evaluate_javascript(
-            "if (window.__TakeReaderMode) { window.__TakeReaderMode.toggle(); }",
-            None,
-            None,
-            None::<&gio::Cancellable>,
-            |_| {},
-        );
+        if let Some(view) = tab.view() {
+            let script = format!(
+                "if (!window.__TakeReaderMode) {{ {} }} if (window.__TakeReaderMode) {{ window.__TakeReaderMode.toggle(); }}",
+                crate::browser::reader::READER_MODE_SCRIPT
+            );
+            view.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+        }
     }
 
     pub(super) fn on_reader_mode_changed(&self, active: bool) {
@@ -1472,8 +1498,8 @@ impl Inner {
         let host = parsed_url.host_str().unwrap_or("app").to_string();
         let domain_clean = host.trim_start_matches("www.");
         let page_title = tab
-            .web_view
-            .title()
+            .view()
+            .and_then(|v| v.title())
             .map(|t| t.to_string())
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| domain_clean.to_string());
@@ -1496,7 +1522,7 @@ impl Inner {
         let icon_path = icons_dir.join(format!("{app_id}.png"));
 
         let mut icon_saved = false;
-        if let Some(texture) = tab.web_view.favicon() {
+        if let Some(texture) = tab.view().and_then(|v| v.favicon()) {
             if texture.save_to_png(&icon_path).is_ok() {
                 icon_saved = true;
             }
@@ -1743,23 +1769,43 @@ impl Inner {
             // Put other open tabs first, then current tab
             for tab in tabs.iter().filter(|t| Some(t.id) != current_tab_id) {
                 let url = tab.logical_url();
-                let title = tab
-                    .web_view
-                    .title()
-                    .map(|t| t.to_string())
-                    .filter(|t| !t.trim().is_empty())
-                    .unwrap_or_else(|| url.clone());
-                picker_items.push((title, url, tab.web_view.favicon()));
+                let (title, fav) = if let Some(view) = tab.view() {
+                    let t = view
+                        .title()
+                        .map(|s| s.to_string())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| url.clone());
+                    (t, view.favicon())
+                } else {
+                    let state = tab.discarded_state.borrow();
+                    let t = state
+                        .as_ref()
+                        .map(|s| s.title.clone())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| url.clone());
+                    (t, None)
+                };
+                picker_items.push((title, url, fav));
             }
             for tab in tabs.iter().filter(|t| Some(t.id) == current_tab_id) {
                 let url = tab.logical_url();
-                let title = tab
-                    .web_view
-                    .title()
-                    .map(|t| t.to_string())
-                    .filter(|t| !t.trim().is_empty())
-                    .unwrap_or_else(|| url.clone());
-                picker_items.push((title, url, tab.web_view.favicon()));
+                let (title, fav) = if let Some(view) = tab.view() {
+                    let t = view
+                        .title()
+                        .map(|s| s.to_string())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| url.clone());
+                    (t, view.favicon())
+                } else {
+                    let state = tab.discarded_state.borrow();
+                    let t = state
+                        .as_ref()
+                        .map(|s| s.title.clone())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| url.clone());
+                    (t, None)
+                };
+                picker_items.push((title, url, fav));
             }
         }
         // Always include Start Page at the bottom if not already in the list
@@ -1994,80 +2040,58 @@ impl Inner {
             }
             MediaCommand::PlayPause => {
                 if let Some(tab) = self.current_tab() {
-                    let js = "if (window.__take_media_toggle__) { window.__take_media_toggle__(); } else { \
-                        const m = Array.from(document.querySelectorAll('video, audio')); \
-                        if (m.length > 0) { \
-                            const anyPlaying = m.some(el => !el.paused && !el.ended); \
-                            m.forEach(el => anyPlaying ? el.pause() : el.play()); \
-                        } \
-                    }";
-                    tab.web_view.evaluate_javascript(
-                        js,
-                        None,
-                        None,
-                        None::<&gio::Cancellable>,
-                        |_| {},
-                    );
+                    if let Some(view) = tab.view() {
+                        let js = "if (window.__take_media_toggle__) { window.__take_media_toggle__(); } else { \
+                            const m = Array.from(document.querySelectorAll('video, audio')); \
+                            if (m.length > 0) { \
+                                const anyPlaying = m.some(el => !el.paused && !el.ended); \
+                                m.forEach(el => anyPlaying ? el.pause() : el.play()); \
+                            } \
+                        }";
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
                 }
             }
             MediaCommand::Play => {
                 if let Some(tab) = self.current_tab() {
-                    let js = "document.querySelectorAll('video, audio').forEach(el => el.play());";
-                    tab.web_view.evaluate_javascript(
-                        js,
-                        None,
-                        None,
-                        None::<&gio::Cancellable>,
-                        |_| {},
-                    );
+                    if let Some(view) = tab.view() {
+                        let js =
+                            "document.querySelectorAll('video, audio').forEach(el => el.play());";
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
                 }
             }
             MediaCommand::Pause => {
                 if let Some(tab) = self.current_tab() {
-                    let js = "document.querySelectorAll('video, audio').forEach(el => el.pause());";
-                    tab.web_view.evaluate_javascript(
-                        js,
-                        None,
-                        None,
-                        None::<&gio::Cancellable>,
-                        |_| {},
-                    );
+                    if let Some(view) = tab.view() {
+                        let js =
+                            "document.querySelectorAll('video, audio').forEach(el => el.pause());";
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
                 }
             }
             MediaCommand::Stop => {
                 if let Some(tab) = self.current_tab() {
-                    let js = "document.querySelectorAll('video, audio').forEach(el => { el.pause(); el.currentTime = 0; });";
-                    tab.web_view.evaluate_javascript(
-                        js,
-                        None,
-                        None,
-                        None::<&gio::Cancellable>,
-                        |_| {},
-                    );
+                    if let Some(view) = tab.view() {
+                        let js = "document.querySelectorAll('video, audio').forEach(el => { el.pause(); el.currentTime = 0; });";
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
                 }
             }
             MediaCommand::Next => {
                 if let Some(tab) = self.current_tab() {
-                    let js = "document.querySelector('.ytp-next-button, [aria-label*=\"Next\"], [aria-label*=\"Следующ\"], button[title*=\"Next\"]')?.click();";
-                    tab.web_view.evaluate_javascript(
-                        js,
-                        None,
-                        None,
-                        None::<&gio::Cancellable>,
-                        |_| {},
-                    );
+                    if let Some(view) = tab.view() {
+                        let js = "document.querySelector('.ytp-next-button, [aria-label*=\"Next\"], [aria-label*=\"Следующ\"], button[title*=\"Next\"]')?.click();";
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
                 }
             }
             MediaCommand::Previous => {
                 if let Some(tab) = self.current_tab() {
-                    let js = "document.querySelector('.ytp-prev-button, [aria-label*=\"Previous\"], [aria-label*=\"Предыдущ\"], button[title*=\"Previous\"]')?.click();";
-                    tab.web_view.evaluate_javascript(
-                        js,
-                        None,
-                        None,
-                        None::<&gio::Cancellable>,
-                        |_| {},
-                    );
+                    if let Some(view) = tab.view() {
+                        let js = "document.querySelector('.ytp-prev-button, [aria-label*=\"Previous\"], [aria-label*=\"Предыдущ\"], button[title*=\"Previous\"]')?.click();";
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
                 }
             }
         }

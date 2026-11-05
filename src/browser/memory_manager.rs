@@ -51,6 +51,7 @@ impl TrackedTab {
 }
 
 pub type LowMemoryCallback = Rc<dyn Fn(bool)>;
+pub type DiscardTabCallback = Rc<dyn Fn(u64)>;
 
 pub struct MemoryManager {
     tabs: Rc<RefCell<HashMap<u64, TrackedTab>>>,
@@ -58,6 +59,7 @@ pub struct MemoryManager {
     timer_source: RefCell<Option<glib::SourceId>>,
     low_memory_mode: std::cell::Cell<bool>,
     low_mem_callback: RefCell<Option<LowMemoryCallback>>,
+    discard_callback: RefCell<Option<DiscardTabCallback>>,
 }
 
 impl MemoryManager {
@@ -72,6 +74,7 @@ impl MemoryManager {
             timer_source: RefCell::new(None),
             low_memory_mode: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
+            discard_callback: RefCell::new(None),
         });
 
         mgr.start_timer();
@@ -176,12 +179,21 @@ impl MemoryManager {
         *self.low_mem_callback.borrow_mut() = Some(Rc::new(f));
     }
 
+    pub fn set_on_discard_tab<F: Fn(u64) + 'static>(&self, f: F) {
+        *self.discard_callback.borrow_mut() = Some(Rc::new(f));
+    }
+
     #[cfg(test)]
     pub fn is_low_memory_mode(&self) -> bool {
         self.low_memory_mode.get()
     }
 
     pub fn effective_timeout(&self, bg_count: usize) -> Duration {
+        if let Ok(s) = std::env::var("TAKEWEB_SUSPEND_TIMEOUT_SECS") {
+            if let Ok(secs) = s.parse::<u64>() {
+                return Duration::from_secs(secs);
+            }
+        }
         if self.low_memory_mode.get() || bg_count > 4 {
             Duration::from_secs(10)
         } else {
@@ -190,6 +202,11 @@ impl MemoryManager {
     }
 
     pub fn effective_hibernation_timeout(&self, bg_count: usize) -> Duration {
+        if let Ok(s) = std::env::var("TAKEWEB_HIBERNATE_TIMEOUT_SECS") {
+            if let Ok(secs) = s.parse::<u64>() {
+                return Duration::from_secs(secs);
+            }
+        }
         if self.low_memory_mode.get() || bg_count > 4 {
             FAST_HIBERNATION_TIMEOUT
         } else {
@@ -212,34 +229,82 @@ impl MemoryManager {
             }
         }
 
-        let mut tabs = self.tabs.borrow_mut();
-        let now = Instant::now();
+        let mut to_suspend: Vec<u64> = Vec::new();
+        let mut to_hibernate: Vec<u64> = Vec::new();
 
-        // Remove dead weak refs if any
-        tabs.retain(|_, tab| tab.view.upgrade().is_some());
+        {
+            let mut tabs = self.tabs.borrow_mut();
+            let now = Instant::now();
 
-        let bg_count = tabs.values().filter(|t| t.is_background).count();
-        let light_timeout = self.effective_timeout(bg_count);
-        let hibernate_timeout = self.effective_hibernation_timeout(bg_count);
+            // Remove dead weak refs if any
+            tabs.retain(|_, tab| tab.view.upgrade().is_some());
 
-        for (id, tab) in tabs.iter_mut() {
-            if !tab.is_background {
-                continue;
+            let bg_count = tabs.values().filter(|t| t.is_background).count();
+            let light_timeout = self.effective_timeout(bg_count);
+            let hibernate_timeout = self.effective_hibernation_timeout(bg_count);
+
+            for (id, tab) in tabs.iter_mut() {
+                if !tab.is_background {
+                    continue;
+                }
+
+                match tab.state {
+                    TabSuspensionState::Active => {
+                        if now.duration_since(tab.last_active) >= light_timeout {
+                            to_suspend.push(*id);
+                        }
+                    }
+                    TabSuspensionState::LightSuspended => {
+                        let suspended_time = tab.last_suspended.unwrap_or(tab.last_active);
+                        if now.duration_since(suspended_time) >= hibernate_timeout {
+                            to_hibernate.push(*id);
+                        }
+                    }
+                    TabSuspensionState::Hibernated { .. } => {}
+                }
             }
+        }
 
-            match tab.state {
-                TabSuspensionState::Active => {
-                    if now.duration_since(tab.last_active) >= light_timeout {
-                        Self::suspend_tab_internal(tab, *id);
+        // Process suspensions
+        for id in to_suspend {
+            let mut tabs = self.tabs.borrow_mut();
+            if let Some(tab) = tabs.get_mut(&id) {
+                Self::suspend_tab_internal(tab, id);
+            }
+        }
+
+        // Process hibernations / discards (callback called with no lock on tabs)
+        for id in to_hibernate {
+            let view_and_uri = {
+                let tabs = self.tabs.borrow();
+                tabs.get(&id).and_then(|t| {
+                    let view = t.view.upgrade()?;
+                    let uri = view.uri()?.to_string();
+                    if uri.starts_with("take://")
+                        || uri == "about:blank"
+                        || uri.is_empty()
+                        || view.is_playing_audio()
+                    {
+                        None
+                    } else {
+                        Some((view, uri))
+                    }
+                })
+            };
+
+            if let Some((view, uri_str)) = view_and_uri {
+                {
+                    let mut tabs = self.tabs.borrow_mut();
+                    if let Some(tab) = tabs.get_mut(&id) {
+                        tab.state = TabSuspensionState::Hibernated {
+                            saved_url: uri_str.clone(),
+                            scroll_x: 0,
+                            scroll_y: 0,
+                        };
                     }
                 }
-                TabSuspensionState::LightSuspended => {
-                    let suspended_time = tab.last_suspended.unwrap_or(tab.last_active);
-                    if now.duration_since(suspended_time) >= hibernate_timeout {
-                        Self::hibernate_tab_internal(tab, *id);
-                    }
-                }
-                TabSuspensionState::Hibernated { .. } => {}
+
+                Self::hibernate_tab_internal(id, &view, &uri_str, &self.discard_callback);
             }
         }
     }
@@ -270,36 +335,24 @@ impl MemoryManager {
         log::info!("MemoryManager: Tab id={id} inactive -> Light Suspended");
     }
 
-    /// Deep Hibernation: unloads the DOM by navigating to about:blank while preserving URL.
+    /// Deep Hibernation: triggers complete Tab Discarding (unparenting and dropping the WebView).
+    /// This causes the corresponding WebKitWebProcess child process to terminate, reducing RAM to 0 MB.
     /// Immediately calls glibc malloc_trim to return free memory arenas back to Linux.
-    fn hibernate_tab_internal(tab: &mut TrackedTab, id: u64) {
-        let Some(view) = tab.view.upgrade() else {
-            return;
-        };
-
-        let Some(uri) = view.uri() else {
-            return;
-        };
-        let uri_str = uri.to_string();
-
-        // Do not hibernate internal pages (take://), blank tabs, or audio streams
-        if uri_str.starts_with("take://") || uri_str == "about:blank" || uri_str.is_empty() {
-            return;
+    fn hibernate_tab_internal(
+        id: u64,
+        view: &WebView,
+        uri_str: &str,
+        discard_cb: &RefCell<Option<DiscardTabCallback>>,
+    ) {
+        let cb = discard_cb.borrow().clone();
+        if let Some(cb) = cb {
+            cb(id);
+        } else {
+            view.load_uri("about:blank");
         }
-        if view.is_playing_audio() {
-            return;
-        }
-
-        tab.state = TabSuspensionState::Hibernated {
-            saved_url: uri_str.clone(),
-            scroll_x: 0,
-            scroll_y: 0,
-        };
-
-        view.load_uri("about:blank");
         crate::browser::performance::trim_process_memory();
 
-        log::info!("MemoryManager: Tab id={id} ({uri_str}) -> Deep Hibernation (DOM unloaded)");
+        log::info!("MemoryManager: Tab id={id} ({uri_str}) -> Deep Hibernation (Tab Discarded)");
     }
 
     /// Resumes rendering and restores hibernated content or unfreezes light-suspended state.
@@ -477,6 +530,7 @@ mod tests {
             timer_source: RefCell::new(None),
             low_memory_mode: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
+            discard_callback: RefCell::new(None),
         };
 
         // Normal mode with <= 4 tabs: 30s
@@ -503,6 +557,7 @@ mod tests {
             timer_source: RefCell::new(None),
             low_memory_mode: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
+            discard_callback: RefCell::new(None),
         };
 
         // Normal mode with <= 4 tabs: 120s
