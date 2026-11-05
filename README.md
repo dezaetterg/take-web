@@ -68,7 +68,7 @@ Tested using EFF's [Cover Your Tracks](https://coveryourtracks.eff.org): blockin
   <img src="assets/screenshots/privacy_test.png" width="800" alt="EFF Cover Your Tracks test result">
 </p>
 
-For storage details and cookie isolation mechanisms, see Section 5 of [ARCHITECTURE.md](ARCHITECTURE.md). In short: user profile data is saved under `~/.local/share/takeweb/`, completely isolated from the source repository, and excluded in `.gitignore`.
+For full technical specifications on fingerprint masking, WebRTC leak mitigation, and TLS hardening, see [PRIVACY.md](PRIVACY.md). For storage details and cookie isolation mechanisms, see Section 5 of [ARCHITECTURE.md](ARCHITECTURE.md). In short: user profile data is saved under `~/.local/share/takeweb/`, completely isolated from the source repository, and excluded in `.gitignore`.
 
 ## Requirements
 

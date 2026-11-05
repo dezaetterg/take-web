@@ -18,6 +18,15 @@ pub const HARDENED_ACCEPT_ENCODING_HEADER: &str = "gzip, deflate, br";
 pub const HARDENED_USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
 
+pub const HARDENED_TLS_PRIORITY: &str =
+    "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-CIPHER-ALL:+AES-256-GCM:+AES-128-GCM:+CHACHA20-POLY1305:-KX-ALL:+ECDHE-RSA:+ECDHE-ECDSA:-MAC-ALL:+AEAD";
+
+pub fn apply_tls_hardening() {
+    if std::env::var_os("G_TLS_GNUTLS_PRIORITY").is_none() {
+        std::env::set_var("G_TLS_GNUTLS_PRIORITY", HARDENED_TLS_PRIORITY);
+    }
+}
+
 #[derive(Clone)]
 pub struct NetworkManager {
     session: NetworkSession,
@@ -28,6 +37,7 @@ impl NetworkManager {
     /// Creates and initializes the shared NetworkSession with persistent disk cache,
     /// ITP enabled, strict TLS policy, and memory limits.
     pub fn new() -> Self {
+        apply_tls_hardening();
         let mut cache_dir = glib::user_cache_dir();
         cache_dir.push("takeweb");
         cache_dir.push("http-cache");
@@ -104,6 +114,7 @@ impl NetworkManager {
 
     /// Creates an isolated in-memory ephemeral NetworkSession for Private Browsing.
     pub fn new_ephemeral() -> Self {
+        apply_tls_hardening();
         let session = NetworkSession::new_ephemeral();
         session.set_itp_enabled(true);
         if let Some(dm) = session.website_data_manager() {
@@ -378,5 +389,19 @@ mod tests {
                 Some("image/webp,image/*;q=0.8")
             );
         }
+    }
+
+    #[test]
+    fn test_tls_hardening_priority() {
+        assert!(HARDENED_TLS_PRIORITY.contains("VERS-TLS1.3"));
+        assert!(HARDENED_TLS_PRIORITY.contains("VERS-TLS1.2"));
+        assert!(HARDENED_TLS_PRIORITY.contains("-VERS-ALL"));
+        assert!(HARDENED_TLS_PRIORITY.contains("AES-256-GCM"));
+        assert!(HARDENED_TLS_PRIORITY.contains("CHACHA20-POLY1305"));
+        assert!(HARDENED_TLS_PRIORITY.contains("ECDHE"));
+
+        apply_tls_hardening();
+        let prio = std::env::var("G_TLS_GNUTLS_PRIORITY").unwrap();
+        assert_eq!(prio, HARDENED_TLS_PRIORITY);
     }
 }

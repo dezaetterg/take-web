@@ -289,6 +289,8 @@ pub fn apply_tuning() -> bool {
         std::env::set_var("MIMALLOC_PURGE_DELAY", "0");
     }
 
+    crate::browser::network::apply_tls_hardening();
+
     // Logging: must be emitted once at startup
     log::info!(
         "performance: cpu={cpu_count} threads={threads} vendor={vendor:?} vaapi_vendor={vaapi_vendor:?} dmabuf_disabled={dmabuf_disabled} vaapi={vaapi} low_mem={low_mem}"

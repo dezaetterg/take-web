@@ -68,7 +68,7 @@
   <img src="assets/screenshots/privacy_test.png" width="800" alt="Результат Cover Your Tracks">
 </p>
 
-Где что хранится, и что происходит с cookie, описано в разделе 5 [ARCHITECTURE.ru.md](ARCHITECTURE.ru.md). Коротко: профиль лежит в `~/.local/share/takeweb/`, в каталог проекта ничего не пишется, а базы и сессии исключены в `.gitignore`.
+Подробные технические спецификации защиты от фингерпринтинга, блокировки утечек WebRTC и параметров TLS описаны в [PRIVACY.ru.md](PRIVACY.ru.md). Где что хранится, и что происходит с cookie, описано в разделе 5 [ARCHITECTURE.ru.md](ARCHITECTURE.ru.md). Коротко: профиль лежит в `~/.local/share/takeweb/`, в каталог проекта ничего не пишется, а базы и сессии исключены в `.gitignore`.
 
 ## Требования
 

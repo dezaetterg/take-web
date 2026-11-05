@@ -41,6 +41,9 @@ fn main() -> glib::ExitCode {
     glib::set_prgname(Some("takeweb"));
     glib::set_application_name("Take Web");
 
+    // Enforce modern TLS 1.2+ with AEAD ciphers across all GIO/GnuTLS/libsoup network operations
+    browser::network::apply_tls_hardening();
+
     if std::env::var_os("TAKEWEB_GRAPHICS_REEXEC").is_none() {
         let cfg = browser::performance::calculate_graphics_config();
         if !cfg.is_empty() {

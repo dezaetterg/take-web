@@ -143,6 +143,21 @@ mod tests {
     fn test_stealth_wrappers_present() {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("[native code]"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("registerNative"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("stealthToString"));
+    }
+
+    #[test]
+    fn test_webp_feature_detection_present() {
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("data:image/webp;base64,"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("image/webp"));
+    }
+
+    #[test]
+    fn test_hardware_concurrency_and_device_memory_fixed() {
+        assert!(ANTI_FINGERPRINT_SCRIPT
+            .contains("definePropertyStealth(Navigator.prototype, 'hardwareConcurrency', 8)"));
+        assert!(ANTI_FINGERPRINT_SCRIPT
+            .contains("definePropertyStealth(Navigator.prototype, 'deviceMemory', 8)"));
     }
 
     #[test]

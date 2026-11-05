@@ -13,6 +13,8 @@ scratch/
 !BENCHMARKS.md
 !BENCHMARKS.ru.md
 !CONTRIBUTING_TRANSLATIONS.md
+!PRIVACY.md
+!PRIVACY.ru.md
 
 # Local browser storage, SQLite databases & journals
 *.db

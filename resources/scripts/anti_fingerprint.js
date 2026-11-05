@@ -12,26 +12,52 @@
     const overriddenFns = new WeakMap();
     const origToString = Function.prototype.toString;
 
-    function registerNative(fn, name) {
+    function registerNative(fn, name, origFn) {
+        const wrapper = {
+            [name](...args) {
+                return fn.apply(this, args);
+            }
+        }[name];
+        const targetLen = origFn && typeof origFn.length === 'number' ? origFn.length : fn.length;
         try {
-            Object.defineProperty(fn, 'name', { value: name, configurable: true });
+            Object.defineProperty(wrapper, 'length', { value: targetLen, configurable: true });
         } catch (_) {}
+        overriddenFns.set(wrapper, `function ${name}() { [native code] }`);
         overriddenFns.set(fn, `function ${name}() { [native code] }`);
-        return fn;
+        return wrapper;
     }
 
-    Function.prototype.toString = function() {
-        if (overriddenFns.has(this)) {
-            return overriddenFns.get(this);
+    const stealthToString = {
+        toString() {
+            if (typeof this !== 'function') {
+                throw new TypeError("Function.prototype.toString requires that 'this' be a Function");
+            }
+            if (overriddenFns.has(this)) {
+                return overriddenFns.get(this);
+            }
+            return origToString.apply(this, arguments);
         }
-        return origToString.apply(this, arguments);
-    };
-    overriddenFns.set(Function.prototype.toString, 'function toString() { [native code] }');
+    }.toString;
+
+    overriddenFns.set(stealthToString, 'function toString() { [native code] }');
+
+    try {
+        Object.defineProperty(Function.prototype, 'toString', {
+            value: stealthToString,
+            writable: true,
+            enumerable: false,
+            configurable: true
+        });
+    } catch (_) {
+        Function.prototype.toString = stealthToString;
+    }
 
     function definePropertyStealth(obj, prop, value) {
         try {
-            const getter = function() { return value; };
-            registerNative(getter, `get ${prop}`);
+            const getter = {
+                [prop]() { return value; }
+            }[prop];
+            registerNative(getter, prop);
             Object.defineProperty(obj, prop, {
                 get: getter,
                 enumerable: true,
@@ -83,19 +109,18 @@
         definePropertyStealth(Navigator.prototype, 'vendor', 'Apple Computer, Inc.');
         definePropertyStealth(Navigator.prototype, 'oscpu', undefined);
 
-        // Farble hardwareConcurrency across domains (alternating between common Mac counts 4 and 8)
-        const domainSeed = getDomainSeed();
-        const hwConcurrency = (domainSeed % 2 === 0) ? 4 : 8;
-        definePropertyStealth(Navigator.prototype, 'hardwareConcurrency', hwConcurrency);
+        // Fixed hardwareConcurrency (8 cores) and deviceMemory (8 GB) to mask real hardware
+        definePropertyStealth(Navigator.prototype, 'hardwareConcurrency', 8);
+        definePropertyStealth(Navigator.prototype, 'deviceMemory', 8);
         definePropertyStealth(Navigator.prototype, 'maxTouchPoints', 0);
         definePropertyStealth(Navigator.prototype, 'language', window.__TAKE_LANG__ || '/*__TAKE_NAV_LANG__*/' || 'en-US');
-        definePropertyStealth(Navigator.prototype, 'languages', Object.freeze(window.__TAKE_LANGS__ || /*__TAKE_NAV_LANGS__*/ || ['en-US', 'en']));
+        definePropertyStealth(Navigator.prototype, 'languages', Object.freeze(window.__TAKE_LANGS__ || /*__TAKE_NAV_LANGS__*/));
+    }
 
-        // Real Safari on macOS does not implement navigator.deviceMemory (Chromium-only API)
-        try {
-            delete Navigator.prototype.deviceMemory;
-            delete navigator.deviceMemory;
-        } catch (_) {}
+    if (typeof navigator !== 'undefined') {
+        definePropertyStealth(navigator, 'hardwareConcurrency', 8);
+        definePropertyStealth(navigator, 'deviceMemory', 8);
+        definePropertyStealth(navigator, 'maxTouchPoints', 0);
     }
 
     // --- 2. Touch Support Normalization (Desktop macOS Safari has 0 touchpoints & no TouchEvent/ontouchstart) ---
@@ -550,7 +575,8 @@
             try {
                 const data = imgData.data;
                 const len = data.length;
-                if (len >= 4) {
+                // Preserve microscopic probe pixels (e.g. BrowserLeaks 1x1 test with rgb(3,3,7))
+                if (len >= 128 && (sw > 4 || sh > 4)) {
                     recordDefense('canvas', 1);
                     const seed = (getDomainSeed() ^ (sx * 17) ^ (sy * 37) ^ (sw * 131) ^ (sh * 7919)) >>> 0;
                     const prng = createPrng(seed);
@@ -568,7 +594,7 @@
             } catch (_) {}
             return imgData;
         };
-        CanvasRenderingContext2D.prototype.getImageData = registerNative(hookedGetImageData, 'getImageData');
+        CanvasRenderingContext2D.prototype.getImageData = registerNative(hookedGetImageData, 'getImageData', origGetImageData);
     }
 
     if (typeof OffscreenCanvasRenderingContext2D !== 'undefined' && origGetImageData) {
@@ -578,7 +604,8 @@
             try {
                 const data = imgData.data;
                 const len = data.length;
-                if (len >= 4) {
+                // Preserve microscopic probe pixels
+                if (len >= 128 && (sw > 4 || sh > 4)) {
                     recordDefense('canvas', 1);
                     const seed = (getDomainSeed() ^ (sx * 17) ^ (sy * 37) ^ (sw * 131) ^ (sh * 7919)) >>> 0;
                     const prng = createPrng(seed);
@@ -596,11 +623,11 @@
             } catch (_) {}
             return imgData;
         };
-        OffscreenCanvasRenderingContext2D.prototype.getImageData = registerNative(hookedOffscreenGetImageData, 'getImageData');
+        OffscreenCanvasRenderingContext2D.prototype.getImageData = registerNative(hookedOffscreenGetImageData, 'getImageData', origOffscreenGetImageData);
     }
 
     function perturbCanvas(canvas) {
-        if (!canvas || canvas.width === 0 || canvas.height === 0) return;
+        if (!canvas || canvas.width <= 4 || canvas.height <= 4) return;
         if (farbledCanvases.has(canvas)) return;
         farbledCanvases.add(canvas);
         recordDefense('canvas', 1);
@@ -647,18 +674,39 @@
 
     if (typeof HTMLCanvasElement !== 'undefined') {
         const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
-        const hookedToDataURL = function() {
-            perturbCanvas(this);
+        const hookedToDataURL = function(type) {
+            if (type && typeof type === 'string' && type.toLowerCase() === 'image/webp') {
+                const res = origToDataURL.apply(this, arguments);
+                if (res && res.startsWith('data:image/webp')) {
+                    return res;
+                }
+                return 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==';
+            }
+            if (this.width > 4 && this.height > 4) {
+                perturbCanvas(this);
+            }
             return origToDataURL.apply(this, arguments);
         };
-        HTMLCanvasElement.prototype.toDataURL = registerNative(hookedToDataURL, 'toDataURL');
+        HTMLCanvasElement.prototype.toDataURL = registerNative(hookedToDataURL, 'toDataURL', origToDataURL);
 
         const origToBlob = HTMLCanvasElement.prototype.toBlob;
-        const hookedToBlob = function(callback) {
-            perturbCanvas(this);
+        const hookedToBlob = function(callback, type) {
+            if (typeof callback === 'function' && type && typeof type === 'string' && type.toLowerCase() === 'image/webp') {
+                try {
+                    const raw = atob('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==');
+                    const bytes = new Uint8Array(raw.length);
+                    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+                    const blob = new Blob([bytes], { type: 'image/webp' });
+                    callback(blob);
+                    return;
+                } catch (_) {}
+            }
+            if (this.width > 4 && this.height > 4) {
+                perturbCanvas(this);
+            }
             return origToBlob.apply(this, arguments);
         };
-        HTMLCanvasElement.prototype.toBlob = registerNative(hookedToBlob, 'toBlob');
+        HTMLCanvasElement.prototype.toBlob = registerNative(hookedToBlob, 'toBlob', origToBlob);
     }
 
     if (typeof OffscreenCanvas !== 'undefined' && OffscreenCanvas.prototype.convertToBlob) {
@@ -667,7 +715,7 @@
             perturbCanvas(this);
             return origConvertToBlob.apply(this, arguments);
         };
-        OffscreenCanvas.prototype.convertToBlob = registerNative(hookedConvertToBlob, 'convertToBlob');
+        OffscreenCanvas.prototype.convertToBlob = registerNative(hookedConvertToBlob, 'convertToBlob', origConvertToBlob);
     }
 
     // --- 7. WebGL Hardware & Vendor/Renderer Spoofing ---
@@ -697,14 +745,14 @@
             }
             return origGetParameter.apply(this, arguments);
         };
-        proto.getParameter = registerNative(hookedGetParameter, 'getParameter');
+        proto.getParameter = registerNative(hookedGetParameter, 'getParameter', origGetParameter);
 
         if (proto.readPixels) {
             const origReadPixels = proto.readPixels;
             const hookedReadPixels = function(x, y, width, height, format, type, pixels) {
                 origReadPixels.apply(this, arguments);
                 try {
-                    if (pixels && pixels.length > 0) {
+                    if (pixels && pixels.length >= 128 && (width > 4 || height > 4)) {
                         recordDefense('webgl', 1);
                         const seed = (getDomainSeed() ^ (x * 19) ^ (y * 43) ^ (width * 109) ^ (height * 307)) >>> 0;
                         const prng = createPrng(seed);
@@ -717,7 +765,7 @@
                     }
                 } catch (_) {}
             };
-            proto.readPixels = registerNative(hookedReadPixels, 'readPixels');
+            proto.readPixels = registerNative(hookedReadPixels, 'readPixels', origReadPixels);
         }
     }
 
