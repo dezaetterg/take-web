@@ -183,7 +183,6 @@ impl MemoryManager {
         *self.discard_callback.borrow_mut() = Some(Rc::new(f));
     }
 
-    #[cfg(test)]
     pub fn is_low_memory_mode(&self) -> bool {
         self.low_memory_mode.get()
     }

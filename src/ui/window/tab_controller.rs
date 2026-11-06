@@ -307,11 +307,32 @@ impl Inner {
             }
         }
 
-        let Some(view) = tab.web_view.borrow_mut().take() else {
-            return;
+        // 1. Extract the actual current URL and page title BEFORE taking and dropping the WebView!
+        let url = if let Some(view) = tab.view() {
+            if let Some(uri) = view.uri() {
+                let logical = BrowserEngine::logical_url(&uri);
+                if !logical.is_empty() && logical != "about:blank" {
+                    logical
+                } else {
+                    tab.logical_url()
+                }
+            } else {
+                tab.logical_url()
+            }
+        } else {
+            tab.logical_url()
         };
 
-        let url = tab.logical_url();
+        if url.is_empty() || url == "about:blank" {
+            log::debug!(
+                "Skipping discard for tab #{} with blank or empty URL",
+                tab.id
+            );
+            return;
+        }
+
+        tab.set_requested_url(&url);
+
         let page_title = tab.page.title().to_string();
         let title = if page_title.trim().is_empty() {
             url.clone()
@@ -319,22 +340,55 @@ impl Inner {
             page_title
         };
 
+        // 2. Now take the WebView and unparent it from GTK
+        let Some(view) = tab.web_view.borrow_mut().take() else {
+            return;
+        };
+
+        // 2. Capture session state (history, form inputs, scroll) before detaching
+        let session_state = view.session_state();
+        let media_progress = tab.last_media_position.get();
+
         self.memory_manager.unregister_tab(tab.id);
         tab.container.remove(&view);
 
         *tab.discarded_state.borrow_mut() = Some(crate::ui::tab::DiscardedTabState {
             url: url.clone(),
-            title,
+            title: title.clone(),
             scroll_x: 0,
             scroll_y: 0,
+            session_state,
+            media_progress_secs: media_progress,
         });
 
-        tab.page.set_icon(Some(&gtk4::gio::ThemedIcon::from_names(&[
-            "weather-few-clouds-symbolic",
-            "cloud-symbolic",
-            "web-browser-symbolic",
-        ])));
+        let domain = FaviconManager::extract_domain(&url);
+        let cached_fav = if !domain.is_empty() {
+            FaviconManager::global().get_cached(&domain)
+        } else {
+            None
+        };
+
+        if let Some(ref tex) = cached_fav {
+            tab.page.set_icon(Some(tex));
+        } else {
+            tab.page.set_icon(Some(&gtk4::gio::ThemedIcon::from_names(&[
+                "weather-few-clouds-symbolic",
+                "cloud-symbolic",
+                "web-browser-symbolic",
+            ])));
+        }
+        tab.page
+            .set_indicator_icon(Some(&gtk4::gio::ThemedIcon::new(
+                "weather-few-clouds-symbolic",
+            )));
+        tab.page
+            .set_indicator_tooltip(crate::i18n::tr("tab.sleeping_tab"));
+        tab.page.set_indicator_activatable(false);
+        let sleeping_suffix = crate::i18n::tr("tab.sleeping_tab");
+        tab.page
+            .set_tooltip(&format!("{title} ({sleeping_suffix})"));
         tab.page.set_live_thumbnail(false);
+        tab.page.set_loading(false);
         log::info!(
             "Tab #{} ({url}) discarded: WebView detached and dropped to eliminate child WebKitWebProcess memory",
             tab.id
@@ -347,11 +401,18 @@ impl Inner {
         }
 
         let state = tab.discarded_state.borrow_mut().take();
-        let url = if let Some(s) = state {
-            s.url
+        let (url, title, session_state, media_progress) = if let Some(s) = state {
+            (s.url, s.title, s.session_state, s.media_progress_secs)
         } else {
-            tab.logical_url()
+            (tab.logical_url(), tab.page.title().to_string(), None, None)
         };
+
+        if !title.is_empty() {
+            tab.page.set_title(&title);
+            tab.page.set_tooltip(&title);
+        }
+        tab.page.set_indicator_icon(None::<&gtk4::gio::ThemedIcon>);
+        tab.page.set_loading(true);
 
         let is_priv = tab.is_private || self.is_private_mode.get();
         let new_view = if is_priv {
@@ -378,21 +439,36 @@ impl Inner {
         self.attach_tab_signals(tab, &new_view);
 
         self.engine.borrow().apply_settings_for_uri(&new_view, &url);
-        tab.load_url(&url);
-        tab.last_active.set(std::time::Instant::now());
-        log::info!("Tab #{} restored from discard, reloading {}", tab.id, url);
 
-        self.enforce_max_live_tabs();
+        let mut restored = false;
+        if let Some(ref s) = session_state {
+            new_view.restore_session_state(s);
+            if let Some(list) = new_view.back_forward_list() {
+                if let Some(item) = list.current_item() {
+                    new_view.go_to_back_forward_list_item(&item);
+                    restored = true;
+                }
+            }
+        }
+        if !restored {
+            tab.load_url(&url);
+        }
+
+        tab.last_active.set(std::time::Instant::now());
+        if let Some(pos) = media_progress {
+            tab.last_media_position.set(Some(pos));
+        }
+        log::info!("Tab #{} restored from discard, reloading {}", tab.id, url);
     }
 
     /// Enforces the LRU cap on live (non-discarded) WebViews.
-    /// If live tabs count exceeds max_live_tabs (default 3), the least recently used inactive tab
-    /// is discarded to free its WebKitWebProcess memory.
+    /// In normal browsing, scales live tabs to system RAM (5 to 12 live tabs) and requires
+    /// at least 30 seconds of inactivity before evicting a tab to avoid churning during active multitasking.
     pub(super) fn enforce_max_live_tabs(self: &Rc<Self>) {
-        let max_live_tabs: usize = std::env::var("TAKEWEB_MAX_LIVE_TABS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(3);
+        let max_live_tabs: usize = match std::env::var("TAKEWEB_MAX_LIVE_TABS") {
+            Ok(v) => v.parse().unwrap_or(4),
+            Err(_) => Self::calculate_default_max_live_tabs(),
+        };
 
         let tabs = self.tabs.borrow().clone();
         let selected_page = self.tab_view().selected_page();
@@ -406,7 +482,11 @@ impl Inner {
             return;
         }
 
-        // Candidates for discard: live, not selected, not playing audio
+        let now = std::time::Instant::now();
+        let min_inactive_age = std::time::Duration::from_secs(30);
+        let is_low_memory = self.memory_manager.is_low_memory_mode();
+
+        // Candidates for discard: live, not selected, not playing audio, and inactive for at least 30s
         let mut candidates: Vec<Rc<BrowserTab>> = tabs
             .into_iter()
             .filter(|tab| {
@@ -420,6 +500,14 @@ impl Inner {
                     if view.is_playing_audio() {
                         return false;
                     }
+                }
+                // Protect tab with active unsubmitted form content from eviction during normal multitasking
+                if !is_low_memory && tab.has_dirty_form.get() {
+                    return false;
+                }
+                // Unless memory is critically low, spare tabs used within the last 30 seconds
+                if !is_low_memory && now.duration_since(tab.last_active.get()) < min_inactive_age {
+                    return false;
                 }
                 true
             })
@@ -436,6 +524,19 @@ impl Inner {
                 tab.logical_url()
             );
             self.discard_tab(tab.id);
+        }
+    }
+
+    fn calculate_default_max_live_tabs() -> usize {
+        let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+        let total_mb =
+            crate::browser::performance::parse_meminfo_total_mb(&meminfo).unwrap_or(8192);
+        if total_mb <= 4096 {
+            5
+        } else if total_mb <= 8192 {
+            8
+        } else {
+            12
         }
     }
 
@@ -530,6 +631,12 @@ impl Inner {
             }
 
             if event == LoadEvent::Committed {
+                if let Some(uri) = view.uri() {
+                    let logical = BrowserEngine::logical_url(&uri);
+                    if !logical.is_empty() && logical != "about:blank" {
+                        tab_load.set_requested_url(&logical);
+                    }
+                }
                 if let Some(this) = weak.upgrade() {
                     let uri_str = view.uri().map(|u| u.to_string()).unwrap_or_default();
                     let effective = if uri_str.is_empty() {
@@ -555,6 +662,9 @@ impl Inner {
             if let Some(this) = weak.upgrade() {
                 if let Some(raw_uri) = view.uri() {
                     let logical = BrowserEngine::logical_url(&raw_uri);
+                    if !logical.is_empty() && logical != "about:blank" {
+                        tab_load.set_requested_url(&logical);
+                    }
                     let domain = FaviconManager::extract_domain(&logical);
                     if !domain.is_empty() && !BrowserEngine::is_internal_uri(&logical) {
                         if let Ok(Some(saved_zoom)) = this.db.get_domain_zoom(&domain) {
@@ -595,6 +705,26 @@ impl Inner {
                             None::<&gio::Cancellable>,
                             |_| {},
                         );
+                    }
+
+                    if let Some(pos) = tab_load.last_media_position.get() {
+                        if pos > 1.0 {
+                            let js = format!(
+                                r#"(function() {{
+                                    const m = document.querySelector('video, audio');
+                                    if (m && Math.abs(m.currentTime - {pos:.2}) > 2) {{
+                                        try {{ m.currentTime = {pos:.2}; }} catch (_) {{}}
+                                    }}
+                                }})();"#
+                            );
+                            view.evaluate_javascript(
+                                &js,
+                                None,
+                                None,
+                                None::<&gio::Cancellable>,
+                                |_| {},
+                            );
+                        }
                     }
                 }
             }

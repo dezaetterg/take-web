@@ -78,6 +78,7 @@ static EMBEDDED_ICONS: &[(&str, &str)] = &[
     ("view-pin-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/view-pin-symbolic.svg")),
     ("view-refresh-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/view-refresh-symbolic.svg")),
     ("weather-clear-night-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/weather-clear-night-symbolic.svg")),
+    ("weather-few-clouds-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/weather-few-clouds-symbolic.svg")),
     ("web-browser-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/web-browser-symbolic.svg")),
     ("window-close-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/window-close-symbolic.svg")),
     ("window-new-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/window-new-symbolic.svg")),
@@ -85,14 +86,14 @@ static EMBEDDED_ICONS: &[(&str, &str)] = &[
     ("zoom-out-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/zoom-out-symbolic.svg")),
 ];
 
-/// Ensures all 63 symbolic icons are extracted to the user data directory
+/// Ensures all 64 symbolic icons are extracted to the user data directory
 /// if not already present, guaranteeing 100% standalone reliability on minimal systems.
 pub fn ensure_icon_theme_extracted() -> PathBuf {
     let user_icons = glib::user_data_dir().join("takeweb/icons");
     let takeweb_theme = user_icons.join("TakeWeb");
     let actions_dir = takeweb_theme.join("scalable/actions");
 
-    // If already fully populated with 63 icons and index.theme, return early
+    // If already fully populated with 64 icons and index.theme, return early
     if actions_dir.exists() {
         if let Ok(entries) = fs::read_dir(&actions_dir) {
             let count = entries.filter_map(|e| e.ok()).count();
@@ -153,8 +154,8 @@ mod tests {
     fn test_embedded_icons_count_and_content() {
         assert_eq!(
             EMBEDDED_ICONS.len(),
-            63,
-            "Must embed all 63 required symbolic icons"
+            64,
+            "Must embed all 64 required symbolic icons"
         );
         for (name, svg) in EMBEDDED_ICONS {
             assert!(

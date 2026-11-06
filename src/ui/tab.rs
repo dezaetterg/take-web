@@ -8,7 +8,7 @@ use gtk4::gio::ThemedIcon;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use webkit6::prelude::*;
-use webkit6::{WebProcessTerminationReason, WebView};
+use webkit6::{WebProcessTerminationReason, WebView, WebViewSessionState};
 
 use crate::browser::BrowserEngine;
 
@@ -19,7 +19,7 @@ const SETTINGS_URL: &str = "take://settings";
 const TRACKERS_URL: &str = "take://trackers";
 const PRIVACY_URL: &str = "take://privacy";
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DiscardedTabState {
     pub url: String,
     pub title: String,
@@ -27,6 +27,8 @@ pub struct DiscardedTabState {
     pub scroll_x: i64,
     #[allow(dead_code)]
     pub scroll_y: i64,
+    pub session_state: Option<WebViewSessionState>,
+    pub media_progress_secs: Option<f64>,
 }
 
 pub struct BrowserTab {
@@ -36,13 +38,15 @@ pub struct BrowserTab {
     pub page: adw::TabPage,
     pub discarded_state: RefCell<Option<DiscardedTabState>>,
     /// WebKit reports no URI until the provisional load starts, so remember what was asked for.
-    requested_url: RefCell<String>,
+    requested_url: Rc<RefCell<String>>,
     pub is_crashed: Cell<Option<WebProcessTerminationReason>>,
     pub is_private: bool,
     pub detected_lang: RefCell<Option<String>>,
     pub auto_translated_for_uri: RefCell<Option<String>>,
     pub blocked_trackers: Rc<RefCell<Vec<String>>>,
     pub last_active: Cell<Instant>,
+    pub has_dirty_form: Cell<bool>,
+    pub last_media_position: Cell<Option<f64>>,
 }
 
 impl BrowserTab {
@@ -54,8 +58,14 @@ impl BrowserTab {
         self.web_view.borrow().clone()
     }
 
+    pub fn set_requested_url(&self, url: &str) {
+        if !url.is_empty() && url != "about:blank" {
+            *self.requested_url.borrow_mut() = url.to_string();
+        }
+    }
+
     pub fn connect_internal_signals(&self, web_view: &WebView) {
-        Self::connect_view_signals(&self.page, web_view, self.is_private);
+        Self::connect_view_signals(&self.page, web_view, self.is_private, &self.requested_url);
     }
 
     /// Adds a tab at the end of the strip (or right after `parent`, which also makes
@@ -102,8 +112,14 @@ impl BrowserTab {
         let web_view = container
             .first_child()
             .and_then(|w| w.downcast::<WebView>().ok());
+        let initial_url = web_view
+            .as_ref()
+            .and_then(|v| v.uri())
+            .map(|u| BrowserEngine::logical_url(&u))
+            .unwrap_or_default();
+        let requested_url = Rc::new(RefCell::new(initial_url));
         if let Some(ref view) = web_view {
-            Self::connect_view_signals(&page, view, is_private);
+            Self::connect_view_signals(&page, view, is_private, &requested_url);
         }
         Self {
             id,
@@ -111,13 +127,15 @@ impl BrowserTab {
             web_view: RefCell::new(web_view),
             page,
             discarded_state: RefCell::new(None),
-            requested_url: RefCell::new(String::new()),
+            requested_url,
             is_crashed: Cell::new(None),
             is_private,
             detected_lang: RefCell::new(None),
             auto_translated_for_uri: RefCell::new(None),
             blocked_trackers: Rc::new(RefCell::new(Vec::new())),
             last_active: Cell::new(Instant::now()),
+            has_dirty_form: Cell::new(false),
+            last_media_position: Cell::new(None),
         }
     }
 
@@ -138,11 +156,28 @@ impl BrowserTab {
         let page = tab_view.add_page(&container, parent);
         let title = Self::display_title_for_url(url);
         page.set_title(&title);
-        page.set_icon(Some(&ThemedIcon::from_names(&[
-            "weather-few-clouds-symbolic",
-            "cloud-symbolic",
-            "web-browser-symbolic",
-        ])));
+
+        let domain = crate::browser::favicon::FaviconManager::extract_domain(url);
+        let cached_fav = if !domain.is_empty() {
+            crate::browser::favicon::FaviconManager::global().get_cached(&domain)
+        } else {
+            None
+        };
+
+        if let Some(ref tex) = cached_fav {
+            page.set_icon(Some(tex));
+        } else {
+            page.set_icon(Some(&ThemedIcon::from_names(&[
+                "weather-few-clouds-symbolic",
+                "cloud-symbolic",
+                "web-browser-symbolic",
+            ])));
+        }
+        page.set_indicator_icon(Some(&ThemedIcon::new("weather-few-clouds-symbolic")));
+        page.set_indicator_tooltip(crate::i18n::tr("tab.sleeping_tab"));
+        page.set_indicator_activatable(false);
+        let sleeping_suffix = crate::i18n::tr("tab.sleeping_tab");
+        page.set_tooltip(&format!("{title} ({sleeping_suffix})"));
         page.set_live_thumbnail(false);
         page.set_loading(false);
 
@@ -151,7 +186,11 @@ impl BrowserTab {
             title: title.clone(),
             scroll_x: 0,
             scroll_y: 0,
+            session_state: None,
+            media_progress_secs: None,
         };
+
+        let requested_url = Rc::new(RefCell::new(url.to_string()));
 
         Self {
             id,
@@ -159,13 +198,15 @@ impl BrowserTab {
             web_view: RefCell::new(None),
             page,
             discarded_state: RefCell::new(Some(discarded_state)),
-            requested_url: RefCell::new(url.to_string()),
+            requested_url,
             is_crashed: Cell::new(None),
             is_private,
             detected_lang: RefCell::new(None),
             auto_translated_for_uri: RefCell::new(None),
             blocked_trackers: Rc::new(RefCell::new(Vec::new())),
             last_active: Cell::new(Instant::now()),
+            has_dirty_form: Cell::new(false),
+            last_media_position: Cell::new(None),
         }
     }
 
@@ -220,7 +261,12 @@ impl BrowserTab {
         }
         page.set_live_thumbnail(false);
 
-        Self::connect_view_signals(&page, &web_view, is_private);
+        let initial_url = web_view
+            .uri()
+            .map(|u| BrowserEngine::logical_url(&u))
+            .unwrap_or_default();
+        let requested_url = Rc::new(RefCell::new(initial_url));
+        Self::connect_view_signals(&page, &web_view, is_private, &requested_url);
 
         Self {
             id,
@@ -228,17 +274,24 @@ impl BrowserTab {
             web_view: RefCell::new(Some(web_view)),
             page,
             discarded_state: RefCell::new(None),
-            requested_url: RefCell::new(String::new()),
+            requested_url,
             is_crashed: Cell::new(None),
             is_private,
             detected_lang: RefCell::new(None),
             auto_translated_for_uri: RefCell::new(None),
             blocked_trackers: Rc::new(RefCell::new(Vec::new())),
             last_active: Cell::new(Instant::now()),
+            has_dirty_form: Cell::new(false),
+            last_media_position: Cell::new(None),
         }
     }
 
-    fn connect_view_signals(page: &adw::TabPage, web_view: &WebView, is_private: bool) {
+    fn connect_view_signals(
+        page: &adw::TabPage,
+        web_view: &WebView,
+        is_private: bool,
+        requested_url: &Rc<RefCell<String>>,
+    ) {
         web_view.connect_title_notify(clone!(
             #[weak]
             page,
@@ -281,10 +334,17 @@ impl BrowserTab {
             move |view| Self::sync_icon(&page, view, is_private)
         ));
 
+        let req_url = requested_url.clone();
         web_view.connect_uri_notify(clone!(
             #[weak]
             page,
             move |view| {
+                if let Some(uri) = view.uri() {
+                    let logical = BrowserEngine::logical_url(&uri);
+                    if !logical.is_empty() && logical != "about:blank" {
+                        *req_url.borrow_mut() = logical;
+                    }
+                }
                 Self::sync_title(&page, view);
                 Self::sync_icon(&page, view, is_private);
             }
@@ -449,7 +509,10 @@ impl BrowserTab {
         }
         if let Some(ref view) = *self.web_view.borrow() {
             if let Some(uri) = view.uri() {
-                return BrowserEngine::logical_url(&uri);
+                let logical = BrowserEngine::logical_url(&uri);
+                if !logical.is_empty() && logical != "about:blank" {
+                    return logical;
+                }
             }
         }
         self.requested_url.borrow().clone()
@@ -526,5 +589,21 @@ mod tests {
             BrowserTab::display_title_for_url("http://example.org:8080/path"),
             "example.org"
         );
+    }
+
+    #[test]
+    fn test_discarded_tab_state_and_form_guard() {
+        let state = DiscardedTabState {
+            url: "https://example.com/form".to_string(),
+            title: "Example Form".to_string(),
+            scroll_x: 0,
+            scroll_y: 150,
+            session_state: None,
+            media_progress_secs: Some(42.5),
+        };
+        let cloned = state.clone();
+        assert_eq!(cloned.url, "https://example.com/form");
+        assert_eq!(cloned.media_progress_secs, Some(42.5));
+        assert_eq!(cloned.scroll_y, 150);
     }
 }

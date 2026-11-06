@@ -55,26 +55,29 @@ TakeWeb implements an aggressive resource scheduling model designed to keep RAM 
 ### 2.1. Global Memory Allocator (`mimalloc`)
 TakeWeb designates Microsoft's `mimalloc` as the global memory allocator (`#[global_allocator] static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;`). In multi-threaded GUI runtimes that heavily interact with C libraries (GLib, GTK4, WebKitGTK), standard `glibc` malloc suffers from memory fragmentation and unbounded per-thread arena retention. `mimalloc` enforces strict page recycling and returns free memory to the operating system promptly.
 
-### 2.2. Lazy Tab Loading
-When multiple URLs are opened at startup, restored from a previous browsing session, or opened in the background from links, TakeWeb defers `WebView` allocation. The browser constructs a lightweight `BrowserTab::new_lazy` container:
-* Only the tab header, title (parsed from domain/URL), and a status cloud icon (`weather-few-clouds-symbolic`) are registered in Libadwaita's `TabView`.
-* Zero `WebKitWebProcess` or Bubblewrap sandbox instances are spawned.
-* When the user activates the tab, `restore_tab` dynamically attaches a fresh `WebView`, applies profile security settings, and initiates page navigation.
+### 2.2. Lazy Tab Loading UI and Instant State Preview
+When multiple URLs are opened at startup, restored from a previous session, or opened in the background from external links, TakeWeb defers `WebView` allocation. The browser constructs a lightweight `BrowserTab::new_lazy` container:
+* **Visual Status and Cached Favicons**: The tab immediately resolves cached site favicons via `FaviconManager::global().get_cached(&domain)` from local disk cache. If unavailable, it displays the fallback symbolic icon. A status indicator badge (`weather-few-clouds-symbolic`) and localized tooltip (`Sleeping tab`) clearly communicate dormant state without confusing the user.
+* **Zero Child Process Overhead**: Zero `WebKitWebProcess` or Bubblewrap sandbox instances are spawned, keeping child process memory footprint at 0 bytes until first activation.
+* **Seamless Wakeup**: When the user selects the tab, `restore_tab` activates the loading spinner, drops the sleeping indicator, creates the `WebView`, and initiates navigation.
 
-### 2.3. True Tab Discarding (Deep Hibernation)
+### 2.3. Safe Tab Discarding (Deep Hibernation)
 When a background tab exceeds its idle threshold or is evicted by the LRU process cap:
-1. The tab's `WebView` widget is removed from its parent GTK container and dropped.
-2. WebKitGTK destroys the associated `WebKitWebProcess` child, terminating all JIT-compiled JavaScript, Skia texture buffers, and DOM trees.
-3. Tab metadata (URL, page title, scroll position) is preserved in `DiscardedTabState`.
-4. The tab icon transitions to a cloud indicator, signaling that the tab is dormant.
-5. Upon user selection, `restore_tab` re-instantiates the `WebView` and reloads the saved state seamlessly.
+1. `view.session_state()` serializes the full navigation history stack, scroll coordinates, and form state into a compact GLib boxed `WebKitWebViewSessionState`.
+2. Media playback timestamp (`currentTime`) is captured from the active `HTMLMediaElement`.
+3. The `WebView` widget is removed from its parent GTK container and dropped.
+4. WebKitGTK terminates the associated `WebKitWebProcess` child, releasing all JIT-compiled JavaScript, Skia texture buffers, and DOM trees.
+5. Tab metadata and serialized state are stored in `DiscardedTabState`.
+6. The tab displays its cached domain icon alongside the sleeping cloud indicator badge.
+7. Upon user selection, `restore_tab` reinstantiates the `WebView`, calls `restore_session_state`, and navigates to `list.current_item()`, seamlessly preserving Back and Forward navigation history, scroll position, and media timestamp.
 
-### 2.4. LRU Process Cap (`MAX_LIVE_TABS = 4`)
-To prevent memory inflation during extended browsing sessions, TakeWeb enforces a strict process cap:
-* The browser tracks the most recent access timestamp (`last_active`) for every tab.
-* If the count of active (non-discarded) `WebView` instances exceeds `MAX_LIVE_TABS = 4`, `enforce_max_live_tabs` identifies candidate tabs for eviction.
-* **Safety Invariant:** The currently selected tab and any tab currently playing HTML5 audio or video (`view.is_playing_audio()`) are strictly protected from eviction.
-* The least recently used eligible inactive tab is evicted via `discard_tab`, keeping active session memory bounded below ~1 GB PSS even when 10+ tabs have been visited.
+### 2.4. LRU Process Cap, Dirty Form Protection, and Multitasking Safeguards
+To prevent memory inflation while preserving active multitasking performance, TakeWeb enforces an adaptive process cap in [`src/ui/window/tab_controller.rs`](file:///home/demid/echo_project/TakeWeb/src/ui/window/tab_controller.rs):
+* **Adaptive Live Tab Limit**: If `TAKEWEB_MAX_LIVE_TABS` is not explicitly set, the limit scales with physical RAM: 5 tabs on devices with 4 GB or less, 8 tabs on 8 GB systems, and 12 tabs on machines with over 8 GB RAM. Automated benchmarks set `TAKEWEB_MAX_LIVE_TABS=4`.
+* **Form Protection Invariant (`has_dirty_form`)**: User input across textareas, inputs, and `contenteditable` editors is monitored via `takeMedia` IPC. Tabs containing unsubmitted text are strictly protected from eviction during normal multitasking, ensuring user drafts are never lost.
+* **30-Second Inactivity Threshold**: Inactive tabs accessed within the last 30 seconds are protected from eviction unless the host system is critically low on free RAM. This prevents tab churning when rapidly switching between multiple working tabs.
+* **Navigation State Synchronization**: In-page navigations, search queries, and redirects update `requested_url` via `connect_uri_notify` and `LoadEvent::Committed`. During tab discard, `view.uri()` is resolved prior to detaching the widget, ensuring restored tabs reload the exact current page rather than the initial start page.
+* **Safety Invariant**: The currently selected tab and any tab currently playing HTML5 audio or video (`view.is_playing_audio()`) are strictly protected from eviction.
 
 ### 2.5. On-Demand Script Injection and Bounded Caching
 * **Lazy Script Evaluation:** Reader Mode (Readability) and local machine translation (Bergamot WASM) scripts (~2000 lines of JavaScript) are omitted from the initial `UserContentManager` bundle. They are evaluated on-demand via `evaluate_javascript` only when invoked.
@@ -92,33 +95,59 @@ During startup, `detect_memory_pressure_plan` inspects `/proc/meminfo` and tunes
 
 ---
 
-## 3. Graphics Pipeline and Hardware Acceleration
+## 3. Graphics Pipeline and Hardware Profiles
 
-Graphics subsystem configuration is finalized prior to GTK initialization in `src/browser/performance.rs`:
+Graphics subsystem configuration is finalized prior to GTK initialization in [`src/browser/performance.rs`](file:///home/demid/echo_project/TakeWeb/src/browser/performance.rs):
 
 ```
 [takeweb startup]
        |
        v
-[GPU & Session Detection] ---> (NVIDIA + Wayland + Display Server)
+[GPU & Hardware Detection] ---> (Sysfs DRM inspection, active display, PRIME offload)
        |
-       +---> Compute environment overrides (GDK_BACKEND, GSK_RENDERER, DMA-BUF)
+       +---> Hardware Profile Classification (11 hardware profiles)
+       |
+       +---> Compute environment overrides (GDK_BACKEND, GSK_RENDERER, DMA-BUF, VA-API)
        |
        +---> Needs process re-exec?
                  |
-                 +---[Yes]---> execve() with configured environment
+                 +---[Yes]---> execve() with exported environment
                  |
                  +---[No]----> Initialize GTK4 and WebKit
 ```
 
-### 3.1. Zero-Copy DMA-BUF Rendering
-WebKitGTK defaults to software rendering when proprietary NVIDIA drivers are detected. TakeWeb overrides this policy with `WEBKIT_FORCE_DMABUF_RENDERER=1`, exposing access to `/dev/dri/renderD128` and allowing `WebKitWebProcess` to pass rendered framebuffers directly to the GPU display memory without intermediate CPU copying.
+### 3.1. Hardware Profile Matrix
 
-### 3.2. Mutter / Wayland Synchronization Workaround
-Under Wayland sessions with proprietary NVIDIA drivers, buffer swapping between WebKitGTK and GNOME's Mutter compositor can hit synchronization lockups (GNOME Issue #3144), capping framerates at 20–30 FPS. TakeWeb resolves this by routing the window through the Xwayland bridge (`GDK_BACKEND=x11`, `GSK_RENDERER=gl`) while disabling client-side vblank stalls (`__GL_SYNC_TO_VBLANK=0`). The Wayland compositor handles final presentation, delivering a smooth 60–144+ FPS.
+TakeWeb inspects `/sys/class/drm/card*`, identifies kernel drivers, resolves active display outputs, and maps the system to one of 11 hardware profiles:
 
-### 3.3. Multi-Threaded Rasterization
-* `WEBKIT_SKIA_CPU_PAINTING_THREADS=2`: Parallel CPU tile rasterization clamped to 1–2 worker cores to conserve memory while maintaining smooth 60 FPS scrolling.
+| Hardware Profile | Target Architecture / GPU | Applied Environment Configuration |
+| :--- | :--- | :--- |
+| `IntelModern` | Intel Iris Xe, ARC, Gen 12+ (`xe`, `i915`) | `WEBKIT_FORCE_DMABUF_RENDERER=1`, Skia GPU multi-threading enabled |
+| `IntelLegacy` | Intel Gen 7 to 9 Haswell/Skylake (`i915`) | `LIBVA_DRIVER_NAME=i965`, `WEBKIT_SKIA_GPU_PAINTING_THREADS=1` to prevent EGL context stalls |
+| `AmdRadeon` | AMD Radeon RDNA/GCN (`amdgpu`, `radeon`) | `WEBKIT_FORCE_DMABUF_RENDERER=1`, native Wayland/X11 zero-copy DMA-BUF, `LIBVA_DRIVER_NAME=radeonsi` |
+| `NvidiaProprietaryWaylandX11` | NVIDIA Proprietary driver on Wayland with XWayland | `GDK_BACKEND=x11`, `GSK_RENDERER=gl`, `WEBKIT_FORCE_DMABUF_RENDERER=1`, `__GL_SYNC_TO_VBLANK=0` |
+| `NvidiaProprietaryPureWayland` | NVIDIA Proprietary driver on Wayland without XWayland | `__NV_DISABLE_EXPLICIT_SYNC=1`, `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` to prevent Wayland Protocol Error 71 crashes |
+| `NvidiaProprietaryX11` | NVIDIA Proprietary driver on native X11 | `GSK_RENDERER=gl`, `WEBKIT_FORCE_DMABUF_RENDERER=1` |
+| `NvidiaNouveau` | NVIDIA open-source driver (`nouveau`) | `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` preventing Mesa gallium buffer lockups |
+| `ArmModern` | Modern ARM64, Apple Silicon Asahi (`asahi`, `panfrost`) | Native DMA-BUF zero-copy acceleration, adaptive Skia worker thread scaling |
+| `ArmLowPower` | Raspberry Pi Broadcom VideoCore (`v3d`, `vc4`, `<=4` cores) | `WEBKIT_DISABLE_TBS=1` to avoid scrollbar race condition crashes, Skia CPU workers clamped to 2 |
+| `VirtualMachineAccelerated` | QEMU/KVM virgl, VMware vmwgfx, VirtualBox vboxvideo | `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` ensuring valid backing stores without host DRM buffer allocation failures |
+| `SoftwareRendering` | llvmpipe, softpipe, headless, or `--disable-gpu` | `GSK_RENDERER=cairo`, `WEBKIT_DISABLE_COMPOSITING_MODE=1`, single thread to avoid 100% CPU lockups |
+
+### 3.2. Hybrid Graphics (Optimus / PRIME) Resolution
+On laptops with hybrid graphics (Intel or AMD integrated GPU + discrete NVIDIA GPU):
+1. TakeWeb inspects `/sys/class/drm/card*-*/status` to identify which GPU is physically connected to active displays (`eDP-1`, `HDMI-A-1`).
+2. If internal display runs on the integrated GPU, TakeWeb keeps native Wayland mode and delegates rendering to the iGPU, conserving battery power.
+3. If PRIME offload flags (`DRI_PRIME=1`, `__NV_PRIME_RENDER_OFFLOAD=1`) are detected, TakeWeb automatically selects the discrete card.
+
+### 3.3. Upstream WebKitGTK and Compositor Workarounds
+* **NVIDIA Wayland Explicit Sync Mitigation**: On Wayland sessions using proprietary NVIDIA drivers, buffer synchronization via `linux-drm-syncobj-v1` can trigger `Protocol error: explicit sync is used, but no acquire point is set`. TakeWeb applies `__NV_DISABLE_EXPLICIT_SYNC=1` and `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` under pure Wayland, preventing compositor aborts.
+* **Mutter Synchronization Bypass**: In hybrid Wayland sessions with XWayland available, TakeWeb routes the window through the Xwayland bridge (`GDK_BACKEND=x11`, `GSK_RENDERER=gl`) while disabling client-side vblank stalls (`__GL_SYNC_TO_VBLANK=0`). The Wayland compositor handles final presentation, delivering stable 60 to 144+ FPS without fence stuttering.
+* **Virtual Machine Buffer Allocation Workaround**: Accelerated VM graphics drivers (virgl, vmwgfx) fail during direct DMA-BUF export in WebKitGTK. TakeWeb sets `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1`, retaining accelerated compositing through shared memory backing stores.
+* **Low-Power ARM Threaded Bouncing Scrollbars**: Broadcom VideoCore drivers on Raspberry Pi crash during threaded bouncing scroll calculation. Setting `WEBKIT_DISABLE_TBS=1` eliminates the thread collision.
+
+### 3.4. Multi-Threaded Rasterization
+* `WEBKIT_SKIA_CPU_PAINTING_THREADS=2`: Parallel CPU tile rasterization clamped to 1 to 2 worker cores to conserve memory while maintaining smooth 60 FPS scrolling.
 * `WEBKIT_SKIA_GPU_PAINTING_THREADS=1`: Conservative single GPU texture upload thread preventing EGL context lockups.
 * `WEBKIT_LAYERS_TILE_SIZE=512`: Fixed 512px tile size reducing context switches on 2K and 4K displays.
 * `WEBKIT_DISABLE_FRAME_RATE_LIMIT=1`: Unlocks the WebKit frame rate ceiling for high-refresh-rate displays (120, 144, 240 Hz).

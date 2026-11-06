@@ -19,7 +19,7 @@ pub type SettingsChangeCallback = Rc<dyn Fn(&str, &str)>;
 pub type TranslateIpcCallback = Rc<dyn Fn(&str)>;
 pub type ReaderModeCallback = Rc<dyn Fn(bool, &str)>;
 pub type ActionCallback = Rc<dyn Fn(&str)>;
-pub type MediaIpcCallback = Rc<dyn Fn(&str, &str, &str, &str)>;
+pub type MediaIpcCallback = Rc<dyn Fn(&str, &str, &str, &str, Option<f64>, Option<bool>)>;
 pub type EphemeralSessionCallback = Rc<dyn Fn(&webkit6::NetworkSession)>;
 
 pub struct BrowserEngine {
@@ -470,7 +470,12 @@ impl BrowserEngine {
     }
 
     /// Registers the `takeMedia` IPC handler for WebKit audio/video playback and mediaSession metadata.
-    pub fn setup_media_listener<F: Fn(&str, &str, &str, &str) + 'static>(&self, callback: F) {
+    pub fn setup_media_listener<
+        F: Fn(&str, &str, &str, &str, Option<f64>, Option<bool>) + 'static,
+    >(
+        &self,
+        callback: F,
+    ) {
         let callback = Rc::new(callback);
         *self.media_callback.borrow_mut() = Some(callback.clone());
         for ucm in [
@@ -487,7 +492,9 @@ impl BrowserEngine {
                     let title = obj.get("title").and_then(|v| v.as_str()).unwrap_or("");
                     let artist = obj.get("artist").and_then(|v| v.as_str()).unwrap_or("");
                     let url = obj.get("url").and_then(|v| v.as_str()).unwrap_or("");
-                    cb(event, title, artist, url);
+                    let position = obj.get("position").and_then(|v| v.as_f64());
+                    let dirty = obj.get("dirty").and_then(|v| v.as_bool());
+                    cb(event, title, artist, url, position, dirty);
                 }
             });
         }

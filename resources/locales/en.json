@@ -97,6 +97,7 @@
     "stop_loading": "Stop Loading"
   },
   "tab": {
+    "sleeping_tab": "Sleeping tab",
     "new_tab_title": "New Tab",
     "private_tab_title": "Private Tab",
     "startpage_title": "Start Page",

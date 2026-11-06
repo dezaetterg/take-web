@@ -97,6 +97,7 @@
     "stop_loading": "Остановить загрузку"
   },
   "tab": {
+    "sleeping_tab": "Спящая вкладка",
     "new_tab_title": "Новая вкладка",
     "private_tab_title": "Приватная вкладка",
     "startpage_title": "Начальная страница",

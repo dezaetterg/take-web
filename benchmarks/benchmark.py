@@ -92,6 +92,7 @@ def run_test(label, urls, wait_secs=10, cycle=False):
     env["TAKEWEB_APP_ID"] = f"io.github.dezaetterg.TakeWeb.bench.{int(time.time() * 1000) % 100000}"
     env["TAKEWEB_SUSPEND_TIMEOUT_SECS"] = "300"
     env["TAKEWEB_HIBERNATE_TIMEOUT_SECS"] = "300"
+    env["TAKEWEB_MAX_LIVE_TABS"] = "4"
     if cycle:
         env["TAKEWEB_TEST_CYCLE_TABS"] = "1"
     

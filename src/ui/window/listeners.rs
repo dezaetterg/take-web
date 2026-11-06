@@ -1,5 +1,6 @@
 use super::menu::is_web_url;
 use super::{Inner, TRACKERS_URL};
+use crate::browser::BrowserEngine;
 use crate::privacy::session_guard::PrivateSessionGuard;
 use crate::ui::app_menu::AppMenu;
 use crate::ui::history_popover::HistoryPopover;
@@ -797,11 +798,42 @@ pub(super) fn setup_window_listeners(
         });
 
     let weak_media_ipc = Rc::downgrade(inner);
-    inner
-        .engine
-        .borrow()
-        .setup_media_listener(move |event, title, artist, url| {
+    inner.engine.borrow().setup_media_listener(
+        move |event, title, artist, url, position, dirty| {
             if let Some(this) = weak_media_ipc.upgrade() {
+                if event == "form_state" {
+                    if let Some(is_dirty) = dirty {
+                        let logical_target = BrowserEngine::logical_url(url);
+                        let tabs = this.tabs.borrow();
+                        for tab in tabs.iter() {
+                            let tab_url = tab.logical_url();
+                            if tab_url == logical_target
+                                || tab.view().and_then(|v| v.uri()).as_deref() == Some(url)
+                            {
+                                tab.has_dirty_form.set(is_dirty);
+                                break;
+                            }
+                        }
+                    }
+                    return;
+                }
+
+                if let Some(pos) = position {
+                    if pos > 0.0 {
+                        let logical_target = BrowserEngine::logical_url(url);
+                        let tabs = this.tabs.borrow();
+                        for tab in tabs.iter() {
+                            let tab_url = tab.logical_url();
+                            if tab_url == logical_target
+                                || tab.view().and_then(|v| v.uri()).as_deref() == Some(url)
+                            {
+                                tab.last_media_position.set(Some(pos));
+                                break;
+                            }
+                        }
+                    }
+                }
+
                 if let Some(ref mpris) = *this.mpris_controller.borrow() {
                     let status = match event {
                         "play" => mpris_server::PlaybackStatus::Playing,
@@ -811,7 +843,8 @@ pub(super) fn setup_window_listeners(
                     mpris.update_playback(status, title, artist, url);
                 }
             }
-        });
+        },
+    );
 
     // Load & apply saved theme setting
     let saved_theme = inner

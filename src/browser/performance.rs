@@ -8,10 +8,50 @@
 use std::env;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GpuVendor {
+pub enum GpuVendor {
     Intel,
     Amd,
     Nvidia,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HardwareProfile {
+    /// NVIDIA proprietary driver under Wayland with XWayland available (DISPLAY set).
+    NvidiaProprietaryWaylandX11,
+    /// NVIDIA proprietary driver under pure Wayland without XWayland.
+    NvidiaProprietaryPureWayland,
+    /// NVIDIA proprietary driver under native X11.
+    NvidiaProprietaryX11,
+    /// Open-source NVIDIA driver (Nouveau or NVK Vulkan).
+    NvidiaNouveau,
+    /// Modern Intel graphics (Gen 11+, Iris Xe, Arc discrete, driver xe or modern i915).
+    IntelModern,
+    /// Legacy Intel graphics (Gen 7-9, Crocus / legacy i965).
+    IntelLegacy,
+    /// AMD Radeon graphics (amdgpu, radeonsi, radv).
+    AmdRadeon,
+    /// Hardware-accelerated virtual machine (virgl, vmwgfx, vboxvideo).
+    VirtualMachineAccelerated,
+    /// Pure software rendering (llvmpipe, softpipe, no DRM render node, or forced software).
+    SoftwareRendering,
+    /// Low-power ARM single-board computer (Raspberry Pi vc4/v3d, low core count).
+    ArmLowPower,
+    /// Modern ARM device (Apple Silicon via Asahi Linux, modern Mali Panfrost).
+    ArmModern,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DetectedGpu {
+    pub card_name: String,
+    pub vendor: Option<GpuVendor>,
+    pub driver_name: Option<String>,
+    pub device_id: Option<String>,
+    pub is_boot_vga: bool,
+    pub has_connected_display: bool,
+}
+
+pub fn is_arm_arch() -> bool {
+    cfg!(target_arch = "aarch64") || cfg!(target_arch = "arm")
 }
 
 // ============================================================================
@@ -156,6 +196,152 @@ pub(crate) fn is_software_rendering_forced() -> bool {
             .unwrap_or(false)
 }
 
+pub fn resolve_active_gpu(gpus: &[DetectedGpu]) -> Option<DetectedGpu> {
+    if gpus.is_empty() {
+        return None;
+    }
+    // 1. Explicit user offload via environment variables
+    if env::var("__NV_PRIME_RENDER_OFFLOAD")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+        || env::var("__GLX_VENDOR_LIBRARY_NAME")
+            .map(|v| v.eq_ignore_ascii_case("nvidia"))
+            .unwrap_or(false)
+    {
+        if let Some(gpu) = gpus.iter().find(|g| g.vendor == Some(GpuVendor::Nvidia)) {
+            return Some(gpu.clone());
+        }
+    }
+    if env::var("DRI_PRIME").map(|v| v == "1").unwrap_or(false) {
+        if let Some(gpu) = gpus.iter().find(|g| !g.is_boot_vga) {
+            return Some(gpu.clone());
+        }
+    }
+
+    // 2. Card with an actively connected display
+    if let Some(gpu) = gpus.iter().find(|g| g.has_connected_display) {
+        return Some(gpu.clone());
+    }
+
+    // 3. Primary boot VGA card
+    if let Some(gpu) = gpus.iter().find(|g| g.is_boot_vga) {
+        return Some(gpu.clone());
+    }
+
+    // 4. First detected card
+    gpus.first().cloned()
+}
+
+#[derive(Debug, Clone)]
+pub struct HardwareProfileParams<'a> {
+    pub active_gpu: Option<&'a DetectedGpu>,
+    pub has_nvidia_proprietary_driver: bool,
+    pub has_x: bool,
+    pub is_wayland: bool,
+    pub is_vm: bool,
+    pub has_render_node: bool,
+    pub force_software: bool,
+    pub is_arm: bool,
+    pub cpu_count: usize,
+}
+
+impl<'a> Default for HardwareProfileParams<'a> {
+    fn default() -> Self {
+        Self {
+            active_gpu: None,
+            has_nvidia_proprietary_driver: false,
+            has_x: true,
+            is_wayland: true,
+            is_vm: false,
+            has_render_node: true,
+            force_software: false,
+            is_arm: false,
+            cpu_count: 8,
+        }
+    }
+}
+
+pub fn classify_hardware_profile(params: &HardwareProfileParams<'_>) -> HardwareProfile {
+    if params.force_software || (params.is_vm && !params.has_render_node) || !params.has_render_node
+    {
+        return HardwareProfile::SoftwareRendering;
+    }
+
+    let driver = params
+        .active_gpu
+        .and_then(|g| g.driver_name.as_deref())
+        .unwrap_or("");
+
+    // Virtual machines with accelerated 3D
+    if params.is_vm
+        || matches!(
+            driver,
+            "virtio_gpu" | "virtio-gpu" | "vmwgfx" | "vboxvideo" | "bochs-drm" | "qxl"
+        )
+    {
+        return HardwareProfile::VirtualMachineAccelerated;
+    }
+
+    let vendor = params.active_gpu.and_then(|g| g.vendor);
+
+    // NVIDIA
+    if vendor == Some(GpuVendor::Nvidia) || params.has_nvidia_proprietary_driver {
+        if driver == "nouveau" {
+            return HardwareProfile::NvidiaNouveau;
+        }
+        if params.has_nvidia_proprietary_driver || driver == "nvidia" {
+            if params.is_wayland && params.has_x {
+                return HardwareProfile::NvidiaProprietaryWaylandX11;
+            } else if params.is_wayland && !params.has_x {
+                return HardwareProfile::NvidiaProprietaryPureWayland;
+            } else {
+                return HardwareProfile::NvidiaProprietaryX11;
+            }
+        }
+    }
+
+    // ARM devices
+    if params.is_arm || matches!(driver, "v3d" | "vc4" | "asahi" | "panfrost" | "lima") {
+        if matches!(driver, "v3d" | "vc4") || params.cpu_count <= 4 {
+            return HardwareProfile::ArmLowPower;
+        } else {
+            return HardwareProfile::ArmModern;
+        }
+    }
+
+    // AMD Radeon
+    if vendor == Some(GpuVendor::Amd) || matches!(driver, "amdgpu" | "radeon") {
+        return HardwareProfile::AmdRadeon;
+    }
+
+    // Intel
+    if vendor == Some(GpuVendor::Intel) || matches!(driver, "i915" | "xe") {
+        if driver == "xe" {
+            return HardwareProfile::IntelModern;
+        }
+        if let Some(dev_id) = params.active_gpu.and_then(|g| g.device_id.as_deref()) {
+            let id_num =
+                u32::from_str_radix(dev_id.trim().trim_start_matches("0x"), 16).unwrap_or(0);
+            let gen_prefix = id_num >> 8;
+            if gen_prefix == 0x01
+                || gen_prefix == 0x04
+                || gen_prefix == 0x0a
+                || gen_prefix == 0x0d
+                || gen_prefix == 0x16
+            {
+                return HardwareProfile::IntelLegacy;
+            }
+        }
+        return HardwareProfile::IntelModern;
+    }
+
+    if params.is_arm {
+        HardwareProfile::ArmModern
+    } else {
+        HardwareProfile::IntelModern
+    }
+}
+
 // ============================================================================
 // Layer 2: System inspection & apply_tuning()
 // ============================================================================
@@ -179,6 +365,14 @@ fn detect_is_vm() -> bool {
         return true;
     }
 
+    // Tertiary path: WSL environment
+    if let Ok(version) = std::fs::read_to_string("/proc/version") {
+        let lower = version.to_lowercase();
+        if lower.contains("microsoft") || lower.contains("wsl") {
+            return true;
+        }
+    }
+
     false
 }
 
@@ -192,9 +386,74 @@ fn detect_has_render_node() -> bool {
     }
 }
 
+pub fn detect_all_gpus() -> Vec<DetectedGpu> {
+    let mut gpus = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
+        return gpus;
+    };
+
+    let mut card_entries = Vec::new();
+    let mut connector_statuses: std::collections::HashMap<String, bool> =
+        std::collections::HashMap::new();
+
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy().to_string();
+        if name.starts_with("card") {
+            if name.contains('-') {
+                if let Ok(status) = std::fs::read_to_string(entry.path().join("status")) {
+                    if status.trim() == "connected" {
+                        if let Some(card_prefix) = name.split('-').next() {
+                            connector_statuses.insert(card_prefix.to_string(), true);
+                        }
+                    }
+                }
+            } else {
+                card_entries.push(entry);
+            }
+        }
+    }
+
+    for entry in card_entries {
+        let card_name = entry.file_name().to_string_lossy().to_string();
+        let dev_path = entry.path().join("device");
+        let vendor = std::fs::read_to_string(dev_path.join("vendor"))
+            .ok()
+            .and_then(|s| vendor_from_id(&s));
+        let device_id = std::fs::read_to_string(dev_path.join("device"))
+            .ok()
+            .map(|s| s.trim().to_lowercase());
+        let is_boot_vga = std::fs::read_to_string(dev_path.join("boot_vga"))
+            .map(|s| s.trim() == "1")
+            .unwrap_or(false);
+        let driver_name = std::fs::read_link(dev_path.join("driver"))
+            .ok()
+            .and_then(|p| p.file_name().map(|f| f.to_string_lossy().to_string()));
+        let has_connected_display = connector_statuses.get(&card_name).copied().unwrap_or(false);
+
+        gpus.push(DetectedGpu {
+            card_name,
+            vendor,
+            driver_name,
+            device_id,
+            is_boot_vga,
+            has_connected_display,
+        });
+    }
+
+    gpus
+}
+
 fn detect_gpu_vendor() -> Option<GpuVendor> {
     if let Ok(v) = env::var("TAKEWEB_GPU_VENDOR") {
         return vendor_from_id(&v);
+    }
+
+    let all_gpus = detect_all_gpus();
+    if let Some(active) = resolve_active_gpu(&all_gpus) {
+        if let Some(vendor) = active.vendor {
+            return Some(vendor);
+        }
     }
 
     if is_nvidia() {
@@ -264,6 +523,35 @@ pub fn detect_meminfo_ratio() -> Option<f64> {
     parse_meminfo_ratio(&meminfo)
 }
 
+pub fn detect_hardware_profile() -> HardwareProfile {
+    let all_gpus = detect_all_gpus();
+    let active_gpu = resolve_active_gpu(&all_gpus);
+    let has_nvidia_drv = is_nvidia();
+    let has_x = env::var_os("DISPLAY")
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
+    let is_wayland = is_wayland_session();
+    let is_vm = detect_is_vm();
+    let has_render_node = detect_has_render_node();
+    let force_software = is_software_rendering_forced();
+    let is_arm = is_arm_arch();
+    let cpu_count = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+
+    classify_hardware_profile(&HardwareProfileParams {
+        active_gpu: active_gpu.as_ref(),
+        has_nvidia_proprietary_driver: has_nvidia_drv,
+        has_x,
+        is_wayland,
+        is_vm,
+        has_render_node,
+        force_software,
+        is_arm,
+        cpu_count,
+    })
+}
+
 /// Discovers hardware capabilities and applies system tuning before GTK/WebKit initialization.
 ///
 /// Returns whether the system is currently under low available memory (<15%).
@@ -284,6 +572,7 @@ pub fn apply_tuning() -> bool {
     let dmabuf_disabled = force_software || should_disable_dmabuf(has_render_node, is_vm);
     let vaapi = vaapi_enabled(has_render_node, is_vm, vaapi_vendor);
     let low_mem = detect_meminfo_ratio().map(low_memory).unwrap_or(false);
+    let profile = detect_hardware_profile();
 
     if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
         std::env::set_var("MIMALLOC_PURGE_DELAY", "0");
@@ -293,7 +582,7 @@ pub fn apply_tuning() -> bool {
 
     // Logging: must be emitted once at startup
     log::info!(
-        "performance: cpu={cpu_count} threads={threads} vendor={vendor:?} vaapi_vendor={vaapi_vendor:?} dmabuf_disabled={dmabuf_disabled} vaapi={vaapi} low_mem={low_mem}"
+        "performance: profile={profile:?} cpu={cpu_count} threads={threads} vendor={vendor:?} vaapi_vendor={vaapi_vendor:?} dmabuf_disabled={dmabuf_disabled} vaapi={vaapi} low_mem={low_mem}"
     );
 
     low_mem
@@ -382,8 +671,16 @@ pub fn calculate_desired_graphics_config() -> Vec<(String, String)> {
         return Vec::new();
     }
 
-    let is_nvidia = is_nvidia();
-    let vendor = detect_gpu_vendor();
+    let all_gpus = detect_all_gpus();
+    let active_gpu = resolve_active_gpu(&all_gpus);
+    let is_nvidia = active_gpu
+        .as_ref()
+        .map(|g| g.vendor == Some(GpuVendor::Nvidia))
+        .unwrap_or_else(is_nvidia);
+    let vendor = active_gpu
+        .as_ref()
+        .and_then(|g| g.vendor)
+        .or_else(detect_gpu_vendor);
     let has_x = env::var_os("DISPLAY")
         .map(|v| !v.is_empty())
         .unwrap_or(false);
@@ -485,6 +782,28 @@ pub fn calculate_desired_graphics_config_internal(
         if env::var_os("WEBKIT_LAYERS_TILE_SIZE").is_none() {
             config.push(("WEBKIT_LAYERS_TILE_SIZE".into(), "512".into()));
         }
+    } else if effective_nvidia && !has_x {
+        // Pure Wayland without XWayland: prevent explicit sync protocol error 71 and fallback to SHM
+        if env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none() {
+            config.push(("__NV_DISABLE_EXPLICIT_SYNC".into(), "1".into()));
+        }
+        if env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none() {
+            config.push(("WEBKIT_DMABUF_RENDERER_FORCE_SHM".into(), "1".into()));
+        }
+    }
+
+    // 4b. Accelerated Virtual Machine buffer fallback (virgl / vmwgfx / vboxvideo)
+    if is_vm
+        && has_render_node
+        && !force_software
+        && env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
+    {
+        config.push(("WEBKIT_DMABUF_RENDERER_FORCE_SHM".into(), "1".into()));
+    }
+
+    // 4c. Low-power ARM SBC threaded scrollbar workaround (Raspberry Pi vc4/v3d)
+    if is_arm_arch() && cpu_count <= 4 && env::var_os("WEBKIT_DISABLE_TBS").is_none() {
+        config.push(("WEBKIT_DISABLE_TBS".into(), "1".into()));
     }
 
     // 5. Skia Multithreaded Painting and Layer Compositing:
@@ -858,6 +1177,8 @@ mod tests {
         std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
         std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
         std::env::remove_var("WEBKIT_DISABLE_FRAME_RATE_LIMIT");
+        std::env::remove_var("__NV_DISABLE_EXPLICIT_SYNC");
+        std::env::remove_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM");
         let cfg = calculate_desired_graphics_config_internal(
             true,
             Some(GpuVendor::Nvidia),
@@ -873,6 +1194,11 @@ mod tests {
             cfg,
             vec![
                 ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
+                ("__NV_DISABLE_EXPLICIT_SYNC".to_string(), "1".to_string()),
+                (
+                    "WEBKIT_DMABUF_RENDERER_FORCE_SHM".to_string(),
+                    "1".to_string()
+                ),
                 (
                     "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
                     "2".to_string(),
@@ -894,6 +1220,236 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn test_classify_hardware_profiles_all_variants() {
+        // 1. Software rendering forced
+        assert_eq!(
+            classify_hardware_profile(&HardwareProfileParams {
+                force_software: true,
+                ..Default::default()
+            }),
+            HardwareProfile::SoftwareRendering
+        );
+        // 2. VM without render node -> Software rendering
+        assert_eq!(
+            classify_hardware_profile(&HardwareProfileParams {
+                is_vm: true,
+                has_render_node: false,
+                ..Default::default()
+            }),
+            HardwareProfile::SoftwareRendering
+        );
+        // 3. VM with render node -> Accelerated VM
+        let vm_gpu = DetectedGpu {
+            card_name: "card0".into(),
+            vendor: None,
+            driver_name: Some("virtio-gpu".into()),
+            device_id: None,
+            is_boot_vga: true,
+            has_connected_display: true,
+        };
+        assert_eq!(
+            classify_hardware_profile(&HardwareProfileParams {
+                active_gpu: Some(&vm_gpu),
+                is_vm: true,
+                ..Default::default()
+            }),
+            HardwareProfile::VirtualMachineAccelerated
+        );
+
+        // 4. NVIDIA Proprietary on Wayland with XWayland
+        let nvidia_gpu = DetectedGpu {
+            card_name: "card1".into(),
+            vendor: Some(GpuVendor::Nvidia),
+            driver_name: Some("nvidia".into()),
+            device_id: None,
+            is_boot_vga: true,
+            has_connected_display: true,
+        };
+        assert_eq!(
+            classify_hardware_profile(&HardwareProfileParams {
+                active_gpu: Some(&nvidia_gpu),
+                has_nvidia_proprietary_driver: true,
+                has_x: true,
+                is_wayland: true,
+                ..Default::default()
+            }),
+            HardwareProfile::NvidiaProprietaryWaylandX11
+        );
+
+        // 5. NVIDIA Proprietary on Pure Wayland
+        assert_eq!(
+            classify_hardware_profile(&HardwareProfileParams {
+                active_gpu: Some(&nvidia_gpu),
+                has_nvidia_proprietary_driver: true,
+                has_x: false,
+                is_wayland: true,
+                ..Default::default()
+            }),
+            HardwareProfile::NvidiaProprietaryPureWayland
+        );
+
+        // 6. NVIDIA Proprietary on native X11
+        assert_eq!(
+            classify_hardware_profile(&HardwareProfileParams {
+                active_gpu: Some(&nvidia_gpu),
+                has_nvidia_proprietary_driver: true,
+                has_x: true,
+                is_wayland: false,
+                ..Default::default()
+            }),
+            HardwareProfile::NvidiaProprietaryX11
+        );
+
+        // 7. NVIDIA Nouveau
+        let nouveau_gpu = DetectedGpu {
+            card_name: "card0".into(),
+            vendor: Some(GpuVendor::Nvidia),
+            driver_name: Some("nouveau".into()),
+            device_id: None,
+            is_boot_vga: true,
+            has_connected_display: true,
+        };
+        assert_eq!(
+            classify_hardware_profile(&HardwareProfileParams {
+                active_gpu: Some(&nouveau_gpu),
+                ..Default::default()
+            }),
+            HardwareProfile::NvidiaNouveau
+        );
+
+        // 8. AMD Radeon
+        let amd_gpu = DetectedGpu {
+            card_name: "card0".into(),
+            vendor: Some(GpuVendor::Amd),
+            driver_name: Some("amdgpu".into()),
+            device_id: None,
+            is_boot_vga: true,
+            has_connected_display: true,
+        };
+        assert_eq!(
+            classify_hardware_profile(&HardwareProfileParams {
+                active_gpu: Some(&amd_gpu),
+                ..Default::default()
+            }),
+            HardwareProfile::AmdRadeon
+        );
+
+        // 9. Intel Modern (Xe)
+        let intel_xe_gpu = DetectedGpu {
+            card_name: "card0".into(),
+            vendor: Some(GpuVendor::Intel),
+            driver_name: Some("xe".into()),
+            device_id: None,
+            is_boot_vga: true,
+            has_connected_display: true,
+        };
+        assert_eq!(
+            classify_hardware_profile(&HardwareProfileParams {
+                active_gpu: Some(&intel_xe_gpu),
+                ..Default::default()
+            }),
+            HardwareProfile::IntelModern
+        );
+
+        // 10. Intel Legacy (Haswell 0x0412)
+        let intel_legacy_gpu = DetectedGpu {
+            card_name: "card0".into(),
+            vendor: Some(GpuVendor::Intel),
+            driver_name: Some("i915".into()),
+            device_id: Some("0x0412".into()),
+            is_boot_vga: true,
+            has_connected_display: true,
+        };
+        assert_eq!(
+            classify_hardware_profile(&HardwareProfileParams {
+                active_gpu: Some(&intel_legacy_gpu),
+                ..Default::default()
+            }),
+            HardwareProfile::IntelLegacy
+        );
+
+        // 11. ARM Low Power (Raspberry Pi v3d)
+        let rpi_gpu = DetectedGpu {
+            card_name: "card0".into(),
+            vendor: None,
+            driver_name: Some("v3d".into()),
+            device_id: None,
+            is_boot_vga: true,
+            has_connected_display: true,
+        };
+        assert_eq!(
+            classify_hardware_profile(&HardwareProfileParams {
+                active_gpu: Some(&rpi_gpu),
+                is_arm: true,
+                cpu_count: 4,
+                ..Default::default()
+            }),
+            HardwareProfile::ArmLowPower
+        );
+
+        // 12. ARM Modern (Apple Silicon Asahi)
+        let asahi_gpu = DetectedGpu {
+            card_name: "card0".into(),
+            vendor: None,
+            driver_name: Some("asahi".into()),
+            device_id: None,
+            is_boot_vga: true,
+            has_connected_display: true,
+        };
+        assert_eq!(
+            classify_hardware_profile(&HardwareProfileParams {
+                active_gpu: Some(&asahi_gpu),
+                is_arm: true,
+                cpu_count: 8,
+                ..Default::default()
+            }),
+            HardwareProfile::ArmModern
+        );
+    }
+
+    #[test]
+    fn test_resolve_active_gpu_optimus_prime() {
+        let intel_igpu = DetectedGpu {
+            card_name: "card0".into(),
+            vendor: Some(GpuVendor::Intel),
+            driver_name: Some("i915".into()),
+            device_id: Some("0x9bc4".into()),
+            is_boot_vga: true,
+            has_connected_display: true,
+        };
+        let nvidia_dgpu = DetectedGpu {
+            card_name: "card1".into(),
+            vendor: Some(GpuVendor::Nvidia),
+            driver_name: Some("nvidia".into()),
+            device_id: Some("0x2860".into()),
+            is_boot_vga: false,
+            has_connected_display: false,
+        };
+        let gpus = vec![intel_igpu.clone(), nvidia_dgpu.clone()];
+
+        // 1. By default, card with connected display (Intel) is resolved
+        env::remove_var("__NV_PRIME_RENDER_OFFLOAD");
+        env::remove_var("__GLX_VENDOR_LIBRARY_NAME");
+        env::remove_var("DRI_PRIME");
+        let active = resolve_active_gpu(&gpus).expect("active gpu");
+        assert_eq!(active.card_name, "card0");
+        assert_eq!(active.vendor, Some(GpuVendor::Intel));
+
+        // 2. With __NV_PRIME_RENDER_OFFLOAD=1, NVIDIA dGPU is resolved
+        env::set_var("__NV_PRIME_RENDER_OFFLOAD", "1");
+        let offloaded = resolve_active_gpu(&gpus).expect("offloaded gpu");
+        assert_eq!(offloaded.card_name, "card1");
+        assert_eq!(offloaded.vendor, Some(GpuVendor::Nvidia));
+        env::remove_var("__NV_PRIME_RENDER_OFFLOAD");
+
+        // 3. With DRI_PRIME=1, secondary GPU is resolved
+        env::set_var("DRI_PRIME", "1");
+        let dri_prime = resolve_active_gpu(&gpus).expect("dri prime gpu");
+        assert_eq!(dri_prime.card_name, "card1");
+        env::remove_var("DRI_PRIME");
     }
 
     #[test]

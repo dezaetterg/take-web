@@ -343,7 +343,7 @@ pub const MEDIA_LISTENER_SCRIPT: &str = r#"
     if (window.__take_media_hooked__) return;
     window.__take_media_hooked__ = true;
 
-    function notifyMedia(event) {
+    function notifyMedia(event, target) {
         try {
             if (!window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers.takeMedia) return;
             let title = document.title || '';
@@ -352,23 +352,68 @@ pub const MEDIA_LISTENER_SCRIPT: &str = r#"
                 if (navigator.mediaSession.metadata.title) title = navigator.mediaSession.metadata.title;
                 if (navigator.mediaSession.metadata.artist) artist = navigator.mediaSession.metadata.artist;
             }
+            let position = (target && typeof target.currentTime === 'number') ? target.currentTime : 0;
             window.webkit.messageHandlers.takeMedia.postMessage(JSON.stringify({
                 event: event,
                 title: title,
                 artist: artist,
-                url: window.location.href
+                url: window.location.href,
+                position: position
             }));
         } catch (_) {}
     }
 
     document.addEventListener('play', (e) => {
-        if (e.target instanceof HTMLMediaElement) notifyMedia('play');
+        if (e.target instanceof HTMLMediaElement) notifyMedia('play', e.target);
     }, true);
     document.addEventListener('pause', (e) => {
-        if (e.target instanceof HTMLMediaElement) notifyMedia('pause');
+        if (e.target instanceof HTMLMediaElement) notifyMedia('pause', e.target);
     }, true);
     document.addEventListener('ended', (e) => {
-        if (e.target instanceof HTMLMediaElement) notifyMedia('ended');
+        if (e.target instanceof HTMLMediaElement) notifyMedia('ended', e.target);
+    }, true);
+    document.addEventListener('timeupdate', (e) => {
+        if (e.target instanceof HTMLMediaElement && !e.target.paused) {
+            let now = Date.now();
+            if (!e.target.__last_pos_sync__ || now - e.target.__last_pos_sync__ > 4000) {
+                e.target.__last_pos_sync__ = now;
+                notifyMedia('timeupdate', e.target);
+            }
+        }
+    }, true);
+
+    function checkFormDirty() {
+        try {
+            if (!window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers.takeMedia) return;
+            const inputs = document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]), textarea, [contenteditable="true"]');
+            let isDirty = false;
+            for (let i = 0; i < inputs.length; i++) {
+                const el = inputs[i];
+                if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+                    if (el.value && el.value.length > 0 && el.value !== el.defaultValue) {
+                        isDirty = true;
+                        break;
+                    }
+                } else if (el.isContentEditable && el.innerText && el.innerText.trim().length > 0) {
+                    isDirty = true;
+                    break;
+                }
+            }
+            window.webkit.messageHandlers.takeMedia.postMessage(JSON.stringify({
+                event: 'form_state',
+                dirty: isDirty,
+                url: window.location.href
+            }));
+        } catch (_) {}
+    }
+
+    document.addEventListener('input', checkFormDirty, true);
+    document.addEventListener('change', checkFormDirty, true);
+    document.addEventListener('submit', function() {
+        setTimeout(checkFormDirty, 100);
+    }, true);
+    document.addEventListener('reset', function() {
+        setTimeout(checkFormDirty, 100);
     }, true);
 })();
 "#;
@@ -382,6 +427,7 @@ mod tests {
         assert!(MEDIA_LISTENER_SCRIPT.contains("takeMedia"));
         assert!(MEDIA_LISTENER_SCRIPT.contains("mediaSession"));
         assert!(MEDIA_LISTENER_SCRIPT.contains("HTMLMediaElement"));
+        assert!(MEDIA_LISTENER_SCRIPT.contains("form_state"));
     }
 
     #[test]
