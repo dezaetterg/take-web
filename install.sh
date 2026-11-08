@@ -93,18 +93,72 @@ print_system_info() {
 }
 
 # --- Dependencies Verification & Auto-Resolve ---
+rustc_version_ok() {
+    if ! command -v rustc > /dev/null 2>&1 || ! command -v cargo > /dev/null 2>&1; then
+        return 1
+    fi
+    local ver major minor
+    ver="$(rustc --version 2>/dev/null | awk '{print $2}')"
+    major="$(echo "$ver" | cut -d. -f1)"
+    minor="$(echo "$ver" | cut -d. -f2)"
+    if [[ "$major" =~ ^[0-9]+$ ]] && [[ "$minor" =~ ^[0-9]+$ ]]; then
+        if [ "$major" -gt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -ge 92 ]; }; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+ensure_rustup_toolchain() {
+    if [ -f "$HOME/.cargo/env" ]; then
+        # shellcheck disable=SC1091
+        source "$HOME/.cargo/env"
+    fi
+    if rustc_version_ok; then
+        return 0
+    fi
+    if ! command -v curl > /dev/null 2>&1; then
+        err "curl is required to install rustup."
+        exit 1
+    fi
+    echo -e "  ${C_SKY}Installing Rust toolchain (>= 1.92) via rustup...${C_RESET}"
+    curl https://sh.rustup.rs -sSf | sh -s -- -y
+    if [ -f "$HOME/.cargo/env" ]; then
+        # shellcheck disable=SC1091
+        source "$HOME/.cargo/env"
+    fi
+    export PATH="$HOME/.cargo/bin:$PATH"
+    if command -v rustup > /dev/null 2>&1; then
+        rustup default stable
+    fi
+}
+
 check_and_resolve_dependencies() {
     section "Checking Build & Runtime Dependencies:"
 
-    MISSING_REQUIRED=()
+    if [ -f "$HOME/.cargo/env" ]; then
+        # shellcheck disable=SC1091
+        source "$HOME/.cargo/env"
+    fi
 
-    # 1. Rust / Cargo
-    if command -v cargo > /dev/null 2>&1; then
-        CARGO_VER="$(cargo --version 2>&1 | awk '{print $2}')"
-        info "Rust / Cargo (${CARGO_VER}) found."
+    MISSING_REQUIRED=()
+    NEEDS_RUSTUP=false
+
+    # 1. Rust / Cargo (>= 1.92)
+    if rustc_version_ok; then
+        RUSTC_VER="$(rustc --version 2>&1 | awk '{print $2}')"
+        info "Rust / Cargo (${RUSTC_VER}) found."
     else
-        err "Rust / Cargo compiler not found."
-        MISSING_REQUIRED+=("cargo")
+        if command -v rustc > /dev/null 2>&1; then
+            RUSTC_VER="$(rustc --version 2>&1 | awk '{print $2}')"
+            warn "Rust (${RUSTC_VER}) is older than 1.92; will install via rustup."
+        else
+            warn "Rust / Cargo compiler not found; will install via rustup."
+        fi
+        NEEDS_RUSTUP=true
+        if ! command -v curl > /dev/null 2>&1; then
+            MISSING_REQUIRED+=("curl")
+        fi
     fi
 
     # 2. pkg-config
@@ -168,6 +222,10 @@ check_and_resolve_dependencies() {
         err "Required system packages are missing."
         suggest_and_install_packages "${MISSING_REQUIRED[@]}"
     fi
+
+    if [ "$NEEDS_RUSTUP" = true ]; then
+        ensure_rustup_toolchain
+    fi
 }
 
 get_distro_packages() {
@@ -176,6 +234,7 @@ get_distro_packages() {
         pacman)
             case "$target_pkg" in
                 cargo)      echo "rust cargo" ;;
+                curl)       echo "curl" ;;
                 pkg-config) echo "pkgconf" ;;
                 gtk4)       echo "gtk4" ;;
                 adw)        echo "libadwaita" ;;
@@ -186,7 +245,7 @@ get_distro_packages() {
             ;;
         apt)
             case "$target_pkg" in
-                cargo)      echo "cargo rustc" ;;
+                curl)       echo "curl" ;;
                 pkg-config) echo "pkg-config" ;;
                 gtk4)       echo "libgtk-4-dev" ;;
                 adw)        echo "libadwaita-1-dev" ;;
@@ -198,6 +257,7 @@ get_distro_packages() {
         dnf)
             case "$target_pkg" in
                 cargo)      echo "cargo rust" ;;
+                curl)       echo "curl" ;;
                 pkg-config) echo "pkgconf-pkg-config" ;;
                 gtk4)       echo "gtk4-devel" ;;
                 adw)        echo "libadwaita-devel" ;;
@@ -285,6 +345,13 @@ perform_installation() {
     info "Target directories initialized."
 
     # 2. Release compilation
+    if [ -f "$HOME/.cargo/env" ]; then
+        # shellcheck disable=SC1091
+        source "$HOME/.cargo/env"
+    fi
+    if ! rustc_version_ok; then
+        ensure_rustup_toolchain
+    fi
     RELEASE_BIN="$SCRIPT_DIR/target/release/takeweb"
     if [ ! -f "$RELEASE_BIN" ]; then
         echo -e "  ${C_SKY}Compiling release binary with optimizations (cargo build --release)...${C_RESET}"

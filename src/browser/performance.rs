@@ -59,7 +59,15 @@ pub fn is_arm_arch() -> bool {
 // ============================================================================
 
 pub(crate) fn painting_threads_for(cpu_count: usize) -> u32 {
-    cpu_count.saturating_sub(1).clamp(1, 2) as u32
+    if cpu_count <= 2 {
+        1
+    } else if cpu_count < 6 {
+        2
+    } else if cpu_count < 12 {
+        3
+    } else {
+        4
+    }
 }
 
 pub(crate) fn should_disable_dmabuf(has_render_node: bool, is_vm: bool) -> bool {
@@ -575,7 +583,7 @@ pub fn apply_tuning() -> bool {
     let profile = detect_hardware_profile();
 
     if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
-        std::env::set_var("MIMALLOC_PURGE_DELAY", "0");
+        std::env::set_var("MIMALLOC_PURGE_DELAY", "250");
     }
 
     crate::browser::network::apply_tls_hardening();
@@ -923,8 +931,11 @@ mod tests {
         assert_eq!(painting_threads_for(2), 1);
         assert_eq!(painting_threads_for(3), 2);
         assert_eq!(painting_threads_for(4), 2);
-        assert_eq!(painting_threads_for(8), 2);
-        assert_eq!(painting_threads_for(16), 2);
+        assert_eq!(painting_threads_for(5), 2);
+        assert_eq!(painting_threads_for(6), 3);
+        assert_eq!(painting_threads_for(8), 3);
+        assert_eq!(painting_threads_for(12), 4);
+        assert_eq!(painting_threads_for(16), 4);
     }
 
     #[test]
@@ -1035,7 +1046,7 @@ mod tests {
                 ("WEBKIT_LAYERS_TILE_SIZE".to_string(), "512".to_string()),
                 (
                     "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
-                    "2".to_string(),
+                    "3".to_string(),
                 ),
                 (
                     "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
@@ -1078,7 +1089,7 @@ mod tests {
                 ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
                 (
                     "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
-                    "2".to_string(),
+                    "3".to_string(),
                 ),
                 (
                     "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
@@ -1158,7 +1169,7 @@ mod tests {
                 ),
                 (
                     "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
-                    "2".to_string(),
+                    "3".to_string(),
                 ),
                 (
                     "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
@@ -1201,7 +1212,7 @@ mod tests {
                 ),
                 (
                     "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
-                    "2".to_string(),
+                    "3".to_string(),
                 ),
                 (
                     "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),

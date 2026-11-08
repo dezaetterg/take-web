@@ -19,7 +19,7 @@ pub const HARDENED_USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
 
 pub const HARDENED_TLS_PRIORITY: &str =
-    "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-CIPHER-ALL:+AES-256-GCM:+AES-128-GCM:+CHACHA20-POLY1305:-KX-ALL:+ECDHE-RSA:+ECDHE-ECDSA:-MAC-ALL:+AEAD";
+    "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-CIPHER-ALL:+AES-128-GCM:+AES-256-GCM:+CHACHA20-POLY1305:-KX-ALL:+ECDHE-ECDSA:+ECDHE-RSA:-MAC-ALL:+AEAD:-GROUP-ALL:+GROUP-X25519:+GROUP-SECP256R1:+GROUP-SECP384R1";
 
 pub fn apply_tls_hardening() {
     if std::env::var_os("G_TLS_GNUTLS_PRIORITY").is_none() {
@@ -62,21 +62,7 @@ impl NetworkManager {
         let cache_str = cache_dir.to_str();
         let data_str = data_dir.to_str();
 
-        // 1. Persistent NetworkSession using ~/.cache/takeweb/http-cache/
-        let session = NetworkSession::new(data_str, cache_str);
-
-        // 2. Intelligent Tracking Prevention (ITP)
-        session.set_itp_enabled(true);
-
-        // 3. Enable favicon database
-        if let Some(dm) = session.website_data_manager() {
-            dm.set_favicons_enabled(true);
-        }
-
-        // 4. Strict TLS policy for HTTPS-Only mode
-        session.set_tls_errors_policy(TLSErrorsPolicy::Fail);
-
-        // 5. Memory pressure configuration:
+        // 1. Memory pressure configuration (must be configured before creating NetworkSession):
         // Dynamically configured according to physical RAM and memory pressure:
         // <=4GB: 384MB, <=8GB: 512MB, >8GB: 768MB with progressive cleanup thresholds.
         let (limit_mb, cons_threshold, strict_threshold, kill_threshold) =
@@ -88,12 +74,27 @@ impl NetworkManager {
         pressure.set_kill_threshold(kill_threshold);
         pressure.set_strict_threshold(strict_threshold);
         pressure.set_conservative_threshold(cons_threshold);
-        pressure.set_poll_interval(10.0);
+        pressure.set_poll_interval(20.0);
         NetworkSession::set_memory_pressure_settings(&mut pressure);
+
+        // 2. Persistent NetworkSession using ~/.cache/takeweb/http-cache/
+        let session = NetworkSession::new(data_str, cache_str);
+
+        // 3. Intelligent Tracking Prevention (ITP)
+        session.set_itp_enabled(true);
+
+        // 4. Enable favicon database
+        if let Some(dm) = session.website_data_manager() {
+            dm.set_favicons_enabled(true);
+        }
+
+        // 5. Strict TLS policy for HTTPS-Only mode
+        session.set_tls_errors_policy(TLSErrorsPolicy::Fail);
 
         // 6. Asynchronously prune disk cache off the UI startup critical path
         let prune_path = cache_dir.clone();
         std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(15));
             Self::prune_disk_cache_dir(&prune_path, MAX_DISK_CACHE_BYTES);
         });
 
@@ -396,10 +397,14 @@ mod tests {
         assert!(HARDENED_TLS_PRIORITY.contains("VERS-TLS1.3"));
         assert!(HARDENED_TLS_PRIORITY.contains("VERS-TLS1.2"));
         assert!(HARDENED_TLS_PRIORITY.contains("-VERS-ALL"));
+        assert!(HARDENED_TLS_PRIORITY.contains("AES-128-GCM"));
         assert!(HARDENED_TLS_PRIORITY.contains("AES-256-GCM"));
         assert!(HARDENED_TLS_PRIORITY.contains("CHACHA20-POLY1305"));
         assert!(HARDENED_TLS_PRIORITY.contains("ECDHE"));
+        assert!(HARDENED_TLS_PRIORITY.contains("GROUP-X25519"));
+        assert!(HARDENED_TLS_PRIORITY.contains("GROUP-SECP256R1"));
 
+        std::env::remove_var("G_TLS_GNUTLS_PRIORITY");
         apply_tls_hardening();
         let prio = std::env::var("G_TLS_GNUTLS_PRIORITY").unwrap();
         assert_eq!(prio, HARDENED_TLS_PRIORITY);

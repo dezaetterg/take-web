@@ -144,6 +144,16 @@ impl BrowserEngine {
             s.set_enable_webrtc(true);
         }
 
+        // Internal UI pages (take://start, take://settings, take://trackers, take://translator)
+        // do not require GPU/WebGL compositing outside the test suite. Keeping them on CPU
+        // avoids spawning a SkiaGPUWorker/EGL thread in the short-lived take://start WebProcess
+        // that can segfault in EGL TLS destructors during Process Swap On Navigation (PSON).
+        if !test_mode {
+            internal_settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+            internal_settings.set_enable_2d_canvas_acceleration(false);
+            internal_settings.set_enable_webgl(false);
+        }
+
         if profile == BrowserProfile::Hardened {
             web_settings.set_user_agent(Some(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
@@ -733,10 +743,13 @@ impl BrowserEngine {
     /// Dynamically binds either internal_settings (where JS is always enabled for browser UI)
     /// or web_settings (where user preferences like JS disabling apply) to the WebView.
     pub fn apply_settings_for_uri(&self, view: &WebView, uri: &str) {
-        if Self::is_internal_uri(uri) {
-            view.set_settings(&self.internal_settings);
+        let target = if Self::is_internal_uri(uri) {
+            &self.internal_settings
         } else {
-            view.set_settings(&self.web_settings);
+            &self.web_settings
+        };
+        if webkit6::prelude::WebViewExt::settings(view).as_ref() != Some(target) {
+            view.set_settings(target);
         }
     }
 
@@ -749,12 +762,6 @@ impl BrowserEngine {
         self.web_settings.set_hardware_acceleration_policy(policy);
         self.web_settings.set_enable_2d_canvas_acceleration(enabled);
         self.web_settings.set_enable_webgl(enabled);
-
-        self.internal_settings
-            .set_hardware_acceleration_policy(policy);
-        self.internal_settings
-            .set_enable_2d_canvas_acceleration(enabled);
-        self.internal_settings.set_enable_webgl(enabled);
         log::info!("Hardware acceleration set to: {enabled}");
     }
 

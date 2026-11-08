@@ -611,12 +611,7 @@ impl Inner {
                 tab_load.clear_crashed();
                 tab_load.blocked_trackers.borrow_mut().clear();
                 if let Some(this) = weak.upgrade() {
-                    let uri_str = view.uri().map(|u| u.to_string()).unwrap_or_default();
-                    let effective = if uri_str.is_empty() {
-                        tab_load.logical_url()
-                    } else {
-                        uri_str
-                    };
+                    let effective = tab_load.logical_url();
                     this.engine.borrow().apply_settings_for_uri(view, &effective);
                     this.refresh_shield_popover();
                 }
@@ -633,17 +628,18 @@ impl Inner {
             if event == LoadEvent::Committed {
                 if let Some(uri) = view.uri() {
                     let logical = BrowserEngine::logical_url(&uri);
-                    if !logical.is_empty() && logical != "about:blank" {
+                    let prev_req = tab_load.logical_url();
+                    if !logical.is_empty()
+                        && logical != "about:blank"
+                        && !(logical == START_URL
+                            && !prev_req.is_empty()
+                            && prev_req != START_URL)
+                    {
                         tab_load.set_requested_url(&logical);
                     }
                 }
                 if let Some(this) = weak.upgrade() {
-                    let uri_str = view.uri().map(|u| u.to_string()).unwrap_or_default();
-                    let effective = if uri_str.is_empty() {
-                        tab_load.logical_url()
-                    } else {
-                        uri_str
-                    };
+                    let effective = tab_load.logical_url();
                     this.engine.borrow().apply_settings_for_uri(view, &effective);
                 }
             }
@@ -661,10 +657,19 @@ impl Inner {
             }
             if let Some(this) = weak.upgrade() {
                 if let Some(raw_uri) = view.uri() {
-                    let logical = BrowserEngine::logical_url(&raw_uri);
-                    if !logical.is_empty() && logical != "about:blank" {
-                        tab_load.set_requested_url(&logical);
-                    }
+                    let raw_logical = BrowserEngine::logical_url(&raw_uri);
+                    let prev_req = tab_load.logical_url();
+                    let logical = if raw_logical == START_URL
+                        && !prev_req.is_empty()
+                        && prev_req != START_URL
+                    {
+                        prev_req
+                    } else {
+                        if !raw_logical.is_empty() && raw_logical != "about:blank" {
+                            tab_load.set_requested_url(&raw_logical);
+                        }
+                        raw_logical.clone()
+                    };
                     let domain = FaviconManager::extract_domain(&logical);
                     if !domain.is_empty() && !BrowserEngine::is_internal_uri(&logical) {
                         if let Ok(Some(saved_zoom)) = this.db.get_domain_zoom(&domain) {
@@ -681,13 +686,16 @@ impl Inner {
                             }
                         }
                     }
-                    if logical == START_URL {
+                    if logical == START_URL && raw_logical == START_URL {
                         this.push_start_page_data(view);
                     } else if logical == TRACKERS_URL || logical == PRIVACY_URL {
                         this.push_trackers_page_data(view);
                     } else if logical == SETTINGS_URL || logical.starts_with("take://settings") {
                         this.push_settings_page_data(view);
-                    } else if logical.starts_with("http://") || logical.starts_with("https://") {
+                    } else if (raw_logical.starts_with("http://")
+                        || raw_logical.starts_with("https://"))
+                        && (logical.starts_with("http://") || logical.starts_with("https://"))
+                    {
                         let title = view
                             .title()
                             .map(|t| t.to_string())
@@ -733,15 +741,41 @@ impl Inner {
         let weak_crash = Rc::downgrade(self);
         let tab_crash = Rc::clone(tab);
         let page_crash = page_weak.clone();
-        view.connect_web_process_terminated(move |_view, reason| {
+        view.connect_web_process_terminated(move |view, reason| {
             log::warn!(
                 "WebProcess for tab #{} terminated with reason: {:?}",
                 tab_crash.id,
                 reason
             );
             match reason {
-                WebProcessTerminationReason::Crashed
-                | WebProcessTerminationReason::ExceededMemoryLimit => {
+                WebProcessTerminationReason::Crashed => {
+                    let target_url = tab_crash.logical_url();
+                    if tab_crash.should_auto_retry_crash(&target_url) {
+                        log::info!(
+                            "Auto-recovering tab #{} from WebProcess termination by reloading {}",
+                            tab_crash.id,
+                            target_url
+                        );
+                        if let Some(this) = weak_crash.upgrade() {
+                            this.engine
+                                .borrow()
+                                .apply_settings_for_uri(view, &target_url);
+                        }
+                        let tab_reload = Rc::clone(&tab_crash);
+                        glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(30),
+                            move || {
+                                tab_reload.load_url(&target_url);
+                            },
+                        );
+                        return;
+                    }
+                    tab_crash.mark_crashed(reason);
+                    if let Some(this) = if_selected(&weak_crash, &page_crash) {
+                        this.update_crash_banner(Some(reason));
+                    }
+                }
+                WebProcessTerminationReason::ExceededMemoryLimit => {
                     tab_crash.mark_crashed(reason);
                     if let Some(this) = if_selected(&weak_crash, &page_crash) {
                         this.update_crash_banner(Some(reason));
@@ -840,11 +874,17 @@ impl Inner {
                 }
                 PolicyDecisionType::NavigationAction => {
                     if let Some(nav_decision) = decision.downcast_ref::<NavigationPolicyDecision>() {
-                        let is_middle_click = nav_decision
-                            .navigation_action()
+                        let nav_action = nav_decision.navigation_action();
+                        let is_middle_click = nav_action
+                            .as_ref()
                             .map(|a| a.mouse_button() == 2)
                             .unwrap_or(false);
-                        if let Some(req) = nav_decision.navigation_action().and_then(|a| a.request()) {
+                        let is_main_frame = nav_action
+                            .as_ref()
+                            .and_then(|a| a.frame_name())
+                            .map(|f| f.is_empty() || f == "_self" || f == "_top" || f == "_main")
+                            .unwrap_or(true);
+                        if let Some(req) = nav_action.as_ref().and_then(|a| a.request()) {
                             if let Some(uri) = req.uri() {
                                 if is_middle_click {
                                     if let Some(this) = weak_policy.upgrade() {
@@ -852,9 +892,6 @@ impl Inner {
                                     }
                                     decision.ignore();
                                     return true;
-                                }
-                                if let Some(this) = weak_policy.upgrade() {
-                                    this.engine.borrow().apply_settings_for_uri(view, &uri);
                                 }
 
                                 let current_view_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
@@ -905,7 +942,7 @@ impl Inner {
 
                                 // 2. Block web pages from navigating to internal scheme via link clicks or form submissions
                                 if uri.starts_with("take://") {
-                                    let nav_type = nav_decision.navigation_action().map(|a| a.navigation_type());
+                                    let nav_type = nav_action.as_ref().map(|a| a.navigation_type());
                                     let is_external_link = !is_from_internal_page
                                         && !current_view_uri.is_empty()
                                         && (nav_type == Some(webkit6::NavigationType::LinkClicked)
@@ -953,6 +990,12 @@ impl Inner {
                                     };
 
                                     let final_target = cleaned_uri.unwrap_or(effective_uri);
+                                    if is_main_frame || is_from_internal_page {
+                                        if !final_target.starts_with("javascript:") && final_target != "about:blank" {
+                                            tab_policy.set_requested_url(&final_target);
+                                        }
+                                        this.engine.borrow().apply_settings_for_uri(view, &final_target);
+                                    }
                                     if final_target != uri.as_str() {
                                         log::info!("Navigation policy rewrite: {uri} -> {final_target}");
                                         decision.ignore();
@@ -961,6 +1004,9 @@ impl Inner {
                                     }
                                 } else if effective_uri != uri.as_str() {
                                     log::info!("HTTPS-Only: upgrading in-flight navigation from {uri} to {effective_uri}");
+                                    if is_main_frame || is_from_internal_page {
+                                        tab_policy.set_requested_url(&effective_uri);
+                                    }
                                     decision.ignore();
                                     view.load_uri(&effective_uri);
                                     return true;

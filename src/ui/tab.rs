@@ -47,6 +47,7 @@ pub struct BrowserTab {
     pub last_active: Cell<Instant>,
     pub has_dirty_form: Cell<bool>,
     pub last_media_position: Cell<Option<f64>>,
+    crash_retry: RefCell<Option<(String, Instant)>>,
 }
 
 impl BrowserTab {
@@ -136,6 +137,7 @@ impl BrowserTab {
             last_active: Cell::new(Instant::now()),
             has_dirty_form: Cell::new(false),
             last_media_position: Cell::new(None),
+            crash_retry: RefCell::new(None),
         }
     }
 
@@ -207,6 +209,7 @@ impl BrowserTab {
             last_active: Cell::new(Instant::now()),
             has_dirty_form: Cell::new(false),
             last_media_position: Cell::new(None),
+            crash_retry: RefCell::new(None),
         }
     }
 
@@ -283,6 +286,7 @@ impl BrowserTab {
             last_active: Cell::new(Instant::now()),
             has_dirty_form: Cell::new(false),
             last_media_position: Cell::new(None),
+            crash_retry: RefCell::new(None),
         }
     }
 
@@ -342,7 +346,13 @@ impl BrowserTab {
                 if let Some(uri) = view.uri() {
                     let logical = BrowserEngine::logical_url(&uri);
                     if !logical.is_empty() && logical != "about:blank" {
-                        *req_url.borrow_mut() = logical;
+                        let current_req = req_url.borrow().clone();
+                        if !(logical == START_URL
+                            && !current_req.is_empty()
+                            && current_req != START_URL)
+                        {
+                            *req_url.borrow_mut() = logical;
+                        }
                     }
                 }
                 Self::sync_title(&page, view);
@@ -362,17 +372,58 @@ impl BrowserTab {
             move |view| Self::sync_audio_indicator(&page, view)
         ));
 
-        web_view.connect_load_failed(|view, _event, failing_uri, error| {
+        let load_retry: Rc<RefCell<Option<(String, Instant)>>> = Rc::new(RefCell::new(None));
+        web_view.connect_load_failed(move |view, _event, failing_uri, error| {
             let domain = error.domain().as_str();
             let code = error.code();
+            let msg_lower = error.message().to_lowercase();
             // Don't show error page for user cancellations or download handoffs
             if (domain == "WebKitNetworkError" && code == 302)
                 || (domain == "g-io-error-quark" && code == 19)
                 || (domain == "WebKitPolicyError" && code == 102)
                 || (domain == "WebKitPluginError" && code == 204)
-                || error.message().to_lowercase().contains("cancelled")
+                || msg_lower.contains("cancelled")
             {
                 return false;
+            }
+
+            let is_tls_cert_error =
+                (domain == "g-tls-error-quark" && code == 2) || msg_lower.contains("certificate");
+            let is_http =
+                failing_uri.starts_with("http://") || failing_uri.starts_with("https://");
+
+            if is_http && !is_tls_cert_error {
+                let now = Instant::now();
+                let should_retry = {
+                    let mut guard = load_retry.borrow_mut();
+                    match *guard {
+                        Some((ref prev_uri, prev_time))
+                            if prev_uri == failing_uri
+                                && now.duration_since(prev_time).as_secs() < 8 =>
+                        {
+                            *guard = None;
+                            false
+                        }
+                        _ => {
+                            *guard = Some((failing_uri.to_string(), now));
+                            true
+                        }
+                    }
+                };
+                if should_retry {
+                    log::info!(
+                        "Auto-retrying transient load failure for '{failing_uri}': {error} ({domain}:{code})"
+                    );
+                    let view_retry = view.clone();
+                    let uri_retry = failing_uri.to_string();
+                    glib::timeout_add_local_once(
+                        std::time::Duration::from_millis(60),
+                        move || {
+                            view_retry.load_uri(&uri_retry);
+                        },
+                    );
+                    return true;
+                }
             }
 
             log::warn!("Load failed for '{failing_uri}': {error} ({domain}:{code})");
@@ -380,6 +431,22 @@ impl BrowserTab {
             view.load_alternate_html(&html, failing_uri, None);
             true
         });
+    }
+
+    pub fn should_auto_retry_crash(&self, url: &str) -> bool {
+        if url.is_empty() || url == "about:blank" || url == START_URL {
+            return false;
+        }
+        let now = Instant::now();
+        let mut guard = self.crash_retry.borrow_mut();
+        if let Some((ref prev_url, prev_time)) = *guard {
+            if prev_url == url && now.duration_since(prev_time).as_secs() < 10 {
+                *guard = None;
+                return false;
+            }
+        }
+        *guard = Some((url.to_string(), now));
+        true
     }
 
     pub fn mark_crashed(&self, reason: WebProcessTerminationReason) {
@@ -507,15 +574,23 @@ impl BrowserTab {
         if let Some(ref state) = *self.discarded_state.borrow() {
             return state.url.clone();
         }
+        let req = self.requested_url.borrow().clone();
         if let Some(ref view) = *self.web_view.borrow() {
             if let Some(uri) = view.uri() {
                 let logical = BrowserEngine::logical_url(&uri);
                 if !logical.is_empty() && logical != "about:blank" {
+                    if logical == START_URL
+                        && !req.is_empty()
+                        && req != "about:blank"
+                        && req != START_URL
+                    {
+                        return req;
+                    }
                     return logical;
                 }
             }
         }
-        self.requested_url.borrow().clone()
+        req
     }
 
     pub fn load_url(&self, target_url: &str) {
