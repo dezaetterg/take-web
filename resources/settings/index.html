@@ -720,8 +720,17 @@
                             </div>
                             <div class="about-text">
                                 <h2 class="about-title">Take Web</h2>
-                                <p class="about-version">{{settings.about_version}} 0.1.1 Beta (64-bit Linux)</p>
+                                <p class="about-version">{{settings.about_version}} 0.1.2 Beta (64-bit Linux)</p>
                                 <p class="about-tagline">{{settings.about_description}}</p>
+                            </div>
+                        </div>
+
+                        <div class="setting-row" id="update-available-banner" style="display: none; margin-bottom: 16px;">
+                            <div class="setting-info">
+                                <span class="setting-name" id="update-banner-text">{{settings.about_update_available}}</span>
+                            </div>
+                            <div class="setting-control">
+                                <a href="https://github.com/dezaetterg/take-web/releases/latest" id="update-download-link" class="btn btn-primary btn-sm" target="_blank">{{settings.about_update_download}}</a>
                             </div>
                         </div>
 
@@ -748,6 +757,7 @@
                         </div>
 
                         <div class="about-actions">
+                            <button type="button" class="btn btn-secondary" id="btn-check-updates">{{settings.about_check_updates_btn}}</button>
                             <a href="https://github.com/dezaetterg/take-web" class="btn btn-secondary" target="_blank">{{settings.about_repo_btn}}</a>
                             <a href="take://start" class="btn btn-primary">{{settings.about_startpage_btn}}</a>
                         </div>

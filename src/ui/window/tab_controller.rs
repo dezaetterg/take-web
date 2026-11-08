@@ -564,6 +564,33 @@ impl Inner {
         let update = chrome_update;
         view.connect_is_loading_notify(move |_| update());
 
+        let weak_zoom = Rc::downgrade(self);
+        let tab_zoom = Rc::clone(tab);
+        view.connect_zoom_level_notify(move |v| {
+            let Some(this) = weak_zoom.upgrade() else {
+                return;
+            };
+            let zoom = v.zoom_level();
+            if let Some(curr) = this.current_tab() {
+                if curr.id == tab_zoom.id {
+                    if let Some(menu) = this.app_menu.borrow().as_ref() {
+                        menu.set_zoom_text(&format!("{}%", (zoom * 100.0).round() as i32));
+                    }
+                }
+            }
+            let url = tab_zoom.logical_url();
+            let domain = FaviconManager::extract_domain(&url);
+            if !domain.is_empty()
+                && !BrowserEngine::is_internal_uri(&url)
+                && !tab_zoom.is_private
+                && !this.is_private_mode.get()
+            {
+                if let Err(err) = this.db.set_domain_zoom(&domain, zoom) {
+                    log::warn!("Failed to persist domain zoom for {domain}: {err}");
+                }
+            }
+        });
+
         let weak_app_title = Rc::downgrade(self);
         view.connect_title_notify(move |v| {
             if let Some(this) = weak_app_title.upgrade() {

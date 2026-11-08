@@ -377,20 +377,39 @@ impl Inner {
 
     pub(super) fn push_settings_page_data(&self, view: &webkit6::WebView) {
         let token = self.engine.borrow().ipc_token().to_string();
+        let update_info = self.latest_update.borrow().clone();
+        let enrich = move |payload: &mut serde_json::Value| {
+            if let Some(map) = payload.as_object_mut() {
+                map.insert(
+                    "ipc_token".to_string(),
+                    serde_json::Value::String(token.clone()),
+                );
+                if let Some(ref info) = update_info {
+                    map.insert(
+                        "update_available".to_string(),
+                        serde_json::Value::Bool(info.is_newer),
+                    );
+                    map.insert(
+                        "latest_version".to_string(),
+                        serde_json::Value::String(info.tag_name.clone()),
+                    );
+                    map.insert(
+                        "release_url".to_string(),
+                        serde_json::Value::String(info.release_url.clone()),
+                    );
+                }
+            }
+        };
         if self.async_db.is_enabled() {
             let view = view.clone();
             self.async_db
                 .query(page_data::settings_page_payload, move |mut payload| {
-                    if let Some(map) = payload.as_object_mut() {
-                        map.insert("ipc_token".to_string(), serde_json::Value::String(token));
-                    }
+                    enrich(&mut payload);
                     Self::dispatch_payload(&view, "updateSettingsPageData", payload);
                 });
         } else {
             let mut payload = page_data::settings_page_payload(&self.db);
-            if let Some(map) = payload.as_object_mut() {
-                map.insert("ipc_token".to_string(), serde_json::Value::String(token));
-            }
+            enrich(&mut payload);
             Self::dispatch_payload(view, "updateSettingsPageData", payload);
         }
     }
@@ -497,7 +516,7 @@ impl Inner {
         });
     }
 
-    pub(super) fn on_setting_changed(&self, key: &str, value: &str) {
+    pub(super) fn on_setting_changed(self: &Rc<Self>, key: &str, value: &str) {
         log::info!("Setting updated from WebKit: {key} = {value}");
 
         let is_known_key = matches!(
@@ -506,6 +525,7 @@ impl Inner {
                 | "clear_tracker_stats"
                 | "clear_site_permissions"
                 | "clear_cache"
+                | "check_updates"
                 | "theme"
                 | "default_zoom"
                 | "omnibox_suggestions"
@@ -534,6 +554,11 @@ impl Inner {
         );
         if !is_known_key {
             log::warn!("SECURITY ALERT: Rejected unknown setting key: {key}");
+            return;
+        }
+
+        if key == "check_updates" {
+            self.check_for_updates(true);
             return;
         }
 
@@ -1700,6 +1725,7 @@ impl Inner {
         };
         web_view.set_hexpand(true);
         web_view.set_vexpand(true);
+        BrowserTab::attach_ctrl_scroll_zoom(&web_view);
 
         // Floating mini-controls in top-right corner of the right pane
         let floating_bar = GtkBox::new(Orientation::Horizontal, 4);

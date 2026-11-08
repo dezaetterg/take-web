@@ -12,6 +12,7 @@ pub mod reader;
 pub mod scheme_handler;
 pub mod session_manager;
 pub mod translator;
+pub mod updater;
 
 #[allow(unused_imports)]
 pub use download_manager::DownloadManager;

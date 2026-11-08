@@ -6,7 +6,7 @@
 
 Браузер для Linux на GTK4, Libadwaita и WebKitGTK. Вертикальные вкладки, блокировка трекеров на уровне движка, перевод страниц без облака.
 
-[![Version](https://img.shields.io/badge/version-0.1.1--beta-blue.svg?style=flat-square)](https://github.com/dezaetterg/take-web/releases)
+[![Version](https://img.shields.io/badge/version-0.1.2--beta-blue.svg?style=flat-square)](https://github.com/dezaetterg/take-web/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green.svg?style=flat-square)](LICENSE)
 [![CI](https://img.shields.io/github/actions/workflow/status/dezaetterg/take-web/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/dezaetterg/take-web/actions)
 
@@ -84,10 +84,10 @@
 
 ```bash
 # Debian, Ubuntu
-sudo apt install ./takeweb_0.1.1_amd64.deb
+sudo apt install ./takeweb_0.1.2_amd64.deb
 
 # любой дистрибутив
-chmod +x TakeWeb-0.1.1-x86_64.AppImage && ./TakeWeb-0.1.1-x86_64.AppImage
+chmod +x TakeWeb-0.1.2-x86_64.AppImage && ./TakeWeb-0.1.2-x86_64.AppImage
 ```
 
 Из исходников, без root:

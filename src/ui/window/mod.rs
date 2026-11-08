@@ -120,6 +120,7 @@ pub(crate) struct Inner {
     pub(super) split_web_view: RefCell<Option<webkit6::WebView>>,
     pub(super) is_reader_active: Cell<bool>,
     pub(super) mpris_controller: RefCell<Option<Arc<crate::browser::mpris::MprisController>>>,
+    pub(super) latest_update: RefCell<Option<crate::browser::updater::ReleaseUpdateInfo>>,
 }
 
 pub struct BrowserWindow {
@@ -458,6 +459,7 @@ impl BrowserWindow {
             split_web_view: RefCell::new(None),
             is_reader_active: Cell::new(false),
             mpris_controller: RefCell::new(None),
+            latest_update: RefCell::new(None),
         });
 
         // Connect dynamic memory pressure tuning to the engine
@@ -606,6 +608,15 @@ impl BrowserWindow {
             });
         }
 
+        if !is_test_suite {
+            let weak_update = Rc::downgrade(&inner);
+            glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
+                if let Some(this) = weak_update.upgrade() {
+                    this.check_for_updates(false);
+                }
+            });
+        }
+
         Self { inner }
     }
 
@@ -679,6 +690,49 @@ impl BrowserWindow {
 impl Inner {
     pub(super) fn toast(&self, text: &str) {
         self.toast_overlay.add_toast(adw::Toast::new(text));
+    }
+
+    pub(super) fn show_update_toast(self: &Rc<Self>, release_url: &str) {
+        let toast = adw::Toast::new(crate::i18n::tr("app.update_available"));
+        toast.set_button_label(Some(crate::i18n::tr("app.update_download")));
+        toast.set_timeout(12);
+        let weak = Rc::downgrade(self);
+        let url = release_url.to_string();
+        toast.connect_button_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.open_tab(&url, None, true);
+            }
+        });
+        self.toast_overlay.add_toast(toast);
+    }
+
+    pub(super) fn check_for_updates(self: &Rc<Self>, manual: bool) {
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = crate::browser::updater::fetch_latest_release().await;
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            match result {
+                Ok(info) => {
+                    let is_newer = info.is_newer;
+                    let release_url = info.release_url.clone();
+                    *this.latest_update.borrow_mut() = Some(info);
+                    this.refresh_settings_pages();
+                    if is_newer {
+                        this.show_update_toast(&release_url);
+                    } else if manual {
+                        this.toast(crate::i18n::tr("app.update_up_to_date"));
+                    }
+                }
+                Err(err) => {
+                    log::debug!("Update check failed: {err}");
+                    if manual {
+                        this.toast(crate::i18n::tr("app.update_check_failed"));
+                    }
+                }
+            }
+        });
     }
 
     pub(super) fn update_crash_banner(&self, reason: Option<WebProcessTerminationReason>) {

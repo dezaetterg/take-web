@@ -53,7 +53,11 @@
     "save_page_failed": "Failed to save page",
     "crash_oom": "Page was terminated due to low memory",
     "crash_process": "Web page process terminated unexpectedly",
-    "crash_killed": "Web page process was forcefully stopped"
+    "crash_killed": "Web page process was forcefully stopped",
+    "update_available": "A new version of TakeWeb is available!",
+    "update_download": "Download",
+    "update_up_to_date": "TakeWeb is up to date",
+    "update_check_failed": "Failed to check for updates"
   },
   "menu": {
     "new_tab": "New Tab",
@@ -466,6 +470,9 @@
     "about_memory_val": "Adaptive Background Suspension (MemoryManager)",
     "about_repo_btn": "Source Repository",
     "about_startpage_btn": "Start Page",
+    "about_check_updates_btn": "Check for Updates",
+    "about_update_available": "A new version of TakeWeb is available!",
+    "about_update_download": "Download",
     "toast_saved": "Settings saved"
   },
   "startpage": {

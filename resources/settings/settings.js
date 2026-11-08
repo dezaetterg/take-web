@@ -952,6 +952,16 @@
             renderBergamotModels(data.bergamot_models, data.bergamot_total_size);
         }
 
+        // Update checker banner
+        const updateBanner = document.getElementById('update-available-banner');
+        const updateLink = document.getElementById('update-download-link');
+        if (updateBanner) {
+            updateBanner.style.display = data.update_available ? 'flex' : 'none';
+        }
+        if (updateLink && data.release_url) {
+            updateLink.href = data.release_url;
+        }
+
         // Privacy Level Slider
         if (data.privacy_level !== undefined && data.privacy_level !== null) {
             if (data.privacy_level === 'custom') {
@@ -973,19 +983,26 @@
 
     function initCacheClear() {
         const btn = document.getElementById('btn-clean-cache');
-        if (!btn) return;
-        const originalText = btn.textContent;
-        btn.addEventListener('click', () => {
-            btn.disabled = true;
-            btn.textContent = '...';
-            notifySettingChanged('clear_cache', 'true');
-            setTimeout(() => {
-                btn.disabled = false;
-                btn.textContent = originalText;
-                const toastMsg = document.getElementById('settings-toast');
-                if (toastMsg) showToast(toastMsg.textContent);
-            }, 400);
-        });
+        if (btn) {
+            const originalText = btn.textContent;
+            btn.addEventListener('click', () => {
+                btn.disabled = true;
+                btn.textContent = '...';
+                notifySettingChanged('clear_cache', 'true');
+                setTimeout(() => {
+                    btn.disabled = false;
+                    btn.textContent = originalText;
+                    const toastMsg = document.getElementById('settings-toast');
+                    if (toastMsg) showToast(toastMsg.textContent);
+                }, 400);
+            });
+        }
+        const updateBtn = document.getElementById('btn-check-updates');
+        if (updateBtn) {
+            updateBtn.addEventListener('click', () => {
+                notifySettingChanged('check_updates', 'true');
+            });
+        }
     }
 
     function initTextInputs() {

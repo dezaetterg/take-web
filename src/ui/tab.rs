@@ -290,12 +290,50 @@ impl BrowserTab {
         }
     }
 
+    pub fn compute_next_zoom(current: f64, dy: f64) -> Option<f64> {
+        if dy < 0.0 {
+            Some(((current + 0.1).min(3.0) * 100.0).round() / 100.0)
+        } else if dy > 0.0 {
+            Some(((current - 0.1).max(0.3) * 100.0).round() / 100.0)
+        } else {
+            None
+        }
+    }
+
+    pub fn attach_ctrl_scroll_zoom(web_view: &WebView) {
+        if web_view.has_css_class("take-ctrl-zoom-ready") {
+            return;
+        }
+        web_view.add_css_class("take-ctrl-zoom-ready");
+
+        let scroll = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
+        scroll.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let view_weak = web_view.downgrade();
+        scroll.connect_scroll(move |ctrl, _dx, dy| {
+            if !ctrl
+                .current_event_state()
+                .contains(gtk4::gdk::ModifierType::CONTROL_MASK)
+            {
+                return glib::Propagation::Proceed;
+            }
+            if let Some(view) = view_weak.upgrade() {
+                if let Some(next_zoom) = Self::compute_next_zoom(view.zoom_level(), dy) {
+                    view.set_zoom_level(next_zoom);
+                }
+            }
+            glib::Propagation::Stop
+        });
+        web_view.add_controller(scroll);
+    }
+
     fn connect_view_signals(
         page: &adw::TabPage,
         web_view: &WebView,
         is_private: bool,
         requested_url: &Rc<RefCell<String>>,
     ) {
+        Self::attach_ctrl_scroll_zoom(web_view);
+
         web_view.connect_title_notify(clone!(
             #[weak]
             page,
@@ -680,5 +718,14 @@ mod tests {
         assert_eq!(cloned.url, "https://example.com/form");
         assert_eq!(cloned.media_progress_secs, Some(42.5));
         assert_eq!(cloned.scroll_y, 150);
+    }
+
+    #[test]
+    fn test_compute_next_zoom() {
+        assert_eq!(BrowserTab::compute_next_zoom(1.0, -1.0), Some(1.1));
+        assert_eq!(BrowserTab::compute_next_zoom(1.0, 1.0), Some(0.9));
+        assert_eq!(BrowserTab::compute_next_zoom(3.0, -1.0), Some(3.0));
+        assert_eq!(BrowserTab::compute_next_zoom(0.3, 1.0), Some(0.3));
+        assert_eq!(BrowserTab::compute_next_zoom(1.0, 0.0), None);
     }
 }

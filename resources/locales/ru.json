@@ -53,7 +53,11 @@
     "save_page_failed": "Не удалось сохранить страницу",
     "crash_oom": "Страница была закрыта из-за нехватки оперативной памяти",
     "crash_process": "Процесс веб-страницы неожиданно завершил работу",
-    "crash_killed": "Процесс веб-страницы был принудительно остановлен"
+    "crash_killed": "Процесс веб-страницы был принудительно остановлен",
+    "update_available": "Доступна новая версия TakeWeb!",
+    "update_download": "Скачать",
+    "update_up_to_date": "Установлена актуальная версия TakeWeb",
+    "update_check_failed": "Не удалось проверить наличие обновлений"
   },
   "menu": {
     "new_tab": "Новая вкладка",
@@ -466,6 +470,9 @@
     "about_memory_val": "Адаптивная выгрузка фона (MemoryManager)",
     "about_repo_btn": "Репозиторий проекта",
     "about_startpage_btn": "Начальная страница",
+    "about_check_updates_btn": "Проверить обновления",
+    "about_update_available": "Доступна новая версия TakeWeb!",
+    "about_update_download": "Скачать",
     "toast_saved": "Настройки сохранены"
   },
   "startpage": {

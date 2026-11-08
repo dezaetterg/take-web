@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist"
-VERSION="0.1.1"
+VERSION="0.1.2"
 APP_NAME="takeweb"
 BIN_SRC="${ROOT_DIR}/target/release/takeweb"
 
@@ -281,6 +281,8 @@ install -m 644 share/icons/hicolor/scalable/apps/takeweb.svg %{buildroot}%{_data
 %{_datadir}/icons/hicolor/*/apps/takeweb.*
 
 %changelog
+* Sun Nov 08 2026 TakeWeb Team <contact@takeweb.org> - 0.1.2-1
+- Release 0.1.2: PSON crash fix, TLS X25519 speedup, safe tab discarding with session state & form guard, install.sh rustup check, site exceptions, Ctrl+Zoom, and GitHub update checker
 * Thu Nov 05 2026 TakeWeb Team <contact@takeweb.org> - 0.1.1-1
 - Release 0.1.1: memory optimizations, mimalloc, lazy tab loading, true tab discarding
 * Wed Nov 04 2026 TakeWeb Team <contact@takeweb.org> - 0.1.0-1
