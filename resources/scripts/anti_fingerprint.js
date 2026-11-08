@@ -262,304 +262,51 @@
         }, { capture: true, passive: true });
     }
 
-    // --- 5. Font Enumeration & Probing Shield ---
-    // Standard macOS whitelist: Arial, Helvetica, Times New Roman, Courier New, etc.
-    // Standard Tor / RFP golden font set (yields lowest identifying entropy: 8.58 bits)
+    // --- 5. Lightweight Font Enumeration Shield ---
+    // Restricts FontFaceSet.check and Local Font Access API to the base macOS web-safe font set.
+    // DOM geometry getters and CSS style setters are left unhooked to preserve native C++ layout speed.
     const ALLOWED_MACOS_FONTS = new Set([
-        'arial', 'courier new', 'times new roman',
-        'sans-serif', 'serif', 'monospace', 'system-ui',
+        'arial', 'courier', 'courier new', 'times', 'times new roman',
+        'helvetica', 'helvetica neue', 'georgia', 'verdana', 'trebuchet ms',
+        'palatino', 'palatino linotype', 'lucida grande', 'gill sans',
+        'optima', 'futura', 'baskerville', 'american typewriter',
+        'menlo', 'monaco', 'sf pro', 'sf pro text', 'sf pro display', 'sf mono',
+        'sans-serif', 'serif', 'monospace', 'system-ui', 'cursive', 'fantasy',
         'apple-system', '-apple-system', 'blinkmacsystemfont'
     ]);
 
-    // Forbidden fonts explicitly blacklisted (Linux/Windows fonts commonly probed)
-    const FORBIDDEN_FONTS = new Set([
-        'courier', 'palatino',
-        'bitstream vera sans mono', 'bitstream vera sans', 'bitstream vera serif',
-        'bookman old style', 'palatino linotype',
-        'dejavu sans', 'dejavu sans mono', 'dejavu serif',
-        'liberation sans', 'liberation mono', 'liberation serif',
-        'ubuntu', 'ubuntu mono', 'ubuntu condensed', 'cantarell',
-        'noto sans', 'noto serif', 'noto mono', 'noto color emoji',
-        'droidsans', 'droid serif', 'freesans', 'freemono', 'freeserif',
-        'urw bookman', 'urw gothic', 'nimbus roman', 'nimbus sans', 'nimbus mono',
-        'century gothic', 'consolas', 'segoe ui', 'calibri', 'cambria'
-    ]);
-
-    function isAllowedMacFont(fontName) {
-        if (!fontName) return true;
-        const cleaned = fontName.replace(/['"]/g, '').trim().toLowerCase();
-        if (FORBIDDEN_FONTS.has(cleaned)) return false;
-        return ALLOWED_MACOS_FONTS.has(cleaned);
-    }
-
-    function extractFontFamilies(fontStr) {
-        if (!fontStr || typeof fontStr !== 'string') return [];
-        const cleaned = fontStr.replace(/^[a-zA-Z0-9_\-\s]*(?:\d+(?:\.\d+)?(?:px|pt|em|rem|%|vh|vw)\s*)+/i, '');
-        return (cleaned || fontStr).split(',').map(s => s.replace(/['"]/g, '').trim().toLowerCase()).filter(Boolean);
-    }
-
-    function hasForbiddenFont(el) {
-        if (!el || !el.style) return false;
-        const ff = (el.style.fontFamily || el.style.font || '').toLowerCase();
-        if (!ff) return false;
-        const families = extractFontFamilies(ff);
-        for (const fam of families) {
-            if (fam === 'monospace' || fam === 'sans-serif' || fam === 'serif') continue;
-            if (FORBIDDEN_FONTS.has(fam) || !isAllowedMacFont(fam)) {
-                recordDefense('fonts', 1);
-                return true;
-            }
-        }
-        for (const f of FORBIDDEN_FONTS) {
-            if (f.includes(' ') && ff.includes(f)) {
-                recordDefense('fonts', 1);
-                return true;
-            }
-        }
-        return false;
-    }
-
-    function sanitizeFontString(fontStr) {
-        if (!fontStr || typeof fontStr !== 'string') return fontStr;
-        const families = extractFontFamilies(fontStr);
-        let changed = false;
-        let sanitized = fontStr;
-        for (const fam of families) {
-            if (fam === 'monospace' || fam === 'sans-serif' || fam === 'serif') continue;
-            if (FORBIDDEN_FONTS.has(fam) || !isAllowedMacFont(fam)) {
-                changed = true;
-                const escaped = fam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                const re = new RegExp(`['"]?${escaped}['"]?`, 'gi');
-                sanitized = sanitized.replace(re, 'monospace');
-            }
-        }
-        if (changed) {
-            recordDefense('fonts', 1);
-            return sanitized;
-        }
-        return fontStr;
-    }
-
-    // No synthetic font inflation; only the standard RFP/Tor golden fonts are permitted
-    const SIMULATED_MACOS_FONTS = new Set();
-
-    function isSimulatedFont(el) {
-        return false;
-    }
-
-    // 5a. Intercept HTMLElement.prototype.offsetWidth and offsetHeight (EFF DOM span probe)
-    const offsetWidthDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth') ||
-                            Object.getOwnPropertyDescriptor(Element.prototype, 'offsetWidth');
-    if (offsetWidthDesc && offsetWidthDesc.get) {
-        const origGetOffsetWidth = offsetWidthDesc.get;
-        const hookedGetOffsetWidth = function() {
-            if (hasForbiddenFont(this)) {
-                const prevFF = this.style.fontFamily;
-                const prevFont = this.style.font;
-                let fallback = 'monospace';
-                if (prevFF) {
-                    if (prevFF.includes('sans-serif')) fallback = 'sans-serif';
-                    else if (prevFF.includes('serif')) fallback = 'serif';
-                }
-                this.style.fontFamily = fallback;
-                if (prevFont) {
-                    this.style.font = prevFont.replace(/['"][^'"]+['"]/g, fallback);
-                }
-                const width = origGetOffsetWidth.call(this);
-                this.style.fontFamily = prevFF;
-                if (prevFont) this.style.font = prevFont;
-                return width;
-            }
-            if (isSimulatedFont(this)) {
-                return origGetOffsetWidth.call(this) + 14;
-            }
-            return origGetOffsetWidth.call(this);
-        };
-        Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
-            get: registerNative(hookedGetOffsetWidth, 'get offsetWidth'),
-            enumerable: offsetWidthDesc.enumerable,
-            configurable: offsetWidthDesc.configurable
-        });
-    }
-
-    const offsetHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight') ||
-                             Object.getOwnPropertyDescriptor(Element.prototype, 'offsetHeight');
-    if (offsetHeightDesc && offsetHeightDesc.get) {
-        const origGetOffsetHeight = offsetHeightDesc.get;
-        const hookedGetOffsetHeight = function() {
-            if (hasForbiddenFont(this)) {
-                const prevFF = this.style.fontFamily;
-                const prevFont = this.style.font;
-                let fallback = 'monospace';
-                if (prevFF) {
-                    if (prevFF.includes('sans-serif')) fallback = 'sans-serif';
-                    else if (prevFF.includes('serif')) fallback = 'serif';
-                }
-                this.style.fontFamily = fallback;
-                if (prevFont) {
-                    this.style.font = prevFont.replace(/['"][^'"]+['"]/g, fallback);
-                }
-                const height = origGetOffsetHeight.call(this);
-                this.style.fontFamily = prevFF;
-                if (prevFont) this.style.font = prevFont;
-                return height;
-            }
-            if (isSimulatedFont(this)) {
-                return origGetOffsetHeight.call(this) + 2;
-            }
-            return origGetOffsetHeight.call(this);
-        };
-        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-            get: registerNative(hookedGetOffsetHeight, 'get offsetHeight'),
-            enumerable: offsetHeightDesc.enumerable,
-            configurable: offsetHeightDesc.configurable
-        });
-    }
-
-    if (typeof Element !== 'undefined' && Element.prototype.getBoundingClientRect) {
-        const origGetBoundingClientRect = Element.prototype.getBoundingClientRect;
-        const hookedGetBoundingClientRect = function() {
-            if (hasForbiddenFont(this)) {
-                const prevFF = this.style.fontFamily;
-                const prevFont = this.style.font;
-                let fallback = 'monospace';
-                if (prevFF) {
-                    if (prevFF.includes('sans-serif')) fallback = 'sans-serif';
-                    else if (prevFF.includes('serif')) fallback = 'serif';
-                }
-                this.style.fontFamily = fallback;
-                if (prevFont) {
-                    this.style.font = prevFont.replace(/['"][^'"]+['"]/g, fallback);
-                }
-                const rect = origGetBoundingClientRect.apply(this, arguments);
-                this.style.fontFamily = prevFF;
-                if (prevFont) this.style.font = prevFont;
-                return rect;
-            }
-            if (isSimulatedFont(this)) {
-                const rect = origGetBoundingClientRect.apply(this, arguments);
-                return new DOMRect(rect.x, rect.y, rect.width + 14, rect.height + 2);
-            }
-            return origGetBoundingClientRect.apply(this, arguments);
-        };
-        Element.prototype.getBoundingClientRect = registerNative(hookedGetBoundingClientRect, 'getBoundingClientRect');
-    }
-
-    // 5b. Intercept document.fonts.check
     if (typeof document !== 'undefined' && document.fonts && document.fonts.check) {
         const origFontsCheck = document.fonts.check;
         const hookedFontsCheck = function(font, text) {
             if (typeof font === 'string') {
-                const fontLower = font.toLowerCase();
-                const families = extractFontFamilies(fontLower);
-                for (const fam of families) {
-                    if (fam === 'monospace' || fam === 'sans-serif' || fam === 'serif') continue;
-                    if (FORBIDDEN_FONTS.has(fam)) {
+                const parts = font.toLowerCase().split(',');
+                for (let i = 0; i < parts.length; i++) {
+                    const tokens = parts[i].trim().split(/\s+/);
+                    let fam = parts[i].trim();
+                    for (let j = 0; j < tokens.length; j++) {
+                        if (/^\d+(?:\.\d+)?(?:px|pt|em|rem|%|vh|vw)$/.test(tokens[j])) {
+                            fam = tokens.slice(j + 1).join(' ');
+                            break;
+                        }
+                    }
+                    fam = fam.replace(/^['"]+|['"]+$/g, '').trim();
+                    if (fam && !ALLOWED_MACOS_FONTS.has(fam)) {
                         recordDefense('fonts', 1);
                         return false;
-                    }
-                    if (SIMULATED_MACOS_FONTS.has(fam)) {
-                        return true;
-                    }
-                    if (!isAllowedMacFont(fam)) {
-                        recordDefense('fonts', 1);
-                        return false;
-                    }
-                }
-                for (const f of FORBIDDEN_FONTS) {
-                    if (f.includes(' ') && fontLower.includes(f)) {
-                        recordDefense('fonts', 1);
-                        return false;
-                    }
-                }
-                for (const f of SIMULATED_MACOS_FONTS) {
-                    if (f.includes(' ') && fontLower.includes(f)) {
-                        return true;
                     }
                 }
             }
             return origFontsCheck.apply(this, arguments);
         };
-        document.fonts.check = registerNative(hookedFontsCheck, 'check');
+        document.fonts.check = registerNative(hookedFontsCheck, 'check', origFontsCheck);
     }
 
-    // 5c. Intercept Canvas measureText
-    if (typeof CanvasRenderingContext2D !== 'undefined') {
-        const origMeasureText = CanvasRenderingContext2D.prototype.measureText;
-        const hookedMeasureText = function(text) {
-            const fontStr = this.font || '';
-            const sanitized = sanitizeFontString(fontStr);
-            if (sanitized !== fontStr) {
-                const prev = this.font;
-                this.font = sanitized;
-                const res = origMeasureText.apply(this, arguments);
-                this.font = prev;
-                return res;
-            }
-            return origMeasureText.apply(this, arguments);
+    if (typeof window !== 'undefined' && 'queryLocalFonts' in window) {
+        const hookedQueryLocalFonts = function() {
+            recordDefense('fonts', 1);
+            return Promise.resolve([]);
         };
-        CanvasRenderingContext2D.prototype.measureText = registerNative(hookedMeasureText, 'measureText');
-    }
-
-    // 5d. Intercept DOM CSSStyleDeclaration font family setters
-    if (typeof CSSStyleDeclaration !== 'undefined') {
-        const origSetProperty = CSSStyleDeclaration.prototype.setProperty;
-        const hookedSetProperty = function(property, value, priority) {
-            if (typeof property === 'string' && property.toLowerCase() === 'font-family' && typeof value === 'string') {
-                value = sanitizeFontString(value);
-            }
-            return origSetProperty.call(this, property, value, priority);
-        };
-        CSSStyleDeclaration.prototype.setProperty = registerNative(hookedSetProperty, 'setProperty');
-
-        const ffDesc = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'fontFamily');
-        if (ffDesc && ffDesc.set) {
-            const origFontFamilySet = ffDesc.set;
-            const hookedFontFamilySet = function(value) {
-                if (typeof value === 'string') {
-                    value = sanitizeFontString(value);
-                }
-                return origFontFamilySet.call(this, value);
-            };
-            Object.defineProperty(CSSStyleDeclaration.prototype, 'fontFamily', {
-                get: ffDesc.get,
-                set: registerNative(hookedFontFamilySet, 'set fontFamily'),
-                enumerable: ffDesc.enumerable,
-                configurable: ffDesc.configurable
-            });
-        }
-
-        const cssTextDesc = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'cssText');
-        if (cssTextDesc && cssTextDesc.set) {
-            const origCssTextSet = cssTextDesc.set;
-            const hookedCssTextSet = function(value) {
-                if (typeof value === 'string' && /font-family/i.test(value)) {
-                    value = value.replace(/font-family\s*:\s*([^;]+)/gi, function(m, val) {
-                        return 'font-family: ' + sanitizeFontString(val);
-                    });
-                }
-                return origCssTextSet.call(this, value);
-            };
-            Object.defineProperty(CSSStyleDeclaration.prototype, 'cssText', {
-                get: cssTextDesc.get,
-                set: registerNative(hookedCssTextSet, 'set cssText'),
-                enumerable: cssTextDesc.enumerable,
-                configurable: cssTextDesc.configurable
-            });
-        }
-    }
-
-    if (typeof Element !== 'undefined' && Element.prototype.setAttribute) {
-        const origSetAttribute = Element.prototype.setAttribute;
-        const hookedSetAttribute = function(name, value) {
-            if (typeof name === 'string' && name.toLowerCase() === 'style' && typeof value === 'string' && /font-family/i.test(value)) {
-                value = value.replace(/font-family\s*:\s*([^;]+)/gi, function(m, val) {
-                    return 'font-family: ' + sanitizeFontString(val);
-                });
-            }
-            return origSetAttribute.call(this, name, value);
-        };
-        Element.prototype.setAttribute = registerNative(hookedSetAttribute, 'setAttribute');
+        window.queryLocalFonts = registerNative(hookedQueryLocalFonts, 'queryLocalFonts');
     }
 
     // --- 6. Canvas Fingerprinting Protection ---

@@ -96,15 +96,13 @@ mod tests {
     #[test]
     fn test_font_shield_present() {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("fonts.check"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("measureText"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("offsetWidth"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("offsetHeight"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("queryLocalFonts"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("ALLOWED_MACOS_FONTS"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("'courier'"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("'palatino'"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("bitstream vera sans mono"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("bookman old style"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("palatino linotype"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("offsetWidth"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("offsetHeight"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("getBoundingClientRect"));
     }
 
     #[test]
@@ -162,8 +160,9 @@ mod tests {
 
     #[test]
     fn test_timer_coarsening_present() {
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("TIMER_RESOLUTION_MS"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("TIMER_RESOLUTION_MS = 20"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("performance.now"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("requestAnimationFrame"));
     }
 
     #[test]
