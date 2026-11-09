@@ -7,12 +7,12 @@ use gtk4::prelude::*;
 use webkit6::prelude::*;
 use webkit6::WebView;
 
-/// Duration of inactivity before a background tab enters Light Suspend.
-pub const INACTIVE_TIMEOUT: Duration = Duration::from_secs(20);
-/// Duration after entering Light Suspend before a background tab enters Warm/Deep Hibernation.
-pub const HIBERNATION_TIMEOUT: Duration = Duration::from_secs(600);
-/// Accelerated hibernation timeout under low memory or with many background tabs.
-pub const FAST_HIBERNATION_TIMEOUT: Duration = Duration::from_secs(60);
+/// Duration of inactivity before a background tab enters Light Suspend (5 minutes).
+pub const INACTIVE_TIMEOUT: Duration = Duration::from_secs(300);
+/// Duration after entering Light Suspend before a background tab enters Warm/Deep Hibernation (15 minutes).
+pub const HIBERNATION_TIMEOUT: Duration = Duration::from_secs(900);
+/// Accelerated hibernation timeout under low memory or with many background tabs (2 minutes).
+pub const FAST_HIBERNATION_TIMEOUT: Duration = Duration::from_secs(120);
 /// Periodic interval for checking tab activity and host memory.
 pub const POLL_INTERVAL_SECONDS: u32 = 15;
 
@@ -202,7 +202,7 @@ impl MemoryManager {
             }
         }
         if self.low_memory_mode.get() || bg_count > 12 {
-            Duration::from_secs(10)
+            Duration::from_secs(60)
         } else {
             INACTIVE_TIMEOUT
         }
@@ -378,8 +378,9 @@ impl MemoryManager {
         log::info!("MemoryManager: Tab id={id} inactive -> Light Suspended");
     }
 
-    /// Warm Hibernation: keeps DOM/JS alive in RAM while setting the WebView widget invisible.
-    /// WebKit automatically stops compositing, frees backing store GPU textures, and throttles timers.
+    /// Warm Hibernation: keeps DOM/JS alive in RAM without unparenting or hiding the widget.
+    /// In adw::TabView, background tabs are already not rendered to screen.
+    /// Pauses background HTML5 audio/video and trims heap memory while avoiding WebKit surface drops.
     fn park_tab_in_page_cache_internal(
         tab: &mut TrackedTab,
         id: u64,
@@ -390,13 +391,12 @@ impl MemoryManager {
             saved_url: uri_str.to_string(),
         };
         tab.last_suspended = Some(Instant::now());
-        view.set_visible(false);
         let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};if(window.gc){try{window.gc();}catch(_){}}";
         view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
         crate::browser::performance::trim_process_memory();
 
         log::info!(
-            "MemoryManager: Tab id={id} ({uri_str}) -> ParkedInPageCache (zero-reload warm sleep, backing store freed)"
+            "MemoryManager: Tab id={id} ({uri_str}) -> ParkedInPageCache (zero-reload warm sleep, backing store preserved)"
         );
     }
 
@@ -427,7 +427,6 @@ impl MemoryManager {
         };
 
         view.set_visible(true);
-        view.queue_resize();
         view.queue_draw();
 
         if tab.was_muted_by_manager {
@@ -593,9 +592,9 @@ mod tests {
 
     #[test]
     fn test_inactivity_duration_constants() {
-        assert_eq!(INACTIVE_TIMEOUT, Duration::from_secs(20));
-        assert_eq!(HIBERNATION_TIMEOUT, Duration::from_secs(600));
-        assert_eq!(FAST_HIBERNATION_TIMEOUT, Duration::from_secs(60));
+        assert_eq!(INACTIVE_TIMEOUT, Duration::from_secs(300));
+        assert_eq!(HIBERNATION_TIMEOUT, Duration::from_secs(900));
+        assert_eq!(FAST_HIBERNATION_TIMEOUT, Duration::from_secs(120));
     }
 
     #[test]
@@ -611,18 +610,18 @@ mod tests {
             discard_callback: RefCell::new(None),
         };
 
-        // Normal mode with <= 12 tabs: 20s
-        assert_eq!(mgr.effective_timeout(2), Duration::from_secs(20));
-        assert_eq!(mgr.effective_timeout(12), Duration::from_secs(20));
+        // Normal mode with <= 12 tabs: 300s
+        assert_eq!(mgr.effective_timeout(2), Duration::from_secs(300));
+        assert_eq!(mgr.effective_timeout(12), Duration::from_secs(300));
 
-        // Normal mode with > 12 tabs: 10s
-        assert_eq!(mgr.effective_timeout(13), Duration::from_secs(10));
+        // Normal mode with > 12 tabs: 60s
+        assert_eq!(mgr.effective_timeout(13), Duration::from_secs(60));
 
-        // Low memory mode: always 10s
+        // Low memory mode: always 60s
         mgr.set_low_memory_mode(true);
         assert!(mgr.is_low_memory_mode());
-        assert_eq!(mgr.effective_timeout(1), Duration::from_secs(10));
-        assert_eq!(mgr.effective_timeout(6), Duration::from_secs(10));
+        assert_eq!(mgr.effective_timeout(1), Duration::from_secs(60));
+        assert_eq!(mgr.effective_timeout(6), Duration::from_secs(60));
     }
 
     #[test]
@@ -638,31 +637,31 @@ mod tests {
             discard_callback: RefCell::new(None),
         };
 
-        // Normal mode with <= 12 tabs: 600s
+        // Normal mode with <= 12 tabs: 900s
         assert_eq!(
             mgr.effective_hibernation_timeout(2),
-            Duration::from_secs(600)
+            Duration::from_secs(900)
         );
         assert_eq!(
             mgr.effective_hibernation_timeout(12),
-            Duration::from_secs(600)
+            Duration::from_secs(900)
         );
 
-        // Normal mode with > 12 tabs: 60s
+        // Normal mode with > 12 tabs: 120s
         assert_eq!(
             mgr.effective_hibernation_timeout(13),
-            Duration::from_secs(60)
+            Duration::from_secs(120)
         );
 
-        // Low memory mode: always 60s
+        // Low memory mode: always 120s
         mgr.set_low_memory_mode(true);
         assert_eq!(
             mgr.effective_hibernation_timeout(1),
-            Duration::from_secs(60)
+            Duration::from_secs(120)
         );
         assert_eq!(
             mgr.effective_hibernation_timeout(6),
-            Duration::from_secs(60)
+            Duration::from_secs(120)
         );
     }
 

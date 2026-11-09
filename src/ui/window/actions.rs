@@ -158,10 +158,9 @@ impl Inner {
                 let view_weak = view.downgrade();
                 glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
                     if let Some(v) = view_weak.upgrade() {
-                        v.queue_resize();
                         v.queue_draw();
                         v.evaluate_javascript(
-                            "window.dispatchEvent(new Event('resize'));",
+                            "try{window.dispatchEvent(new Event('resize'));}catch(_){}",
                             None,
                             None,
                             None::<&gio::Cancellable>,

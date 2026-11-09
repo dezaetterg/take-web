@@ -720,7 +720,7 @@ pub fn calculate_desired_graphics_config_internal(
     is_nvidia: bool,
     vendor: Option<GpuVendor>,
     has_x: bool,
-    _is_wayland: bool,
+    is_wayland: bool,
     egl_is_wayland: bool,
     is_vm: bool,
     has_render_node: bool,
@@ -740,11 +740,12 @@ pub fn calculate_desired_graphics_config_internal(
 
     // 1. GDK Backend:
     // User override takes highest priority.
-    // If running on NVIDIA with an X server available (X11 or Xwayland), route through x11
-    // to bypass Mutter/WebKitGTK fence stalls (GNOME #3144 / WebKit #261877).
+    // In Wayland sessions, run natively on Wayland to ensure smooth window resizing,
+    // proper decorations, and to avoid XWayland presentation stalls and crashes.
+    // Only route through x11 when running in a native X11 session.
     if let Ok(backend) = env::var("TAKEWEB_GDK_BACKEND") {
         config.push(("GDK_BACKEND".into(), backend));
-    } else if effective_nvidia && has_x {
+    } else if effective_nvidia && !is_wayland && has_x {
         config.push(("GDK_BACKEND".into(), "x11".into()));
     }
 
@@ -752,21 +753,19 @@ pub fn calculate_desired_graphics_config_internal(
     // When running under software rendering (LIBGL_ALWAYS_SOFTWARE=1 / llvmpipe / non-accelerated VMs),
     // force 'cairo' 2D CPU renderer. This completely avoids llvmpipe software OpenGL overhead,
     // which otherwise drops frame rates to ~20 FPS and locks up during window maximize/resize.
-    // On NVIDIA + X11 hardware, 'gl' is the stable default.
-    // On Intel / AMD on native Wayland, allow GTK4 to use its optimal native renderer.
+    // On NVIDIA + native X11 hardware, 'gl' is the stable default.
+    // On native Wayland, allow GTK4 to use its optimal native renderer.
     if let Ok(renderer) = env::var("TAKEWEB_GSK_RENDERER") {
         config.push(("GSK_RENDERER".into(), renderer));
     } else if is_software_mode {
         config.push(("GSK_RENDERER".into(), "cairo".into()));
-    } else if effective_nvidia && has_x {
+    } else if effective_nvidia && !is_wayland && has_x {
         config.push(("GSK_RENDERER".into(), "gl".into()));
     }
 
     // 3. WebKit DMA-BUF:
     // Only disable if explicitly requested via TAKEWEB_WEBKIT_DMABUF=off, if software rendering is forced,
     // or if running in a VM / lacking DRM render nodes.
-    // On NVIDIA with X11, WebKitGTK falls back to software rendering (Policy: never) unless
-    // WEBKIT_FORCE_DMABUF_RENDERER=1 is set, which unlocks hardware DMABUF on /dev/dri/renderD128.
     let dmabuf_disabled = force_software || should_disable_dmabuf(has_render_node, is_vm);
     if env::var("TAKEWEB_WEBKIT_DMABUF")
         .map(|v| v == "off")
@@ -775,12 +774,16 @@ pub fn calculate_desired_graphics_config_internal(
         || env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some()
     {
         config.push(("WEBKIT_DISABLE_DMABUF_RENDERER".into(), "1".into()));
-    } else if effective_nvidia && has_x && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
+    } else if effective_nvidia
+        && !is_wayland
+        && has_x
+        && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none()
+    {
         config.push(("WEBKIT_FORCE_DMABUF_RENDERER".into(), "1".into()));
     }
 
-    // 4. NVIDIA VSync, EGL alignment & Layer Tiling on X11 / Xwayland:
-    if effective_nvidia && has_x {
+    // 4. NVIDIA VSync, EGL alignment & Layer Tiling:
+    if effective_nvidia && !is_wayland && has_x {
         if egl_is_wayland {
             config.push(("EGL_PLATFORM".into(), "x11".into()));
         }
@@ -790,8 +793,9 @@ pub fn calculate_desired_graphics_config_internal(
         if env::var_os("WEBKIT_LAYERS_TILE_SIZE").is_none() {
             config.push(("WEBKIT_LAYERS_TILE_SIZE".into(), "512".into()));
         }
-    } else if effective_nvidia && !has_x {
-        // Pure Wayland without XWayland: prevent explicit sync protocol error 71 and fallback to SHM
+    } else if effective_nvidia && is_wayland {
+        // Pure Wayland or Wayland with XWayland on modern NVIDIA:
+        // Explicit sync protocol fallback to prevent syncobj acquisition crashes
         if env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none() {
             config.push(("__NV_DISABLE_EXPLICIT_SYNC".into(), "1".into()));
         }

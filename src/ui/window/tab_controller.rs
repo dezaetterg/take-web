@@ -442,11 +442,11 @@ impl Inner {
 
         if let Some(ref s) = session_state {
             new_view.restore_session_state(s);
-        } else {
+        }
+        if new_view.uri().is_none() && !url.is_empty() && url != "about:blank" {
             tab.load_url(&url);
         }
         new_view.set_visible(true);
-        new_view.queue_resize();
         new_view.queue_draw();
 
         tab.last_active.set(std::time::Instant::now());
@@ -1441,23 +1441,7 @@ impl Inner {
                     this.update_crash_banner(tab.crashed_reason());
                     this.memory_manager.switch_to_tab(tab.id);
                     if let Some(view) = tab.view() {
-                        view.set_visible(true);
-                        view.queue_resize();
                         view.queue_draw();
-                        let view_weak = view.downgrade();
-                        glib::idle_add_local_once(move || {
-                            if let Some(v) = view_weak.upgrade() {
-                                v.queue_resize();
-                                v.queue_draw();
-                                v.evaluate_javascript(
-                                    "window.dispatchEvent(new Event('resize'));",
-                                    None,
-                                    None,
-                                    None::<&gtk4::gio::Cancellable>,
-                                    |_| {},
-                                );
-                            }
-                        });
                     }
                     if let Some(menu) = this.app_menu.borrow().as_ref() {
                         let zoom = tab.view().map(|v| v.zoom_level()).unwrap_or(1.0);

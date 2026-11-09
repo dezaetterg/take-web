@@ -218,6 +218,16 @@ impl BrowserDatabase {
             params![FAVORITES_FOLDER, LEGACY_FAVORITES_FOLDER],
         );
 
+        // Ensure essential OAuth login providers always exist (anti-fingerprinting disabled for WebAuthn/OAuth, adblock active)
+        let _ = self.conn.execute(
+            "INSERT OR IGNORE INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint) VALUES ('accounts.google.com', strftime('%s', 'now'), 0, 1);",
+            [],
+        );
+        let _ = self.conn.execute(
+            "INSERT OR IGNORE INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint) VALUES ('appleid.apple.com', strftime('%s', 'now'), 0, 1);",
+            [],
+        );
+
         Ok(())
     }
 

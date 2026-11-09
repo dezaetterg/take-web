@@ -220,7 +220,6 @@
     }
 
     try {
-        definePropertyStealth(window, 'devicePixelRatio', 1);
         Object.defineProperty(window, 'outerWidth', {
             get: registerNative(function() { return window.innerWidth || 1920; }, 'get outerWidth'),
             enumerable: true,
