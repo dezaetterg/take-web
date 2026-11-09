@@ -148,6 +148,22 @@ pub fn settings_page_payload(db: &BrowserDatabase) -> Value {
                 crate::browser::translator::total_installed_bytes(),
             )),
         );
+        let exceptions_json: Vec<Value> = db
+            .get_all_site_privacy_exceptions()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| {
+                json!({
+                    "domain": e.domain,
+                    "disable_adblock": e.disable_adblock,
+                    "disable_fingerprint": e.disable_fingerprint,
+                })
+            })
+            .collect();
+        map.insert(
+            "site_privacy_exceptions".to_string(),
+            Value::Array(exceptions_json),
+        );
     }
     val
 }

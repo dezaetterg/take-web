@@ -223,7 +223,9 @@
     "blocked_count": "Заблокировано элементов отслеживания: {count}",
     "etp_disabled": "Улучшенная защита от отслеживания отключена",
     "blocked_trackers_on_site": "Заблокировано трекеров на сайте:",
-    "no_trackers_detected": "Трекеры на этой странице не обнаружены"
+    "no_trackers_detected": "Трекеры на этой странице не обнаружены",
+    "site_adblock_toggle": "Блокировка рекламы и трекеров",
+    "site_fingerprint_toggle": "Защита от фингерпринтинга"
   },
   "context_menu": {
     "reload": "Обновить",
@@ -473,7 +475,15 @@
     "about_check_updates_btn": "Проверить обновления",
     "about_update_available": "Доступна новая версия TakeWeb!",
     "about_update_download": "Скачать",
-    "toast_saved": "Настройки сохранены"
+    "toast_saved": "Настройки сохранены",
+    "site_exceptions_title": "Исключения для сайтов",
+    "site_exceptions_add_title": "Добавить сайт в исключения",
+    "site_exceptions_desc": "Выборочное отключение блокировки рекламы, трекеров или защиты от фингерпринтинга для отдельных доменов",
+    "site_exceptions_add_btn": "Добавить",
+    "site_exceptions_adblock_label": "Отключить блокировку рекламы/трекеров",
+    "site_exceptions_fp_label": "Отключить анти-фингерпринт",
+    "site_exceptions_remove_btn": "Удалить",
+    "site_exceptions_empty": "Список исключений для сайтов пуст."
   },
   "startpage": {
     "search_placeholder": "Введите запрос или адрес",

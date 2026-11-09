@@ -1,10 +1,11 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Button, Image, Label, Orientation, Popover, Separator, Switch};
 
 type ToggleProtectionCallback = Box<dyn Fn(&str, bool)>;
+type ToggleGranularProtectionCallback = Box<dyn Fn(&str, bool, bool)>;
 type ClearSiteDataCallback = Box<dyn Fn(&str)>;
 type OpenPrivacySettingsCallback = Box<dyn Fn()>;
 
@@ -16,14 +17,18 @@ pub struct ShieldPopover {
     connection_icon: Image,
     banner_desc: Label,
     protection_switch: Switch,
+    adblock_switch: Switch,
+    fingerprint_switch: Switch,
     protection_title: Label,
     protection_box: GtkBox,
     trackers_box: GtkBox,
     trackers_list_box: GtkBox,
     site_data_box: GtkBox,
+    updating_switches: Cell<bool>,
     current_url: RefCell<String>,
     current_domain: RefCell<String>,
     on_toggle_protection: RefCell<Option<ToggleProtectionCallback>>,
+    on_toggle_granular_protection: RefCell<Option<ToggleGranularProtectionCallback>>,
     on_clear_site_data: RefCell<Option<ClearSiteDataCallback>>,
     on_open_privacy_settings: RefCell<Option<OpenPrivacySettingsCallback>>,
 }
@@ -162,6 +167,45 @@ impl ShieldPopover {
 
         protection_box.append(&switch_row);
         protection_box.append(&protection_subtext);
+
+        let adblock_row = GtkBox::new(Orientation::Horizontal, 8);
+        adblock_row.set_valign(Align::Center);
+        adblock_row.set_margin_top(6);
+        let adblock_label = Label::builder()
+            .label(crate::i18n::tr("shield.site_adblock_toggle"))
+            .css_classes(["take-shield-subtext"])
+            .hexpand(true)
+            .wrap(true)
+            .xalign(0.0)
+            .build();
+        let adblock_switch = Switch::builder()
+            .active(true)
+            .valign(Align::Center)
+            .css_classes(["take-shield-switch"])
+            .build();
+        adblock_row.append(&adblock_label);
+        adblock_row.append(&adblock_switch);
+        protection_box.append(&adblock_row);
+
+        let fp_row = GtkBox::new(Orientation::Horizontal, 8);
+        fp_row.set_valign(Align::Center);
+        fp_row.set_margin_top(4);
+        let fp_label = Label::builder()
+            .label(crate::i18n::tr("shield.site_fingerprint_toggle"))
+            .css_classes(["take-shield-subtext"])
+            .hexpand(true)
+            .wrap(true)
+            .xalign(0.0)
+            .build();
+        let fingerprint_switch = Switch::builder()
+            .active(true)
+            .valign(Align::Center)
+            .css_classes(["take-shield-switch"])
+            .build();
+        fp_row.append(&fp_label);
+        fp_row.append(&fingerprint_switch);
+        protection_box.append(&fp_row);
+
         root.append(&protection_box);
 
         // --- Minimalist Blocked Trackers Display ---
@@ -232,30 +276,97 @@ impl ShieldPopover {
             connection_icon,
             banner_desc,
             protection_switch,
+            adblock_switch,
+            fingerprint_switch,
             protection_title,
             protection_box,
             trackers_box,
             trackers_list_box,
             site_data_box,
+            updating_switches: Cell::new(false),
             current_url: RefCell::new(String::new()),
             current_domain: RefCell::new(String::new()),
             on_toggle_protection: RefCell::new(None),
+            on_toggle_granular_protection: RefCell::new(None),
             on_clear_site_data: RefCell::new(None),
             on_open_privacy_settings: RefCell::new(None),
         });
 
-        // Wire switch
+        // Wire master switch
         {
             let this_weak = Rc::downgrade(&instance);
             instance
                 .protection_switch
                 .connect_state_set(move |_sw, active| {
                     if let Some(this) = this_weak.upgrade() {
+                        if this.updating_switches.get() {
+                            return glib::Propagation::Proceed;
+                        }
                         let domain = this.current_domain.borrow().clone();
                         if !domain.is_empty() {
+                            this.updating_switches.set(true);
+                            this.adblock_switch.set_active(active);
+                            this.fingerprint_switch.set_active(active);
+                            this.updating_switches.set(false);
                             this.update_switch_label(active);
-                            if let Some(ref cb) = *this.on_toggle_protection.borrow() {
+                            if let Some(ref cb) = *this.on_toggle_granular_protection.borrow() {
+                                cb(&domain, active, active);
+                            } else if let Some(ref cb) = *this.on_toggle_protection.borrow() {
                                 cb(&domain, active);
+                            }
+                        }
+                    }
+                    glib::Propagation::Proceed
+                });
+        }
+
+        // Wire granular adblock switch
+        {
+            let this_weak = Rc::downgrade(&instance);
+            instance
+                .adblock_switch
+                .connect_state_set(move |_sw, adblock_active| {
+                    if let Some(this) = this_weak.upgrade() {
+                        if this.updating_switches.get() {
+                            return glib::Propagation::Proceed;
+                        }
+                        let domain = this.current_domain.borrow().clone();
+                        if !domain.is_empty() {
+                            let fp_active = this.fingerprint_switch.is_active();
+                            let master_active = adblock_active || fp_active;
+                            this.updating_switches.set(true);
+                            this.protection_switch.set_active(master_active);
+                            this.updating_switches.set(false);
+                            this.update_switch_label(master_active);
+                            if let Some(ref cb) = *this.on_toggle_granular_protection.borrow() {
+                                cb(&domain, adblock_active, fp_active);
+                            }
+                        }
+                    }
+                    glib::Propagation::Proceed
+                });
+        }
+
+        // Wire granular fingerprint switch
+        {
+            let this_weak = Rc::downgrade(&instance);
+            instance
+                .fingerprint_switch
+                .connect_state_set(move |_sw, fp_active| {
+                    if let Some(this) = this_weak.upgrade() {
+                        if this.updating_switches.get() {
+                            return glib::Propagation::Proceed;
+                        }
+                        let domain = this.current_domain.borrow().clone();
+                        if !domain.is_empty() {
+                            let adblock_active = this.adblock_switch.is_active();
+                            let master_active = adblock_active || fp_active;
+                            this.updating_switches.set(true);
+                            this.protection_switch.set_active(master_active);
+                            this.updating_switches.set(false);
+                            this.update_switch_label(master_active);
+                            if let Some(ref cb) = *this.on_toggle_granular_protection.borrow() {
+                                cb(&domain, adblock_active, fp_active);
                             }
                         }
                     }
@@ -305,6 +416,23 @@ impl ShieldPopover {
         &self,
         url: &str,
         is_protected: bool,
+        blocked_trackers: usize,
+        tracker_names: &[String],
+    ) {
+        self.update_granular_state(
+            url,
+            is_protected,
+            is_protected,
+            blocked_trackers,
+            tracker_names,
+        );
+    }
+
+    pub fn update_granular_state(
+        &self,
+        url: &str,
+        adblock_active: bool,
+        fingerprint_active: bool,
         blocked_trackers: usize,
         tracker_names: &[String],
     ) {
@@ -421,7 +549,12 @@ impl ShieldPopover {
                 .set_label(crate::i18n::tr("shield.protected_subtitle"));
         }
 
-        self.protection_switch.set_state(is_protected);
+        let is_protected = adblock_active || fingerprint_active;
+        self.updating_switches.set(true);
+        self.protection_switch.set_active(is_protected);
+        self.adblock_switch.set_active(adblock_active);
+        self.fingerprint_switch.set_active(fingerprint_active);
+        self.updating_switches.set(false);
         self.update_switch_label(is_protected);
     }
 
@@ -437,8 +570,8 @@ impl ShieldPopover {
         }
     }
 
-    pub fn set_on_toggle_protection<F: Fn(&str, bool) + 'static>(&self, f: F) {
-        *self.on_toggle_protection.borrow_mut() = Some(Box::new(f));
+    pub fn set_on_toggle_granular_protection<F: Fn(&str, bool, bool) + 'static>(&self, f: F) {
+        *self.on_toggle_granular_protection.borrow_mut() = Some(Box::new(f));
     }
 
     pub fn set_on_clear_site_data<F: Fn(&str) + 'static>(&self, f: F) {

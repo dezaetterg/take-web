@@ -499,6 +499,21 @@
                         </div>
                     </div>
 
+                    <div class="settings-card" id="site-exceptions-card" data-label-adblock="{{settings.site_exceptions_adblock_label}}" data-label-fp="{{settings.site_exceptions_fp_label}}" data-label-remove="{{settings.site_exceptions_remove_btn}}" data-label-empty="{{settings.site_exceptions_empty}}">
+                        <h2 class="card-title">{{settings.site_exceptions_title}}</h2>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <span class="setting-name">{{settings.site_exceptions_add_title}}</span>
+                                <span class="setting-desc">{{settings.site_exceptions_desc}}</span>
+                            </div>
+                            <div class="setting-control" style="display:flex; gap:8px; align-items:center;">
+                                <input type="text" class="text-input" id="site-exception-domain-input" placeholder="reddit.com" style="min-width:180px;">
+                                <button class="btn btn-secondary" id="add-site-exception-btn" type="button">{{settings.site_exceptions_add_btn}}</button>
+                            </div>
+                        </div>
+                        <div id="site-exceptions-list"></div>
+                    </div>
+
                     <div class="settings-card">
                         <h2 class="card-title">{{settings.clear_data_title}}</h2>
                         <div class="setting-row">

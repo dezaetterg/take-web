@@ -2,6 +2,25 @@
     'use strict';
     // Injected by BrowserEngine at runtime or fallback seed
     const SESSION_SALT = "/*__TAKE_SESSION_SECRET__*/";
+    const FP_DISABLED_DOMAINS = /*__TAKE_FP_DISABLED_DOMAINS__*/[];
+    const ADBLOCK_DISABLED_DOMAINS = /*__TAKE_ADBLOCK_DISABLED_DOMAINS__*/[];
+
+    function isCurrentDomainExcepted(list) {
+        if (!Array.isArray(list) || list.length === 0) return false;
+        try {
+            const host = (window.location && window.location.hostname) ? window.location.hostname.toLowerCase() : '';
+            if (!host) return false;
+            for (let i = 0; i < list.length; i++) {
+                const d = list[i];
+                if (host === d || host.endsWith('.' + d)) return true;
+            }
+        } catch (_) {}
+        return false;
+    }
+
+    if (window.__TAKE_DISABLE_FP__ || isCurrentDomainExcepted(FP_DISABLED_DOMAINS)) {
+        return;
+    }
 
     // --- Private WeakSets for Tracking Farbled Objects without Global DOM Leaks ---
     const farbledCanvases = new WeakSet();
@@ -97,10 +116,9 @@
         };
     }
 
-    // --- 1. User-Agent & Platform Spoofing (macOS Safari 17.6) ---
-    // Version/17.6 has lower entropy in modern tracking databases than 18.0
-    const TARGET_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
-    const TARGET_APP_VERSION = "5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
+    // --- 1. User-Agent & Platform Spoofing (macOS Safari 18.2) ---
+    const TARGET_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15";
+    const TARGET_APP_VERSION = "5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15";
 
     if (typeof Navigator !== 'undefined') {
         definePropertyStealth(Navigator.prototype, 'userAgent', TARGET_UA);
@@ -203,8 +221,16 @@
 
     try {
         definePropertyStealth(window, 'devicePixelRatio', 1);
-        definePropertyStealth(window, 'outerWidth', 1920);
-        definePropertyStealth(window, 'outerHeight', 1080);
+        Object.defineProperty(window, 'outerWidth', {
+            get: registerNative(function() { return window.innerWidth || 1920; }, 'get outerWidth'),
+            enumerable: true,
+            configurable: true
+        });
+        Object.defineProperty(window, 'outerHeight', {
+            get: registerNative(function() { return window.innerHeight || 1080; }, 'get outerHeight'),
+            enumerable: true,
+            configurable: true
+        });
         definePropertyStealth(window, 'screenX', 0);
         definePropertyStealth(window, 'screenY', 0);
         definePropertyStealth(window, 'screenLeft', 0);
@@ -636,7 +662,7 @@
     }
 
     // --- 10. High-Resolution Timer Coarsening (Anti-Clock Skew & Side-Channel Shield) ---
-    // Coarsens performance.now() and Date.now() to 20ms steps to eliminate CPU microarchitectural
+    // Coarsens performance.now() to 20ms steps to eliminate CPU microarchitectural
     // profiling, clock skew tracking, and Spectre-class cache timing attacks.
     const TIMER_RESOLUTION_MS = 20;
 
@@ -650,26 +676,6 @@
             return Math.floor(raw / TIMER_RESOLUTION_MS) * TIMER_RESOLUTION_MS;
         };
         performance.now = registerNative(hookedPerfNow, 'now');
-    }
-
-    if (typeof Date !== 'undefined') {
-        const origDateNow = Date.now;
-        const hookedDateNow = function() {
-            if (++timerHitsInWindow <= 10) {
-                recordDefense('timers', 1);
-            }
-            const raw = origDateNow();
-            return Math.floor(raw / TIMER_RESOLUTION_MS) * TIMER_RESOLUTION_MS;
-        };
-        Date.now = registerNative(hookedDateNow, 'now');
-
-        const origGetTime = Date.prototype.getTime;
-        const hookedGetTime = function() {
-            const raw = origGetTime.apply(this, arguments);
-            return Math.floor(raw / TIMER_RESOLUTION_MS) * TIMER_RESOLUTION_MS;
-        };
-        Date.prototype.getTime = registerNative(hookedGetTime, 'getTime');
-        Date.prototype.valueOf = registerNative(hookedGetTime, 'valueOf');
     }
 
     // --- 11. MediaDevices Enumeration Protection ---
@@ -764,7 +770,7 @@
         const origSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
         const hookedSetRequestHeader = function(header, value) {
             if (typeof header === 'string' && header.toLowerCase() === 'accept') {
-                if (typeof value === 'string' && (value.includes('q=0.01') || value.includes('text/html'))) {
+                if (typeof value === 'string' && value.includes('q=0.01')) {
                     value = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
                 }
             }
@@ -780,14 +786,14 @@
                 try {
                     if (init.headers instanceof Headers) {
                         const acc = init.headers.get('accept');
-                        if (acc && (acc.includes('q=0.01') || acc.includes('text/html'))) {
+                        if (acc && acc.includes('q=0.01')) {
                             init.headers.set('accept', 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
                         }
                     } else if (typeof init.headers === 'object') {
                         for (const key of Object.keys(init.headers)) {
                             if (key.toLowerCase() === 'accept') {
                                 const val = String(init.headers[key]);
-                                if (val.includes('q=0.01') || val.includes('text/html')) {
+                                if (val.includes('q=0.01')) {
                                     init.headers[key] = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
                                 }
                             }
@@ -815,6 +821,7 @@
 
     function checkAndReportTracker(rawUrl, source) {
         if (!rawUrl || typeof rawUrl !== 'string') return false;
+        if (isCurrentDomainExcepted(ADBLOCK_DISABLED_DOMAINS)) return false;
         const lower = rawUrl.toLowerCase();
         for (const t of KNOWN_TRACKERS) {
             if (lower.includes(t)) {

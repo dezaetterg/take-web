@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::models::SitePermissionEntry;
 use super::models::{
     Bookmark, FingerprintStat, GroupTabEntry, HistoryEntry, OmniboxItemType, OmniboxResult,
-    PrivacySummary, ReadingItem, TabGroup, TrackerStat,
+    PrivacySummary, ReadingItem, SitePrivacyException, TabGroup, TrackerStat,
 };
 
 pub const FAVORITES_FOLDER: &str = "Favorites";
@@ -136,7 +136,9 @@ impl BrowserDatabase {
 
             CREATE TABLE IF NOT EXISTS protection_exceptions (
                 domain TEXT PRIMARY KEY,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                disable_adblock INTEGER NOT NULL DEFAULT 1,
+                disable_fingerprint INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS domain_zoom (
@@ -200,6 +202,16 @@ impl BrowserDatabase {
             .conn
             .execute("ALTER TABLE reading_list ADD COLUMN offline_path TEXT;", []);
 
+        // Migration: ensure granular columns exist in protection_exceptions
+        let _ = self.conn.execute(
+            "ALTER TABLE protection_exceptions ADD COLUMN disable_adblock INTEGER NOT NULL DEFAULT 1;",
+            [],
+        );
+        let _ = self.conn.execute(
+            "ALTER TABLE protection_exceptions ADD COLUMN disable_fingerprint INTEGER NOT NULL DEFAULT 1;",
+            [],
+        );
+
         // Migration: canonicalize legacy favorites folder name
         let _ = self.conn.execute(
             "UPDATE bookmarks SET folder = ?1 WHERE folder = ?2;",
@@ -219,6 +231,15 @@ impl BrowserDatabase {
             for (title, url) in DEFAULT_FAVORITES {
                 self.add_bookmark(title, url, Some(FAVORITES_FOLDER))?;
             }
+            // Seed essential OAuth login providers (anti-fingerprinting disabled for WebAuthn/reCAPTCHA, adblock active)
+            let _ = self.conn.execute(
+                "INSERT OR IGNORE INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint) VALUES ('accounts.google.com', strftime('%s', 'now'), 0, 1);",
+                [],
+            );
+            let _ = self.conn.execute(
+                "INSERT OR IGNORE INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint) VALUES ('appleid.apple.com', strftime('%s', 'now'), 0, 1);",
+                [],
+            );
             self.conn.execute_batch("PRAGMA user_version = 1;")?;
         }
 
@@ -968,32 +989,121 @@ impl BrowserDatabase {
         Ok(())
     }
 
-    pub fn is_protection_exception(&self, domain: &str) -> Result<bool> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(1) FROM protection_exceptions WHERE domain = ?1",
-            params![domain],
-            |row| row.get(0),
-        )?;
-        Ok(count > 0)
+    pub fn normalize_exception_domain(input: &str) -> String {
+        let mut s = input.trim().to_ascii_lowercase();
+        if s.contains("://") {
+            if let Ok(parsed) = url::Url::parse(&s) {
+                if let Some(host) = parsed.host_str() {
+                    s = host.to_ascii_lowercase();
+                }
+            }
+        }
+        if let Some(idx) = s.find('/') {
+            s.truncate(idx);
+        }
+        if let Some(idx) = s.find(':') {
+            s.truncate(idx);
+        }
+        let s = s
+            .trim_start_matches("*.")
+            .trim_start_matches('.')
+            .trim_start_matches("www.")
+            .trim_end_matches('.');
+        s.chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
+            .collect()
     }
 
-    pub fn set_protection_exception(&self, domain: &str, is_exception: bool) -> Result<()> {
-        if is_exception {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
+    pub fn get_all_site_privacy_exceptions(&self) -> Result<Vec<SitePrivacyException>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT domain, disable_adblock, disable_fingerprint, created_at FROM protection_exceptions ORDER BY domain ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(SitePrivacyException {
+                domain: row.get(0)?,
+                disable_adblock: row.get::<_, i64>(1).unwrap_or(1) != 0,
+                disable_fingerprint: row.get::<_, i64>(2).unwrap_or(1) != 0,
+                created_at: row.get(3)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn get_site_privacy_exception(&self, domain: &str) -> Result<Option<SitePrivacyException>> {
+        let norm = Self::normalize_exception_domain(domain);
+        if norm.is_empty() {
+            return Ok(None);
+        }
+        let all = self.get_all_site_privacy_exceptions()?;
+        for entry in all {
+            let entry_norm = Self::normalize_exception_domain(&entry.domain);
+            if !entry_norm.is_empty()
+                && (norm == entry_norm || norm.ends_with(&format!(".{entry_norm}")))
+            {
+                return Ok(Some(SitePrivacyException {
+                    domain: entry_norm,
+                    disable_adblock: entry.disable_adblock,
+                    disable_fingerprint: entry.disable_fingerprint,
+                    created_at: entry.created_at,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn set_site_privacy_exception(
+        &self,
+        domain: &str,
+        disable_adblock: bool,
+        disable_fingerprint: bool,
+    ) -> Result<()> {
+        let norm = Self::normalize_exception_domain(domain);
+        if norm.is_empty() {
+            return Ok(());
+        }
+        let raw_trimmed = domain.trim().to_ascii_lowercase();
+        if !disable_adblock && !disable_fingerprint {
             self.conn.execute(
-                "INSERT OR REPLACE INTO protection_exceptions (domain, created_at) VALUES (?1, ?2)",
-                params![domain, now],
+                "DELETE FROM protection_exceptions WHERE domain = ?1 OR domain = ?2",
+                params![norm, raw_trimmed],
             )?;
         } else {
+            let now = Self::now_ts();
+            if raw_trimmed != norm {
+                let _ = self.conn.execute(
+                    "DELETE FROM protection_exceptions WHERE domain = ?1",
+                    params![raw_trimmed],
+                );
+            }
             self.conn.execute(
-                "DELETE FROM protection_exceptions WHERE domain = ?1",
-                params![domain],
+                r#"
+                INSERT INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint)
+                VALUES (?1, ?2, ?3, ?4)
+                ON CONFLICT(domain) DO UPDATE SET
+                    disable_adblock = excluded.disable_adblock,
+                    disable_fingerprint = excluded.disable_fingerprint
+                "#,
+                params![
+                    norm,
+                    now,
+                    i64::from(disable_adblock),
+                    i64::from(disable_fingerprint)
+                ],
             )?;
         }
         Ok(())
+    }
+
+    pub fn is_protection_exception(&self, domain: &str) -> Result<bool> {
+        Ok(self
+            .get_site_privacy_exception(domain)?
+            .map(|e| e.disable_adblock || e.disable_fingerprint)
+            .unwrap_or(false))
+    }
+
+    #[cfg(test)]
+    pub fn set_protection_exception(&self, domain: &str, is_exception: bool) -> Result<()> {
+        self.set_site_privacy_exception(domain, is_exception, is_exception)
     }
 
     pub fn set_domain_zoom(&self, domain: &str, zoom: f64) -> Result<()> {
@@ -1387,6 +1497,25 @@ mod tests {
 
         db.set_protection_exception(domain, false)?;
         assert!(!db.is_protection_exception(domain)?);
+
+        // Granular per-site exception flags and subdomain matching
+        db.set_site_privacy_exception("https://www.reddit.com/login", true, false)?;
+        let exc = db
+            .get_site_privacy_exception("old.reddit.com")?
+            .expect("should match subdomain");
+        assert_eq!(exc.domain, "reddit.com");
+        assert!(exc.disable_adblock);
+        assert!(!exc.disable_fingerprint);
+
+        db.set_site_privacy_exception("reddit.com", false, true)?;
+        let exc2 = db
+            .get_site_privacy_exception("reddit.com")?
+            .expect("should update");
+        assert!(!exc2.disable_adblock);
+        assert!(exc2.disable_fingerprint);
+
+        db.set_site_privacy_exception("reddit.com", false, false)?;
+        assert!(db.get_site_privacy_exception("reddit.com")?.is_none());
 
         Ok(())
     }

@@ -23,35 +23,59 @@ pub fn generate_session_secret() -> String {
     format!("{:016x}{:016x}", glib::monotonic_time(), std::process::id())
 }
 
-/// Instantiates the WebKit `UserScript` with a fresh session secret, configured to run at `Start` in `AllFrames`.
-pub fn create_user_script() -> UserScript {
-    let secret = generate_session_secret();
-    create_user_script_with_secret(&secret)
-}
-
-/// Builds the stealth user script bound to the provided session secret.
-pub fn create_user_script_with_secret(secret: &str) -> UserScript {
-    let script = build_script_with_secret(secret);
+/// Builds the stealth user script with per-domain exceptions for anti-fingerprinting and adblock.
+pub fn create_user_script_with_exceptions(
+    secret: &str,
+    fp_disabled_domains: &[String],
+    adblock_disabled_domains: &[String],
+) -> UserScript {
+    let script =
+        build_script_with_exceptions(secret, fp_disabled_domains, adblock_disabled_domains);
+    let mut block_patterns: Vec<String> = Vec::new();
+    for d in fp_disabled_domains {
+        let clean = d.trim().to_ascii_lowercase();
+        if !clean.is_empty() {
+            block_patterns.push(format!("https://{clean}/*"));
+            block_patterns.push(format!("https://*.{clean}/*"));
+            block_patterns.push(format!("http://{clean}/*"));
+            block_patterns.push(format!("http://*.{clean}/*"));
+        }
+    }
+    let block_refs: Vec<&str> = block_patterns.iter().map(|s| s.as_str()).collect();
     UserScript::new(
         &script,
         UserContentInjectedFrames::AllFrames,
         UserScriptInjectionTime::Start,
         &[],
-        &[],
+        &block_refs,
     )
 }
 
-/// Substitutes the session salt into the stealth JavaScript payload.
+#[cfg(test)]
 pub fn build_script_with_secret(secret: &str) -> String {
+    build_script_with_exceptions(secret, &[], &[])
+}
+
+/// Substitutes the session salt and per-domain exception lists into the stealth JavaScript payload.
+pub fn build_script_with_exceptions(
+    secret: &str,
+    fp_disabled_domains: &[String],
+    adblock_disabled_domains: &[String],
+) -> String {
     let lang = crate::i18n::current_language();
     let (nav_lang, nav_langs) = match lang {
         crate::i18n::UiLanguage::Ru => ("ru-RU", "['ru-RU', 'ru', 'en-US', 'en']"),
         crate::i18n::UiLanguage::En => ("en-US", "['en-US', 'en']"),
     };
+    let fp_json = serde_json::to_string(fp_disabled_domains).unwrap_or_else(|_| "[]".to_string());
+    let adblock_json =
+        serde_json::to_string(adblock_disabled_domains).unwrap_or_else(|_| "[]".to_string());
     ANTI_FINGERPRINT_SCRIPT
         .replace("/*__TAKE_SESSION_SECRET__*/", secret)
         .replace("/*__TAKE_NAV_LANG__*/", nav_lang)
         .replace("/*__TAKE_NAV_LANGS__*/", nav_langs)
+        .replace("/*__TAKE_FP_DISABLED_DOMAINS__*/[]", &fp_json)
+        .replace("/*__TAKE_ADBLOCK_DISABLED_DOMAINS__*/[]", &adblock_json)
 }
 
 #[cfg(test)]

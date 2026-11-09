@@ -302,20 +302,27 @@ impl Inner {
                     .map(|h| h.strip_prefix("www.").unwrap_or(h).to_string())
             })
             .unwrap_or_default();
-        let is_exception = if !domain.is_empty() {
-            self.db.is_protection_exception(&domain).unwrap_or(false)
+        let (adblock_active, fingerprint_active) = if !domain.is_empty() {
+            match self.db.get_site_privacy_exception(&domain) {
+                Ok(Some(ex)) => (!ex.disable_adblock, !ex.disable_fingerprint),
+                _ => (true, true),
+            }
         } else {
-            false
+            (true, true)
         };
-        let is_protected = !is_exception;
         let tracker_list: Vec<String> = if let Some(tab) = self.current_tab() {
             tab.blocked_trackers.borrow().clone()
         } else {
             Vec::new()
         };
         let tracker_count = tracker_list.len();
-        self.shield_popover
-            .update_state(&url, is_protected, tracker_count, &tracker_list);
+        self.shield_popover.update_granular_state(
+            &url,
+            adblock_active,
+            fingerprint_active,
+            tracker_count,
+            &tracker_list,
+        );
     }
 
     pub(super) fn current_search_engine(&self) -> String {

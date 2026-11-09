@@ -340,6 +340,26 @@ impl BrowserWindow {
             .set_popover(Some(translate_popover.popover()));
 
         let engine = BrowserEngine::new(BrowserProfile::Hardened, is_test_suite);
+        if let Ok(Some(val)) = db.get_setting("shield_adblock") {
+            engine.set_adblock_enabled(val != "false");
+        }
+        if let Ok(Some(val)) = db.get_setting("shield_fingerprint") {
+            engine.set_anti_fingerprint(val != "false");
+        }
+        if let Ok(Some(val)) = db.get_setting("shield_itp") {
+            engine.network_manager().set_itp_enabled(val != "false");
+        }
+        if let Ok(Some(val)) = db.get_setting("shield_https_only") {
+            engine.set_https_only(val != "false");
+        }
+        if let Ok(Some(val)) = db.get_setting("cookie_policy") {
+            engine.network_manager().set_cookie_policy(&val);
+        }
+        if let Ok(exceptions) = db.get_all_site_privacy_exceptions() {
+            if !exceptions.is_empty() {
+                engine.sync_site_privacy_exceptions(&exceptions, None::<fn()>);
+            }
+        }
         let dl_mgr = Rc::clone(&download_manager);
         let dl_popover = Rc::clone(&downloads_popover);
         let dl_header = header.clone();

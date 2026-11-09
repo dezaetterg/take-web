@@ -8,18 +8,21 @@ use webkit6::prelude::*;
 use webkit6::WebView;
 
 /// Duration of inactivity before a background tab enters Light Suspend.
-pub const INACTIVE_TIMEOUT: Duration = Duration::from_secs(30);
-/// Duration after entering Light Suspend before a background tab enters Deep Hibernation.
-pub const HIBERNATION_TIMEOUT: Duration = Duration::from_secs(120);
+pub const INACTIVE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Duration after entering Light Suspend before a background tab enters Warm/Deep Hibernation.
+pub const HIBERNATION_TIMEOUT: Duration = Duration::from_secs(600);
 /// Accelerated hibernation timeout under low memory or with many background tabs.
-pub const FAST_HIBERNATION_TIMEOUT: Duration = Duration::from_secs(30);
+pub const FAST_HIBERNATION_TIMEOUT: Duration = Duration::from_secs(60);
 /// Periodic interval for checking tab activity and host memory.
-pub const POLL_INTERVAL_SECONDS: u32 = 5;
+pub const POLL_INTERVAL_SECONDS: u32 = 15;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabSuspensionState {
     Active,
     LightSuspended,
+    ParkedInPageCache {
+        saved_url: String,
+    },
     Hibernated {
         saved_url: String,
         scroll_x: i64,
@@ -40,13 +43,18 @@ impl TrackedTab {
     pub fn is_suspended(&self) -> bool {
         matches!(
             self.state,
-            TabSuspensionState::LightSuspended | TabSuspensionState::Hibernated { .. }
+            TabSuspensionState::LightSuspended
+                | TabSuspensionState::ParkedInPageCache { .. }
+                | TabSuspensionState::Hibernated { .. }
         )
     }
 
     #[allow(dead_code)]
     pub fn is_hibernated(&self) -> bool {
-        matches!(self.state, TabSuspensionState::Hibernated { .. })
+        matches!(
+            self.state,
+            TabSuspensionState::ParkedInPageCache { .. } | TabSuspensionState::Hibernated { .. }
+        )
     }
 }
 
@@ -193,7 +201,7 @@ impl MemoryManager {
                 return Duration::from_secs(secs);
             }
         }
-        if self.low_memory_mode.get() || bg_count > 4 {
+        if self.low_memory_mode.get() || bg_count > 12 {
             Duration::from_secs(10)
         } else {
             INACTIVE_TIMEOUT
@@ -206,7 +214,7 @@ impl MemoryManager {
                 return Duration::from_secs(secs);
             }
         }
-        if self.low_memory_mode.get() || bg_count > 4 {
+        if self.low_memory_mode.get() || bg_count > 12 {
             FAST_HIBERNATION_TIMEOUT
         } else {
             HIBERNATION_TIMEOUT
@@ -214,7 +222,7 @@ impl MemoryManager {
     }
 
     /// Checks all background tabs and advances them through the two-tier lifecycle:
-    /// Active -> Light Suspended (after 30s/10s) -> Deep Hibernation (after 120s/30s).
+    /// Active -> Light Suspended (after 20s/10s) -> Warm BFCache Parking / Deep Hibernation (after 600s/60s).
     pub fn check_inactive_tabs(&self) {
         // Dynamic real-time host memory check
         if let Some(ratio) = crate::browser::performance::detect_meminfo_ratio() {
@@ -229,7 +237,8 @@ impl MemoryManager {
         }
 
         let mut to_suspend: Vec<u64> = Vec::new();
-        let mut to_hibernate: Vec<u64> = Vec::new();
+        let mut to_park: Vec<u64> = Vec::new();
+        let mut to_deep_discard: Vec<u64> = Vec::new();
 
         {
             let mut tabs = self.tabs.borrow_mut();
@@ -256,7 +265,16 @@ impl MemoryManager {
                     TabSuspensionState::LightSuspended => {
                         let suspended_time = tab.last_suspended.unwrap_or(tab.last_active);
                         if now.duration_since(suspended_time) >= hibernate_timeout {
-                            to_hibernate.push(*id);
+                            if self.low_memory_mode.get() {
+                                to_deep_discard.push(*id);
+                            } else {
+                                to_park.push(*id);
+                            }
+                        }
+                    }
+                    TabSuspensionState::ParkedInPageCache { .. } => {
+                        if self.low_memory_mode.get() {
+                            to_deep_discard.push(*id);
                         }
                     }
                     TabSuspensionState::Hibernated { .. } => {}
@@ -272,8 +290,35 @@ impl MemoryManager {
             }
         }
 
-        // Process hibernations / discards (callback called with no lock on tabs)
-        for id in to_hibernate {
+        // Process warm hibernation into WebKit PageCache
+        for id in to_park {
+            let view_and_uri = {
+                let tabs = self.tabs.borrow();
+                tabs.get(&id).and_then(|t| {
+                    let view = t.view.upgrade()?;
+                    let uri = view.uri()?.to_string();
+                    if uri.starts_with("take://")
+                        || uri == "about:blank"
+                        || uri.is_empty()
+                        || view.is_playing_audio()
+                    {
+                        None
+                    } else {
+                        Some((view, uri))
+                    }
+                })
+            };
+
+            if let Some((view, uri_str)) = view_and_uri {
+                let mut tabs = self.tabs.borrow_mut();
+                if let Some(tab) = tabs.get_mut(&id) {
+                    Self::park_tab_in_page_cache_internal(tab, id, &view, &uri_str);
+                }
+            }
+        }
+
+        // Process deep discards under memory pressure
+        for id in to_deep_discard {
             let view_and_uri = {
                 let tabs = self.tabs.borrow();
                 tabs.get(&id).and_then(|t| {
@@ -324,14 +369,35 @@ impl MemoryManager {
             view.set_is_muted(true);
         }
 
-        view.set_visible(false);
-
         let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};if(window.gc){try{window.gc();}catch(_){}}";
         view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
+        crate::browser::performance::trim_process_memory();
         tab.state = TabSuspensionState::LightSuspended;
         tab.last_suspended = Some(Instant::now());
 
         log::info!("MemoryManager: Tab id={id} inactive -> Light Suspended");
+    }
+
+    /// Warm Hibernation: keeps DOM/JS alive in RAM while setting the WebView widget invisible.
+    /// WebKit automatically stops compositing, frees backing store GPU textures, and throttles timers.
+    fn park_tab_in_page_cache_internal(
+        tab: &mut TrackedTab,
+        id: u64,
+        view: &WebView,
+        uri_str: &str,
+    ) {
+        tab.state = TabSuspensionState::ParkedInPageCache {
+            saved_url: uri_str.to_string(),
+        };
+        tab.last_suspended = Some(Instant::now());
+        view.set_visible(false);
+        let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};if(window.gc){try{window.gc();}catch(_){}}";
+        view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
+        crate::browser::performance::trim_process_memory();
+
+        log::info!(
+            "MemoryManager: Tab id={id} ({uri_str}) -> ParkedInPageCache (zero-reload warm sleep, backing store freed)"
+        );
     }
 
     /// Deep Hibernation: triggers complete Tab Discarding (unparenting and dropping the WebView).
@@ -361,6 +427,7 @@ impl MemoryManager {
         };
 
         view.set_visible(true);
+        view.queue_resize();
         view.queue_draw();
 
         if tab.was_muted_by_manager {
@@ -369,6 +436,18 @@ impl MemoryManager {
         }
 
         match &tab.state {
+            TabSuspensionState::ParkedInPageCache { saved_url } => {
+                let url = saved_url.clone();
+                log::info!("MemoryManager: Instantly resuming tab id={id} from sleep ({url}) without reload");
+                let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(e.dataset.__mem_paused==='1'){delete e.dataset.__mem_paused;e.play().catch(()=>{});}});window.dispatchEvent(new Event('resize'));}catch(e){}";
+                view.evaluate_javascript(
+                    script,
+                    None,
+                    None,
+                    None::<&gtk4::gio::Cancellable>,
+                    |_| {},
+                );
+            }
             TabSuspensionState::Hibernated {
                 saved_url,
                 scroll_x,
@@ -395,7 +474,7 @@ impl MemoryManager {
                 }
             }
             TabSuspensionState::LightSuspended => {
-                let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(e.dataset.__mem_paused==='1'){delete e.dataset.__mem_paused;e.play().catch(()=>{});}})}catch(e){}";
+                let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(e.dataset.__mem_paused==='1'){delete e.dataset.__mem_paused;e.play().catch(()=>{});}});window.dispatchEvent(new Event('resize'));}catch(e){}";
                 view.evaluate_javascript(
                     script,
                     None,
@@ -514,9 +593,9 @@ mod tests {
 
     #[test]
     fn test_inactivity_duration_constants() {
-        assert_eq!(INACTIVE_TIMEOUT, Duration::from_secs(30));
-        assert_eq!(HIBERNATION_TIMEOUT, Duration::from_secs(120));
-        assert_eq!(FAST_HIBERNATION_TIMEOUT, Duration::from_secs(30));
+        assert_eq!(INACTIVE_TIMEOUT, Duration::from_secs(20));
+        assert_eq!(HIBERNATION_TIMEOUT, Duration::from_secs(600));
+        assert_eq!(FAST_HIBERNATION_TIMEOUT, Duration::from_secs(60));
     }
 
     #[test]
@@ -532,12 +611,12 @@ mod tests {
             discard_callback: RefCell::new(None),
         };
 
-        // Normal mode with <= 4 tabs: 30s
-        assert_eq!(mgr.effective_timeout(2), Duration::from_secs(30));
-        assert_eq!(mgr.effective_timeout(4), Duration::from_secs(30));
+        // Normal mode with <= 12 tabs: 20s
+        assert_eq!(mgr.effective_timeout(2), Duration::from_secs(20));
+        assert_eq!(mgr.effective_timeout(12), Duration::from_secs(20));
 
-        // Normal mode with > 4 tabs: 10s
-        assert_eq!(mgr.effective_timeout(5), Duration::from_secs(10));
+        // Normal mode with > 12 tabs: 10s
+        assert_eq!(mgr.effective_timeout(13), Duration::from_secs(10));
 
         // Low memory mode: always 10s
         mgr.set_low_memory_mode(true);
@@ -559,31 +638,31 @@ mod tests {
             discard_callback: RefCell::new(None),
         };
 
-        // Normal mode with <= 4 tabs: 120s
+        // Normal mode with <= 12 tabs: 600s
         assert_eq!(
             mgr.effective_hibernation_timeout(2),
-            Duration::from_secs(120)
+            Duration::from_secs(600)
         );
         assert_eq!(
-            mgr.effective_hibernation_timeout(4),
-            Duration::from_secs(120)
+            mgr.effective_hibernation_timeout(12),
+            Duration::from_secs(600)
         );
 
-        // Normal mode with > 4 tabs: 30s
+        // Normal mode with > 12 tabs: 60s
         assert_eq!(
-            mgr.effective_hibernation_timeout(5),
-            Duration::from_secs(30)
+            mgr.effective_hibernation_timeout(13),
+            Duration::from_secs(60)
         );
 
-        // Low memory mode: always 30s
+        // Low memory mode: always 60s
         mgr.set_low_memory_mode(true);
         assert_eq!(
             mgr.effective_hibernation_timeout(1),
-            Duration::from_secs(30)
+            Duration::from_secs(60)
         );
         assert_eq!(
             mgr.effective_hibernation_timeout(6),
-            Duration::from_secs(30)
+            Duration::from_secs(60)
         );
     }
 
@@ -610,6 +689,19 @@ mod tests {
         };
         assert!(tab_light.is_suspended());
         assert!(!tab_light.is_hibernated());
+
+        let tab_parked = TrackedTab {
+            view: glib::WeakRef::new(),
+            last_active: Instant::now(),
+            last_suspended: Some(Instant::now()),
+            is_background: true,
+            state: TabSuspensionState::ParkedInPageCache {
+                saved_url: "https://example.com".into(),
+            },
+            was_muted_by_manager: true,
+        };
+        assert!(tab_parked.is_suspended());
+        assert!(tab_parked.is_hibernated());
 
         let tab_hibernated = TrackedTab {
             view: glib::WeakRef::new(),

@@ -18,34 +18,36 @@ pub(super) fn setup_window_listeners(
 ) {
     {
         let weak_shield = Rc::downgrade(inner);
-        inner
-            .shield_popover
-            .set_on_toggle_protection(move |domain, active| {
+        inner.shield_popover.set_on_toggle_granular_protection(
+            move |domain, adblock_active, fp_active| {
                 if let Some(this) = weak_shield.upgrade() {
-                    let is_exception = !active;
+                    let disable_adblock = !adblock_active;
+                    let disable_fp = !fp_active;
                     let private = this.is_private_mode.get()
                         || this.current_tab().is_some_and(|t| t.is_private);
                     if !private {
-                        if let Err(e) = this.db.set_protection_exception(domain, is_exception) {
-                            log::warn!("failed to set protection exception: {e}");
+                        if let Err(e) =
+                            this.db
+                                .set_site_privacy_exception(domain, disable_adblock, disable_fp)
+                        {
+                            log::warn!("failed to set site privacy exception: {e}");
                         }
                     }
-                    if let Some(tab) = this.current_tab() {
-                        if let Some(view) = tab.view() {
-                            if let Some(ucm) = view.user_content_manager() {
-                                if is_exception {
-                                    ucm.remove_filter_by_id("take_default_filters");
-                                } else if let Some(ref filter) =
-                                    *this.engine.borrow().content_filter().borrow()
-                                {
-                                    ucm.add_filter(filter);
-                                }
+                    let view_weak = this
+                        .current_tab()
+                        .and_then(|t| t.view())
+                        .map(|v| v.downgrade());
+                    this.sync_site_exceptions_to_engine(Some(move || {
+                        if let Some(vw) = view_weak {
+                            if let Some(view) = vw.upgrade() {
+                                view.reload();
                             }
-                            view.reload();
                         }
-                    }
+                    }));
+                    this.refresh_settings_pages();
                 }
-            });
+            },
+        );
     }
     {
         let weak_clear = Rc::downgrade(inner);
@@ -929,5 +931,21 @@ pub(super) fn setup_window_listeners(
         if let Ok(Some(v)) = inner.db.get_setting("cookie_policy") {
             engine.network_manager().set_cookie_policy(&v);
         }
+    }
+
+    {
+        let weak_max = Rc::downgrade(inner);
+        inner.window.connect_maximized_notify(move |_| {
+            if let Some(this) = weak_max.upgrade() {
+                this.notify_active_webview_resized();
+            }
+        });
+
+        let weak_fs = Rc::downgrade(inner);
+        inner.window.connect_fullscreened_notify(move |_| {
+            if let Some(this) = weak_fs.upgrade() {
+                this.notify_active_webview_resized();
+            }
+        });
     }
 }

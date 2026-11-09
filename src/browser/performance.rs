@@ -830,6 +830,16 @@ pub fn calculate_desired_graphics_config_internal(
         if env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
             config.push(("WEBKIT_DISABLE_COMPOSITING_MODE".into(), "1".into()));
         }
+    } else if effective_nvidia {
+        // NVIDIA proprietary driver (libnvidia-eglcore): keep GPU painting thread count conservative (1)
+        // to prevent multi-threaded EGL data races and segfaults in libnvidia-eglcore on process navigation/exit.
+        // Full GPU acceleration is preserved on the main compositor thread via WEBKIT_FORCE_COMPOSITING_MODE.
+        if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
+            config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
+        }
+        if env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none() {
+            config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
+        }
     } else if vendor == Some(GpuVendor::Intel) {
         // Intel iGPU: Keep GPU painting thread count conservative (1) to prevent EGL lockups on Mesa iris/crocus
         if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {

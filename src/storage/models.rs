@@ -86,6 +86,14 @@ pub struct OmniboxResult {
     pub item_type: OmniboxItemType,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SitePrivacyException {
+    pub domain: String,
+    pub disable_adblock: bool,
+    pub disable_fingerprint: bool,
+    pub created_at: i64,
+}
+
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SitePermissionEntry {

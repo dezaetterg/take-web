@@ -42,15 +42,21 @@ pub struct BrowserEngine {
     media_callback: Rc<RefCell<Option<MediaIpcCallback>>>,
     ephemeral_session_callback: Rc<RefCell<Option<EphemeralSessionCallback>>>,
     ipc_token: String,
+    session_secret: String,
+    test_mode: bool,
+    adblock_enabled: std::cell::Cell<bool>,
+    anti_fp_enabled: Rc<std::cell::Cell<bool>>,
+    fp_disabled_domains: Rc<RefCell<Vec<String>>>,
+    adblock_disabled_domains: Rc<RefCell<Vec<String>>>,
 }
 
 impl BrowserEngine {
     pub fn new(profile: BrowserProfile, test_mode: bool) -> Self {
         let web_context = WebContext::default().unwrap_or_default();
 
-        // DocumentBrowser maintains a fast resource cache for active documents while preventing
-        // WebKit from hoarding dead DOM trees and unreferenced bitmaps in RAM across web processes.
-        web_context.set_cache_model(CacheModel::DocumentBrowser);
+        // WebBrowser cache model enables WebKit Back/Forward PageCache (BFCache)
+        // for instant sub-15ms tab restoration without network reloading.
+        web_context.set_cache_model(CacheModel::WebBrowser);
 
         // Internal pages are served from memory over `take://`; no file:// access needed.
         scheme_handler::register(&web_context);
@@ -69,6 +75,7 @@ impl BrowserEngine {
         let network_manager = NetworkManager::new();
 
         let ipc_token = glib::uuid_string_random().to_string();
+        let session_secret = crate::privacy::anti_fingerprint::generate_session_secret();
 
         let work_user_content_manager = UserContentManager::new();
         Self::setup_internal_handlers(&work_user_content_manager);
@@ -76,43 +83,10 @@ impl BrowserEngine {
         let hardened_user_content_manager = UserContentManager::new();
         Self::setup_internal_handlers(&hardened_user_content_manager);
 
-        // Inject cryptographic session token strictly into internal take:// origins
-        let token_js = format!(
-            "window.__TAKE_IPC_TOKEN__ = Object.freeze('{}');",
-            ipc_token
-        );
-        let token_script = UserScript::new(
-            &token_js,
-            UserContentInjectedFrames::AllFrames,
-            UserScriptInjectionTime::Start,
-            &["take://*"],
-            &[],
-        );
-        work_user_content_manager.add_script(&token_script);
-        hardened_user_content_manager.add_script(&token_script);
-
-        // Note: Reader Mode and Bergamot WASM translator scripts are lazily injected on-demand
-        // via evaluate_javascript when the user requests them, saving memory and CPU on every page.
-
-        // Inject MPRIS media playback listener for audio/video media session events
-        let media_script = UserScript::new(
-            crate::browser::mpris::MEDIA_LISTENER_SCRIPT,
-            UserContentInjectedFrames::AllFrames,
-            UserScriptInjectionTime::End,
-            &[],
-            &[],
-        );
-        work_user_content_manager.add_script(&media_script);
-        hardened_user_content_manager.add_script(&media_script);
-
-        // Inject stealth Anti-Fingerprinting shield into Hardened profile
-        let anti_fp_script = crate::privacy::anti_fingerprint::create_user_script();
-        hardened_user_content_manager.add_script(&anti_fp_script);
-
         if test_mode {
-            log::info!("engine: test_mode is ON, injecting console interceptor");
-            Self::setup_console_interceptor(&work_user_content_manager);
-            Self::setup_console_interceptor(&hardened_user_content_manager);
+            log::info!("engine: test_mode is ON, registering console interceptor handlers");
+            Self::register_console_interceptor_handlers(&work_user_content_manager);
+            Self::register_console_interceptor_handlers(&hardened_user_content_manager);
         } else {
             log::info!("engine: test_mode is OFF, skipping console interceptor");
         }
@@ -129,7 +103,7 @@ impl BrowserEngine {
             s.set_enable_developer_extras(test_mode || cfg!(debug_assertions));
             s.set_enable_smooth_scrolling(true);
             s.set_enable_back_forward_navigation_gestures(true);
-            s.set_enable_page_cache(false);
+            s.set_enable_page_cache(true);
             s.set_enable_site_specific_quirks(true);
             s.set_enable_encrypted_media(true);
             s.set_enable_media_capabilities(true);
@@ -142,32 +116,21 @@ impl BrowserEngine {
             s.set_enable_fullscreen(true);
             s.set_media_playback_requires_user_gesture(false);
             s.set_enable_webrtc(true);
+            s.set_user_agent(Some(super::network::HARDENED_USER_AGENT));
+            s.set_enable_mock_capture_devices(false);
         }
 
         // Internal UI pages (take://start, take://settings, take://trackers, take://translator)
-        // do not require GPU/WebGL compositing outside the test suite. Keeping them on CPU
-        // avoids spawning a SkiaGPUWorker/EGL thread in the short-lived take://start WebProcess
-        // that can segfault in EGL TLS destructors during Process Swap On Navigation (PSON).
+        // do not require PageCache retention or GPU/WebGL compositing outside the test suite.
+        internal_settings.set_enable_page_cache(false);
         if !test_mode {
             internal_settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
             internal_settings.set_enable_2d_canvas_acceleration(false);
             internal_settings.set_enable_webgl(false);
         }
 
-        if profile == BrowserProfile::Hardened {
-            web_settings.set_user_agent(Some(
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
-            ));
-            web_settings.set_enable_mock_capture_devices(false);
-        }
-
         let content_filter = Rc::new(RefCell::new(None));
-        Self::init_content_filter(
-            &content_filter,
-            &[&work_user_content_manager, &hardened_user_content_manager],
-        );
-
-        Self {
+        let engine = Self {
             web_context,
             network_manager,
             ephemeral_network_manager: RefCell::new(None),
@@ -187,7 +150,16 @@ impl BrowserEngine {
             media_callback: Rc::new(RefCell::new(None)),
             ephemeral_session_callback: Rc::new(RefCell::new(None)),
             ipc_token,
-        }
+            session_secret,
+            test_mode,
+            adblock_enabled: std::cell::Cell::new(true),
+            anti_fp_enabled: Rc::new(std::cell::Cell::new(profile == BrowserProfile::Hardened)),
+            fp_disabled_domains: Rc::new(RefCell::new(Vec::new())),
+            adblock_disabled_domains: Rc::new(RefCell::new(Vec::new())),
+        };
+        engine.rebuild_user_scripts();
+        engine.rebuild_content_filter(None::<fn()>);
+        engine
     }
 
     /// Whitelists essential system directories in the WebKit Bubblewrap sandbox (fonts, icons, fontconfig).
@@ -227,10 +199,54 @@ impl BrowserEngine {
         );
     }
 
-    fn init_content_filter(
-        filter_slot: &Rc<RefCell<Option<UserContentFilter>>>,
-        ucms: &[&UserContentManager],
-    ) {
+    pub fn rebuild_user_scripts(&self) {
+        self.work_user_content_manager.remove_all_scripts();
+        self.hardened_user_content_manager.remove_all_scripts();
+
+        let token_script_src = format!(
+            "Object.defineProperty(window, '__TAKE_IPC_TOKEN__', {{ value: '{}', writable: false, configurable: false }});",
+            self.ipc_token
+        );
+        let token_script = UserScript::new(
+            &token_script_src,
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::Start,
+            &["take://*"],
+            &[],
+        );
+        self.work_user_content_manager.add_script(&token_script);
+        self.hardened_user_content_manager.add_script(&token_script);
+
+        let media_script = UserScript::new(
+            super::mpris::MEDIA_LISTENER_SCRIPT,
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::End,
+            &["http://*", "https://*"],
+            &[],
+        );
+        self.work_user_content_manager.add_script(&media_script);
+        self.hardened_user_content_manager.add_script(&media_script);
+
+        if self.anti_fp_enabled.get() {
+            let fp_disabled = self.fp_disabled_domains.borrow();
+            let adblock_disabled = self.adblock_disabled_domains.borrow();
+            let fp_script = crate::privacy::anti_fingerprint::create_user_script_with_exceptions(
+                &self.session_secret,
+                &fp_disabled,
+                &adblock_disabled,
+            );
+            self.hardened_user_content_manager.add_script(&fp_script);
+        }
+
+        if self.test_mode {
+            let console_script = Self::create_console_interceptor_script();
+            self.work_user_content_manager.add_script(&console_script);
+            self.hardened_user_content_manager
+                .add_script(&console_script);
+        }
+    }
+
+    pub fn rebuild_content_filter<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
         let mut filter_dir = glib::user_cache_dir();
         filter_dir.push("takeweb");
         filter_dir.push("filters");
@@ -238,30 +254,118 @@ impl BrowserEngine {
             log::warn!("could not create filter cache dir: {err}");
         }
 
-        static EMBEDDED_DEFAULT_RULES: &[u8] =
-            include_bytes!("../../resources/filters/default_rules.json");
-        let rules_bytes = glib::Bytes::from_static(EMBEDDED_DEFAULT_RULES);
+        static EMBEDDED_DEFAULT_RULES: &str =
+            include_str!("../../resources/filters/default_rules.json");
 
+        let adblock_disabled = self.adblock_disabled_domains.borrow().clone();
+        let rules_json = if adblock_disabled.is_empty() {
+            EMBEDDED_DEFAULT_RULES.to_string()
+        } else if let Ok(mut arr) =
+            serde_json::from_str::<Vec<serde_json::Value>>(EMBEDDED_DEFAULT_RULES)
+        {
+            let if_domain: Vec<String> = adblock_disabled
+                .iter()
+                .map(|d| crate::storage::database::BrowserDatabase::normalize_exception_domain(d))
+                .filter(|d| !d.is_empty() && d.is_ascii())
+                .map(|d| format!("*{d}"))
+                .collect();
+            if !if_domain.is_empty() {
+                arr.push(serde_json::json!({
+                    "trigger": {
+                        "url-filter": ".*",
+                        "if-domain": if_domain
+                    },
+                    "action": {
+                        "type": "ignore-previous-rules"
+                    }
+                }));
+            }
+            serde_json::to_string(&arr).unwrap_or_else(|_| EMBEDDED_DEFAULT_RULES.to_string())
+        } else {
+            EMBEDDED_DEFAULT_RULES.to_string()
+        };
+
+        let rules_bytes = glib::Bytes::from_owned(rules_json.into_bytes());
         let store = UserContentFilterStore::new(&filter_dir.to_string_lossy());
-        let slot = filter_slot.clone();
-        let ucm_clones: Vec<UserContentManager> = ucms.iter().map(|u| (*u).clone()).collect();
+        let slot = self.content_filter.clone();
+        let work_ucm = self.work_user_content_manager.clone();
+        let hardened_ucm = self.hardened_user_content_manager.clone();
+        let adblock_on = self.adblock_enabled.get();
+
         store.save(
             "take_default_filters",
             &rules_bytes,
             None::<&gio::Cancellable>,
-            move |result| match result {
-                Ok(filter) => {
-                    log::info!("Compiled and loaded WebKit content blocker rules");
-                    for ucm in &ucm_clones {
-                        ucm.add_filter(&filter);
+            move |result| {
+                match result {
+                    Ok(filter) => {
+                        if let Some(old_filter) = slot.borrow().as_ref() {
+                            work_ucm.remove_filter(old_filter);
+                            hardened_ucm.remove_filter(old_filter);
+                        }
+                        if adblock_on {
+                            work_ucm.add_filter(&filter);
+                            hardened_ucm.add_filter(&filter);
+                        }
+                        *slot.borrow_mut() = Some(filter);
+                        log::info!("Compiled and loaded WebKit content blocker rules");
                     }
-                    *slot.borrow_mut() = Some(filter);
+                    Err(err) => {
+                        log::warn!("Could not compile WebKit content blocker rules: {err}");
+                    }
                 }
-                Err(err) => {
-                    log::warn!("Could not compile WebKit content blocker rules: {err}");
+                if let Some(done) = on_done {
+                    done();
                 }
             },
         );
+    }
+
+    pub fn sync_site_privacy_exceptions<F: FnOnce() + 'static>(
+        &self,
+        exceptions: &[crate::storage::models::SitePrivacyException],
+        on_done: Option<F>,
+    ) {
+        let mut fp_disabled = Vec::new();
+        let mut adblock_disabled = Vec::new();
+        for ex in exceptions {
+            let norm =
+                crate::storage::database::BrowserDatabase::normalize_exception_domain(&ex.domain);
+            if norm.is_empty() {
+                continue;
+            }
+            if ex.disable_fingerprint {
+                fp_disabled.push(norm.clone());
+            }
+            if ex.disable_adblock {
+                adblock_disabled.push(norm);
+            }
+        }
+        *self.fp_disabled_domains.borrow_mut() = fp_disabled;
+        *self.adblock_disabled_domains.borrow_mut() = adblock_disabled;
+        self.rebuild_user_scripts();
+        self.rebuild_content_filter(on_done);
+    }
+
+    pub fn host_matches_list(host_or_url: &str, list: &[String]) -> bool {
+        let norm =
+            crate::storage::database::BrowserDatabase::normalize_exception_domain(host_or_url);
+        if norm.is_empty() {
+            return false;
+        }
+        list.iter().any(|d| {
+            norm == *d
+                || (norm.len() > d.len()
+                    && norm.ends_with(d.as_str())
+                    && norm.as_bytes()[norm.len() - d.len() - 1] == b'.')
+        })
+    }
+
+    pub fn is_adblock_disabled_for_url(&self, url_or_host: &str) -> bool {
+        if !self.adblock_enabled.get() {
+            return true;
+        }
+        Self::host_matches_list(url_or_host, &self.adblock_disabled_domains.borrow())
     }
 
     /// Dynamically updates WebKit cache model and page cache state when host memory pressure changes.
@@ -536,12 +640,7 @@ impl BrowserEngine {
         view
     }
 
-    /// Test-suite only: forwards `console.log` and test results to stdout.
-    pub fn setup_console_interceptor(ucm: &UserContentManager) {
-        ucm.register_script_message_handler("consoleMessage", None);
-        ucm.register_script_message_handler("testRunner", None);
-
-        // Inject script to forward console.log into the Rust WebKit bridge
+    fn create_console_interceptor_script() -> UserScript {
         let script_source = r#"
         (function() {
             if (window.__take_console_hooked__) return;
@@ -559,14 +658,18 @@ impl BrowserEngine {
         })();
         "#;
 
-        let user_script = UserScript::new(
+        UserScript::new(
             script_source,
             UserContentInjectedFrames::AllFrames,
             UserScriptInjectionTime::Start,
             &[],
             &[],
-        );
-        ucm.add_script(&user_script);
+        )
+    }
+
+    fn register_console_interceptor_handlers(ucm: &UserContentManager) {
+        ucm.register_script_message_handler("consoleMessage", None);
+        ucm.register_script_message_handler("testRunner", None);
 
         fn process_console_message(value: &webkit6::javascriptcore::Value) {
             let raw = value.to_str();
@@ -662,10 +765,16 @@ impl BrowserEngine {
             BrowserProfile::Hardened => &self.hardened_user_content_manager,
         };
 
+        let initial_settings = if related.is_some() {
+            &self.web_settings
+        } else {
+            &self.internal_settings
+        };
+
         let builder = WebView::builder()
             .web_context(&self.web_context)
             .network_session(session)
-            .settings(&self.internal_settings)
+            .settings(initial_settings)
             .user_content_manager(ucm);
 
         let view = match related {
@@ -675,47 +784,64 @@ impl BrowserEngine {
 
         // Network-level header sanitization for Hardened profile and WebKit Content Filter failure tracking
         let profile_ref = self.profile.clone();
+        let anti_fp_ref = self.anti_fp_enabled.clone();
+        let fp_disabled_ref = self.fp_disabled_domains.clone();
+        let adblock_disabled_ref = self.adblock_disabled_domains.clone();
         let tracker_cb_slot = self.tracker_callback.clone();
         let is_ephemeral = session.is_ephemeral();
-        view.connect_resource_load_started(move |_view, resource, request| {
-            if profile_ref.borrow().enables_anti_fingerprinting() {
+        view.connect_resource_load_started(move |view, resource, request| {
+            let page_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+            let req_uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
+            let host_to_check = if !page_uri.is_empty() {
+                page_uri.as_str()
+            } else {
+                req_uri.as_str()
+            };
+
+            let fp_excepted = Self::host_matches_list(host_to_check, &fp_disabled_ref.borrow());
+            if profile_ref.borrow().enables_anti_fingerprinting()
+                && anti_fp_ref.get()
+                && !fp_excepted
+            {
                 NetworkManager::sanitize_request_headers(request);
             }
 
-            if profile_ref.borrow().enables_content_blocker() && !is_ephemeral {
-                if let Some(uri_gstr) = request.uri() {
-                    let uri_str = uri_gstr.to_string();
-                    let cb_slot = tracker_cb_slot.clone();
-                    if let Some((domain, rule)) =
-                        crate::privacy::tracker_stats::classify_tracker(&uri_str)
-                    {
-                        if let Some(cb) = cb_slot.borrow().as_ref() {
-                            cb(&domain, &rule);
-                        }
-                    } else {
-                        resource.connect_failed(move |_res, error| {
-                            let err_msg = error.message();
-                            let err_lower = err_msg.to_lowercase();
-                            if err_lower.contains("cancelled") || err_lower.contains("blocked") {
-                                if let Ok(parsed) = url::Url::parse(&uri_str) {
-                                    if let Some(host) = parsed.host_str() {
-                                        if host.contains("track")
-                                            || host.contains("analytics")
-                                            || host.contains("telemetry")
-                                            || host.contains("pixel")
-                                            || host.contains("adservice")
-                                            || host.contains("adsystem")
-                                        {
-                                            if let Some(cb) = cb_slot.borrow().as_ref() {
-                                                cb(host, "Content Filter");
-                                            }
-                                        }
+            let adblock_excepted =
+                Self::host_matches_list(host_to_check, &adblock_disabled_ref.borrow());
+            if profile_ref.borrow().enables_content_blocker()
+                && !is_ephemeral
+                && !adblock_excepted
+                && !req_uri.is_empty()
+            {
+                let uri_str = req_uri;
+                let cb_slot = tracker_cb_slot.clone();
+                resource.connect_failed(move |_res, error| {
+                    let err_msg = error.message();
+                    let err_lower = err_msg.to_lowercase();
+                    if err_lower.contains("cancelled") || err_lower.contains("blocked") {
+                        if let Some((domain, rule)) =
+                            crate::privacy::tracker_stats::classify_tracker(&uri_str)
+                        {
+                            if let Some(cb) = cb_slot.borrow().as_ref() {
+                                cb(&domain, &rule);
+                            }
+                        } else if let Ok(parsed) = url::Url::parse(&uri_str) {
+                            if let Some(host) = parsed.host_str() {
+                                if host.contains("track")
+                                    || host.contains("analytics")
+                                    || host.contains("telemetry")
+                                    || host.contains("pixel")
+                                    || host.contains("adservice")
+                                    || host.contains("adsystem")
+                                {
+                                    if let Some(cb) = cb_slot.borrow().as_ref() {
+                                        cb(host, "Content Filter");
                                     }
                                 }
                             }
-                        });
+                        }
                     }
-                }
+                });
             }
         });
 
@@ -728,10 +854,6 @@ impl BrowserEngine {
 
     pub fn current_profile(&self) -> BrowserProfile {
         *self.profile.borrow()
-    }
-
-    pub fn content_filter(&self) -> Rc<RefCell<Option<UserContentFilter>>> {
-        Rc::clone(&self.content_filter)
     }
 
     /// Checks if a URI represents an internal browser interface (take:// or about:).
@@ -792,6 +914,7 @@ impl BrowserEngine {
     }
 
     pub fn set_adblock_enabled(&self, enabled: bool) {
+        self.adblock_enabled.set(enabled);
         if let Some(filter) = self.content_filter.borrow().as_ref() {
             if enabled {
                 self.work_user_content_manager.add_filter(filter);
@@ -805,15 +928,11 @@ impl BrowserEngine {
     }
 
     pub fn set_anti_fingerprint(&self, enabled: bool) {
-        if enabled {
-            self.web_settings.set_user_agent(Some(
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
-            ));
-            self.web_settings.set_enable_mock_capture_devices(false);
-        } else {
-            self.web_settings.set_user_agent(None);
-            self.web_settings.set_enable_mock_capture_devices(false);
-        }
+        self.anti_fp_enabled.set(enabled);
+        self.web_settings
+            .set_user_agent(Some(super::network::HARDENED_USER_AGENT));
+        self.web_settings.set_enable_mock_capture_devices(false);
+        self.rebuild_user_scripts();
         log::info!("Anti-fingerprinting mode set to: {enabled}");
     }
 

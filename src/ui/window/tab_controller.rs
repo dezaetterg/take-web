@@ -440,19 +440,14 @@ impl Inner {
 
         self.engine.borrow().apply_settings_for_uri(&new_view, &url);
 
-        let mut restored = false;
         if let Some(ref s) = session_state {
             new_view.restore_session_state(s);
-            if let Some(list) = new_view.back_forward_list() {
-                if let Some(item) = list.current_item() {
-                    new_view.go_to_back_forward_list_item(&item);
-                    restored = true;
-                }
-            }
-        }
-        if !restored {
+        } else {
             tab.load_url(&url);
         }
+        new_view.set_visible(true);
+        new_view.queue_resize();
+        new_view.queue_draw();
 
         tab.last_active.set(std::time::Instant::now());
         if let Some(pos) = media_progress {
@@ -462,11 +457,11 @@ impl Inner {
     }
 
     /// Enforces the LRU cap on live (non-discarded) WebViews.
-    /// In normal browsing, scales live tabs to system RAM (5 to 12 live tabs) and requires
-    /// at least 30 seconds of inactivity before evicting a tab to avoid churning during active multitasking.
+    /// In normal browsing, scales live tabs to system RAM (8 to 20 live tabs) and requires
+    /// at least 600 seconds of inactivity before evicting a tab to avoid churning during active multitasking.
     pub(super) fn enforce_max_live_tabs(self: &Rc<Self>) {
         let max_live_tabs: usize = match std::env::var("TAKEWEB_MAX_LIVE_TABS") {
-            Ok(v) => v.parse().unwrap_or(4),
+            Ok(v) => v.parse().unwrap_or(8),
             Err(_) => Self::calculate_default_max_live_tabs(),
         };
 
@@ -483,10 +478,14 @@ impl Inner {
         }
 
         let now = std::time::Instant::now();
-        let min_inactive_age = std::time::Duration::from_secs(30);
         let is_low_memory = self.memory_manager.is_low_memory_mode();
+        let min_inactive_age = if is_low_memory {
+            std::time::Duration::from_secs(60)
+        } else {
+            std::time::Duration::from_secs(600)
+        };
 
-        // Candidates for discard: live, not selected, not playing audio, and inactive for at least 30s
+        // Candidates for discard: live, not selected, not playing audio, and inactive for at least min_inactive_age
         let mut candidates: Vec<Rc<BrowserTab>> = tabs
             .into_iter()
             .filter(|tab| {
@@ -505,8 +504,8 @@ impl Inner {
                 if !is_low_memory && tab.has_dirty_form.get() {
                     return false;
                 }
-                // Unless memory is critically low, spare tabs used within the last 30 seconds
-                if !is_low_memory && now.duration_since(tab.last_active.get()) < min_inactive_age {
+                // Unless memory is critically low, spare tabs used within the last 600 seconds (or 60s in low memory)
+                if now.duration_since(tab.last_active.get()) < min_inactive_age {
                     return false;
                 }
                 true
@@ -532,11 +531,11 @@ impl Inner {
         let total_mb =
             crate::browser::performance::parse_meminfo_total_mb(&meminfo).unwrap_or(8192);
         if total_mb <= 4096 {
-            5
-        } else if total_mb <= 8192 {
             8
+        } else if total_mb <= 8192 {
+            14
         } else {
-            12
+            20
         }
     }
 
@@ -906,7 +905,7 @@ impl Inner {
                             .as_ref()
                             .map(|a| a.mouse_button() == 2)
                             .unwrap_or(false);
-                        let is_main_frame = nav_action
+                        let frame_target_top = nav_action
                             .as_ref()
                             .and_then(|a| a.frame_name())
                             .map(|f| f.is_empty() || f == "_self" || f == "_top" || f == "_main")
@@ -923,6 +922,31 @@ impl Inner {
 
                                 let current_view_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
                                 let is_from_internal_page = current_view_uri.starts_with("take://");
+                                let nav_type = nav_action.as_ref().map(|a| a.navigation_type());
+                                let is_user_gesture = nav_action
+                                    .as_ref()
+                                    .map(|a| a.is_user_gesture())
+                                    .unwrap_or(false);
+                                let req_url_current = tab_policy.logical_url();
+                                let is_explicit_tab_request = !req_url_current.is_empty()
+                                    && (req_url_current == uri.as_str()
+                                        || NetworkManager::enforce_https_upgrade(&req_url_current)
+                                            .as_deref()
+                                            == Some(uri.as_str()));
+                                let is_main_frame = frame_target_top
+                                    && (current_view_uri.is_empty()
+                                        || current_view_uri == "about:blank"
+                                        || is_from_internal_page
+                                        || is_explicit_tab_request
+                                        || is_user_gesture
+                                        || nav_type == Some(webkit6::NavigationType::LinkClicked)
+                                        || nav_type == Some(webkit6::NavigationType::BackForward)
+                                        || nav_type == Some(webkit6::NavigationType::Reload));
+                                let is_get_method = req
+                                    .http_method()
+                                    .as_deref()
+                                    .map(|m| m.eq_ignore_ascii_case("GET"))
+                                    .unwrap_or(true);
 
                                 // 0. Block remote web pages from navigating to local file:// system
                                 if uri.starts_with("file://") && !current_view_uri.is_empty() && !current_view_uri.starts_with("file://") {
@@ -969,7 +993,6 @@ impl Inner {
 
                                 // 2. Block web pages from navigating to internal scheme via link clicks or form submissions
                                 if uri.starts_with("take://") {
-                                    let nav_type = nav_action.as_ref().map(|a| a.navigation_type());
                                     let is_external_link = !is_from_internal_page
                                         && !current_view_uri.is_empty()
                                         && (nav_type == Some(webkit6::NavigationType::LinkClicked)
@@ -994,12 +1017,17 @@ impl Inner {
                                         }
                                     }
                                 }
-                                let effective_uri = NetworkManager::enforce_https_upgrade(&uri)
-                                    .unwrap_or_else(|| uri.to_string());
+                                let effective_uri = if (is_main_frame || is_from_internal_page) && is_get_method {
+                                    NetworkManager::enforce_https_upgrade(&uri)
+                                        .unwrap_or_else(|| uri.to_string())
+                                } else {
+                                    uri.to_string()
+                                };
 
                                 if let Some(this) = weak_policy.upgrade() {
-                                    let is_hardened = this.engine.borrow().current_profile().enables_url_tracking_protection();
-                                    let cleaned_uri = if is_hardened {
+                                    let is_hardened = this.engine.borrow().current_profile().enables_url_tracking_protection()
+                                        && !this.engine.borrow().is_adblock_disabled_for_url(&effective_uri);
+                                    let cleaned_uri = if is_hardened && (is_main_frame || is_from_internal_page) && is_get_method {
                                         let cleaned = UrlCleaner::clean_url(&effective_uri);
                                         if cleaned.is_some() {
                                             if let Ok(parsed_u) = url::Url::parse(&effective_uri) {
@@ -1023,17 +1051,15 @@ impl Inner {
                                         }
                                         this.engine.borrow().apply_settings_for_uri(view, &final_target);
                                     }
-                                    if final_target != uri.as_str() {
+                                    if (is_main_frame || is_from_internal_page) && is_get_method && final_target != uri.as_str() {
                                         log::info!("Navigation policy rewrite: {uri} -> {final_target}");
                                         decision.ignore();
                                         view.load_uri(&final_target);
                                         return true;
                                     }
-                                } else if effective_uri != uri.as_str() {
+                                } else if (is_main_frame || is_from_internal_page) && is_get_method && effective_uri != uri.as_str() {
                                     log::info!("HTTPS-Only: upgrading in-flight navigation from {uri} to {effective_uri}");
-                                    if is_main_frame || is_from_internal_page {
-                                        tab_policy.set_requested_url(&effective_uri);
-                                    }
+                                    tab_policy.set_requested_url(&effective_uri);
                                     decision.ignore();
                                     view.load_uri(&effective_uri);
                                     return true;
@@ -1414,6 +1440,25 @@ impl Inner {
                     this.enforce_max_live_tabs();
                     this.update_crash_banner(tab.crashed_reason());
                     this.memory_manager.switch_to_tab(tab.id);
+                    if let Some(view) = tab.view() {
+                        view.set_visible(true);
+                        view.queue_resize();
+                        view.queue_draw();
+                        let view_weak = view.downgrade();
+                        glib::idle_add_local_once(move || {
+                            if let Some(v) = view_weak.upgrade() {
+                                v.queue_resize();
+                                v.queue_draw();
+                                v.evaluate_javascript(
+                                    "window.dispatchEvent(new Event('resize'));",
+                                    None,
+                                    None,
+                                    None::<&gtk4::gio::Cancellable>,
+                                    |_| {},
+                                );
+                            }
+                        });
+                    }
                     if let Some(menu) = this.app_menu.borrow().as_ref() {
                         let zoom = tab.view().map(|v| v.zoom_level()).unwrap_or(1.0);
                         menu.set_zoom_text(&format!("{}%", (zoom * 100.0).round() as i32));

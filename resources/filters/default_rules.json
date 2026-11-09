@@ -292,14 +292,5 @@
       "url-filter": ".*do-not-tracker\\.org.*"
     },
     "action": { "type": "block" }
-  },
-  {
-    "trigger": {
-      "url-filter": ".*",
-      "load-type": ["third-party"]
-    },
-    "action": {
-      "type": "block-cookies"
-    }
   }
 ]

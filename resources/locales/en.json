@@ -223,7 +223,9 @@
     "blocked_count": "Blocked trackers: {count}",
     "etp_disabled": "Enhanced Tracking Protection is disabled",
     "blocked_trackers_on_site": "Trackers blocked on this site:",
-    "no_trackers_detected": "No trackers detected on this page"
+    "no_trackers_detected": "No trackers detected on this page",
+    "site_adblock_toggle": "Ad & Tracker Blocking",
+    "site_fingerprint_toggle": "Anti-Fingerprinting Protection"
   },
   "context_menu": {
     "reload": "Reload",
@@ -473,7 +475,15 @@
     "about_check_updates_btn": "Check for Updates",
     "about_update_available": "A new version of TakeWeb is available!",
     "about_update_download": "Download",
-    "toast_saved": "Settings saved"
+    "toast_saved": "Settings saved",
+    "site_exceptions_title": "Site Privacy Exceptions",
+    "site_exceptions_add_title": "Add Website Exception",
+    "site_exceptions_desc": "Selectively disable ad/tracker blocking or anti-fingerprinting for specific domains",
+    "site_exceptions_add_btn": "Add",
+    "site_exceptions_adblock_label": "Disable Ad & Tracker Blocking",
+    "site_exceptions_fp_label": "Disable Anti-Fingerprinting",
+    "site_exceptions_remove_btn": "Remove",
+    "site_exceptions_empty": "No site privacy exceptions configured."
   },
   "startpage": {
     "search_placeholder": "Search or enter address",

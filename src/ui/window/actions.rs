@@ -151,6 +151,38 @@ impl Inner {
         }
     }
 
+    pub(super) fn notify_active_webview_resized(&self) {
+        if let Some(tab) = self.current_tab() {
+            if let Some(view) = tab.view() {
+                view.queue_draw();
+                let view_weak = view.downgrade();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
+                    if let Some(v) = view_weak.upgrade() {
+                        v.queue_resize();
+                        v.queue_draw();
+                        v.evaluate_javascript(
+                            "window.dispatchEvent(new Event('resize'));",
+                            None,
+                            None,
+                            None::<&gio::Cancellable>,
+                            |_| {},
+                        );
+                    }
+                });
+            }
+        }
+    }
+
+    pub(super) fn sync_site_exceptions_to_engine<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
+        let exceptions = self
+            .db
+            .get_all_site_privacy_exceptions()
+            .unwrap_or_default();
+        self.engine
+            .borrow()
+            .sync_site_privacy_exceptions(&exceptions, on_done);
+    }
+
     pub(super) fn enter_fullscreen(&self) {
         self.fullscreen_prev_sidebar
             .set(self.split_view.shows_sidebar());
@@ -159,6 +191,7 @@ impl Inner {
         self.tab_bar.set_visible(false);
         set_sidebar_visible(&self.split_view, false);
         self.window.fullscreen();
+        self.notify_active_webview_resized();
     }
 
     pub(super) fn leave_fullscreen(&self) {
@@ -167,6 +200,7 @@ impl Inner {
         self.tab_bar.set_visible(true);
         self.toolbar_view.set_reveal_top_bars(true);
         set_sidebar_visible(&self.split_view, self.fullscreen_prev_sidebar.get());
+        self.notify_active_webview_resized();
     }
 
     pub(super) fn toggle_fullscreen(&self) {
@@ -426,6 +460,9 @@ impl Inner {
     }
 
     pub(super) fn refresh_shield_popover(&self) {
+        if !self.shield_popover.popover().is_visible() {
+            return;
+        }
         let (url, is_protected, tracker_list) = if let Some(tab) = self.current_tab() {
             let u = tab.logical_url();
             let domain = url::Url::parse(&u)
@@ -457,7 +494,9 @@ impl Inner {
                 list.push(domain.to_string());
             }
         }
-        self.refresh_shield_popover();
+        if self.shield_popover.popover().is_visible() {
+            self.refresh_shield_popover();
+        }
         if self.is_private_mode.get() {
             return;
         }
@@ -551,9 +590,37 @@ impl Inner {
                 | "ui_language"
                 | "delete_bergamot_model"
                 | "delete_all_bergamot_models"
+                | "set_site_privacy_exception"
         );
         if !is_known_key {
             log::warn!("SECURITY ALERT: Rejected unknown setting key: {key}");
+            return;
+        }
+
+        if key == "set_site_privacy_exception" {
+            if let Ok(obj) = serde_json::from_str::<serde_json::Value>(value) {
+                if let Some(domain) = obj.get("domain").and_then(|d| d.as_str()) {
+                    let disable_adblock = obj
+                        .get("disable_adblock")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let disable_fingerprint = obj
+                        .get("disable_fingerprint")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    if let Err(e) = self.db.set_site_privacy_exception(
+                        domain,
+                        disable_adblock,
+                        disable_fingerprint,
+                    ) {
+                        log::warn!("Failed to update site privacy exception: {e}");
+                    } else {
+                        self.sync_site_exceptions_to_engine(None::<fn()>);
+                        self.refresh_settings_pages();
+                        self.sync_chrome();
+                    }
+                }
+            }
             return;
         }
 

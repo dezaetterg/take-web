@@ -13,13 +13,14 @@ pub const MAX_DISK_CACHE_BYTES: u64 = 500 * 1024 * 1024;
 pub const HARDENED_ACCEPT_HEADER: &str =
     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 /// Standard Accept-Encoding header
+#[allow(dead_code)]
 pub const HARDENED_ACCEPT_ENCODING_HEADER: &str = "gzip, deflate, br";
 /// Standard User-Agent header for Hardened profile
 pub const HARDENED_USER_AGENT: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15";
 
 pub const HARDENED_TLS_PRIORITY: &str =
-    "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-CIPHER-ALL:+AES-128-GCM:+AES-256-GCM:+CHACHA20-POLY1305:-KX-ALL:+ECDHE-ECDSA:+ECDHE-RSA:-MAC-ALL:+AEAD:-GROUP-ALL:+GROUP-X25519:+GROUP-SECP256R1:+GROUP-SECP384R1";
+    "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-CIPHER-ALL:+AES-128-GCM:+AES-256-GCM:+CHACHA20-POLY1305:+ECDHE-ECDSA:+ECDHE-RSA:-MAC-ALL:+AEAD";
 
 pub fn apply_tls_hardening() {
     if std::env::var_os("G_TLS_GNUTLS_PRIORITY").is_none() {
@@ -258,28 +259,61 @@ impl NetworkManager {
     }
 
     /// Standardizes outgoing request headers to match standard Safari on macOS
-    /// when running under the Hardened profile.
+    /// when running under the Hardened profile. Spares images, fonts, stylesheets,
+    /// and media subresources from header rewriting to maximize HTTP/2 header compression.
     pub fn sanitize_request_headers(request: &webkit6::URIRequest) {
-        if let Some(headers) = request.http_headers() {
-            let should_replace_accept = match headers.one("Accept") {
-                Some(acc) => acc.contains("text/html") || acc.contains("q=0.01"),
-                None => true,
-            };
-            if should_replace_accept {
-                headers.replace("Accept", HARDENED_ACCEPT_HEADER);
-            }
-            let accept_lang = crate::i18n::current_language().accept_language_header();
-            headers.replace("Accept-Language", accept_lang);
-            headers.replace("Accept-Encoding", HARDENED_ACCEPT_ENCODING_HEADER);
-            headers.replace("User-Agent", HARDENED_USER_AGENT);
+        let Some(headers) = request.http_headers() else {
+            return;
+        };
 
-            // Remove Chromium / Linux Client Hints headers
-            headers.remove("Sec-CH-UA");
-            headers.remove("Sec-CH-UA-Mobile");
-            headers.remove("Sec-CH-UA-Platform");
-            headers.remove("Sec-CH-UA-Model");
-            headers.remove("Sec-CH-UA-Platform-Version");
+        // Do not touch subresources like images, stylesheets, media, fonts
+        if let Some(accept) = headers.one("Accept") {
+            let acc_lower = accept.to_ascii_lowercase();
+            if acc_lower.contains("image/")
+                || acc_lower.contains("text/css")
+                || acc_lower.contains("font/")
+                || acc_lower.contains("audio/")
+                || acc_lower.contains("video/")
+            {
+                return;
+            }
         }
+
+        // Fast-path extension check for image/font resources
+        if let Some(uri) = request.uri() {
+            let u = uri.to_ascii_lowercase();
+            if u.ends_with(".png")
+                || u.ends_with(".jpg")
+                || u.ends_with(".jpeg")
+                || u.ends_with(".webp")
+                || u.ends_with(".gif")
+                || u.ends_with(".svg")
+                || u.ends_with(".ico")
+                || u.ends_with(".avif")
+                || u.ends_with(".woff")
+                || u.ends_with(".woff2")
+                || u.ends_with(".ttf")
+            {
+                return;
+            }
+        }
+
+        let should_replace_accept = match headers.one("Accept") {
+            Some(acc) => acc.contains("q=0.01"),
+            None => false,
+        };
+        if should_replace_accept {
+            headers.replace("Accept", HARDENED_ACCEPT_HEADER);
+        }
+        let accept_lang = crate::i18n::current_language().accept_language_header();
+        headers.replace("Accept-Language", accept_lang);
+
+        // Remove Chromium / Linux Client Hints headers
+        headers.remove("Sec-CH-UA");
+        headers.remove("Sec-CH-UA-Mobile");
+        headers.remove("Sec-CH-UA-Platform");
+        headers.remove("Sec-CH-UA-Model");
+        headers.remove("Sec-CH-UA-Platform-Version");
     }
 }
 
@@ -365,14 +399,6 @@ mod tests {
                 headers.one("Accept-Language").as_deref(),
                 Some(crate::i18n::current_language().accept_language_header())
             );
-            assert_eq!(
-                headers.one("Accept-Encoding").as_deref(),
-                Some(HARDENED_ACCEPT_ENCODING_HEADER)
-            );
-            assert_eq!(
-                headers.one("User-Agent").as_deref(),
-                Some(HARDENED_USER_AGENT)
-            );
             assert_eq!(headers.one("Sec-CH-UA"), None);
         }
     }
@@ -382,12 +408,18 @@ mod tests {
         let req = webkit6::URIRequest::new("https://example.com/image.png");
         if let Some(headers) = req.http_headers() {
             headers.append("Accept", "image/webp,image/*;q=0.8");
+            headers.append("Sec-CH-UA", "\"Chromium\";v=\"120\"");
         }
         NetworkManager::sanitize_request_headers(&req);
         if let Some(headers) = req.http_headers() {
             assert_eq!(
                 headers.one("Accept").as_deref(),
                 Some("image/webp,image/*;q=0.8")
+            );
+            // Untouched for image subresources
+            assert_eq!(
+                headers.one("Sec-CH-UA").as_deref(),
+                Some("\"Chromium\";v=\"120\"")
             );
         }
     }
@@ -401,8 +433,7 @@ mod tests {
         assert!(HARDENED_TLS_PRIORITY.contains("AES-256-GCM"));
         assert!(HARDENED_TLS_PRIORITY.contains("CHACHA20-POLY1305"));
         assert!(HARDENED_TLS_PRIORITY.contains("ECDHE"));
-        assert!(HARDENED_TLS_PRIORITY.contains("GROUP-X25519"));
-        assert!(HARDENED_TLS_PRIORITY.contains("GROUP-SECP256R1"));
+        assert!(!HARDENED_TLS_PRIORITY.contains("-GROUP-ALL"));
 
         std::env::remove_var("G_TLS_GNUTLS_PRIORITY");
         apply_tls_hardening();

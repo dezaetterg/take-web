@@ -825,6 +825,133 @@
         });
     }
 
+    function sendSiteExceptionUpdate(domain, disableAdblock, disableFingerprint) {
+        notifySettingChanged('set_site_privacy_exception', JSON.stringify({
+            domain: domain,
+            disable_adblock: Boolean(disableAdblock),
+            disable_fingerprint: Boolean(disableFingerprint)
+        }));
+    }
+
+    function renderSiteExceptions(exceptions) {
+        const container = document.getElementById('site-exceptions-list');
+        const card = document.getElementById('site-exceptions-card');
+        if (!container || !card) return;
+        container.innerHTML = '';
+
+        const labelAdblock = card.dataset.labelAdblock || 'Disable Adblock';
+        const labelFp = card.dataset.labelFp || 'Disable Anti-Fingerprint';
+        const labelRemove = card.dataset.labelRemove || 'Remove';
+        const labelEmpty = card.dataset.labelEmpty || 'No site privacy exceptions configured.';
+
+        const list = Array.isArray(exceptions) ? exceptions : [];
+        if (list.length === 0) {
+            const emptyRow = document.createElement('div');
+            emptyRow.className = 'setting-row';
+            const info = document.createElement('div');
+            info.className = 'setting-info';
+            const desc = document.createElement('span');
+            desc.className = 'setting-desc';
+            desc.textContent = labelEmpty;
+            info.appendChild(desc);
+            emptyRow.appendChild(info);
+            container.appendChild(emptyRow);
+            return;
+        }
+
+        list.forEach((item) => {
+            const row = document.createElement('div');
+            row.className = 'setting-row';
+
+            const info = document.createElement('div');
+            info.className = 'setting-info';
+            const name = document.createElement('span');
+            name.className = 'setting-name';
+            name.textContent = item.domain;
+            info.appendChild(name);
+
+            const ctrl = document.createElement('div');
+            ctrl.className = 'setting-control';
+            ctrl.style.display = 'flex';
+            ctrl.style.gap = '14px';
+            ctrl.style.alignItems = 'center';
+            ctrl.style.flexWrap = 'wrap';
+
+            const adLabel = document.createElement('label');
+            adLabel.style.display = 'inline-flex';
+            adLabel.style.alignItems = 'center';
+            adLabel.style.gap = '6px';
+            adLabel.style.cursor = 'pointer';
+            adLabel.style.fontSize = '13px';
+            const adCb = document.createElement('input');
+            adCb.type = 'checkbox';
+            adCb.checked = Boolean(item.disable_adblock);
+            const adSpan = document.createElement('span');
+            adSpan.textContent = labelAdblock;
+            adLabel.appendChild(adCb);
+            adLabel.appendChild(adSpan);
+
+            const fpLabel = document.createElement('label');
+            fpLabel.style.display = 'inline-flex';
+            fpLabel.style.alignItems = 'center';
+            fpLabel.style.gap = '6px';
+            fpLabel.style.cursor = 'pointer';
+            fpLabel.style.fontSize = '13px';
+            const fpCb = document.createElement('input');
+            fpCb.type = 'checkbox';
+            fpCb.checked = Boolean(item.disable_fingerprint);
+            const fpSpan = document.createElement('span');
+            fpSpan.textContent = labelFp;
+            fpLabel.appendChild(fpCb);
+            fpLabel.appendChild(fpSpan);
+
+            adCb.addEventListener('change', () => {
+                sendSiteExceptionUpdate(item.domain, adCb.checked, fpCb.checked);
+            });
+            fpCb.addEventListener('change', () => {
+                sendSiteExceptionUpdate(item.domain, adCb.checked, fpCb.checked);
+            });
+
+            const removeBtn = document.createElement('button');
+            removeBtn.className = 'btn btn-secondary';
+            removeBtn.type = 'button';
+            removeBtn.textContent = labelRemove;
+            removeBtn.addEventListener('click', () => {
+                sendSiteExceptionUpdate(item.domain, false, false);
+            });
+
+            ctrl.appendChild(adLabel);
+            ctrl.appendChild(fpLabel);
+            ctrl.appendChild(removeBtn);
+
+            row.appendChild(info);
+            row.appendChild(ctrl);
+            container.appendChild(row);
+        });
+    }
+
+    function initSiteExceptions() {
+        const input = document.getElementById('site-exception-domain-input');
+        const addBtn = document.getElementById('add-site-exception-btn');
+        if (!input || !addBtn) return;
+
+        function handleAdd() {
+            const raw = (input.value || '').trim();
+            if (!raw) return;
+            input.value = '';
+            sendSiteExceptionUpdate(raw, true, true);
+        }
+
+        addBtn.addEventListener('click', handleAdd);
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAdd();
+            }
+        });
+        renderSiteExceptions([]);
+    }
+
     // Filter settings search
     function filterSettings(query) {
         const q = (query || '').toLowerCase().trim();
@@ -952,6 +1079,11 @@
             renderBergamotModels(data.bergamot_models, data.bergamot_total_size);
         }
 
+        // Per-site privacy exceptions
+        if (data.site_privacy_exceptions !== undefined) {
+            renderSiteExceptions(data.site_privacy_exceptions);
+        }
+
         // Update checker banner
         const updateBanner = document.getElementById('update-available-banner');
         const updateLink = document.getElementById('update-download-link');
@@ -1037,5 +1169,6 @@
     initTextInputs();
     loadOtherSettings();
     initPrivacySlider();
+    initSiteExceptions();
     initCacheClear();
 })();
