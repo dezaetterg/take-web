@@ -185,7 +185,28 @@ fn main() -> glib::ExitCode {
     let browser_open = Rc::clone(&browser);
     let app_url_open = app_url.clone();
     app.connect_open(move |app, files, _hint| {
-        let uris: Vec<String> = files.iter().map(|f| f.uri().to_string()).collect();
+        let uris: Vec<String> = files
+            .iter()
+            .map(|f| {
+                let uri = f.uri().to_string();
+                if let Some(rest) = uri.strip_prefix("about:") {
+                    let target = rest.trim_start_matches('/').trim_end_matches('/');
+                    if target == "blank" || target.is_empty() {
+                        return "about:blank".to_string();
+                    }
+                }
+                if uri.starts_with("file://") && !f.query_exists(gtk4::gio::Cancellable::NONE) {
+                    if let Some(path) = f.path() {
+                        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                            if name.contains('.') && !name.contains(' ') {
+                                return name.to_string();
+                            }
+                        }
+                    }
+                }
+                uri
+            })
+            .collect();
         let mut slot = browser_open.borrow_mut();
         if let Some(existing) = slot.as_ref() {
             for (i, uri) in uris.iter().enumerate() {

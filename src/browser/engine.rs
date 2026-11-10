@@ -950,8 +950,18 @@ impl BrowserEngine {
             return "take://start".to_string();
         }
 
-        if trimmed == "about:blank" {
-            return trimmed.to_string();
+        // Handle all about: URIs and their GIO canonicalizations (about:///blank, about://blank, about:blank, etc.)
+        if let Some(rest) = trimmed.strip_prefix("about:") {
+            let target = rest.trim_start_matches('/').trim_end_matches('/');
+            return match target {
+                "" | "blank" => "about:blank".to_string(),
+                "start" | "home" | "newtab" => "take://start".to_string(),
+                "settings" | "config" | "preferences" => "take://settings".to_string(),
+                "trackers" | "privacy" => "take://trackers".to_string(),
+                "test-suite" => "take://test-suite".to_string(),
+                "translator" => "take://translator".to_string(),
+                other => format!("about:{other}"),
+            };
         }
 
         if trimmed.starts_with("take://") && scheme_handler::canonical_load_url(trimmed).is_some() {
@@ -1025,6 +1035,12 @@ impl BrowserEngine {
                 logical
             };
         }
+        if let Some(rest) = uri.strip_prefix("about:") {
+            let target = rest.trim_start_matches('/').trim_end_matches('/');
+            if target == "blank" || target.is_empty() {
+                return "about:blank".to_string();
+            }
+        }
         uri.to_string()
     }
 }
@@ -1093,6 +1109,20 @@ mod tests {
             BrowserEngine::resolve_url("example.com/item?id=42&fbclid=IwAR123&yclid=987"),
             "https://example.com/item?id=42"
         );
+        assert_eq!(BrowserEngine::resolve_url("about:blank"), "about:blank");
+        assert_eq!(BrowserEngine::resolve_url("about:///blank"), "about:blank");
+        assert_eq!(BrowserEngine::resolve_url("about://blank"), "about:blank");
+        assert_eq!(BrowserEngine::resolve_url("about://blank/"), "about:blank");
+        assert_eq!(
+            BrowserEngine::resolve_url("about:config"),
+            "take://settings"
+        );
+        assert_eq!(
+            BrowserEngine::resolve_url("about:settings"),
+            "take://settings"
+        );
+        assert_eq!(BrowserEngine::resolve_url("about:start"), "take://start");
+        assert_eq!(BrowserEngine::resolve_url("about:gpu"), "about:gpu");
         assert_eq!(
             BrowserEngine::resolve_url("arch linux rust"),
             "https://duckduckgo.com/?q=arch+linux+rust&kl=us-en"
@@ -1154,6 +1184,8 @@ mod tests {
             BrowserEngine::logical_url("take://test-suite/"),
             "take://test-suite"
         );
+        assert_eq!(BrowserEngine::logical_url("about:///blank"), "about:blank");
+        assert_eq!(BrowserEngine::logical_url("about://blank/"), "about:blank");
         assert_eq!(
             BrowserEngine::logical_url("https://example.com/"),
             "https://example.com/"
