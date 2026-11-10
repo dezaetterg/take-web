@@ -315,6 +315,7 @@ impl BrowserWindow {
             .content(&overview_overlay)
             .icon_name("takeweb")
             .build();
+        window.set_resizable(true);
         window.add_css_class("take-browser-window");
         if is_app_mode {
             window.add_css_class("take-app-mode-window");

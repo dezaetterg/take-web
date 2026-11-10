@@ -480,9 +480,9 @@ impl Inner {
         let now = std::time::Instant::now();
         let is_low_memory = self.memory_manager.is_low_memory_mode();
         let min_inactive_age = if is_low_memory {
-            std::time::Duration::from_secs(60)
+            std::time::Duration::from_secs(120)
         } else {
-            std::time::Duration::from_secs(600)
+            std::time::Duration::from_secs(2700)
         };
 
         // Candidates for discard: live, not selected, not playing audio, and inactive for at least min_inactive_age
@@ -1443,6 +1443,7 @@ impl Inner {
                     if let Some(view) = tab.view() {
                         view.queue_draw();
                     }
+                    this.notify_active_webview_resized();
                     if let Some(menu) = this.app_menu.borrow().as_ref() {
                         let zoom = tab.view().map(|v| v.zoom_level()).unwrap_or(1.0);
                         menu.set_zoom_text(&format!("{}%", (zoom * 100.0).round() as i32));

@@ -134,13 +134,13 @@ pub(crate) fn calculate_memory_pressure_plan(
 ) -> (u32, f64, f64, f64) {
     if total_ram_mb <= 4096 || is_low_mem {
         // Systems with <= 4GB RAM or low available RAM: cap at 384 MB, trim aggressively
-        (384, 0.40, 0.65, 0.85)
+        (384, 0.40, 0.60, 0.85)
     } else if total_ram_mb <= 8192 {
-        // Systems with <= 8GB RAM: cap at 512 MB
-        (512, 0.45, 0.70, 0.90)
+        // Systems with <= 8GB RAM: cap at 448 MB
+        (448, 0.45, 0.68, 0.88)
     } else {
-        // High RAM systems (> 8GB): cap at 768 MB
-        (768, 0.50, 0.75, 0.92)
+        // High RAM systems (> 8GB): cap at 512 MB
+        (512, 0.50, 0.72, 0.90)
     }
 }
 
@@ -734,18 +734,21 @@ pub fn calculate_desired_graphics_config_internal(
     if env::var_os("MALLOC_TRIM_THRESHOLD_").is_none() {
         config.push(("MALLOC_TRIM_THRESHOLD_".into(), "65536".into()));
     }
+    // Limit glibc memory arena proliferation across WebKit worker threads to eliminate heap bloat
+    if env::var_os("MALLOC_ARENA_MAX").is_none() {
+        config.push(("MALLOC_ARENA_MAX".into(), "2".into()));
+    }
 
     let effective_nvidia = is_nvidia && !force_software;
     let is_software_mode = force_software || (is_vm && !has_render_node);
 
     // 1. GDK Backend:
     // User override takes highest priority.
-    // In Wayland sessions, run natively on Wayland to ensure smooth window resizing,
-    // proper decorations, and to avoid XWayland presentation stalls and crashes.
-    // Only route through x11 when running in a native X11 session.
+    // On NVIDIA hardware with X11 / Xwayland present, route through x11 for buttery-smooth
+    // 120-144 FPS scrolling and to bypass Wayland presentation stutter and jitter.
     if let Ok(backend) = env::var("TAKEWEB_GDK_BACKEND") {
         config.push(("GDK_BACKEND".into(), backend));
-    } else if effective_nvidia && !is_wayland && has_x {
+    } else if effective_nvidia && has_x {
         config.push(("GDK_BACKEND".into(), "x11".into()));
     }
 
@@ -759,7 +762,7 @@ pub fn calculate_desired_graphics_config_internal(
         config.push(("GSK_RENDERER".into(), renderer));
     } else if is_software_mode {
         config.push(("GSK_RENDERER".into(), "cairo".into()));
-    } else if effective_nvidia && !is_wayland && has_x {
+    } else if effective_nvidia && has_x {
         config.push(("GSK_RENDERER".into(), "gl".into()));
     }
 
@@ -774,16 +777,12 @@ pub fn calculate_desired_graphics_config_internal(
         || env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some()
     {
         config.push(("WEBKIT_DISABLE_DMABUF_RENDERER".into(), "1".into()));
-    } else if effective_nvidia
-        && !is_wayland
-        && has_x
-        && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none()
-    {
+    } else if effective_nvidia && has_x && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
         config.push(("WEBKIT_FORCE_DMABUF_RENDERER".into(), "1".into()));
     }
 
     // 4. NVIDIA VSync, EGL alignment & Layer Tiling:
-    if effective_nvidia && !is_wayland && has_x {
+    if effective_nvidia && has_x {
         if egl_is_wayland {
             config.push(("EGL_PLATFORM".into(), "x11".into()));
         }
@@ -794,7 +793,7 @@ pub fn calculate_desired_graphics_config_internal(
             config.push(("WEBKIT_LAYERS_TILE_SIZE".into(), "512".into()));
         }
     } else if effective_nvidia && is_wayland {
-        // Pure Wayland or Wayland with XWayland on modern NVIDIA:
+        // Pure Wayland without XWayland on modern NVIDIA:
         // Explicit sync protocol fallback to prevent syncobj acquisition crashes
         if env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none() {
             config.push(("__NV_DISABLE_EXPLICIT_SYNC".into(), "1".into()));
@@ -1036,6 +1035,7 @@ mod tests {
     fn test_nvidia_with_x11_requests_x11_and_gl() {
         std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
         std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
+        std::env::remove_var("MALLOC_ARENA_MAX");
         std::env::remove_var("WEBKIT_DISABLE_FRAME_RATE_LIMIT");
         let cfg = calculate_desired_graphics_config_internal(
             true,
@@ -1052,6 +1052,7 @@ mod tests {
             cfg,
             vec![
                 ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
+                ("MALLOC_ARENA_MAX".to_string(), "2".to_string()),
                 ("GDK_BACKEND".to_string(), "x11".to_string()),
                 ("GSK_RENDERER".to_string(), "gl".to_string()),
                 ("WEBKIT_FORCE_DMABUF_RENDERER".to_string(), "1".to_string()),
@@ -1085,6 +1086,7 @@ mod tests {
     fn test_non_nvidia_preserves_native_backend() {
         std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
         std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
+        std::env::remove_var("MALLOC_ARENA_MAX");
         std::env::remove_var("GST_PLUGIN_FEATURE_RANK");
         let cfg = calculate_desired_graphics_config_internal(
             false,
@@ -1101,6 +1103,7 @@ mod tests {
             cfg,
             vec![
                 ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
+                ("MALLOC_ARENA_MAX".to_string(), "2".to_string()),
                 (
                     "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
                     "3".to_string(),
@@ -1122,6 +1125,7 @@ mod tests {
     fn test_vm_software_rendering() {
         std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
         std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
+        std::env::remove_var("MALLOC_ARENA_MAX");
         std::env::remove_var("WEBKIT_DISABLE_COMPOSITING_MODE");
         std::env::remove_var("GSK_RENDERER");
         let cfg = calculate_desired_graphics_config_internal(
@@ -1131,6 +1135,7 @@ mod tests {
             cfg,
             vec![
                 ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
+                ("MALLOC_ARENA_MAX".to_string(), "2".to_string()),
                 ("GSK_RENDERER".to_string(), "cairo".to_string()),
                 (
                     "WEBKIT_DISABLE_DMABUF_RENDERER".to_string(),
@@ -1156,6 +1161,7 @@ mod tests {
     fn test_force_software_overrides_nvidia() {
         std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
         std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
+        std::env::remove_var("MALLOC_ARENA_MAX");
         std::env::remove_var("WEBKIT_DISABLE_COMPOSITING_MODE");
         std::env::remove_var("GSK_RENDERER");
         std::env::remove_var("GDK_BACKEND");
@@ -1176,6 +1182,7 @@ mod tests {
             cfg,
             vec![
                 ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
+                ("MALLOC_ARENA_MAX".to_string(), "2".to_string()),
                 ("GSK_RENDERER".to_string(), "cairo".to_string()),
                 (
                     "WEBKIT_DISABLE_DMABUF_RENDERER".to_string(),
@@ -1201,6 +1208,7 @@ mod tests {
     fn test_nvidia_without_x_preserves_wayland() {
         std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
         std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
+        std::env::remove_var("MALLOC_ARENA_MAX");
         std::env::remove_var("WEBKIT_DISABLE_FRAME_RATE_LIMIT");
         std::env::remove_var("__NV_DISABLE_EXPLICIT_SYNC");
         std::env::remove_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM");
@@ -1219,6 +1227,7 @@ mod tests {
             cfg,
             vec![
                 ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
+                ("MALLOC_ARENA_MAX".to_string(), "2".to_string()),
                 ("__NV_DISABLE_EXPLICIT_SYNC".to_string(), "1".to_string()),
                 (
                     "WEBKIT_DMABUF_RENDERER_FORCE_SHM".to_string(),
@@ -1544,23 +1553,23 @@ mod tests {
         // <= 4GB RAM or low memory: 384 MB
         assert_eq!(
             calculate_memory_pressure_plan(4096, false),
-            (384, 0.40, 0.65, 0.85)
+            (384, 0.40, 0.60, 0.85)
         );
         assert_eq!(
             calculate_memory_pressure_plan(16384, true),
-            (384, 0.40, 0.65, 0.85)
+            (384, 0.40, 0.60, 0.85)
         );
 
-        // <= 8GB RAM: 512 MB
+        // <= 8GB RAM: 448 MB
         assert_eq!(
             calculate_memory_pressure_plan(8192, false),
-            (512, 0.45, 0.70, 0.90)
+            (448, 0.45, 0.68, 0.88)
         );
 
-        // > 8GB RAM: 768 MB
+        // > 8GB RAM: 512 MB
         assert_eq!(
             calculate_memory_pressure_plan(16384, false),
-            (768, 0.50, 0.75, 0.92)
+            (512, 0.50, 0.72, 0.90)
         );
     }
 }

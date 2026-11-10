@@ -75,7 +75,7 @@ impl NetworkManager {
         pressure.set_kill_threshold(kill_threshold);
         pressure.set_strict_threshold(strict_threshold);
         pressure.set_conservative_threshold(cons_threshold);
-        pressure.set_poll_interval(20.0);
+        pressure.set_poll_interval(5.0);
         NetworkSession::set_memory_pressure_settings(&mut pressure);
 
         // 2. Persistent NetworkSession using ~/.cache/takeweb/http-cache/

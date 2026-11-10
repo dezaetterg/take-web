@@ -7,12 +7,12 @@ use gtk4::prelude::*;
 use webkit6::prelude::*;
 use webkit6::WebView;
 
-/// Duration of inactivity before a background tab enters Light Suspend (5 minutes).
-pub const INACTIVE_TIMEOUT: Duration = Duration::from_secs(300);
-/// Duration after entering Light Suspend before a background tab enters Warm/Deep Hibernation (15 minutes).
-pub const HIBERNATION_TIMEOUT: Duration = Duration::from_secs(900);
-/// Accelerated hibernation timeout under low memory or with many background tabs (2 minutes).
-pub const FAST_HIBERNATION_TIMEOUT: Duration = Duration::from_secs(120);
+/// Duration of inactivity before a background tab enters Light/Warm Suspend (10 minutes).
+pub const INACTIVE_TIMEOUT: Duration = Duration::from_secs(600);
+/// Duration after entering Suspend before a background tab enters Deep Hibernation / Discard (45 minutes).
+pub const HIBERNATION_TIMEOUT: Duration = Duration::from_secs(2700);
+/// Accelerated hibernation timeout under low memory or with many background tabs (10 minutes).
+pub const FAST_HIBERNATION_TIMEOUT: Duration = Duration::from_secs(600);
 /// Periodic interval for checking tab activity and host memory.
 pub const POLL_INTERVAL_SECONDS: u32 = 15;
 
@@ -202,7 +202,7 @@ impl MemoryManager {
             }
         }
         if self.low_memory_mode.get() || bg_count > 12 {
-            Duration::from_secs(60)
+            Duration::from_secs(120)
         } else {
             INACTIVE_TIMEOUT
         }
@@ -592,9 +592,9 @@ mod tests {
 
     #[test]
     fn test_inactivity_duration_constants() {
-        assert_eq!(INACTIVE_TIMEOUT, Duration::from_secs(300));
-        assert_eq!(HIBERNATION_TIMEOUT, Duration::from_secs(900));
-        assert_eq!(FAST_HIBERNATION_TIMEOUT, Duration::from_secs(120));
+        assert_eq!(INACTIVE_TIMEOUT, Duration::from_secs(600));
+        assert_eq!(HIBERNATION_TIMEOUT, Duration::from_secs(2700));
+        assert_eq!(FAST_HIBERNATION_TIMEOUT, Duration::from_secs(600));
     }
 
     #[test]
@@ -610,18 +610,18 @@ mod tests {
             discard_callback: RefCell::new(None),
         };
 
-        // Normal mode with <= 12 tabs: 300s
-        assert_eq!(mgr.effective_timeout(2), Duration::from_secs(300));
-        assert_eq!(mgr.effective_timeout(12), Duration::from_secs(300));
+        // Normal mode with <= 12 tabs: 600s
+        assert_eq!(mgr.effective_timeout(2), Duration::from_secs(600));
+        assert_eq!(mgr.effective_timeout(12), Duration::from_secs(600));
 
-        // Normal mode with > 12 tabs: 60s
-        assert_eq!(mgr.effective_timeout(13), Duration::from_secs(60));
+        // Normal mode with > 12 tabs: 120s
+        assert_eq!(mgr.effective_timeout(13), Duration::from_secs(120));
 
-        // Low memory mode: always 60s
+        // Low memory mode: always 120s
         mgr.set_low_memory_mode(true);
         assert!(mgr.is_low_memory_mode());
-        assert_eq!(mgr.effective_timeout(1), Duration::from_secs(60));
-        assert_eq!(mgr.effective_timeout(6), Duration::from_secs(60));
+        assert_eq!(mgr.effective_timeout(1), Duration::from_secs(120));
+        assert_eq!(mgr.effective_timeout(6), Duration::from_secs(120));
     }
 
     #[test]
@@ -637,31 +637,31 @@ mod tests {
             discard_callback: RefCell::new(None),
         };
 
-        // Normal mode with <= 12 tabs: 900s
+        // Normal mode with <= 12 tabs: 2700s
         assert_eq!(
             mgr.effective_hibernation_timeout(2),
-            Duration::from_secs(900)
+            Duration::from_secs(2700)
         );
         assert_eq!(
             mgr.effective_hibernation_timeout(12),
-            Duration::from_secs(900)
+            Duration::from_secs(2700)
         );
 
-        // Normal mode with > 12 tabs: 120s
+        // Normal mode with > 12 tabs: 600s
         assert_eq!(
             mgr.effective_hibernation_timeout(13),
-            Duration::from_secs(120)
+            Duration::from_secs(600)
         );
 
-        // Low memory mode: always 120s
+        // Low memory mode: always 600s
         mgr.set_low_memory_mode(true);
         assert_eq!(
             mgr.effective_hibernation_timeout(1),
-            Duration::from_secs(120)
+            Duration::from_secs(600)
         );
         assert_eq!(
             mgr.effective_hibernation_timeout(6),
-            Duration::from_secs(120)
+            Duration::from_secs(600)
         );
     }
 

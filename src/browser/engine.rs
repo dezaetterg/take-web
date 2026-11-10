@@ -54,9 +54,9 @@ impl BrowserEngine {
     pub fn new(profile: BrowserProfile, test_mode: bool) -> Self {
         let web_context = WebContext::default().unwrap_or_default();
 
-        // WebBrowser cache model enables WebKit Back/Forward PageCache (BFCache)
-        // for instant sub-15ms tab restoration without network reloading.
-        web_context.set_cache_model(CacheModel::WebBrowser);
+        // DocumentBrowser cache model provides optimal RAM economy while keeping Back/Forward PageCache.
+        // It prevents gigabytes of uncompressed raster textures from bloating auxiliary processes.
+        web_context.set_cache_model(CacheModel::DocumentBrowser);
 
         // Internal pages are served from memory over `take://`; no file:// access needed.
         scheme_handler::register(&web_context);
@@ -371,11 +371,11 @@ impl BrowserEngine {
     /// Dynamically updates WebKit cache model and page cache state when host memory pressure changes.
     pub fn update_memory_pressure_mode(&self, low_mem: bool) {
         if low_mem {
-            self.web_context
-                .set_cache_model(CacheModel::DocumentBrowser);
+            self.web_context.set_cache_model(CacheModel::DocumentViewer);
             self.web_settings.set_enable_page_cache(false);
         } else {
-            self.web_context.set_cache_model(CacheModel::WebBrowser);
+            self.web_context
+                .set_cache_model(CacheModel::DocumentBrowser);
             self.web_settings.set_enable_page_cache(true);
         }
         log::info!("engine: cache_model updated (low_mem={low_mem})");

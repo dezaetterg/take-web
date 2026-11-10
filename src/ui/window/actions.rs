@@ -156,11 +156,11 @@ impl Inner {
             if let Some(view) = tab.view() {
                 view.queue_draw();
                 let view_weak = view.downgrade();
-                glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
+                glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
                     if let Some(v) = view_weak.upgrade() {
                         v.queue_draw();
                         v.evaluate_javascript(
-                            "try{window.dispatchEvent(new Event('resize'));}catch(_){}",
+                            "try{window.dispatchEvent(new Event('resize'));document.documentElement.dispatchEvent(new Event('resize'));}catch(_){}",
                             None,
                             None,
                             None::<&gio::Cancellable>,
