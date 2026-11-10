@@ -1261,6 +1261,10 @@ impl Inner {
         {
             if let Some(tab) = self.tab_for_page(page) {
                 self.memory_manager.unregister_tab(tab.id);
+                if let Some(view) = tab.web_view.borrow_mut().take() {
+                    tab.container.remove(&view);
+                    view.terminate_web_process();
+                }
             }
             self.tabs.borrow_mut().retain(|tab| tab.page != *page);
             self.engine.borrow().wipe_ephemeral_network();
@@ -1269,6 +1273,7 @@ impl Inner {
             // Smoothly exit private mode FIRST so overview and tab bar reparent to normal_tab_view
             self.exit_private_browsing();
             self.private_tab_view.close_page_finish(page, true);
+            crate::browser::performance::trim_process_memory();
             self.toast(crate::i18n::tr("app.all_private_tabs_closed"));
             return;
         }
@@ -1312,6 +1317,10 @@ impl Inner {
 
         if let Some(tab) = self.tab_for_page(page) {
             self.memory_manager.unregister_tab(tab.id);
+            if let Some(view) = tab.web_view.borrow_mut().take() {
+                tab.container.remove(&view);
+                view.terminate_web_process();
+            }
         }
         self.tabs.borrow_mut().retain(|tab| tab.page != *page);
         if is_private {
@@ -1319,6 +1328,7 @@ impl Inner {
         } else {
             self.normal_tab_view.close_page_finish(page, true);
         }
+        crate::browser::performance::trim_process_memory();
     }
 
     pub(super) fn select_relative(&self, step: i32) {
