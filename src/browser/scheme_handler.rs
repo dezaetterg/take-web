@@ -125,8 +125,13 @@ fn respond(
     headers.append("Content-Security-Policy", csp);
     headers.append("X-Content-Type-Options", "nosniff");
     headers.append("Referrer-Policy", "no-referrer");
-    // Internal pages are tiny and embedded; skip HTTP caching so theme/data updates are never stale.
-    headers.append("Cache-Control", "no-store");
+    // Cache static embedded assets (CSS, JS, PNG) to make opening new tabs instant,
+    // while ensuring HTML pages revalidate with no-cache so dynamic state is fresh.
+    if mime == PNG || mime == CSS || mime == JS {
+        headers.append("Cache-Control", "public, max-age=86400");
+    } else {
+        headers.append("Cache-Control", "no-cache");
+    }
     response.set_http_headers(headers);
 
     request.finish_with_response(&response);
@@ -151,7 +156,11 @@ fn respond_owned(
     headers.append("Content-Security-Policy", csp);
     headers.append("X-Content-Type-Options", "nosniff");
     headers.append("Referrer-Policy", "no-referrer");
-    headers.append("Cache-Control", "no-store");
+    if mime == PNG || mime == CSS || mime == JS {
+        headers.append("Cache-Control", "public, max-age=86400");
+    } else {
+        headers.append("Cache-Control", "no-cache");
+    }
     response.set_http_headers(headers);
 
     request.finish_with_response(&response);

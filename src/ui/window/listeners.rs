@@ -947,19 +947,5 @@ pub(super) fn setup_window_listeners(
                 this.notify_active_webview_resized();
             }
         });
-
-        let weak_w = Rc::downgrade(inner);
-        inner.window.connect_default_width_notify(move |_| {
-            if let Some(this) = weak_w.upgrade() {
-                this.notify_active_webview_resized();
-            }
-        });
-
-        let weak_h = Rc::downgrade(inner);
-        inner.window.connect_default_height_notify(move |_| {
-            if let Some(this) = weak_h.upgrade() {
-                this.notify_active_webview_resized();
-            }
-        });
     }
 }
