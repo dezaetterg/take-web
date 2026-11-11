@@ -14,7 +14,7 @@ pub const SCHEME: &str = "take";
 
 /// Strict policy for first-party pages: no remote code, no framing, no `<base>`.
 const INTERNAL_CSP: &str = "default-src 'none'; \
-    script-src 'self' 'unsafe-inline' take:; \
+    script-src 'self' take:; \
     style-src 'self' 'unsafe-inline' take:; \
     img-src 'self' data: take: https:; \
     font-src 'self' data: take:; \
@@ -216,30 +216,48 @@ fn handle_translator_host(request: &URISchemeRequest, path: &str) {
                 ),
             }
         }
-        "wasm_payload.js" => match crate::browser::translator::build_wasm_payload_js() {
-            Some(bytes) => respond_owned(request, 200, "OK", JS, TRANSLATOR_CSP, bytes),
-            None => respond(
-                request,
-                404,
-                "Not Found",
-                "text/plain; charset=utf-8",
-                TRANSLATOR_CSP,
-                b"404 WASM Binary Not Found",
-            ),
-        },
+        "wasm_payload.js" => {
+            let request = request.clone();
+            glib::spawn_future_local(async move {
+                let bytes = gio::spawn_blocking(crate::browser::translator::build_wasm_payload_js)
+                    .await
+                    .ok()
+                    .flatten();
+                match bytes {
+                    Some(bytes) => respond_owned(&request, 200, "OK", JS, TRANSLATOR_CSP, bytes),
+                    None => respond(
+                        &request,
+                        404,
+                        "Not Found",
+                        "text/plain; charset=utf-8",
+                        TRANSLATOR_CSP,
+                        b"404 WASM Binary Not Found",
+                    ),
+                }
+            });
+        }
         p if p.starts_with("models/") && p.ends_with(".js") => {
-            let pair = &p["models/".len()..p.len() - ".js".len()];
-            match crate::browser::translator::build_model_bundle_js(pair) {
-                Some(bytes) => respond_owned(request, 200, "OK", JS, TRANSLATOR_CSP, bytes),
-                None => respond(
-                    request,
-                    404,
-                    "Not Found",
-                    "text/plain; charset=utf-8",
-                    TRANSLATOR_CSP,
-                    b"404 Model Bundle Not Found",
-                ),
-            }
+            let pair = p["models/".len()..p.len() - ".js".len()].to_string();
+            let request = request.clone();
+            glib::spawn_future_local(async move {
+                let bytes = gio::spawn_blocking(move || {
+                    crate::browser::translator::build_model_bundle_js(&pair)
+                })
+                .await
+                .ok()
+                .flatten();
+                match bytes {
+                    Some(bytes) => respond_owned(&request, 200, "OK", JS, TRANSLATOR_CSP, bytes),
+                    None => respond(
+                        &request,
+                        404,
+                        "Not Found",
+                        "text/plain; charset=utf-8",
+                        TRANSLATOR_CSP,
+                        b"404 Model Bundle Not Found",
+                    ),
+                }
+            });
         }
         _ => respond(
             request,

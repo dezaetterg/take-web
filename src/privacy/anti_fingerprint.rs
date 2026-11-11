@@ -209,4 +209,23 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("recordDefense"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("flushFingerprintBatch"));
     }
+
+    #[test]
+    fn test_worker_insulation_present() {
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("WorkerNavigator"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("wrapWorkerConstructor"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("SharedWorker"));
+    }
+
+    #[test]
+    fn test_stealth_getter_naming_and_dpr() {
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("'get ' + prop"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("devicePixelRatio"));
+    }
+
+    #[test]
+    fn test_isolated_world_bridge_and_webkit_masking() {
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("__take_bridge_"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("delete window.webkit"));
+    }
 }

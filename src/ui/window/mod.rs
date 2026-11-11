@@ -500,7 +500,9 @@ impl BrowserWindow {
             let weak_inner = Rc::downgrade(&inner);
             inner.memory_manager.set_on_discard_tab(move |tab_id| {
                 if let Some(this) = weak_inner.upgrade() {
-                    this.discard_tab(tab_id);
+                    this.discard_tab(tab_id)
+                } else {
+                    false
                 }
             });
         }

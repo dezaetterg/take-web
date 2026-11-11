@@ -96,6 +96,7 @@ impl BrowserDatabase {
                 blocked_count INTEGER NOT NULL DEFAULT 1,
                 last_blocked_at INTEGER NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS idx_tracker_stats_last_blocked ON tracker_stats(last_blocked_at DESC);
 
             CREATE TABLE IF NOT EXISTS fingerprint_stats (
                 vector TEXT PRIMARY KEY,
@@ -216,6 +217,12 @@ impl BrowserDatabase {
         let _ = self.conn.execute(
             "UPDATE bookmarks SET folder = ?1 WHERE folder = ?2;",
             params![FAVORITES_FOLDER, LEGACY_FAVORITES_FOLDER],
+        );
+
+        // Migration: purge any bookmarks with dangerous non-HTTP(S) schemes (e.g. javascript:, data:, file:)
+        let _ = self.conn.execute(
+            "DELETE FROM bookmarks WHERE url NOT LIKE 'http://%' AND url NOT LIKE 'https://%';",
+            [],
         );
 
         // Ensure essential OAuth login providers always exist (anti-fingerprinting disabled for WebAuthn/OAuth, adblock active)
@@ -425,7 +432,23 @@ impl BrowserDatabase {
         Ok(())
     }
 
+    /// Validates that an URL has a valid `http` or `https` scheme and a non-empty host.
+    pub fn validate_http_url(raw: &str) -> Option<&str> {
+        let trimmed = raw.trim();
+        let parsed = url::Url::parse(trimmed).ok()?;
+        if matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some() {
+            Some(trimmed)
+        } else {
+            None
+        }
+    }
+
     pub fn add_bookmark(&self, title: &str, url: &str, folder: Option<&str>) -> Result<i64> {
+        let valid_url = Self::validate_http_url(url).ok_or_else(|| {
+            rusqlite::Error::InvalidParameterName(
+                "Bookmark URL must have a valid http:// or https:// scheme".to_string(),
+            )
+        })?;
         let canonical_folder = folder.map(|f| {
             if is_favorites_folder(f) {
                 FAVORITES_FOLDER
@@ -441,12 +464,12 @@ impl BrowserDatabase {
                 title = excluded.title,
                 folder = excluded.folder
             "#,
-            params![title, url, canonical_folder, Self::now_ts()],
+            params![title, valid_url, canonical_folder, Self::now_ts()],
         )?;
         // last_insert_rowid() is not updated by the DO UPDATE branch, so look the row up.
         self.conn.query_row(
             "SELECT id FROM bookmarks WHERE url = ?1",
-            params![url],
+            params![valid_url],
             |row| row.get(0),
         )
     }
@@ -512,6 +535,22 @@ impl BrowserDatabase {
         self.conn
             .execute("DELETE FROM bookmarks WHERE url = ?1", params![url])?;
         Ok(())
+    }
+
+    /// Deletes a bookmark ONLY if it is inside the favorites folder.
+    pub fn delete_favorite_bookmark(&self, id: i64) -> Result<usize> {
+        self.conn.execute(
+            "DELETE FROM bookmarks WHERE id = ?1 AND (folder = ?2 OR folder = ?3)",
+            params![id, FAVORITES_FOLDER, LEGACY_FAVORITES_FOLDER],
+        )
+    }
+
+    /// Deletes a bookmark by URL ONLY if it is inside the favorites folder.
+    pub fn delete_favorite_bookmark_by_url(&self, url: &str) -> Result<usize> {
+        self.conn.execute(
+            "DELETE FROM bookmarks WHERE url = ?1 AND (folder = ?2 OR folder = ?3)",
+            params![url, FAVORITES_FOLDER, LEGACY_FAVORITES_FOLDER],
+        )
     }
 
     /// Full-text search across bookmarks and history for Omnibox autocomplete.
@@ -635,6 +674,11 @@ impl BrowserDatabase {
         domain: &str,
         preview: Option<&str>,
     ) -> Result<i64> {
+        let valid_url = Self::validate_http_url(url).ok_or_else(|| {
+            rusqlite::Error::InvalidParameterName(
+                "Reading list URL must have a valid http:// or https:// scheme".to_string(),
+            )
+        })?;
         self.conn.execute(
             r#"
             INSERT INTO reading_list (title, url, domain, preview_text, is_read, added_at)
@@ -643,11 +687,11 @@ impl BrowserDatabase {
                 title = excluded.title,
                 preview_text = excluded.preview_text
             "#,
-            params![title, url, domain, preview, Self::now_ts()],
+            params![title, valid_url, domain, preview, Self::now_ts()],
         )?;
         self.conn.query_row(
             "SELECT id FROM reading_list WHERE url = ?1",
-            params![url],
+            params![valid_url],
             |row| row.get(0),
         )
     }
@@ -722,6 +766,17 @@ impl BrowserDatabase {
                 last_blocked_at = excluded.last_blocked_at
             "#,
             params![domain, rule, now, count as i64],
+        )?;
+        // Prevent unbounded DB table growth (M7) by pruning older tracker records beyond 5000 entries
+        self.conn.execute(
+            r#"
+            DELETE FROM tracker_stats WHERE domain IN (
+                SELECT domain FROM tracker_stats
+                ORDER BY last_blocked_at DESC
+                LIMIT -1 OFFSET 5000
+            )
+            "#,
+            [],
         )?;
         Ok(())
     }
@@ -1024,6 +1079,36 @@ impl BrowserDatabase {
             .collect()
     }
 
+    /// Validates that an exception domain is at least a registrable domain with a valid TLD (domain.tld).
+    /// Forbids adding bare top-level domains like "com" or "org", which would disable protection globally (M6).
+    pub fn is_valid_exception_domain(norm: &str) -> bool {
+        if !norm.contains('.') {
+            return false;
+        }
+        let parts: Vec<&str> = norm.split('.').collect();
+        if parts.len() < 2 {
+            return false;
+        }
+        for part in &parts {
+            if part.is_empty() || part.starts_with('-') || part.ends_with('-') {
+                return false;
+            }
+        }
+        let tld = parts.last().unwrap();
+        if tld.len() < 2 || !tld.chars().all(|c| c.is_ascii_alphabetic()) {
+            return false;
+        }
+        // Known multi-part TLD suffixes alone (like co.uk) without a domain prefix must be rejected
+        const KNOWN_SECOND_LEVEL_TLDS: &[&str] = &[
+            "co.uk", "org.uk", "gov.uk", "ac.uk", "com.au", "net.au", "org.au", "co.nz", "co.jp",
+            "com.br", "co.za", "com.tr", "co.in", "com.mx", "com.ru", "net.ru", "org.ru",
+        ];
+        if KNOWN_SECOND_LEVEL_TLDS.contains(&norm) {
+            return false;
+        }
+        true
+    }
+
     pub fn get_all_site_privacy_exceptions(&self) -> Result<Vec<SitePrivacyException>> {
         let mut stmt = self.conn.prepare(
             "SELECT domain, disable_adblock, disable_fingerprint, created_at FROM protection_exceptions ORDER BY domain ASC",
@@ -1068,7 +1153,8 @@ impl BrowserDatabase {
         disable_fingerprint: bool,
     ) -> Result<()> {
         let norm = Self::normalize_exception_domain(domain);
-        if norm.is_empty() {
+        if norm.is_empty() || !Self::is_valid_exception_domain(&norm) {
+            log::warn!("SECURITY: Rejected invalid exception domain without valid domain.tld: {domain} (normalized: {norm})");
             return Ok(());
         }
         let raw_trimmed = domain.trim().to_ascii_lowercase();
@@ -1276,6 +1362,20 @@ mod tests {
         assert!(!db.is_bookmarked("https://apple.com")?);
         db.delete_bookmark_by_url("https://rust-lang.org")?;
         assert!(db.get_bookmarks(None)?.is_empty());
+
+        // Validate scheme allowlist: javascript:, data:, file: must be rejected
+        assert!(db.add_bookmark("Evil", "javascript:alert(1)", None).is_err());
+        assert!(db.add_bookmark("Data", "data:text/html,test", None).is_err());
+        assert!(db.add_bookmark("File", "file:///etc/passwd", None).is_err());
+
+        // Test delete_favorite_bookmark isolation
+        let regular = db.add_bookmark("General", "https://general.org", None)?;
+        let fav = db.add_bookmark("Fav", "https://favorite.org", Some(FAVORITES_FOLDER))?;
+        assert_eq!(db.delete_favorite_bookmark(regular)?, 0);
+        assert!(db.is_bookmarked("https://general.org")?);
+        assert_eq!(db.delete_favorite_bookmark(fav)?, 1);
+        assert!(!db.is_bookmarked("https://favorite.org")?);
+
         Ok(())
     }
 
@@ -1526,6 +1626,18 @@ mod tests {
 
         db.set_site_privacy_exception("reddit.com", false, false)?;
         assert!(db.get_site_privacy_exception("reddit.com")?.is_none());
+
+        // M6: Bare TLDs and invalid domains without dot must be rejected
+        assert!(!BrowserDatabase::is_valid_exception_domain("com"));
+        assert!(!BrowserDatabase::is_valid_exception_domain("org"));
+        assert!(!BrowserDatabase::is_valid_exception_domain("co.uk"));
+        assert!(!BrowserDatabase::is_valid_exception_domain("localhost"));
+        assert!(BrowserDatabase::is_valid_exception_domain("example.com"));
+        assert!(BrowserDatabase::is_valid_exception_domain("sub.example.co.uk"));
+
+        db.set_site_privacy_exception("com", true, true)?;
+        assert!(db.get_site_privacy_exception("com")?.is_none());
+        assert!(db.get_site_privacy_exception("google.com")?.is_none());
 
         Ok(())
     }

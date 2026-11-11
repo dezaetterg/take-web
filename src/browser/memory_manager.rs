@@ -59,7 +59,7 @@ impl TrackedTab {
 }
 
 pub type LowMemoryCallback = Rc<dyn Fn(bool)>;
-pub type DiscardTabCallback = Rc<dyn Fn(u64)>;
+pub type DiscardTabCallback = Rc<dyn Fn(u64) -> bool>;
 
 pub struct MemoryManager {
     tabs: Rc<RefCell<HashMap<u64, TrackedTab>>>,
@@ -145,34 +145,50 @@ impl MemoryManager {
         let prev_active = *self.active_tab.borrow();
         let now = Instant::now();
 
-        let mut tabs = self.tabs.borrow_mut();
+        // 1. Mark previous active tab as background and extract resume state if needed
+        let to_resume = {
+            let mut tabs = self.tabs.borrow_mut();
 
-        // 1. Mark previous active tab as background
-        if let Some(prev_id) = prev_active {
-            if prev_id != id {
-                if let Some(prev_tab) = tabs.get_mut(&prev_id) {
-                    prev_tab.is_background = true;
-                    prev_tab.last_active = now;
-                    log::debug!(
-                        "MemoryManager: Tab id={} moved to background at {:?}",
-                        prev_id,
-                        now
-                    );
+            if let Some(prev_id) = prev_active {
+                if prev_id != id {
+                    if let Some(prev_tab) = tabs.get_mut(&prev_id) {
+                        prev_tab.is_background = true;
+                        prev_tab.last_active = now;
+                        log::debug!(
+                            "MemoryManager: Tab id={} moved to background at {:?}",
+                            prev_id,
+                            now
+                        );
+                    }
                 }
             }
-        }
 
-        // 2. Wake up new active tab
-        if let Some(current_tab) = tabs.get_mut(&id) {
-            current_tab.is_background = false;
-            current_tab.last_active = now;
+            // 2. Wake up new active tab
+            if let Some(current_tab) = tabs.get_mut(&id) {
+                current_tab.is_background = false;
+                current_tab.last_active = now;
 
-            if current_tab.is_suspended() {
-                Self::resume_tab_internal(current_tab, id);
+                if current_tab.is_suspended() {
+                    let view = current_tab.view.upgrade();
+                    let prev_state =
+                        std::mem::replace(&mut current_tab.state, TabSuspensionState::Active);
+                    let was_muted = std::mem::take(&mut current_tab.was_muted_by_manager);
+                    current_tab.last_suspended = None;
+                    Some((view, prev_state, was_muted))
+                } else {
+                    None
+                }
+            } else {
+                None
             }
-        }
+        };
 
         *self.active_tab.borrow_mut() = Some(id);
+
+        // 3. Perform GTK and WebKit operations strictly outside self.tabs.borrow_mut() (M5)
+        if let Some((Some(view), prev_state, was_muted)) = to_resume {
+            Self::apply_resume(&view, id, prev_state, was_muted);
+        }
     }
 
     pub fn set_low_memory_mode(&self, low: bool) {
@@ -187,7 +203,7 @@ impl MemoryManager {
         *self.low_mem_callback.borrow_mut() = Some(Rc::new(f));
     }
 
-    pub fn set_on_discard_tab<F: Fn(u64) + 'static>(&self, f: F) {
+    pub fn set_on_discard_tab<F: Fn(u64) -> bool + 'static>(&self, f: F) {
         *self.discard_callback.borrow_mut() = Some(Rc::new(f));
     }
 
@@ -282,15 +298,40 @@ impl MemoryManager {
             }
         }
 
-        // Process suspensions
-        for id in to_suspend {
+        // Process suspensions (LightSuspended)
+        let mut suspend_actions = Vec::new();
+        {
             let mut tabs = self.tabs.borrow_mut();
-            if let Some(tab) = tabs.get_mut(&id) {
-                Self::suspend_tab_internal(tab, id);
+            for id in to_suspend {
+                if let Some(tab) = tabs.get_mut(&id) {
+                    if let Some(view) = tab.view.upgrade() {
+                        if !view.is_playing_audio() {
+                            let mute = if !view.is_muted() {
+                                tab.was_muted_by_manager = true;
+                                true
+                            } else {
+                                false
+                            };
+                            tab.state = TabSuspensionState::LightSuspended;
+                            tab.last_suspended = Some(Instant::now());
+                            suspend_actions.push((id, view, mute));
+                        }
+                    }
+                }
             }
+        }
+        for (id, view, mute) in suspend_actions {
+            if mute {
+                view.set_is_muted(true);
+            }
+            let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};";
+            view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
+            crate::browser::performance::trim_process_memory();
+            log::info!("MemoryManager: Tab id={id} inactive -> Light Suspended");
         }
 
         // Process warm hibernation into WebKit PageCache
+        let mut park_actions = Vec::new();
         for id in to_park {
             let view_and_uri = {
                 let tabs = self.tabs.borrow();
@@ -310,11 +351,25 @@ impl MemoryManager {
             };
 
             if let Some((view, uri_str)) = view_and_uri {
-                let mut tabs = self.tabs.borrow_mut();
-                if let Some(tab) = tabs.get_mut(&id) {
-                    Self::park_tab_in_page_cache_internal(tab, id, &view, &uri_str);
+                {
+                    let mut tabs = self.tabs.borrow_mut();
+                    if let Some(tab) = tabs.get_mut(&id) {
+                        tab.state = TabSuspensionState::ParkedInPageCache {
+                            saved_url: uri_str.clone(),
+                        };
+                        tab.last_suspended = Some(Instant::now());
+                    }
                 }
+                park_actions.push((id, view, uri_str));
             }
+        }
+        for (id, view, uri_str) in park_actions {
+            let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};if(window.gc){try{window.gc();}catch(_){}}";
+            view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
+            crate::browser::performance::trim_process_memory();
+            log::info!(
+                "MemoryManager: Tab id={id} ({uri_str}) -> ParkedInPageCache (zero-reload warm sleep, backing store preserved)"
+            );
         }
 
         // Process deep discards under memory pressure
@@ -337,7 +392,8 @@ impl MemoryManager {
             };
 
             if let Some((view, uri_str)) = view_and_uri {
-                {
+                let discarded = Self::hibernate_tab_internal(id, &view, &uri_str, &self.discard_callback);
+                if discarded {
                     let mut tabs = self.tabs.borrow_mut();
                     if let Some(tab) = tabs.get_mut(&id) {
                         tab.state = TabSuspensionState::Hibernated {
@@ -347,80 +403,50 @@ impl MemoryManager {
                         };
                     }
                 }
-
-                Self::hibernate_tab_internal(id, &view, &uri_str, &self.discard_callback);
             }
         }
-    }
-
-    /// Suspends rendering and mutes audio for the given tab, pausing HTML5 media and timers.
-    fn suspend_tab_internal(tab: &mut TrackedTab, id: u64) {
-        Self::suspend_tab_internal_with_force(tab, id, false);
-        crate::browser::performance::trim_process_memory();
-    }
-
-    fn suspend_tab_internal_with_force(tab: &mut TrackedTab, id: u64, force: bool) {
-        let Some(view) = tab.view.upgrade() else {
-            return;
-        };
-
-        if !force && view.is_playing_audio() {
-            log::debug!("MemoryManager: Tab id={id} is playing audio, sparing from suspension");
-            return;
-        }
-
-        if !view.is_muted() {
-            tab.was_muted_by_manager = true;
-            view.set_is_muted(true);
-        }
-
-        let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};";
-        view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
-        tab.state = TabSuspensionState::LightSuspended;
-        tab.last_suspended = Some(Instant::now());
-
-        log::info!("MemoryManager: Tab id={id} inactive -> Light Suspended");
     }
 
     /// Suspends a list of specific tab IDs (e.g. when switching between private and normal browsing modes).
     /// Marks them as background tabs and applies Warm Sleep (LightSuspended) immediately,
     /// pausing media, muting, and reclaiming heap memory.
     pub fn suspend_tabs_by_ids(&self, ids: &[u64]) {
-        let mut tabs = self.tabs.borrow_mut();
-        for &id in ids {
-            if let Some(tab) = tabs.get_mut(&id) {
-                tab.is_background = true;
-                if tab.state == TabSuspensionState::Active {
-                    Self::suspend_tab_internal_with_force(tab, id, true);
+        let mut to_suspend_views = Vec::new();
+        {
+            let mut tabs = self.tabs.borrow_mut();
+            for &id in ids {
+                if let Some(tab) = tabs.get_mut(&id) {
+                    tab.is_background = true;
+                    if tab.state == TabSuspensionState::Active {
+                        if let Some(view) = tab.view.upgrade() {
+                            let mute = if !view.is_muted() {
+                                tab.was_muted_by_manager = true;
+                                true
+                            } else {
+                                false
+                            };
+                            tab.state = TabSuspensionState::LightSuspended;
+                            tab.last_suspended = Some(Instant::now());
+                            to_suspend_views.push((id, view, mute));
+                        }
+                    }
                 }
             }
         }
+
+        for (id, view, mute) in to_suspend_views {
+            if mute {
+                view.set_is_muted(true);
+            }
+            let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};";
+            view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
+            log::info!("MemoryManager: Tab id={id} inactive -> Light Suspended");
+        }
+
         // Defer memory trimming so it doesn't block UI animations
         glib::timeout_add_local_once(std::time::Duration::from_millis(800), move || {
             crate::browser::performance::trim_process_memory();
         });
-    }
-
-    /// Warm Hibernation: keeps DOM/JS alive in RAM without unparenting or hiding the widget.
-    /// In adw::TabView, background tabs are already not rendered to screen.
-    /// Pauses background HTML5 audio/video and trims heap memory while avoiding WebKit surface drops.
-    fn park_tab_in_page_cache_internal(
-        tab: &mut TrackedTab,
-        id: u64,
-        view: &WebView,
-        uri_str: &str,
-    ) {
-        tab.state = TabSuspensionState::ParkedInPageCache {
-            saved_url: uri_str.to_string(),
-        };
-        tab.last_suspended = Some(Instant::now());
-        let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};if(window.gc){try{window.gc();}catch(_){}}";
-        view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
-        crate::browser::performance::trim_process_memory();
-
-        log::info!(
-            "MemoryManager: Tab id={id} ({uri_str}) -> ParkedInPageCache (zero-reload warm sleep, backing store preserved)"
-        );
     }
 
     /// Deep Hibernation: triggers complete Tab Discarding (unparenting and dropping the WebView).
@@ -431,36 +457,35 @@ impl MemoryManager {
         view: &WebView,
         uri_str: &str,
         discard_cb: &RefCell<Option<DiscardTabCallback>>,
-    ) {
+    ) -> bool {
         let cb = discard_cb.borrow().clone();
-        if let Some(cb) = cb {
-            cb(id);
-        } else {
-            view.load_uri("about:blank");
+        let ok = match cb {
+            Some(cb) => cb(id),
+            None => {
+                view.load_uri("about:blank");
+                true
+            }
+        };
+        if ok {
+            crate::browser::performance::trim_process_memory();
+            log::info!("MemoryManager: Tab id={id} ({uri_str}) -> Deep Hibernation (Tab Discarded)");
         }
-        crate::browser::performance::trim_process_memory();
-
-        log::info!("MemoryManager: Tab id={id} ({uri_str}) -> Deep Hibernation (Tab Discarded)");
+        ok
     }
 
     /// Resumes rendering and restores hibernated content or unfreezes light-suspended state.
-    fn resume_tab_internal(tab: &mut TrackedTab, id: u64) {
-        let Some(view) = tab.view.upgrade() else {
-            return;
-        };
-
+    /// Runs strictly outside self.tabs.borrow_mut() to prevent reentrancy panics.
+    fn apply_resume(view: &WebView, id: u64, prev_state: TabSuspensionState, was_muted: bool) {
         view.set_visible(true);
         view.queue_draw();
 
-        if tab.was_muted_by_manager {
+        if was_muted {
             view.set_is_muted(false);
-            tab.was_muted_by_manager = false;
         }
 
-        match &tab.state {
+        match prev_state {
             TabSuspensionState::ParkedInPageCache { saved_url } => {
-                let url = saved_url.clone();
-                log::info!("MemoryManager: Instantly resuming tab id={id} from sleep ({url}) without reload");
+                log::info!("MemoryManager: Instantly resuming tab id={id} from sleep ({saved_url}) without reload");
                 let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(e.dataset.__mem_paused==='1'){delete e.dataset.__mem_paused;e.play().catch(()=>{});}});window.dispatchEvent(new Event('resize'));}catch(e){}";
                 view.evaluate_javascript(
                     script,
@@ -475,13 +500,10 @@ impl MemoryManager {
                 scroll_x,
                 scroll_y,
             } => {
-                let url = saved_url.clone();
-                let sx = *scroll_x;
-                let sy = *scroll_y;
-                log::info!("MemoryManager: Restoring hibernated tab id={id} -> reloading {url}");
-                view.load_uri(&url);
-                if sx > 0 || sy > 0 {
-                    let js = format!("window.scrollTo({sx}, {sy});");
+                log::info!("MemoryManager: Restoring hibernated tab id={id} -> reloading {saved_url}");
+                view.load_uri(&saved_url);
+                if scroll_x > 0 || scroll_y > 0 {
+                    let js = format!("window.scrollTo({scroll_x}, {scroll_y});");
                     view.connect_load_changed(move |v, event| {
                         if event == webkit6::LoadEvent::Finished {
                             v.evaluate_javascript(
@@ -508,29 +530,42 @@ impl MemoryManager {
             }
             TabSuspensionState::Active => {}
         }
-
-        tab.state = TabSuspensionState::Active;
-        tab.last_suspended = None;
     }
 
     /// Suspends all background tabs immediately.
     #[allow(dead_code)]
     pub fn suspend_all_background(&self) {
-        let mut tabs = self.tabs.borrow_mut();
-        for (id, tab) in tabs.iter_mut() {
-            if tab.is_background && tab.state == TabSuspensionState::Active {
-                Self::suspend_tab_internal(tab, *id);
-            }
-        }
+        let bg_ids: Vec<u64> = {
+            let tabs = self.tabs.borrow();
+            tabs.iter()
+                .filter(|(_, t)| t.is_background && t.state == TabSuspensionState::Active)
+                .map(|(&id, _)| id)
+                .collect()
+        };
+        self.suspend_tabs_by_ids(&bg_ids);
     }
 
     /// Resumes all suspended and hibernated tabs.
     #[allow(dead_code)]
     pub fn resume_all(&self) {
-        let mut tabs = self.tabs.borrow_mut();
-        for (id, tab) in tabs.iter_mut() {
-            if tab.is_suspended() {
-                Self::resume_tab_internal(tab, *id);
+        let to_resume: Vec<(u64, glib::WeakRef<WebView>, TabSuspensionState, bool)> = {
+            let mut tabs = self.tabs.borrow_mut();
+            tabs.iter_mut()
+                .filter(|(_, tab)| tab.is_suspended())
+                .map(|(&id, tab)| {
+                    let view = tab.view.clone();
+                    let prev_state =
+                        std::mem::replace(&mut tab.state, TabSuspensionState::Active);
+                    let was_muted = std::mem::take(&mut tab.was_muted_by_manager);
+                    tab.last_suspended = None;
+                    (id, view, prev_state, was_muted)
+                })
+                .collect()
+        };
+
+        for (id, view_weak, prev_state, was_muted) in to_resume {
+            if let Some(view) = view_weak.upgrade() {
+                Self::apply_resume(&view, id, prev_state, was_muted);
             }
         }
     }
@@ -782,5 +817,30 @@ mod tests {
         let locked = tabs.borrow();
         assert!(!locked.get(&1).unwrap().is_background);
         assert!(locked.get(&2).unwrap().is_background);
+    }
+
+    #[test]
+    fn test_discard_tab_callback_contract() {
+        let tabs = Rc::new(RefCell::new(HashMap::new()));
+        let mgr = MemoryManager {
+            tabs,
+            active_tab: Rc::new(RefCell::new(Some(1))),
+            timer_source: RefCell::new(None),
+            low_memory_mode: std::cell::Cell::new(false),
+            low_mem_callback: RefCell::new(None),
+            discard_callback: RefCell::new(None),
+        };
+
+        let called_ids = Rc::new(RefCell::new(Vec::new()));
+        let called_ids_clone = Rc::clone(&called_ids);
+        mgr.set_on_discard_tab(move |id| {
+            called_ids_clone.borrow_mut().push(id);
+            id == 42
+        });
+
+        let cb = mgr.discard_callback.borrow().clone().unwrap();
+        assert!(cb(42));
+        assert!(!cb(99));
+        assert_eq!(*called_ids.borrow(), vec![42, 99]);
     }
 }

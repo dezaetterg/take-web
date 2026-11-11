@@ -93,8 +93,8 @@ impl Inner {
     }
 
     pub(super) fn toggle_tab_overview(self: &Rc<Self>) {
-        let open = self.tab_overview.borrow().is_open();
-        self.tab_overview.borrow().set_open(!open);
+        let overview = self.tab_overview.borrow().clone();
+        overview.set_open(!overview.is_open());
     }
 
     pub(super) fn wire_tab_overview_signals(self: &Rc<Self>, overview: &adw::TabOverview) {
@@ -277,15 +277,29 @@ impl Inner {
         }
 
         self.switching_group.set(true);
+        let mut views_to_terminate = Vec::new();
         while self.private_tab_view.n_pages() > 0 {
             let page = self.private_tab_view.nth_page(0);
             if let Some(tab) = self.tab_for_page(&page) {
                 self.memory_manager.unregister_tab(tab.id);
+                if let Some(view) = tab.web_view.borrow_mut().take() {
+                    tab.container.remove(&view);
+                    views_to_terminate.push(view);
+                }
             }
             self.tabs.borrow_mut().retain(|tab| tab.page != page);
             self.private_tab_view.close_page(&page);
         }
         self.switching_group.set(false);
+
+        if !views_to_terminate.is_empty() {
+            glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+                for view in views_to_terminate {
+                    view.terminate_web_process();
+                }
+                crate::browser::performance::trim_process_memory();
+            });
+        }
 
         self.engine.borrow().wipe_ephemeral_network();
 
@@ -312,18 +326,25 @@ impl Inner {
         self.schedule_refresh();
     }
 
-    pub(super) fn discard_tab(self: &Rc<Self>, tab_id: u64) {
-        let tabs = self.tabs.borrow();
-        let Some(tab) = tabs.iter().find(|t| t.id == tab_id).cloned() else {
-            return;
+    pub(super) fn discard_tab(self: &Rc<Self>, tab_id: u64) -> bool {
+        let tab = self.tabs.borrow().iter().find(|t| t.id == tab_id).cloned();
+        let Some(tab) = tab else {
+            return false;
         };
+
+        // Form loss protection (M4): Do not discard if user has unsaved form input, unless low memory
+        if tab.has_dirty_form.get() && !self.memory_manager.is_low_memory_mode() {
+            log::debug!("Skipping discard for tab #{}: unsaved form input", tab.id);
+            return false;
+        }
+
         // Safety invariant: never discard the currently active/selected tab!
         if self.tab_view().selected_page().as_ref() == Some(&tab.page) {
             log::debug!("Skipping discard for currently active tab #{}", tab.id);
-            return;
+            return false;
         }
         if tab.is_discarded() {
-            return;
+            return false;
         }
 
         if let Some(view) = tab.view() {
@@ -332,7 +353,7 @@ impl Inner {
                     "Skipping discard for tab #{} because audio is playing",
                     tab.id
                 );
-                return;
+                return false;
             }
         }
 
@@ -357,7 +378,7 @@ impl Inner {
                 "Skipping discard for tab #{} with blank or empty URL",
                 tab.id
             );
-            return;
+            return false;
         }
 
         tab.set_requested_url(&url);
@@ -371,7 +392,7 @@ impl Inner {
 
         // 2. Now take the WebView and unparent it from GTK
         let Some(view) = tab.web_view.borrow_mut().take() else {
-            return;
+            return false;
         };
 
         // 2. Capture session state (history, form inputs, scroll) before detaching
@@ -428,6 +449,7 @@ impl Inner {
             "Tab #{} ({url}) discarded: WebView detached and dropped to eliminate child WebKitWebProcess memory",
             tab.id
         );
+        true
     }
 
     pub(super) fn restore_tab(self: &Rc<Self>, tab: &Rc<BrowserTab>) {
@@ -599,9 +621,12 @@ impl Inner {
         view.connect_is_loading_notify(move |_| update());
 
         let weak_zoom = Rc::downgrade(self);
-        let tab_zoom = Rc::clone(tab);
+        let tab_zoom = Rc::downgrade(tab);
         view.connect_zoom_level_notify(move |v| {
             let Some(this) = weak_zoom.upgrade() else {
+                return;
+            };
+            let Some(tab_zoom) = tab_zoom.upgrade() else {
                 return;
             };
             let zoom = v.zoom_level();
@@ -665,9 +690,12 @@ impl Inner {
         });
 
         let weak = Rc::downgrade(self);
-        let tab_load = Rc::clone(tab);
+        let tab_load = Rc::downgrade(tab);
         let page_load = page_weak.clone();
         view.connect_load_changed(move |view, event| {
+            let Some(tab_load) = tab_load.upgrade() else {
+                return;
+            };
             if event == LoadEvent::Started {
                 tab_load.clear_crashed();
                 tab_load.blocked_trackers.borrow_mut().clear();
@@ -769,7 +797,7 @@ impl Inner {
                         this.trigger_auto_translate_if_needed(&tab_load, &logical);
                         view.evaluate_javascript(
                             "if (window.__TakeTranslator && window.__TakeTranslator.detectPageLanguage) { window.__TakeTranslator.detectPageLanguage(); }",
-                            None,
+                            Some(crate::browser::engine::IPC_WORLD),
                             None,
                             None::<&gio::Cancellable>,
                             |_| {},
@@ -800,10 +828,13 @@ impl Inner {
         });
 
         let weak_crash = Rc::downgrade(self);
-        let tab_crash = Rc::clone(tab);
+        let tab_crash = Rc::downgrade(tab);
         let page_crash = page_weak.clone();
         view.connect_web_process_terminated(move |view, reason| {
             let Some(this) = weak_crash.upgrade() else {
+                return;
+            };
+            let Some(tab_crash) = tab_crash.upgrade() else {
                 return;
             };
             // If the tab is discarded or removed from window tabs, ignore termination completely
@@ -934,8 +965,11 @@ impl Inner {
         });
 
         let weak_policy = Rc::downgrade(self);
-        let tab_policy = Rc::clone(tab);
+        let tab_policy = Rc::downgrade(tab);
         view.connect_decide_policy(move |view, decision, decision_type| {
+            let Some(tab_policy) = tab_policy.upgrade() else {
+                return false;
+            };
             match decision_type {
                 PolicyDecisionType::Response => {
                     if let Some(resp_decision) = decision.downcast_ref::<ResponsePolicyDecision>() {

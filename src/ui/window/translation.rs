@@ -74,12 +74,18 @@ impl Inner {
         let action_owned = action.to_string();
         let request_id_owned = request_id.to_string();
 
-        // Ensure page translator script is injected lazily on demand
+        // Ensure page translator script is injected lazily on demand into isolated IPC_WORLD
         let init_js = format!(
             "if (!window.__TakeTranslator) {{ {} }}",
             crate::browser::translator::PAGE_TRANSLATOR_SCRIPT
         );
-        web_view.evaluate_javascript(&init_js, None, None, None::<&gio::Cancellable>, |_| {});
+        web_view.evaluate_javascript(
+            &init_js,
+            Some(crate::browser::engine::IPC_WORLD),
+            None,
+            None::<&gio::Cancellable>,
+            |_| {},
+        );
 
         glib::spawn_future_local(async move {
             let weak_progress = weak_this.clone();
@@ -94,7 +100,7 @@ impl Inner {
                     let js = crate::browser::translator::build_download_progress_js(&progress);
                     view_progress.evaluate_javascript(
                         &js,
-                        None,
+                        Some(crate::browser::engine::IPC_WORLD),
                         None,
                         None::<&gio::Cancellable>,
                         |_| {},
@@ -120,7 +126,7 @@ impl Inner {
                     );
                     web_view.evaluate_javascript(
                         &js,
-                        None,
+                        Some(crate::browser::engine::IPC_WORLD),
                         None,
                         None::<&gio::Cancellable>,
                         |_| {},
@@ -133,7 +139,7 @@ impl Inner {
                     let js = crate::browser::translator::build_download_error_js(&msg);
                     web_view.evaluate_javascript(
                         &js,
-                        None,
+                        Some(crate::browser::engine::IPC_WORLD),
                         None,
                         None::<&gio::Cancellable>,
                         |_| {},

@@ -774,6 +774,10 @@ pub(super) fn setup_window_listeners(
                     } else {
                         url.to_string()
                     };
+                    if crate::storage::database::BrowserDatabase::validate_http_url(&full_url).is_none() {
+                        log::warn!("SECURITY: Rejected non-http/https favorite URL: {full_url}");
+                        return;
+                    }
                     if let Err(err) = this.db.add_bookmark(
                         title,
                         &full_url,
@@ -790,17 +794,21 @@ pub(super) fn setup_window_listeners(
                 let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
                 let mut deleted = false;
                 if let Some(bookmark_id) = id {
-                    if let Ok(()) = this.db.delete_bookmark(bookmark_id) {
-                        deleted = true;
+                    if let Ok(count) = this.db.delete_favorite_bookmark(bookmark_id) {
+                        if count > 0 {
+                            deleted = true;
+                        }
                     }
                 }
                 if !deleted && !url.is_empty() {
                     let trimmed = url.trim_end_matches('/');
                     let with_slash = format!("{trimmed}/");
-                    let _ = this.db.delete_bookmark_by_url(url);
-                    let _ = this.db.delete_bookmark_by_url(trimmed);
-                    let _ = this.db.delete_bookmark_by_url(&with_slash);
-                    deleted = true;
+                    let c1 = this.db.delete_favorite_bookmark_by_url(url).unwrap_or(0);
+                    let c2 = this.db.delete_favorite_bookmark_by_url(trimmed).unwrap_or(0);
+                    let c3 = this.db.delete_favorite_bookmark_by_url(&with_slash).unwrap_or(0);
+                    if c1 > 0 || c2 > 0 || c3 > 0 {
+                        deleted = true;
+                    }
                 }
                 if deleted {
                     this.toast(crate::i18n::tr("app.bookmark_deleted"));

@@ -22,6 +22,9 @@ pub type ActionCallback = Rc<dyn Fn(&str)>;
 pub type MediaIpcCallback = Rc<dyn Fn(&str, &str, &str, &str, Option<f64>, Option<bool>)>;
 pub type EphemeralSessionCallback = Rc<dyn Fn(&webkit6::NetworkSession)>;
 
+/// Dedicated isolated world name for TakeWeb internal IPC, media listeners, and extensions.
+pub const IPC_WORLD: &str = "takeweb-ipc";
+
 pub struct BrowserEngine {
     web_context: WebContext,
     network_manager: NetworkManager,
@@ -42,6 +45,7 @@ pub struct BrowserEngine {
     media_callback: Rc<RefCell<Option<MediaIpcCallback>>>,
     ephemeral_session_callback: Rc<RefCell<Option<EphemeralSessionCallback>>>,
     ipc_token: String,
+    action_token: String,
     session_secret: String,
     test_mode: bool,
     adblock_enabled: std::cell::Cell<bool>,
@@ -75,6 +79,7 @@ impl BrowserEngine {
         let network_manager = NetworkManager::new();
 
         let ipc_token = glib::uuid_string_random().to_string();
+        let action_token = glib::uuid_string_random().to_string();
         let session_secret = crate::privacy::anti_fingerprint::generate_session_secret();
 
         let work_user_content_manager = UserContentManager::new();
@@ -150,6 +155,7 @@ impl BrowserEngine {
             media_callback: Rc::new(RefCell::new(None)),
             ephemeral_session_callback: Rc::new(RefCell::new(None)),
             ipc_token,
+            action_token,
             session_secret,
             test_mode,
             adblock_enabled: std::cell::Cell::new(true),
@@ -203,29 +209,81 @@ impl BrowserEngine {
         self.work_user_content_manager.remove_all_scripts();
         self.hardened_user_content_manager.remove_all_scripts();
 
-        let token_script_src = format!(
+        // Privilege separation: __TAKE_IPC_TOKEN__ is injected ONLY into take://settings
+        let ipc_token_script_src = format!(
             "Object.defineProperty(window, '__TAKE_IPC_TOKEN__', {{ value: '{}', writable: false, configurable: false }});",
             self.ipc_token
         );
-        let token_script = UserScript::new(
-            &token_script_src,
+        let ipc_token_script = UserScript::new(
+            &ipc_token_script_src,
             UserContentInjectedFrames::TopFrame,
             UserScriptInjectionTime::Start,
-            &["take://*"],
+            &["take://settings/*", "take://settings"],
             &[],
         );
-        self.work_user_content_manager.add_script(&token_script);
-        self.hardened_user_content_manager.add_script(&token_script);
+        self.work_user_content_manager.add_script(&ipc_token_script);
+        self.hardened_user_content_manager.add_script(&ipc_token_script);
 
-        let media_script = UserScript::new(
+        // Privilege separation: __TAKE_ACTION_TOKEN__ is injected ONLY into take://start
+        let action_token_script_src = format!(
+            "Object.defineProperty(window, '__TAKE_ACTION_TOKEN__', {{ value: '{}', writable: false, configurable: false }});",
+            self.action_token
+        );
+        let action_token_script = UserScript::new(
+            &action_token_script_src,
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::Start,
+            &["take://start/*", "take://start"],
+            &[],
+        );
+        self.work_user_content_manager.add_script(&action_token_script);
+        self.hardened_user_content_manager.add_script(&action_token_script);
+
+        // Media listener is injected into the isolated IPC_WORLD to prevent web page script interference
+        let media_script = UserScript::for_world(
             super::mpris::MEDIA_LISTENER_SCRIPT,
             UserContentInjectedFrames::TopFrame,
             UserScriptInjectionTime::End,
+            IPC_WORLD,
             &["http://*", "https://*"],
             &[],
         );
         self.work_user_content_manager.add_script(&media_script);
         self.hardened_user_content_manager.add_script(&media_script);
+
+        // Bridge script running in IPC_WORLD to forward privacy/defense telemetry securely to Rust
+        let secret_prefix = if self.session_secret.len() >= 24 {
+            &self.session_secret[..24]
+        } else {
+            &self.session_secret
+        };
+        let bridge_script_src = format!(
+            r#"(function() {{
+                const CH = '__take_bridge_{secret_prefix}';
+                window.addEventListener(CH, function(e) {{
+                    try {{
+                        if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+                        const d = e.detail;
+                        if (!d) return;
+                        if (d.type === 'fingerprintDefended' && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.fingerprintDefended) {{
+                            window.webkit.messageHandlers.fingerprintDefended.postMessage(JSON.stringify(d.payload));
+                        }} else if (d.type === 'trackerBlocked' && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.trackerBlocked) {{
+                            window.webkit.messageHandlers.trackerBlocked.postMessage(JSON.stringify(d.payload));
+                        }}
+                    }} catch (_) {{}}
+                }}, true);
+            }})();"#
+        );
+        let bridge_script = UserScript::for_world(
+            &bridge_script_src,
+            UserContentInjectedFrames::AllFrames,
+            UserScriptInjectionTime::Start,
+            IPC_WORLD,
+            &["http://*", "https://*"],
+            &[],
+        );
+        self.work_user_content_manager.add_script(&bridge_script);
+        self.hardened_user_content_manager.add_script(&bridge_script);
 
         if self.anti_fp_enabled.get() {
             let fp_disabled = self.fp_disabled_domains.borrow();
@@ -386,6 +444,12 @@ impl BrowserEngine {
         &self.ipc_token
     }
 
+    /// Returns the action token required for takeAction IPC messages from internal startpage.
+    #[allow(dead_code)]
+    pub fn action_token(&self) -> &str {
+        &self.action_token
+    }
+
     /// Registers the message handlers used by first-party pages.
     pub fn setup_internal_handlers(_ucm: &UserContentManager) {
         // Obsolete unauthenticated handlers removed. All first-party IPC is now authenticated
@@ -400,7 +464,7 @@ impl BrowserEngine {
             &self.work_user_content_manager,
             &self.hardened_user_content_manager,
         ] {
-            ucm.register_script_message_handler("trackerBlocked", None);
+            ucm.register_script_message_handler("trackerBlocked", Some(IPC_WORLD));
             let cb = callback.clone();
             ucm.connect_script_message_received(Some("trackerBlocked"), move |_, val| {
                 let raw = val.to_str();
@@ -447,7 +511,7 @@ impl BrowserEngine {
             &self.work_user_content_manager,
             &self.hardened_user_content_manager,
         ] {
-            ucm.register_script_message_handler("fingerprintDefended", None);
+            ucm.register_script_message_handler("fingerprintDefended", Some(IPC_WORLD));
             let cb = callback.clone();
             ucm.connect_script_message_received(Some("fingerprintDefended"), move |_, val| {
                 let raw = val.to_str();
@@ -526,7 +590,7 @@ impl BrowserEngine {
             &self.work_user_content_manager,
             &self.hardened_user_content_manager,
         ] {
-            ucm.register_script_message_handler("takeTranslate", None);
+            ucm.register_script_message_handler("takeTranslate", Some(IPC_WORLD));
             let cb = callback.clone();
             ucm.connect_script_message_received(Some("takeTranslate"), move |_, val| {
                 let raw = val.to_str();
@@ -552,7 +616,7 @@ impl BrowserEngine {
             &self.work_user_content_manager,
             &self.hardened_user_content_manager,
         ] {
-            ucm.register_script_message_handler("takeReaderMode", None);
+            ucm.register_script_message_handler("takeReaderMode", Some(IPC_WORLD));
             let cb = callback.clone();
             ucm.connect_script_message_received(Some("takeReaderMode"), move |_, val| {
                 let raw = val.to_str();
@@ -570,15 +634,25 @@ impl BrowserEngine {
     pub fn setup_action_listener<F: Fn(&str) + 'static>(&self, callback: F) {
         let callback = Rc::new(callback);
         *self.action_callback.borrow_mut() = Some(callback.clone());
+        let expected_token = self.action_token.clone();
         for ucm in [
             &self.work_user_content_manager,
             &self.hardened_user_content_manager,
         ] {
             ucm.register_script_message_handler("takeAction", None);
             let cb = callback.clone();
+            let token_clone = expected_token.clone();
             ucm.connect_script_message_received(Some("takeAction"), move |_, val| {
                 let raw = val.to_str();
-                cb(raw.as_str());
+                let json_str = raw.as_str();
+                if let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) {
+                    let msg_token = obj.get("token").and_then(|t| t.as_str()).unwrap_or("");
+                    if msg_token.is_empty() || msg_token != token_clone.as_str() {
+                        log::warn!("SECURITY ALERT: Blocked unauthorized takeAction IPC message (invalid or missing action token)!");
+                        return;
+                    }
+                    cb(json_str);
+                }
             });
         }
     }
@@ -596,7 +670,7 @@ impl BrowserEngine {
             &self.work_user_content_manager,
             &self.hardened_user_content_manager,
         ] {
-            ucm.register_script_message_handler("takeMedia", None);
+            ucm.register_script_message_handler("takeMedia", Some(IPC_WORLD));
             let cb = callback.clone();
             ucm.connect_script_message_received(Some("takeMedia"), move |_, val| {
                 let raw = val.to_str();
@@ -1218,5 +1292,10 @@ mod tests {
         let token = glib::uuid_string_random().to_string();
         assert_eq!(token.len(), 36);
         assert_eq!(token.matches('-').count(), 4);
+
+        let engine = BrowserEngine::new(BrowserProfile::Work, true);
+        assert_eq!(engine.ipc_token().len(), 36);
+        assert_eq!(engine.action_token().len(), 36);
+        assert_ne!(engine.ipc_token(), engine.action_token());
     }
 }

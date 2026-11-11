@@ -1,10 +1,13 @@
 // Take Web Start Page Controller
 
-window.addEventListener('DOMContentLoaded', () => {
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.take) {
-        window.webkit.messageHandlers.take.postMessage({ type: 'startpage_ready' });
+function sendTakeAction(payload) {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.takeAction) {
+        const msg = Object.assign({ token: window.__TAKE_ACTION_TOKEN__ || '' }, payload);
+        window.webkit.messageHandlers.takeAction.postMessage(JSON.stringify(msg));
     }
+}
 
+window.addEventListener('DOMContentLoaded', () => {
     const searchForm = document.getElementById('search-form');
     const searchInput = document.getElementById('search-input');
     const enginePicker = document.getElementById('search-engine-picker');
@@ -136,13 +139,11 @@ function attachFavoriteDeleteHandlers(container) {
             const href = item.getAttribute('href');
             const titleEl = item.querySelector('.favorite-label');
             const title = titleEl ? titleEl.textContent : '';
-            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.takeAction) {
-                window.webkit.messageHandlers.takeAction.postMessage(JSON.stringify({
-                    action: 'delete_favorite',
-                    url: href,
-                    title: title
-                }));
-            }
+            sendTakeAction({
+                action: 'delete_favorite',
+                url: href,
+                title: title
+            });
             item.remove();
         });
     });
@@ -205,13 +206,15 @@ function initAddFavoriteModal() {
                 url = 'https://' + url;
             }
 
-            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.takeAction) {
-                window.webkit.messageHandlers.takeAction.postMessage(JSON.stringify({
-                    action: 'add_favorite',
-                    title: title,
-                    url: url
-                }));
+            if (!/^https?:\/\//i.test(url)) {
+                return;
             }
+
+            sendTakeAction({
+                action: 'add_favorite',
+                title: title,
+                url: url
+            });
             closeAddFavoriteModal();
         });
     }
@@ -501,6 +504,7 @@ function renderFavorites(favorites) {
 
     grid.textContent = '';
     for (const fav of favorites) {
+        if (!fav || !fav.url || !/^https?:\/\//i.test(fav.url)) continue;
         const a = document.createElement('a');
         a.className = 'favorite-item';
         a.href = fav.url;
@@ -519,14 +523,12 @@ function renderFavorites(favorites) {
         delBtn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.takeAction) {
-                window.webkit.messageHandlers.takeAction.postMessage(JSON.stringify({
-                    action: 'delete_favorite',
-                    id: fav.id,
-                    url: fav.url,
-                    title: fav.title
-                }));
-            }
+            sendTakeAction({
+                action: 'delete_favorite',
+                id: fav.id,
+                url: fav.url,
+                title: fav.title
+            });
             a.remove();
         });
         a.appendChild(delBtn);
@@ -592,7 +594,7 @@ function renderReadingList(items) {
     if (!container) return;
 
     container.innerHTML = '';
-    const list = Array.isArray(items) ? items.filter(it => it && it.url) : [];
+    const list = Array.isArray(items) ? items.filter(it => it && it.url && /^https?:\/\//i.test(it.url)) : [];
 
     if (list.length === 0) {
         const card = document.createElement('div');
@@ -645,6 +647,14 @@ function renderReadingList(items) {
 }
 
 let startpageI18n = (typeof window !== 'undefined' && window.__TAKEWEB_I18N__) || null;
+if (!startpageI18n && typeof document !== 'undefined') {
+    try {
+        const dataEl = document.getElementById('takeweb-i18n-data');
+        if (dataEl && dataEl.textContent) {
+            startpageI18n = JSON.parse(dataEl.textContent);
+        }
+    } catch (_) {}
+}
 if (!startpageI18n) {
     fetch('take://locales/current.json')
         .then(r => r.json())

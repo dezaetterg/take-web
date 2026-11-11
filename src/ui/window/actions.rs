@@ -1368,7 +1368,7 @@ impl Inner {
         let weak = Rc::downgrade(self);
         web_view.clone().evaluate_javascript(
             PREVIEW_SCRIPT,
-            None,
+            Some(crate::browser::engine::IPC_WORLD),
             None,
             None::<&gio::Cancellable>,
             move |result| {
@@ -1562,7 +1562,13 @@ impl Inner {
                 "if (!window.__TakeReaderMode) {{ {} }} if (window.__TakeReaderMode) {{ window.__TakeReaderMode.toggle(); }}",
                 crate::browser::reader::READER_MODE_SCRIPT
             );
-            view.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+            view.evaluate_javascript(
+                &script,
+                Some(crate::browser::engine::IPC_WORLD),
+                None,
+                None::<&gio::Cancellable>,
+                |_| {},
+            );
         }
     }
 

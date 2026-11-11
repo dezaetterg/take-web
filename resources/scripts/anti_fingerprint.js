@@ -18,7 +18,7 @@
         return false;
     }
 
-    if (window.__TAKE_DISABLE_FP__ || isCurrentDomainExcepted(FP_DISABLED_DOMAINS)) {
+    if (isCurrentDomainExcepted(FP_DISABLED_DOMAINS)) {
         return;
     }
 
@@ -73,12 +73,13 @@
 
     function definePropertyStealth(obj, prop, value) {
         try {
+            const gname = 'get ' + prop;
             const getter = {
-                [prop]() { return value; }
-            }[prop];
-            registerNative(getter, prop);
+                [gname]() { return value; }
+            }[gname];
+            const wrapped = registerNative(getter, gname);
             Object.defineProperty(obj, prop, {
-                get: getter,
+                get: wrapped,
                 enumerable: true,
                 configurable: true
             });
@@ -234,9 +235,29 @@
         definePropertyStealth(window, 'screenY', 0);
         definePropertyStealth(window, 'screenLeft', 0);
         definePropertyStealth(window, 'screenTop', 0);
+        definePropertyStealth(window, 'devicePixelRatio', 1);
     } catch (_) {}
 
-    // --- Defense Telemetry & Coalesced IPC Batching ---
+    // --- Defense Telemetry & Coalesced IPC Batching via Isolated World Bridge ---
+    const BRIDGE_CH = '__take_bridge_' + (SESSION_SALT && SESSION_SALT.length >= 24 ? SESSION_SALT.slice(0, 24) : 'fallback');
+
+    function sendInternalIpc(type, payload) {
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[type]) {
+            try {
+                window.webkit.messageHandlers[type].postMessage(JSON.stringify(payload));
+                return;
+            } catch (_) {}
+        }
+        try {
+            if (typeof window !== 'undefined' && window.dispatchEvent && typeof CustomEvent === 'function') {
+                const ev = new CustomEvent(BRIDGE_CH, {
+                    detail: { type: type, payload: payload }
+                });
+                window.dispatchEvent(ev);
+            }
+        } catch (_) {}
+    }
+
     const fpCounters = {
         canvas: 0,
         webgl: 0,
@@ -262,17 +283,12 @@
             fpFlushTimer = null;
         }
         timerHitsInWindow = 0;
-        if (!window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers.fingerprintDefended) {
-            return;
-        }
         for (const [vec, cnt] of Object.entries(fpCounters)) {
             if (cnt > 0) {
-                try {
-                    window.webkit.messageHandlers.fingerprintDefended.postMessage(JSON.stringify({
-                        vector: vec,
-                        count: cnt
-                    }));
-                } catch (_) {}
+                sendInternalIpc('fingerprintDefended', {
+                    vector: vec,
+                    count: cnt
+                });
                 fpCounters[vec] = 0;
             }
         }
@@ -824,14 +840,10 @@
         const lower = rawUrl.toLowerCase();
         for (const t of KNOWN_TRACKERS) {
             if (lower.includes(t)) {
-                try {
-                    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.trackerBlocked) {
-                        window.webkit.messageHandlers.trackerBlocked.postMessage(JSON.stringify({
-                            url: rawUrl,
-                            rule: source || 'Content Filter'
-                        }));
-                    }
-                } catch (_) {}
+                sendInternalIpc('trackerBlocked', {
+                    url: rawUrl,
+                    rule: source || 'Content Filter'
+                });
                 return true;
             }
         }
@@ -905,4 +917,151 @@
             }
         }
     } catch (_) {}
+
+    // --- 17. Mask window.webkit on standard web pages ---
+    try {
+        const isTakePage = (typeof window !== 'undefined' && window.location && window.location.protocol === 'take:');
+        if (!isTakePage && typeof window !== 'undefined') {
+            try {
+                delete window.webkit;
+                delete Window.prototype.webkit;
+            } catch (_) {}
+        }
+    } catch (_) {}
+
+    // --- 18. Web Worker & SharedWorker Anti-Fingerprinting Insulation ---
+    (function() {
+        if (typeof window === 'undefined' || !window.Worker) return;
+
+        const workerPrelude = `(function() {
+            try {
+                const TARGET_UA = ${JSON.stringify(TARGET_UA)};
+                const TARGET_APP = ${JSON.stringify(TARGET_APP_VERSION)};
+                const NAV_LANG = ${JSON.stringify(window.__TAKE_LANG__ || '/*__TAKE_NAV_LANG__*/' || 'en-US')};
+                const NAV_LANGS = Object.freeze(${JSON.stringify(window.__TAKE_LANGS__ || /*__TAKE_NAV_LANGS__*/)});
+                const SALT = ${JSON.stringify(SESSION_SALT)};
+
+                function defStealth(obj, prop, val) {
+                    try {
+                        const gname = 'get ' + prop;
+                        const g = { [gname]() { return val; } }[gname];
+                        Object.defineProperty(obj, prop, { get: g, enumerable: true, configurable: true });
+                    } catch (_) {}
+                }
+
+                if (typeof WorkerNavigator !== 'undefined') {
+                    defStealth(WorkerNavigator.prototype, 'userAgent', TARGET_UA);
+                    defStealth(WorkerNavigator.prototype, 'appVersion', TARGET_APP);
+                    defStealth(WorkerNavigator.prototype, 'platform', 'MacIntel');
+                    defStealth(WorkerNavigator.prototype, 'vendor', 'Apple Computer, Inc.');
+                    defStealth(WorkerNavigator.prototype, 'hardwareConcurrency', 8);
+                    defStealth(WorkerNavigator.prototype, 'deviceMemory', 8);
+                    defStealth(WorkerNavigator.prototype, 'language', NAV_LANG);
+                    defStealth(WorkerNavigator.prototype, 'languages', NAV_LANGS);
+                }
+
+                if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+                    const origResolved = Intl.DateTimeFormat.prototype.resolvedOptions;
+                    Intl.DateTimeFormat.prototype.resolvedOptions = function() {
+                        const opts = origResolved.apply(this, arguments);
+                        opts.timeZone = 'America/New_York';
+                        return opts;
+                    };
+                }
+
+                if (typeof Date !== 'undefined') {
+                    Date.prototype.getTimezoneOffset = function() { return 300; };
+                }
+
+                if (typeof performance !== 'undefined' && performance.now) {
+                    const origNow = performance.now.bind(performance);
+                    performance.now = function() {
+                        return Math.floor(origNow() / 20) * 20;
+                    };
+                }
+
+                if (typeof OffscreenCanvasRenderingContext2D !== 'undefined') {
+                    const origGetImg = OffscreenCanvasRenderingContext2D.prototype.getImageData;
+                    OffscreenCanvasRenderingContext2D.prototype.getImageData = function(sx, sy, sw, sh) {
+                        const res = origGetImg.apply(this, arguments);
+                        try {
+                            const d = res.data;
+                            if (d.length >= 128 && (sw > 4 || sh > 4)) {
+                                let h = 2166136261;
+                                const s = SALT + ':' + (sx * 17) + ':' + (sy * 37);
+                                for (let i = 0; i < s.length; i++) {
+                                    h ^= s.charCodeAt(i);
+                                    h = Math.imul(h, 16777619);
+                                }
+                                let seed = h >>> 0;
+                                function prng() {
+                                    seed = (seed + 0x6D2B79F5) | 0;
+                                    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+                                    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                                    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+                                }
+                                const count = Math.min(64, Math.max(8, Math.floor(d.length / 64)));
+                                for (let k = 0; k < count; k++) {
+                                    const p = Math.floor(prng() * (d.length / 4)) * 4;
+                                    const ch = p + Math.floor(prng() * 3);
+                                    const delta = prng() < 0.5 ? 1 : -1;
+                                    d[ch] = Math.max(0, Math.min(255, d[ch] + delta));
+                                    if (d[p + 3] === 0) d[p + 3] = 1;
+                                }
+                            }
+                        } catch (_) {}
+                        return res;
+                    };
+                }
+            } catch (_) {}
+        })();\\n`;
+
+        function wrapWorkerConstructor(OrigClass, className) {
+            if (!OrigClass) return;
+            const Wrapper = function(scriptURL, options) {
+                if (!(this instanceof Wrapper)) {
+                    return new Wrapper(scriptURL, options);
+                }
+                let workerUrl = scriptURL;
+                let createdBlobUrl = null;
+                try {
+                    const absUrl = new URL(scriptURL, window.location.href).href;
+                    const isModule = Boolean(options && options.type === 'module');
+                    const bootstrap = isModule
+                        ? workerPrelude + 'import ' + JSON.stringify(absUrl) + ';\\n'
+                        : workerPrelude + 'importScripts(' + JSON.stringify(absUrl) + ');\\n';
+                    const blob = new Blob([bootstrap], { type: 'application/javascript' });
+                    workerUrl = URL.createObjectURL(blob);
+                    createdBlobUrl = workerUrl;
+                } catch (_) {
+                    workerUrl = scriptURL;
+                }
+
+                try {
+                    const instance = Reflect.construct(OrigClass, [workerUrl, options], new.target);
+                    if (createdBlobUrl) {
+                        setTimeout(() => { try { URL.revokeObjectURL(createdBlobUrl); } catch (_) {} }, 1000);
+                    }
+                    return instance;
+                } catch (err) {
+                    return Reflect.construct(OrigClass, [scriptURL, options], new.target);
+                }
+            };
+            Wrapper.prototype = OrigClass.prototype;
+            registerNative(Wrapper, className, OrigClass);
+            return Wrapper;
+        }
+
+        try {
+            const WrappedWorker = wrapWorkerConstructor(window.Worker, 'Worker');
+            if (WrappedWorker) window.Worker = WrappedWorker;
+        } catch (_) {}
+
+        try {
+            if (typeof window.SharedWorker !== 'undefined') {
+                const WrappedShared = wrapWorkerConstructor(window.SharedWorker, 'SharedWorker');
+                if (WrappedShared) window.SharedWorker = WrappedShared;
+            }
+        } catch (_) {}
+    })();
 })();
