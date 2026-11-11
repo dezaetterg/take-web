@@ -355,11 +355,16 @@ impl MemoryManager {
 
     /// Suspends rendering and mutes audio for the given tab, pausing HTML5 media and timers.
     fn suspend_tab_internal(tab: &mut TrackedTab, id: u64) {
+        Self::suspend_tab_internal_with_force(tab, id, false);
+        crate::browser::performance::trim_process_memory();
+    }
+
+    fn suspend_tab_internal_with_force(tab: &mut TrackedTab, id: u64, force: bool) {
         let Some(view) = tab.view.upgrade() else {
             return;
         };
 
-        if view.is_playing_audio() {
+        if !force && view.is_playing_audio() {
             log::debug!("MemoryManager: Tab id={id} is playing audio, sparing from suspension");
             return;
         }
@@ -369,13 +374,31 @@ impl MemoryManager {
             view.set_is_muted(true);
         }
 
-        let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};if(window.gc){try{window.gc();}catch(_){}}";
+        let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};";
         view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
-        crate::browser::performance::trim_process_memory();
         tab.state = TabSuspensionState::LightSuspended;
         tab.last_suspended = Some(Instant::now());
 
         log::info!("MemoryManager: Tab id={id} inactive -> Light Suspended");
+    }
+
+    /// Suspends a list of specific tab IDs (e.g. when switching between private and normal browsing modes).
+    /// Marks them as background tabs and applies Warm Sleep (LightSuspended) immediately,
+    /// pausing media, muting, and reclaiming heap memory.
+    pub fn suspend_tabs_by_ids(&self, ids: &[u64]) {
+        let mut tabs = self.tabs.borrow_mut();
+        for &id in ids {
+            if let Some(tab) = tabs.get_mut(&id) {
+                tab.is_background = true;
+                if tab.state == TabSuspensionState::Active {
+                    Self::suspend_tab_internal_with_force(tab, id, true);
+                }
+            }
+        }
+        // Defer memory trimming so it doesn't block UI animations
+        glib::timeout_add_local_once(std::time::Duration::from_millis(800), move || {
+            crate::browser::performance::trim_process_memory();
+        });
     }
 
     /// Warm Hibernation: keeps DOM/JS alive in RAM without unparenting or hiding the widget.
@@ -716,5 +739,48 @@ mod tests {
         };
         assert!(tab_hibernated.is_suspended());
         assert!(tab_hibernated.is_hibernated());
+    }
+
+    #[test]
+    fn test_suspend_tabs_by_ids() {
+        let tabs = Rc::new(RefCell::new(HashMap::new()));
+        tabs.borrow_mut().insert(
+            1,
+            TrackedTab {
+                view: glib::WeakRef::new(),
+                last_active: Instant::now(),
+                last_suspended: None,
+                is_background: false,
+                state: TabSuspensionState::Active,
+                was_muted_by_manager: false,
+            },
+        );
+        tabs.borrow_mut().insert(
+            2,
+            TrackedTab {
+                view: glib::WeakRef::new(),
+                last_active: Instant::now(),
+                last_suspended: None,
+                is_background: false,
+                state: TabSuspensionState::Active,
+                was_muted_by_manager: false,
+            },
+        );
+
+        let mgr = MemoryManager {
+            tabs: Rc::clone(&tabs),
+            active_tab: Rc::new(RefCell::new(Some(1))),
+            timer_source: RefCell::new(None),
+            low_memory_mode: std::cell::Cell::new(false),
+            low_mem_callback: RefCell::new(None),
+            discard_callback: RefCell::new(None),
+        };
+
+        // Suspend tab 2 by ID
+        mgr.suspend_tabs_by_ids(&[2]);
+
+        let locked = tabs.borrow();
+        assert!(!locked.get(&1).unwrap().is_background);
+        assert!(locked.get(&2).unwrap().is_background);
     }
 }

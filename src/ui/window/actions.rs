@@ -190,7 +190,6 @@ impl Inner {
         self.tab_bar.set_visible(false);
         set_sidebar_visible(&self.split_view, false);
         self.window.fullscreen();
-        self.notify_active_webview_resized();
     }
 
     pub(super) fn leave_fullscreen(&self) {
@@ -199,7 +198,6 @@ impl Inner {
         self.tab_bar.set_visible(true);
         self.toolbar_view.set_reveal_top_bars(true);
         set_sidebar_visible(&self.split_view, self.fullscreen_prev_sidebar.get());
-        self.notify_active_webview_resized();
     }
 
     pub(super) fn toggle_fullscreen(&self) {
@@ -986,6 +984,13 @@ impl Inner {
                     win.present();
                 }
             }),
+            make("toggle-private-mode", |this| {
+                if this.is_private_mode.get() {
+                    this.exit_private_browsing();
+                } else {
+                    this.enter_private_browsing();
+                }
+            }),
             make("zoom-in", |this| {
                 this.zoom_in();
             }),
@@ -1215,7 +1220,13 @@ impl Inner {
         self.sync_chrome();
         for tab in self.tabs.borrow().iter() {
             let logical = tab.logical_url();
-            if logical == START_URL {
+            let is_start = logical.trim_end_matches('/') == START_URL
+                || tab
+                    .view()
+                    .and_then(|v| v.uri())
+                    .map(|u| u.starts_with("take://start") || u.starts_with("about:start"))
+                    .unwrap_or(false);
+            if is_start {
                 if let Some(view) = tab.view() {
                     self.push_start_page_data(&view);
                 }

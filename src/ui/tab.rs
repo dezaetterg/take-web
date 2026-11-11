@@ -65,6 +65,10 @@ impl BrowserTab {
         }
     }
 
+    pub fn requested_url(&self) -> String {
+        self.requested_url.borrow().clone()
+    }
+
     pub fn connect_internal_signals(&self, web_view: &WebView) {
         Self::connect_view_signals(&self.page, web_view, self.is_private, &self.requested_url);
     }
@@ -387,7 +391,7 @@ impl BrowserTab {
                         let current_req = req_url.borrow().clone();
                         if !(logical == START_URL
                             && !current_req.is_empty()
-                            && current_req != START_URL)
+                            && current_req.trim_end_matches('/') != START_URL)
                         {
                             *req_url.borrow_mut() = logical;
                         }
@@ -411,64 +415,71 @@ impl BrowserTab {
         ));
 
         let load_retry: Rc<RefCell<Option<(String, Instant)>>> = Rc::new(RefCell::new(None));
-        web_view.connect_load_failed(move |view, _event, failing_uri, error| {
-            let domain = error.domain().as_str();
-            let code = error.code();
-            let msg_lower = error.message().to_lowercase();
-            // Don't show error page for user cancellations or download handoffs
-            if (domain == "WebKitNetworkError" && code == 302)
-                || (domain == "g-io-error-quark" && code == 19)
-                || (domain == "WebKitPolicyError" && code == 102)
-                || (domain == "WebKitPluginError" && code == 204)
-                || msg_lower.contains("cancelled")
-            {
-                return false;
-            }
-
-            let is_tls_cert_error =
-                (domain == "g-tls-error-quark" && code == 2) || msg_lower.contains("certificate");
-            let is_http =
-                failing_uri.starts_with("http://") || failing_uri.starts_with("https://");
-
-            if is_http && !is_tls_cert_error {
-                let now = Instant::now();
-                let should_retry = {
-                    let mut guard = load_retry.borrow_mut();
-                    match *guard {
-                        Some((ref prev_uri, prev_time))
-                            if prev_uri == failing_uri
-                                && now.duration_since(prev_time).as_secs() < 8 =>
-                        {
-                            *guard = None;
-                            false
-                        }
-                        _ => {
-                            *guard = Some((failing_uri.to_string(), now));
-                            true
-                        }
-                    }
-                };
-                if should_retry {
-                    log::info!(
-                        "Auto-retrying transient load failure for '{failing_uri}': {error} ({domain}:{code})"
-                    );
-                    let view_retry = view.clone();
-                    let uri_retry = failing_uri.to_string();
-                    glib::timeout_add_local_once(
-                        std::time::Duration::from_millis(60),
-                        move || {
-                            view_retry.load_uri(&uri_retry);
-                        },
-                    );
-                    return true;
+        web_view.connect_load_failed(clone!(
+            #[weak]
+            page,
+            #[upgrade_or]
+            false,
+            move |view, _event, failing_uri, error| {
+                let domain = error.domain().as_str();
+                let code = error.code();
+                let msg_lower = error.message().to_lowercase();
+                // Don't show error page for user cancellations or download handoffs
+                if (domain == "WebKitNetworkError" && code == 302)
+                    || (domain == "g-io-error-quark" && code == 19)
+                    || (domain == "WebKitPolicyError" && code == 102)
+                    || (domain == "WebKitPluginError" && code == 204)
+                    || msg_lower.contains("cancelled")
+                {
+                    return false;
                 }
-            }
 
-            log::warn!("Load failed for '{failing_uri}': {error} ({domain}:{code})");
-            let html = crate::browser::error_page::render_error_page(failing_uri, error);
-            view.load_alternate_html(&html, failing_uri, None);
-            true
-        });
+                let is_tls_cert_error =
+                    (domain == "g-tls-error-quark" && code == 2) || msg_lower.contains("certificate");
+                let is_http =
+                    failing_uri.starts_with("http://") || failing_uri.starts_with("https://");
+
+                if is_http && !is_tls_cert_error {
+                    let now = Instant::now();
+                    let should_retry = {
+                        let mut guard = load_retry.borrow_mut();
+                        match *guard {
+                            Some((ref prev_uri, prev_time))
+                                if prev_uri == failing_uri
+                                    && now.duration_since(prev_time).as_secs() < 8 =>
+                            {
+                                *guard = None;
+                                false
+                            }
+                            _ => {
+                                *guard = Some((failing_uri.to_string(), now));
+                                true
+                            }
+                        }
+                    };
+                    if should_retry {
+                        log::info!(
+                            "Auto-retrying transient load failure for '{failing_uri}': {error} ({domain}:{code})"
+                        );
+                        let view_retry = view.clone();
+                        let uri_retry = failing_uri.to_string();
+                        glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(60),
+                            move || {
+                                view_retry.load_uri(&uri_retry);
+                            },
+                        );
+                        return true;
+                    }
+                }
+
+                log::warn!("Load failed for '{failing_uri}': {error} ({domain}:{code})");
+                page.set_loading(false);
+                let html = crate::browser::error_page::render_error_page(failing_uri, error);
+                view.load_alternate_html(&html, failing_uri, None);
+                true
+            }
+        ));
     }
 
     pub fn should_auto_retry_crash(&self, url: &str) -> bool {
@@ -620,7 +631,7 @@ impl BrowserTab {
                     if logical == START_URL
                         && !req.is_empty()
                         && req != "about:blank"
-                        && req != START_URL
+                        && req.trim_end_matches('/') != START_URL
                     {
                         return req;
                     }

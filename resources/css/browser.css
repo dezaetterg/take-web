@@ -51,6 +51,15 @@ taboverview scrolledwindow,
 taboverview .overview {
     background-color: #14171d;
     background-image: none;
+    transition: background-color 200ms ease;
+}
+
+taboverview .overview {
+    transition: opacity 200ms ease;
+}
+
+tabthumbnail {
+    transition: transform 220ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
 }
 
 toolbarview,

@@ -116,10 +116,37 @@ window.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // Attach handlers for initial static favorites
+    attachFavoriteDeleteHandlers();
+
     // Firefox-style Start Page Customization
     initCustomization();
     initAddFavoriteModal();
 });
+
+function attachFavoriteDeleteHandlers(container) {
+    const root = container || document;
+    root.querySelectorAll('.favorite-item').forEach(item => {
+        const btn = item.querySelector('.favorite-delete-btn');
+        if (!btn || btn.dataset.bound) return;
+        btn.dataset.bound = '1';
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const href = item.getAttribute('href');
+            const titleEl = item.querySelector('.favorite-label');
+            const title = titleEl ? titleEl.textContent : '';
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.takeAction) {
+                window.webkit.messageHandlers.takeAction.postMessage(JSON.stringify({
+                    action: 'delete_favorite',
+                    url: href,
+                    title: title
+                }));
+            }
+            item.remove();
+        });
+    });
+}
 
 function openAddFavoriteModal() {
     const modal = document.getElementById('add-favorite-modal');
@@ -421,8 +448,8 @@ function initCustomization() {
 
         toggleEl.addEventListener('change', () => {
             const checked = toggleEl.checked;
-            secEl.style.display = checked ? '' : 'none';
             localStorage.setItem(key, checked ? '1' : '0');
+            secEl.style.display = checked ? '' : 'none';
         });
     });
 }
@@ -478,11 +505,40 @@ function renderFavorites(favorites) {
         a.className = 'favorite-item';
         a.href = fav.url;
 
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'favorite-delete-btn';
+        delBtn.title = tr('bookmarks.delete', 'Удалить');
+        delBtn.setAttribute('aria-label', tr('bookmarks.delete', 'Удалить'));
+        delBtn.innerHTML = `
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+        `;
+        delBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.takeAction) {
+                window.webkit.messageHandlers.takeAction.postMessage(JSON.stringify({
+                    action: 'delete_favorite',
+                    id: fav.id,
+                    url: fav.url,
+                    title: fav.title
+                }));
+            }
+            a.remove();
+        });
+        a.appendChild(delBtn);
+
         const known = window.__favoriteIcons
             ? (window.__favoriteIcons[normalizeUrl(fav.url)] || window.__favoriteIcons[getDomainKey(fav.url)])
             : null;
         if (known) {
-            a.innerHTML = known;
+            const temp = document.createElement('div');
+            temp.innerHTML = known;
+            const iconNode = temp.firstElementChild;
+            if (iconNode) a.appendChild(iconNode);
         } else {
             const icon = document.createElement('div');
             icon.className = 'squircle-icon';
@@ -518,6 +574,74 @@ function renderFavorites(favorites) {
         openAddFavoriteModal();
     });
     grid.appendChild(addBtn);
+}
+
+function escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
+function renderReadingList(items) {
+    const section = document.getElementById('section-reading');
+    const container = document.getElementById('reading-list-container');
+    if (!container) return;
+
+    container.innerHTML = '';
+    const list = Array.isArray(items) ? items.filter(it => it && it.url) : [];
+
+    if (list.length === 0) {
+        const card = document.createElement('div');
+        card.className = 'glass-card reading-item';
+        card.id = 'reading-card';
+        card.style.cursor = 'default';
+        card.innerHTML = `
+            <div class="reading-thumb">
+                <svg viewBox="0 0 24 24">
+                    <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>
+                </svg>
+            </div>
+            <div class="reading-details">
+                <div class="reading-title" id="reading-title">${tr('startpage.reading_list_empty', 'Список для чтения пуст')}</div>
+                <div class="reading-preview" id="reading-preview">${tr('startpage.reading_list_empty_hint', 'Сохраняйте страницы через Ctrl+Shift+D.')}</div>
+                <div class="reading-domain" id="reading-domain"></div>
+            </div>
+        `;
+        container.appendChild(card);
+    } else {
+        for (const item of list) {
+            const card = document.createElement('div');
+            card.className = 'glass-card reading-item';
+            card.style.cursor = 'pointer';
+            card.innerHTML = `
+                <div class="reading-thumb">
+                    <svg viewBox="0 0 24 24">
+                        <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>
+                    </svg>
+                </div>
+                <div class="reading-details">
+                    <div class="reading-title">${escapeHtml(item.title || item.domain || item.url)}</div>
+                    <div class="reading-preview">${escapeHtml(item.preview_text || '')}</div>
+                    <div class="reading-domain">${escapeHtml(item.domain || '')}</div>
+                </div>
+            `;
+            card.addEventListener('click', () => {
+                window.location.href = item.url;
+            });
+            container.appendChild(card);
+        }
+    }
+
+    const userPref = localStorage.getItem('takeweb_show_reading');
+    const isAllowed = userPref === null ? true : userPref === '1';
+    if (section) {
+        section.style.display = isAllowed ? '' : 'none';
+    }
+    container.style.display = isAllowed ? 'flex' : 'none';
 }
 
 let startpageI18n = (typeof window !== 'undefined' && window.__TAKEWEB_I18N__) || null;
@@ -562,23 +686,8 @@ window.updateStartPageData = function(data) {
         renderFavorites(data.favorites);
     }
 
-    const card = document.getElementById('reading-card');
-    if (data.reading_item) {
-        const titleEl = document.getElementById('reading-title');
-        const previewEl = document.getElementById('reading-preview');
-        const domainEl = document.getElementById('reading-domain');
-        if (titleEl) titleEl.textContent = data.reading_item.title;
-        if (previewEl) previewEl.textContent = data.reading_item.preview_text || '';
-        if (domainEl) domainEl.textContent = data.reading_item.domain;
-        if (card && data.reading_item.url) {
-            card.style.cursor = 'pointer';
-            card.onclick = () => { window.location.href = data.reading_item.url; };
-        }
-    } else if (card) {
-        card.onclick = null;
-        card.style.cursor = '';
-        document.getElementById('reading-title').textContent = tr('startpage.reading_list_empty', 'Reading list is empty');
-        document.getElementById('reading-preview').textContent = tr('startpage.reading_list_empty_hint', 'Add pages via Ctrl+Shift+D.');
-        document.getElementById('reading-domain').textContent = '';
-    }
+    const readingItems = Array.isArray(data.reading_items)
+        ? data.reading_items
+        : (data.reading_item ? [data.reading_item] : []);
+    renderReadingList(readingItems);
 };

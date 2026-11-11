@@ -94,19 +94,14 @@ impl Inner {
 
     pub(super) fn toggle_tab_overview(self: &Rc<Self>) {
         let open = self.tab_overview.borrow().is_open();
-        if !open {
-            if let Some(page) = self.tab_view().selected_page() {
-                page.invalidate_thumbnail();
-            }
-        }
         self.tab_overview.borrow().set_open(!open);
     }
 
     pub(super) fn wire_tab_overview_signals(self: &Rc<Self>, overview: &adw::TabOverview) {
         let weak_dock = Rc::downgrade(self);
         overview.connect_open_notify(move |ov| {
+            let open = ov.is_open();
             if let Some(this) = weak_dock.upgrade() {
-                let open = ov.is_open();
                 this.overview_dock.set_visible(open);
             }
         });
@@ -118,21 +113,18 @@ impl Inner {
         was_open: bool,
     ) {
         let old_overview = self.tab_overview.borrow().clone();
-        if was_open
-            && old_overview
-                .view()
-                .map(|v| v.n_pages() > 0)
-                .unwrap_or(false)
-        {
+        if old_overview.is_open() {
             old_overview.set_open(false);
         }
         old_overview.set_child(None::<&gtk4::Widget>);
+        old_overview.set_view(None::<&adw::TabView>);
 
         let new_overview = adw::TabOverview::new();
         new_overview.set_view(Some(target_view));
         new_overview.set_enable_search(true);
         new_overview.set_enable_new_tab(false);
         new_overview.set_child(Some(&self.toolbar_view));
+        new_overview.add_css_class("take-tab-overview");
 
         self.wire_tab_overview_signals(&new_overview);
         self.overview_overlay.set_child(Some(&new_overview));
@@ -197,10 +189,29 @@ impl Inner {
         self.tab_bar.set_view(Some(&self.private_tab_view));
         self.view_paned
             .set_start_child(Some(&self.private_tab_view));
-        self.rebuild_tab_overview(&self.private_tab_view, was_open);
 
         if self.private_tab_view.n_pages() == 0 {
             self.open_tab(START_URL, None, true);
+        }
+
+        self.rebuild_tab_overview(&self.private_tab_view, was_open);
+
+        // Put all background normal browsing tabs to sleep (Warm Sleep)
+        let normal_tab_ids: Vec<u64> = self
+            .tabs
+            .borrow()
+            .iter()
+            .filter(|t| !t.is_private)
+            .map(|t| t.id)
+            .collect();
+        self.memory_manager.suspend_tabs_by_ids(&normal_tab_ids);
+
+        // Wake up active private tab
+        if let Some(tab) = self.current_tab() {
+            if tab.is_discarded() {
+                self.restore_tab(&tab);
+            }
+            self.memory_manager.switch_to_tab(tab.id);
         }
 
         self.window.add_css_class("take-private-mode");
@@ -229,6 +240,24 @@ impl Inner {
         self.tab_bar.set_view(Some(&self.normal_tab_view));
         self.view_paned.set_start_child(Some(&self.normal_tab_view));
         self.rebuild_tab_overview(&self.normal_tab_view, was_open);
+
+        // Put all background private browsing tabs to sleep (Warm Sleep)
+        let private_tab_ids: Vec<u64> = self
+            .tabs
+            .borrow()
+            .iter()
+            .filter(|t| t.is_private)
+            .map(|t| t.id)
+            .collect();
+        self.memory_manager.suspend_tabs_by_ids(&private_tab_ids);
+
+        // Wake up active normal tab
+        if let Some(tab) = self.current_tab() {
+            if tab.is_discarded() {
+                self.restore_tab(&tab);
+            }
+            self.memory_manager.switch_to_tab(tab.id);
+        }
 
         self.window.remove_css_class("take-private-mode");
         self.header.container.remove_css_class("take-private-mode");
@@ -351,6 +380,12 @@ impl Inner {
 
         self.memory_manager.unregister_tab(tab.id);
         tab.container.remove(&view);
+
+        // Schedule safe deferred termination of the discarded tab web process
+        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+            view.terminate_web_process();
+            crate::browser::performance::trim_process_memory();
+        });
 
         *tab.discarded_state.borrow_mut() = Some(crate::ui::tab::DiscardedTabState {
             url: url.clone(),
@@ -768,6 +803,20 @@ impl Inner {
         let tab_crash = Rc::clone(tab);
         let page_crash = page_weak.clone();
         view.connect_web_process_terminated(move |view, reason| {
+            let Some(this) = weak_crash.upgrade() else {
+                return;
+            };
+            // If the tab is discarded or removed from window tabs, ignore termination completely
+            if tab_crash.is_discarded() || !this.tabs.borrow().iter().any(|t| t.id == tab_crash.id)
+            {
+                log::debug!(
+                    "WebProcess for detached or closed tab #{} terminated with reason: {:?}",
+                    tab_crash.id,
+                    reason
+                );
+                return;
+            }
+
             log::warn!(
                 "WebProcess for tab #{} terminated with reason: {:?}",
                 tab_crash.id,
@@ -927,12 +976,18 @@ impl Inner {
                                     .as_ref()
                                     .map(|a| a.is_user_gesture())
                                     .unwrap_or(false);
-                                let req_url_current = tab_policy.logical_url();
-                                let is_explicit_tab_request = !req_url_current.is_empty()
+                                let req_url_current = tab_policy.requested_url();
+                                let logical_url_current = tab_policy.logical_url();
+                                let is_explicit_tab_request = (!req_url_current.is_empty()
                                     && (req_url_current == uri.as_str()
                                         || NetworkManager::enforce_https_upgrade(&req_url_current)
                                             .as_deref()
-                                            == Some(uri.as_str()));
+                                            == Some(uri.as_str())))
+                                    || (!logical_url_current.is_empty()
+                                        && (logical_url_current == uri.as_str()
+                                            || NetworkManager::enforce_https_upgrade(&logical_url_current)
+                                                .as_deref()
+                                                == Some(uri.as_str())));
                                 let is_main_frame = frame_target_top
                                     && (current_view_uri.is_empty()
                                         || current_view_uri == "about:blank"
@@ -1005,18 +1060,6 @@ impl Inner {
                                     }
                                 }
 
-                                if uri == "take://trackers" || uri == "take://privacy" || uri == "take://start" || uri == "take://settings" {
-                                    if let Some(this) = weak_policy.upgrade() {
-                                        if let Some(tab) = this.current_tab() {
-                                            if let Some(view) = tab.view() {
-                                                this.engine.borrow().apply_settings_for_uri(&view, &uri);
-                                            }
-                                            tab.load_url(&uri);
-                                            decision.ignore();
-                                            return true;
-                                        }
-                                    }
-                                }
                                 let effective_uri = if (is_main_frame || is_from_internal_page) && is_get_method {
                                     NetworkManager::enforce_https_upgrade(&uri)
                                         .unwrap_or_else(|| uri.to_string())
@@ -1078,7 +1121,7 @@ impl Inner {
             if let Some(this) = weak.upgrade() {
                 this.enter_fullscreen();
             }
-            false
+            true
         });
 
         let weak = Rc::downgrade(self);
@@ -1086,7 +1129,7 @@ impl Inner {
             if let Some(this) = weak.upgrade() {
                 this.leave_fullscreen();
             }
-            false
+            true
         });
 
         let weak_perm = Rc::downgrade(self);
@@ -1259,9 +1302,17 @@ impl Inner {
             && self.is_private_mode.get()
             && self.private_tab_view.n_pages() <= 1
         {
-            if let Some(tab) = self.tab_for_page(page) {
+            let maybe_view = if let Some(tab) = self.tab_for_page(page) {
                 self.memory_manager.unregister_tab(tab.id);
-            }
+                if let Some(view) = tab.web_view.borrow_mut().take() {
+                    tab.container.remove(&view);
+                    Some(view)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             self.tabs.borrow_mut().retain(|tab| tab.page != *page);
             self.engine.borrow().wipe_ephemeral_network();
             self.download_manager.clear_private_downloads();
@@ -1269,6 +1320,12 @@ impl Inner {
             // Smoothly exit private mode FIRST so overview and tab bar reparent to normal_tab_view
             self.exit_private_browsing();
             self.private_tab_view.close_page_finish(page, true);
+            if let Some(view) = maybe_view {
+                glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+                    view.terminate_web_process();
+                    crate::browser::performance::trim_process_memory();
+                });
+            }
             self.toast(crate::i18n::tr("app.all_private_tabs_closed"));
             return;
         }
@@ -1310,14 +1367,28 @@ impl Inner {
             }
         }
 
-        if let Some(tab) = self.tab_for_page(page) {
+        let maybe_view = if let Some(tab) = self.tab_for_page(page) {
             self.memory_manager.unregister_tab(tab.id);
-        }
+            if let Some(view) = tab.web_view.borrow_mut().take() {
+                tab.container.remove(&view);
+                Some(view)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         self.tabs.borrow_mut().retain(|tab| tab.page != *page);
         if is_private {
             self.private_tab_view.close_page_finish(page, true);
         } else {
             self.normal_tab_view.close_page_finish(page, true);
+        }
+        if let Some(view) = maybe_view {
+            glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+                view.terminate_web_process();
+                crate::browser::performance::trim_process_memory();
+            });
         }
     }
 

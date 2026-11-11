@@ -860,11 +860,13 @@ pub fn calculate_desired_graphics_config_internal(
         }
     }
 
-    // High-refresh-rate displays: ONLY uncap WebKit compositor rate on NVIDIA
-    // (where Mutter 240Hz fence stalls require it). On Intel/AMD/VMs/software, keeping default VSync
-    // prevents 100% iGPU/CPU spin on spinners and animations.
-    if effective_nvidia && env::var_os("WEBKIT_DISABLE_FRAME_RATE_LIMIT").is_none() {
-        config.push(("WEBKIT_DISABLE_FRAME_RATE_LIMIT".into(), "1".into()));
+    // High-refresh-rate displays: allow explicit uncap via TAKEWEB_DISABLE_FRAME_RATE_LIMIT=1.
+    // Leaving it unset allows WebKitGTK to pace frames to monitor refresh rate, preventing
+    // GPU queue saturation and compositor stuttering during fullscreen unredirection.
+    if let Ok(v) = env::var("TAKEWEB_DISABLE_FRAME_RATE_LIMIT") {
+        if v == "1" || v.eq_ignore_ascii_case("true") {
+            config.push(("WEBKIT_DISABLE_FRAME_RATE_LIMIT".into(), "1".into()));
+        }
     }
 
     // 6. GStreamer Media Sink & Codec Ranking:
@@ -1068,10 +1070,6 @@ mod tests {
                     "1".to_string(),
                 ),
                 ("WEBKIT_FORCE_COMPOSITING_MODE".to_string(), "1".to_string()),
-                (
-                    "WEBKIT_DISABLE_FRAME_RATE_LIMIT".to_string(),
-                    "1".to_string()
-                ),
                 ("WEBKIT_GST_DISABLE_GL_SINK".to_string(), "1".to_string()),
                 (
                     "GST_PLUGIN_FEATURE_RANK".to_string(),
@@ -1242,10 +1240,6 @@ mod tests {
                     "1".to_string(),
                 ),
                 ("WEBKIT_FORCE_COMPOSITING_MODE".to_string(), "1".to_string()),
-                (
-                    "WEBKIT_DISABLE_FRAME_RATE_LIMIT".to_string(),
-                    "1".to_string()
-                ),
                 ("WEBKIT_GST_DISABLE_GL_SINK".to_string(), "1".to_string()),
                 (
                     "GST_PLUGIN_FEATURE_RANK".to_string(),

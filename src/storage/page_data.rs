@@ -19,18 +19,21 @@ pub fn start_page_payload(db: &BrowserDatabase) -> Value {
         .map(|stats| stats.iter().map(|s| s.defended_count).sum())
         .unwrap_or(0);
 
-    let reading_item = db
+    let reading_items: Vec<Value> = db
         .get_reading_list(true)
-        .ok()
-        .and_then(|items| items.into_iter().next())
+        .unwrap_or_default()
+        .into_iter()
         .map(|item| {
             json!({
+                "id": item.id,
                 "title": item.title,
                 "preview_text": item.preview_text,
                 "domain": item.domain,
                 "url": item.url,
             })
-        });
+        })
+        .collect();
+    let reading_item = reading_items.first().cloned();
 
     let favorites: Vec<Value> = db
         .get_bookmarks(Some(FAVORITES_FOLDER))
@@ -39,7 +42,7 @@ pub fn start_page_payload(db: &BrowserDatabase) -> Value {
             Vec::new()
         })
         .into_iter()
-        .map(|b| json!({ "title": b.title, "url": b.url }))
+        .map(|b| json!({ "id": b.id, "title": b.title, "url": b.url }))
         .collect();
 
     json!({
@@ -47,6 +50,7 @@ pub fn start_page_payload(db: &BrowserDatabase) -> Value {
         "fingerprint_count": fingerprint_count,
         "total_privacy_defended": tracker_count + fingerprint_count,
         "reading_item": reading_item,
+        "reading_items": reading_items,
         "favorites": favorites,
     })
 }

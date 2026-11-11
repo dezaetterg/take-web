@@ -395,6 +395,59 @@ body.has-wallpaper .search-bar {
     color: var(--text-primary);
     cursor: pointer;
     transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1);
+    position: relative;
+}
+
+.favorite-delete-btn {
+    position: absolute;
+    top: -4px;
+    right: 8px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: rgba(30, 30, 35, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #e4e4e7;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease, background 0.15s ease, transform 0.15s ease;
+    z-index: 5;
+    padding: 0;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.favorite-item:hover .favorite-delete-btn,
+.favorite-item:focus-within .favorite-delete-btn {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.favorite-delete-btn:hover {
+    background: #e01b24;
+    color: #ffffff;
+    border-color: #e01b24;
+    transform: scale(1.12);
+}
+
+.favorite-delete-btn:active {
+    transform: scale(0.95);
+}
+
+[data-theme="light"] .favorite-delete-btn {
+    background: rgba(245, 245, 250, 0.95);
+    border: 1px solid rgba(0, 0, 0, 0.15);
+    color: #27272a;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+[data-theme="light"] .favorite-delete-btn:hover {
+    background: #e01b24;
+    color: #ffffff;
+    border-color: #e01b24;
 }
 
 .favorite-item:hover {
@@ -497,6 +550,12 @@ body.has-wallpaper .search-bar {
 }
 
 /* Reading List Card */
+.reading-list-container {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
 .reading-item {
     display: flex;
     align-items: center;

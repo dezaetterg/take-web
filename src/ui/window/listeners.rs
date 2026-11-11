@@ -782,19 +782,29 @@ pub(super) fn setup_window_listeners(
                         log::warn!("failed to add favorite bookmark: {err}");
                     } else {
                         this.toast(crate::i18n::tr("app.bookmark_added"));
-                        for tab in this.tabs.borrow().iter() {
-                            if let Some(view) = tab.view() {
-                                if let Some(uri) = view.uri() {
-                                    if uri.starts_with("take://start")
-                                        || uri.starts_with("about:start")
-                                    {
-                                        this.push_start_page_data(&view);
-                                    }
-                                }
-                            }
-                        }
                         this.library_changed();
                     }
+                }
+            } else if action == "delete_favorite" {
+                let id = val.get("id").and_then(|v| v.as_i64());
+                let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let mut deleted = false;
+                if let Some(bookmark_id) = id {
+                    if let Ok(()) = this.db.delete_bookmark(bookmark_id) {
+                        deleted = true;
+                    }
+                }
+                if !deleted && !url.is_empty() {
+                    let trimmed = url.trim_end_matches('/');
+                    let with_slash = format!("{trimmed}/");
+                    let _ = this.db.delete_bookmark_by_url(url);
+                    let _ = this.db.delete_bookmark_by_url(trimmed);
+                    let _ = this.db.delete_bookmark_by_url(&with_slash);
+                    deleted = true;
+                }
+                if deleted {
+                    this.toast(crate::i18n::tr("app.bookmark_deleted"));
+                    this.library_changed();
                 }
             }
         });

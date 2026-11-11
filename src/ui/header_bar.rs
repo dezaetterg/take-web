@@ -213,7 +213,7 @@ impl BrowserHeaderBar {
         focus.connect_enter(move |_| {
             state.editing.set(true);
             let raw = state.full_url.borrow();
-            let editing_text = if raw.as_str() == "take://start" {
+            let editing_text = if raw.trim_end_matches('/') == "take://start" {
                 ""
             } else {
                 raw.as_str()
@@ -239,7 +239,7 @@ impl BrowserHeaderBar {
 
     /// Host without `www.` for web pages, nothing for the start page, the raw URL otherwise.
     fn display_text(url: &str) -> String {
-        if url.is_empty() || url == "take://start" {
+        if url.is_empty() || url.trim_end_matches('/') == "take://start" {
             return String::new();
         }
         match url::Url::parse(url) {
