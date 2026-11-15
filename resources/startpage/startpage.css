@@ -987,48 +987,6 @@ body.has-wallpaper .search-bar {
     transform: translateX(18px);
 }
 
-/* ==========================================================================
-   Purple / Private Browsing Theme & Wallpaper
-   ========================================================================== */
-
-:root[data-private="true"],
-body.private-session,
-:root[data-theme="purple"] {
-    --bg-main: radial-gradient(ellipse at 50% 12%, #26113b 0%, #160c28 50%, #0d0718 100%);
-    --bg-card: rgba(255, 255, 255, 0.06);
-    --bg-card-hover: rgba(255, 255, 255, 0.10);
-    --border-card: rgba(186, 126, 255, 0.16);
-    --border-card-hover: rgba(186, 126, 255, 0.38);
-    --text-primary: #ffffff;
-    --text-secondary: #c4b5fd;
-    --text-dim: rgba(233, 223, 255, 0.7);
-    --accent: #a855f7;
-    --shadow-soft: 0 16px 44px rgba(10, 4, 20, 0.65);
-    --search-bg: rgba(30, 16, 50, 0.75);
-    --search-border: rgba(186, 126, 255, 0.25);
-    --search-shadow: 0 8px 32px rgba(10, 4, 20, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    --search-hover-bg: rgba(40, 22, 66, 0.85);
-    --search-focus-bg: rgba(45, 24, 76, 0.95);
-    --squircle-bg: rgba(255, 255, 255, 0.06);
-    --squircle-border: rgba(186, 126, 255, 0.18);
-    --squircle-shadow: 0 8px 24px rgba(10, 4, 20, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-    --squircle-hover-shadow: 0 12px 28px rgba(10, 4, 20, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.4);
-}
-
-:root[data-private="true"] .wallpaper-background:not(.active),
-body.private-session .wallpaper-background:not(.active) {
-    background-image: url('purple_hills.png') !important;
-    background-size: cover !important;
-    background-position: center bottom !important;
-    background-repeat: no-repeat !important;
-    opacity: 0.96 !important;
-}
-
-:root[data-private="true"] body,
-body.private-session {
-    background-color: #120b22 !important;
-}
-
 /* Add Favorite Button in Grid */
 .add-favorite-btn {
     background: transparent;

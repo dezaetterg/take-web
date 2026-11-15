@@ -1124,35 +1124,28 @@ pub fn build_configure_translator_js(
         "false"
     };
 
-    let title = tr("translate_popup_selection_title");
-    let badge = tr("translate_local_wasm_badge");
-    let translate_sel = tr("translate_popup_translate_btn");
-    let translate_page = tr("translate_popup_page_btn");
-    let restore_page = tr("translate_action_restore");
-    let copy = tr("translate_popup_copy_btn");
-    let copied = tr("translate_popup_copied");
-    let close = tr("translate_popup_close_btn");
-    let downloading = tr("translate_status_downloading");
-    let loading_wasm = tr("translate_status_loading_wasm");
+    let src_json = serde_json::to_string(&src).unwrap_or_else(|_| "\"auto\"".to_string());
+    let tgt_json = serde_json::to_string(&tgt).unwrap_or_else(|_| "\"ru\"".to_string());
+    let ui_strings = serde_json::json!({
+        "title": tr("translate_popup_selection_title"),
+        "badge": tr("translate_local_wasm_badge"),
+        "translateSelection": tr("translate_popup_translate_btn"),
+        "translatePage": tr("translate_popup_page_btn"),
+        "restorePage": tr("translate_action_restore"),
+        "copy": tr("translate_popup_copy_btn"),
+        "copied": tr("translate_popup_copied"),
+        "close": tr("translate_popup_close_btn"),
+        "downloading": tr("translate_status_downloading"),
+        "loadingWasm": tr("translate_status_loading_wasm"),
+    });
 
     format!(
         "if (window.__TakeTranslator) {{ \
             window.__TakeTranslator.setConfig({{ \
-                sourceLang: '{src}', \
-                targetLang: '{tgt}', \
+                sourceLang: {src_json}, \
+                targetLang: {tgt_json}, \
                 selectionPopupEnabled: {sel_bool}, \
-                uiStrings: {{ \
-                    title: '{title}', \
-                    badge: '{badge}', \
-                    translateSelection: '{translate_sel}', \
-                    translatePage: '{translate_page}', \
-                    restorePage: '{restore_page}', \
-                    copy: '{copy}', \
-                    copied: '{copied}', \
-                    close: '{close}', \
-                    downloading: '{downloading}', \
-                    loadingWasm: '{loading_wasm}' \
-                }} \
+                uiStrings: {ui_strings} \
             }}); \
         }}"
     )
@@ -1336,24 +1329,18 @@ pub const TRANSLATOR_HOST_HTML: &str = r#"<!DOCTYPE html>
         });
     }
 
-    function decodeBase64ToUint8Array(b64) {
-        const binStr = atob(b64);
-        const len = binStr.length;
-        const bytes = new Uint8Array(len);
-        for (let i = 0; i < len; i++) {
-            bytes[i] = binStr.charCodeAt(i);
+    async function fetchBinaryBuffer(url) {
+        const resp = await fetch(url);
+        if (!resp.ok) {
+            throw new Error('Failed to fetch ' + url + ': HTTP ' + resp.status);
         }
-        return bytes;
+        return await resp.arrayBuffer();
     }
 
-    function prepareAlignedMemoryFromBase64(Module, b64, alignment) {
-        const binStr = atob(b64);
-        const len = binStr.length;
-        const memory = new Module.AlignedMemory(len, alignment);
-        const view = memory.getByteArrayView();
-        for (let i = 0; i < len; i++) {
-            view[i] = binStr.charCodeAt(i);
-        }
+    function prepareAlignedMemoryFromBuffer(Module, arrayBuf, alignment) {
+        const src = new Uint8Array(arrayBuf);
+        const memory = new Module.AlignedMemory(src.byteLength, alignment);
+        memory.getByteArrayView().set(src);
         return memory;
     }
 
@@ -1372,13 +1359,8 @@ pub const TRANSLATOR_HOST_HTML: &str = r#"<!DOCTYPE html>
             return runtimePromise;
         }
         runtimePromise = (async () => {
-            await loadScript('take://translator/wasm_payload.js');
-            const wasmB64 = window.__BERGAMOT_WASM_B64__;
-            delete window.__BERGAMOT_WASM_B64__;
-            if (!wasmB64) {
-                throw new Error('WASM binary payload missing');
-            }
-            const wasmBytes = decodeBase64ToUint8Array(wasmB64);
+            const wasmBuf = await fetchBinaryBuffer('take-bergamot://wasm/bergamot-translator-worker.wasm');
+            const wasmBytes = new Uint8Array(wasmBuf);
 
             await new Promise((resolve, reject) => {
                 const Module = {
@@ -1435,20 +1417,24 @@ pub const TRANSLATOR_HOST_HTML: &str = r#"<!DOCTYPE html>
         }
         const p = (async () => {
             await ensureRuntime();
-            await loadScript('take://translator/models/' + pair + '.js');
-            const store = window.__BERGAMOT_MODELS_B64__ || {};
-            const data = store[pair];
-            if (store[pair]) {
-                delete store[pair];
+            const manifestResp = await fetch('take://translator/models/' + encodeURIComponent(pair) + '/manifest.json');
+            if (!manifestResp.ok) {
+                throw new Error('Model manifest missing for ' + pair + ': HTTP ' + manifestResp.status);
             }
+            const data = await manifestResp.json();
             if (!data || !data.model || !data.lex || !Array.isArray(data.vocabs) || data.vocabs.length === 0) {
                 throw new Error('Model payload missing for ' + pair);
             }
-            const modelMem = prepareAlignedMemoryFromBase64(wasmModule, data.model, 256);
-            const lexMem = prepareAlignedMemoryFromBase64(wasmModule, data.lex, 64);
+            const [modelBuf, lexBuf, ...vocabBufs] = await Promise.all([
+                fetchBinaryBuffer(data.model),
+                fetchBinaryBuffer(data.lex),
+                ...data.vocabs.map((url) => fetchBinaryBuffer(url))
+            ]);
+            const modelMem = prepareAlignedMemoryFromBuffer(wasmModule, modelBuf, 256);
+            const lexMem = prepareAlignedMemoryFromBuffer(wasmModule, lexBuf, 64);
             const vocabs = new wasmModule.AlignedMemoryList();
-            for (let i = 0; i < data.vocabs.length; i++) {
-                const vocabMem = prepareAlignedMemoryFromBase64(wasmModule, data.vocabs[i], 64);
+            for (let i = 0; i < vocabBufs.length; i++) {
+                const vocabMem = prepareAlignedMemoryFromBuffer(wasmModule, vocabBufs[i], 64);
                 vocabs.push_back(vocabMem);
             }
 
@@ -1598,6 +1584,37 @@ pub fn build_model_bundle_js(pair: &str) -> Option<Vec<u8>> {
     Some(js.into_bytes())
 }
 
+/// Returns a JSON manifest with `take-bergamot://models/<pair>/<file>` URLs
+/// so the translator host fetches raw binaries instead of encoding/decoding base64.
+pub fn build_model_manifest_json(pair: &str) -> Option<Vec<u8>> {
+    let spec = find_model_spec(pair)?;
+    let mut model_url = None;
+    let mut lex_url = None;
+    let mut vocab_urls: Vec<String> = Vec::new();
+
+    for file in spec.files {
+        let url = format!("{BERGAMOT_SCHEME}://models/{}/{}", spec.pair, file.filename);
+        match file.role {
+            BergamotFileRole::Model => model_url = Some(url),
+            BergamotFileRole::Lex => lex_url = Some(url),
+            BergamotFileRole::Vocab | BergamotFileRole::SrcVocab => vocab_urls.insert(0, url),
+            BergamotFileRole::TrgVocab => vocab_urls.push(url),
+            _ => {}
+        }
+    }
+
+    if vocab_urls.is_empty() {
+        return None;
+    }
+
+    let payload = serde_json::json!({
+        "model": model_url?,
+        "lex": lex_url?,
+        "vocabs": vocab_urls,
+    });
+    serde_json::to_vec(&payload).ok()
+}
+
 pub fn build_host_run_job_js(
     request_id: &str,
     pairs: &[String],
@@ -1667,9 +1684,25 @@ mod tests {
         let js = build_translate_page_js("en", "ru", true);
         assert!(js.contains("translatePage('en', 'ru')"));
         assert!(js.contains("selectionPopupEnabled: true"));
+        assert!(js.contains("\"en\""));
+        assert!(js.contains("\"ru\""));
 
         let restore = build_restore_page_js();
         assert!(restore.contains("restorePage()"));
+    }
+
+    #[test]
+    fn test_build_model_manifest_json_returns_bergamot_urls() {
+        let bytes = build_model_manifest_json("en-ru").expect("en-ru manifest");
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&bytes).expect("valid manifest json");
+        let model = parsed["model"].as_str().unwrap_or("");
+        let lex = parsed["lex"].as_str().unwrap_or("");
+        let vocabs = parsed["vocabs"].as_array().expect("vocabs array");
+        assert!(model.starts_with("take-bergamot://models/en-ru/"));
+        assert!(lex.starts_with("take-bergamot://models/en-ru/"));
+        assert!(!vocabs.is_empty());
+        assert!(build_model_manifest_json("xx-yy").is_none());
     }
 
     #[test]

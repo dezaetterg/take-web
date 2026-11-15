@@ -68,7 +68,6 @@ fn lookup(host: &str, path: &str) -> Option<Asset> {
         ("settings", "settings.css") => asset!(CSS, "settings/settings.css"),
         ("settings", "settings.js") => asset!(JS, "settings/settings.js"),
         ("settings", "raccoon.png") => asset!(PNG, "settings/raccoon.png"),
-        ("settings", "purple_hills.png") => asset!(PNG, "startpage/purple_hills.png"),
 
         ("trackers" | "privacy", "" | "index.html") => asset!(HTML, "trackers/index.html"),
         ("trackers" | "privacy", "trackers.css") => asset!(CSS, "trackers/trackers.css"),
@@ -166,6 +165,29 @@ fn respond_owned(
     request.finish_with_response(&response);
 }
 
+fn respond_translator_file_async(
+    request: &URISchemeRequest,
+    file_path: std::path::PathBuf,
+    mime: &'static str,
+    not_found_body: &'static [u8],
+) {
+    let request = request.clone();
+    glib::spawn_future_local(async move {
+        let result = gio::spawn_blocking(move || std::fs::read(&file_path)).await;
+        match result {
+            Ok(Ok(bytes)) => respond_owned(&request, 200, "OK", mime, TRANSLATOR_CSP, bytes),
+            _ => respond(
+                &request,
+                404,
+                "Not Found",
+                "text/plain; charset=utf-8",
+                TRANSLATOR_CSP,
+                not_found_body,
+            ),
+        }
+    });
+}
+
 fn handle_translator_host(request: &URISchemeRequest, path: &str) {
     let clean = path.trim_start_matches('/');
     match clean {
@@ -182,39 +204,17 @@ fn handle_translator_host(request: &URISchemeRequest, path: &str) {
         "bergamot-translator-worker.js" => {
             let file_path = crate::browser::translator::wasm_runtime_dir()
                 .join("bergamot-translator-worker.js");
-            match std::fs::read(&file_path) {
-                Ok(bytes) => respond_owned(request, 200, "OK", JS, TRANSLATOR_CSP, bytes),
-                Err(_) => respond(
-                    request,
-                    404,
-                    "Not Found",
-                    "text/plain; charset=utf-8",
-                    TRANSLATOR_CSP,
-                    b"404 WASM Glue Not Found",
-                ),
-            }
+            respond_translator_file_async(request, file_path, JS, b"404 WASM Glue Not Found");
         }
         "bergamot-translator-worker.wasm" => {
             let file_path = crate::browser::translator::wasm_runtime_dir()
                 .join("bergamot-translator-worker.wasm");
-            match std::fs::read(&file_path) {
-                Ok(bytes) => respond_owned(
-                    request,
-                    200,
-                    "OK",
-                    "application/wasm",
-                    TRANSLATOR_CSP,
-                    bytes,
-                ),
-                Err(_) => respond(
-                    request,
-                    404,
-                    "Not Found",
-                    "text/plain; charset=utf-8",
-                    TRANSLATOR_CSP,
-                    b"404 WASM Binary Not Found",
-                ),
-            }
+            respond_translator_file_async(
+                request,
+                file_path,
+                "application/wasm",
+                b"404 WASM Binary Not Found",
+            );
         }
         "wasm_payload.js" => {
             let request = request.clone();
@@ -235,6 +235,20 @@ fn handle_translator_host(request: &URISchemeRequest, path: &str) {
                     ),
                 }
             });
+        }
+        p if p.starts_with("models/") && p.ends_with("/manifest.json") => {
+            let pair = p["models/".len()..p.len() - "/manifest.json".len()].to_string();
+            match crate::browser::translator::build_model_manifest_json(&pair) {
+                Some(bytes) => respond_owned(request, 200, "OK", JSON, TRANSLATOR_CSP, bytes),
+                None => respond(
+                    request,
+                    404,
+                    "Not Found",
+                    "text/plain; charset=utf-8",
+                    TRANSLATOR_CSP,
+                    b"404 Model Manifest Not Found",
+                ),
+            }
         }
         p if p.starts_with("models/") && p.ends_with(".js") => {
             let pair = p["models/".len()..p.len() - ".js".len()].to_string();
@@ -438,36 +452,52 @@ fn handle_bergamot(request: &URISchemeRequest) {
         return;
     };
 
-    match std::fs::read(&file_path) {
-        Ok(bytes) => {
-            let len = bytes.len() as i64;
-            let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(bytes));
-            let response = URISchemeResponse::new(&stream, len);
-            response.set_status(200, Some("OK"));
-            response.set_content_type(mime);
+    let request = request.clone();
+    glib::spawn_future_local(async move {
+        let log_path = file_path.clone();
+        let read_res = gio::spawn_blocking(move || std::fs::read(&file_path)).await;
+        match read_res {
+            Ok(Ok(bytes)) => {
+                let len = bytes.len() as i64;
+                let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(bytes));
+                let response = URISchemeResponse::new(&stream, len);
+                response.set_status(200, Some("OK"));
+                response.set_content_type(mime);
 
-            let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
-            headers.append("Content-Type", mime);
-            headers.append("Access-Control-Allow-Origin", "*");
-            headers.append("Cross-Origin-Resource-Policy", "cross-origin");
-            headers.append("X-Content-Type-Options", "nosniff");
-            headers.append("Cache-Control", "no-store");
-            response.set_http_headers(headers);
+                let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
+                headers.append("Content-Type", mime);
+                headers.append("Access-Control-Allow-Origin", "*");
+                headers.append("Cross-Origin-Resource-Policy", "cross-origin");
+                headers.append("X-Content-Type-Options", "nosniff");
+                headers.append("Cache-Control", "no-store");
+                response.set_http_headers(headers);
 
-            request.finish_with_response(&response);
+                request.finish_with_response(&response);
+            }
+            Ok(Err(err)) => {
+                log::warn!("take-bergamot failed to open {:?}: {err}", log_path);
+                respond(
+                    &request,
+                    500,
+                    "Internal Server Error",
+                    "text/plain; charset=utf-8",
+                    INTERNAL_CSP,
+                    b"500 Error Reading Model",
+                );
+            }
+            Err(err) => {
+                log::warn!("take-bergamot spawn_blocking failed: {err:?}");
+                respond(
+                    &request,
+                    500,
+                    "Internal Server Error",
+                    "text/plain; charset=utf-8",
+                    INTERNAL_CSP,
+                    b"500 Error Reading Model",
+                );
+            }
         }
-        Err(err) => {
-            log::warn!("take-bergamot failed to open {:?}: {err}", file_path);
-            respond(
-                request,
-                500,
-                "Internal Server Error",
-                "text/plain; charset=utf-8",
-                INTERNAL_CSP,
-                b"500 Error Reading Model",
-            );
-        }
-    }
+    });
 }
 
 /// Registers `take://` and `take-bergamot://` and marks them as secure schemes.

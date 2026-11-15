@@ -15,6 +15,44 @@
     const toast = document.getElementById('settings-toast');
     let toastTimeout = null;
 
+    let settingsI18n = null;
+    try {
+        const dataEl = document.getElementById('takeweb-i18n-data');
+        if (dataEl && dataEl.textContent) {
+            settingsI18n = JSON.parse(dataEl.textContent);
+        }
+    } catch (_) { }
+    if (!settingsI18n) {
+        fetch('take://locales/current.json')
+            .then(r => r.json())
+            .then(data => { settingsI18n = data; })
+            .catch(() => { });
+    }
+
+    function tr(key, fallback, vars) {
+        let out = fallback;
+        if (settingsI18n) {
+            const parts = key.split('.');
+            let cur = settingsI18n;
+            for (const p of parts) {
+                if (!cur || typeof cur !== 'object') {
+                    cur = null;
+                    break;
+                }
+                cur = cur[p];
+            }
+            if (typeof cur === 'string') {
+                out = cur;
+            }
+        }
+        if (vars && typeof out === 'string') {
+            for (const [k, v] of Object.entries(vars)) {
+                out = out.replaceAll(`{${k}}`, String(v));
+            }
+        }
+        return out;
+    }
+
     const SETTINGS_KEY = 'takeweb_settings';
 
     function showToast(message) {
@@ -329,13 +367,10 @@
     // -------------------------------------------------------------------------
 
     function handleThemeChange(val) {
-        if (val === 'purple') {
-            document.documentElement.setAttribute('data-theme', 'purple');
-            document.body.classList.remove('light-mode');
-        } else if (val === 'light') {
+        if (val === 'light') {
             document.documentElement.setAttribute('data-theme', 'light');
             document.body.classList.add('light-mode');
-        } else if (val === 'dark') {
+        } else if (val === 'dark' || val === 'purple') {
             document.documentElement.setAttribute('data-theme', 'dark');
             document.body.classList.remove('light-mode');
         } else {
@@ -351,8 +386,8 @@
     }
 
     function initTheme() {
-        const savedTheme = localStorage.getItem('theme') || 'system';
-        handleThemeChange(savedTheme);
+        const rawTheme = localStorage.getItem('theme') || 'system';
+        handleThemeChange(rawTheme === 'purple' ? 'dark' : rawTheme);
     }
 
     // -------------------------------------------------------------------------
@@ -364,13 +399,17 @@
     const PRIVACY_PRESETS = {
         1: {
             id: 1,
-            name: 'Базовый',
+            nameKey: 'settings.privacy_preset_basic_name',
+            nameFallback: 'Basic',
             badgeClass: 'level-1',
-            desc: 'Минимальная фильтрация. Максимальная совместимость со всеми сайтами.',
+            descKey: 'settings.privacy_preset_basic_desc',
+            descFallback: 'Minimal filtering. Maximum compatibility with all websites.',
             settings: {
                 'shield-adblock': true,
                 'shield-https-only': false,
                 'shield-fingerprint': false,
+                'shield-strict-fingerprint': false,
+                'shield-standardize-language': false,
                 'shield-itp': false,
                 'select-cookie-policy': 'always',
                 'block-autoplay': false,
@@ -380,13 +419,17 @@
         },
         2: {
             id: 2,
-            name: 'Баланс',
+            nameKey: 'settings.privacy_preset_balanced_name',
+            nameFallback: 'Balanced',
             badgeClass: 'level-2',
-            desc: 'Оптимальный баланс защиты от трекеров без нарушения работы сайтов.',
+            descKey: 'settings.privacy_preset_balanced_desc',
+            descFallback: 'Optimal balance of tracker protection without breaking websites.',
             settings: {
                 'shield-adblock': true,
                 'shield-https-only': true,
                 'shield-fingerprint': true,
+                'shield-strict-fingerprint': false,
+                'shield-standardize-language': false,
                 'shield-itp': true,
                 'select-cookie-policy': 'no_third_party',
                 'block-autoplay': false,
@@ -396,13 +439,17 @@
         },
         3: {
             id: 3,
-            name: 'Строгий',
+            nameKey: 'settings.privacy_preset_strict_name',
+            nameFallback: 'Strict',
             badgeClass: 'level-3',
-            desc: 'Усиленная защита: изоляция WebRTC и блокировка автовоспроизведения.',
+            descKey: 'settings.privacy_preset_strict_desc',
+            descFallback: 'Enhanced defense: strict font shield, en-US, WebRTC, 20 ms timer, and autoplay block.',
             settings: {
                 'shield-adblock': true,
                 'shield-https-only': true,
                 'shield-fingerprint': true,
+                'shield-strict-fingerprint': true,
+                'shield-standardize-language': true,
                 'shield-itp': true,
                 'select-cookie-policy': 'no_third_party',
                 'block-autoplay': true,
@@ -412,13 +459,17 @@
         },
         4: {
             id: 4,
-            name: 'Максимум',
+            nameKey: 'settings.privacy_preset_max_name',
+            nameFallback: 'Maximum',
             badgeClass: 'level-4',
-            desc: 'Максимальная анонимность: блокировка всех cookie и отключение JavaScript.',
+            descKey: 'settings.privacy_preset_max_desc',
+            descFallback: 'Maximum anonymity: block all cookies and disable JavaScript.',
             settings: {
                 'shield-adblock': true,
                 'shield-https-only': true,
                 'shield-fingerprint': true,
+                'shield-strict-fingerprint': true,
+                'shield-standardize-language': true,
                 'shield-itp': true,
                 'select-cookie-policy': 'never',
                 'block-autoplay': true,
@@ -439,18 +490,18 @@
             badgeText.className = 'privacy-level-pill';
             if (isCustom) {
                 badgeText.classList.add('level-custom');
-                badgeText.textContent = 'Настраиваемый';
+                badgeText.textContent = tr('settings.privacy_level_custom_name', 'Custom');
             } else {
                 badgeText.classList.add(preset.badgeClass);
-                badgeText.textContent = preset.name;
+                badgeText.textContent = tr(preset.nameKey, preset.nameFallback);
             }
         }
 
         if (descEl) {
             if (isCustom) {
-                descEl.textContent = 'Индивидуальная конфигурация параметров защиты.';
+                descEl.textContent = tr('settings.privacy_level_custom_desc', 'Custom configuration of protection settings.');
             } else {
-                descEl.textContent = preset.desc;
+                descEl.textContent = tr(preset.descKey, preset.descFallback);
             }
         }
 
@@ -520,7 +571,8 @@
         updatePrivacySliderUI(level, false);
 
         if (showToastMsg) {
-            showToast(`Уровень приватности: ${preset.name}`);
+            const presetName = tr(preset.nameKey, preset.nameFallback);
+            showToast(tr('settings.privacy_level_toast', 'Privacy level: {name}', { name: presetName }));
         }
 
         isApplyingPrivacyPreset = false;
@@ -533,6 +585,8 @@
             'shield-adblock': !!document.getElementById('shield-adblock')?.checked,
             'shield-https-only': !!document.getElementById('shield-https-only')?.checked,
             'shield-fingerprint': !!document.getElementById('shield-fingerprint')?.checked,
+            'shield-strict-fingerprint': !!document.getElementById('shield-strict-fingerprint')?.checked,
+            'shield-standardize-language': !!document.getElementById('shield-standardize-language')?.checked,
             'shield-itp': !!document.getElementById('shield-itp')?.checked,
             'select-cookie-policy': document.getElementById('select-cookie-policy')?.dataset.value || 'no_third_party',
             'block-autoplay': !!document.getElementById('block-autoplay')?.checked,
@@ -569,6 +623,8 @@
             if (current['shield-adblock']) score++;
             if (current['shield-https-only']) score++;
             if (current['shield-fingerprint']) score++;
+            if (current['shield-strict-fingerprint']) score++;
+            if (current['shield-standardize-language']) score++;
             if (current['shield-itp']) score++;
             if (current['select-cookie-policy'] === 'never') score += 2;
             else if (current['select-cookie-policy'] === 'no_third_party') score += 1;
@@ -579,7 +635,7 @@
             let closest = 2;
             if (score <= 2) closest = 1;
             else if (score <= 5) closest = 2;
-            else if (score <= 7) closest = 3;
+            else if (score <= 8) closest = 3;
             else closest = 4;
 
             if (slider) slider.value = closest;
@@ -676,11 +732,15 @@
 
             const ipcKey = cb.id.replace(/-/g, '_');
             notifySettingChanged(ipcKey, cb.checked ? 'true' : 'false');
-            showToast(`${settingName}: ${cb.checked ? 'Включено' : 'Выключено'}`);
+            const stateLabel = cb.checked
+                ? tr('settings.state_enabled', 'Enabled')
+                : tr('settings.state_disabled', 'Disabled');
+            showToast(`${settingName}: ${stateLabel}`);
 
             const privacyCheckboxIds = [
                 'shield-adblock', 'shield-https-only', 'shield-fingerprint',
-                'shield-itp', 'block-autoplay', 'webrtc-protection', 'enable-javascript'
+                'shield-strict-fingerprint', 'shield-standardize-language', 'shield-itp',
+                'block-autoplay', 'webrtc-protection', 'enable-javascript'
             ];
             if (privacyCheckboxIds.includes(cb.id)) {
                 checkCurrentPrivacyMatch();
@@ -692,14 +752,14 @@
     const clearHistoryBtn = document.getElementById('clear-history-btn');
     if (clearHistoryBtn) {
         clearHistoryBtn.addEventListener('click', () => {
-            if (confirm('Вы уверены, что хотите удалить всю историю посещений?')) {
+            if (confirm(tr('settings.confirm_clear_history', 'Are you sure you want to delete all browsing history?'))) {
                 notifySettingChanged('clear_history', 'true');
                 try {
                     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.clearHistory) {
                         window.webkit.messageHandlers.clearHistory.postMessage({});
                     }
                 } catch (_) { }
-                showToast('История посещений успешно очищена');
+                showToast(tr('settings.toast_history_cleared', 'Browsing history cleared'));
             }
         });
     }
@@ -709,7 +769,7 @@
     if (clearCacheBtn) {
         clearCacheBtn.addEventListener('click', () => {
             notifySettingChanged('clear_cache', 'true');
-            showToast('Кэш браузера успешно очищен');
+            showToast(tr('settings.toast_cache_cleared', 'Browser cache cleared'));
         });
     }
 
@@ -718,7 +778,7 @@
     if (clearTrackersBtn) {
         clearTrackersBtn.addEventListener('click', () => {
             notifySettingChanged('clear_tracker_stats', 'true');
-            showToast('Статистика заблокированных трекеров сброшена');
+            showToast(tr('settings.toast_trackers_cleared', 'Blocked tracker statistics reset'));
         });
     }
 
@@ -726,9 +786,9 @@
     const clearPermissionsBtn = document.getElementById('clear-permissions-btn');
     if (clearPermissionsBtn) {
         clearPermissionsBtn.addEventListener('click', () => {
-            if (confirm('Сбросить все сохраненные разрешения для сайтов?')) {
+            if (confirm(tr('settings.confirm_clear_permissions', 'Reset all saved site permissions?'))) {
                 notifySettingChanged('clear_site_permissions', 'true');
-                showToast('Разрешения сайтов успешно сброшены');
+                showToast(tr('settings.toast_permissions_cleared', 'Site permissions reset'));
             }
         });
     }
@@ -743,13 +803,13 @@
 
     if (chooseDownloadBtn && downloadDesc) {
         chooseDownloadBtn.addEventListener('click', () => {
-            const newPath = prompt('Укажите путь для сохранения загрузок:', downloadDesc.textContent);
+            const newPath = prompt(tr('settings.prompt_download_dir', 'Enter the folder path for saving downloads:'), downloadDesc.textContent);
             if (newPath && newPath.trim()) {
                 const path = newPath.trim();
                 downloadDesc.textContent = path;
                 localStorage.setItem('download_dir', path);
                 notifySettingChanged('download_dir', path);
-                showToast(`Папка загрузок: ${path}`);
+                showToast(tr('settings.toast_download_dir', 'Downloads folder: {path}', { path }));
             }
         });
     }
@@ -759,7 +819,7 @@
     if (deleteAllBergamotBtn) {
         deleteAllBergamotBtn.addEventListener('click', () => {
             notifySettingChanged('delete_all_bergamot_models', 'true');
-            showToast('Локальные модели перевода Bergamot удалены');
+            showToast(tr('settings.toast_bergamot_all_deleted', 'Local Bergamot translation models deleted'));
         });
     }
 
@@ -780,11 +840,16 @@
         if (list.length === 0) {
             const emptyRow = document.createElement('div');
             emptyRow.className = 'setting-row';
-            emptyRow.innerHTML = `
-                <div class="setting-info">
-                    <span class="setting-desc">Нет скачанных языковых пакетов. Модели (~16–20 МБ) загружаются автоматически при нажатии «Перевести».</span>
-                </div>
-            `;
+            const info = document.createElement('div');
+            info.className = 'setting-info';
+            const desc = document.createElement('span');
+            desc.className = 'setting-desc';
+            desc.textContent = tr(
+                'settings.bergamot_empty',
+                'No downloaded language packs. Models (~16–20 MB) download automatically when you click Translate.'
+            );
+            info.appendChild(desc);
+            emptyRow.appendChild(info);
             container.appendChild(emptyRow);
             return;
         }
@@ -796,13 +861,18 @@
             const info = document.createElement('div');
             info.className = 'setting-info';
 
+            const pairUpper = String(item.pair || '').toUpperCase();
             const name = document.createElement('span');
             name.className = 'setting-name';
-            name.textContent = `Языковой пакет ${String(item.pair || '').toUpperCase()}`;
+            name.textContent = tr('settings.bergamot_pack_name', 'Language pack {pair}', { pair: pairUpper });
 
             const desc = document.createElement('span');
             desc.className = 'setting-desc';
-            desc.textContent = `Локальная нейросетевая модель (${item.size_formatted || ''})`;
+            desc.textContent = tr(
+                'settings.bergamot_pack_desc',
+                'Local neural translation model ({size})',
+                { size: item.size_formatted || '' }
+            );
 
             info.appendChild(name);
             info.appendChild(desc);
@@ -812,10 +882,12 @@
 
             const delBtn = document.createElement('button');
             delBtn.className = 'btn btn-secondary';
-            delBtn.textContent = 'Удалить';
+            delBtn.textContent = tr('settings.bergamot_delete_btn', 'Delete');
             delBtn.addEventListener('click', () => {
                 notifySettingChanged('delete_bergamot_model', item.pair);
-                showToast(`Модель ${item.pair} удалена`);
+                showToast(
+                    tr('settings.toast_bergamot_model_deleted', 'Model {pair} deleted', { pair: item.pair || '' })
+                );
             });
 
             ctrl.appendChild(delBtn);
@@ -1010,10 +1082,6 @@
     window.updateSettingsPageData = function (data) {
         if (!data || typeof data !== 'object') return;
 
-        if (data.ipc_token) {
-            window.__TAKE_IPC_TOKEN__ = data.ipc_token;
-        }
-
         // Custom selects
         document.querySelectorAll('.custom-select').forEach(selectEl => {
             const key = selectEl.dataset.settingKey;
@@ -1022,7 +1090,8 @@
                 val = data[selectEl.id];
             }
             if (val !== undefined && val !== null) {
-                const strVal = String(val);
+                const rawVal = String(val);
+                const strVal = (key === 'theme' && rawVal === 'purple') ? 'dark' : rawVal;
                 selectEl.dataset.value = strVal;
                 let activeOption = null;
                 const options = selectEl.querySelectorAll('.custom-select-option');
@@ -1053,6 +1122,8 @@
             }
             if (val !== undefined && val !== null) {
                 cb.checked = (val === 'true' || val === true || val === '1');
+            } else if (cb.id === 'shield-strict-fingerprint') {
+                cb.checked = (data.privacy_level === '3' || data.privacy_level === '4');
             }
         });
 

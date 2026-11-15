@@ -77,7 +77,7 @@ pub fn render_error_page(failing_uri: &str, error: &glib::Error) -> String {
 
     format!(
         r##"<!DOCTYPE html>
-<html lang="{lang}">
+<html lang="{lang}" data-take-error="true">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -103,7 +103,7 @@ pub fn render_error_page(failing_uri: &str, error: &glib::Error) -> String {
     }}
 
     @media (prefers-color-scheme: light) {{
-      :root {{
+      :root:not([data-theme="dark"]) {{
         --bg-gradient: radial-gradient(circle at 50% 20%, #f6f8fb 0%, #e8edf5 100%);
         --card-bg: rgba(255, 255, 255, 0.85);
         --card-border: rgba(0, 0, 0, 0.08);

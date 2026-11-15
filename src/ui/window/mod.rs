@@ -17,6 +17,7 @@ use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, CssProvider, Label, Orientation, Overlay, Paned};
 use libadwaita as adw;
+use webkit6::prelude::*;
 use webkit6::WebProcessTerminationReason;
 
 pub(crate) use session::{ClosedTab, TabRecord};
@@ -55,6 +56,68 @@ pub(super) const PREVIEW_SCRIPT: &str = r#"
 })()
 "#;
 
+/// Top notification banner bar with primary action and dismiss buttons.
+pub(super) struct ActionBanner {
+    pub(super) revealer: gtk4::Revealer,
+    pub(super) primary_button: gtk4::Button,
+    pub(super) dismiss_button: gtk4::Button,
+}
+
+impl ActionBanner {
+    /// Builds a slide-down top banner bar with primary and dismiss buttons.
+    pub(super) fn new(
+        label_text: &str,
+        primary_text: &str,
+        dismiss_text: &str,
+        banner_class: &str,
+        label_class: &str,
+        primary_btn_class: &str,
+    ) -> Self {
+        let label = Label::new(Some(label_text));
+        label.add_css_class(label_class);
+        label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        label.set_halign(gtk4::Align::Center);
+        label.set_margin_start(12);
+        label.set_margin_end(12);
+
+        let dismiss_button = gtk4::Button::with_label(dismiss_text);
+        dismiss_button.add_css_class("take-restore-dismiss-btn");
+
+        let primary_button = gtk4::Button::with_label(primary_text);
+        primary_button.add_css_class(primary_btn_class);
+
+        let actions_box = GtkBox::new(Orientation::Horizontal, 8);
+        actions_box.set_valign(gtk4::Align::Center);
+        actions_box.append(&dismiss_button);
+        actions_box.append(&primary_button);
+
+        let bar = gtk4::CenterBox::new();
+        bar.add_css_class(banner_class);
+        bar.set_hexpand(true);
+        bar.set_center_widget(Some(&label));
+        bar.set_end_widget(Some(&actions_box));
+
+        let revealer = gtk4::Revealer::new();
+        revealer.set_transition_type(gtk4::RevealerTransitionType::SlideDown);
+        revealer.set_transition_duration(150);
+        revealer.set_child(Some(&bar));
+        revealer.set_reveal_child(false);
+        revealer.set_visible(false);
+
+        Self {
+            revealer,
+            primary_button,
+            dismiss_button,
+        }
+    }
+
+    /// Shows or collapses the banner without leaving residual height.
+    pub(super) fn set_visible_revealed(&self, visible: bool) {
+        self.revealer.set_visible(visible);
+        self.revealer.set_reveal_child(visible);
+    }
+}
+
 pub(crate) struct Inner {
     pub(super) window: adw::ApplicationWindow,
     pub(super) is_test_suite: bool,
@@ -77,7 +140,9 @@ pub(crate) struct Inner {
     pub(super) find_bar: Rc<FindBar>,
     pub(super) permission_bar: Rc<PermissionBar>,
     pub(super) crash_banner: adw::Banner,
-    pub(super) restore_banner: adw::Banner,
+    pub(super) restore_banner: ActionBanner,
+    pub(super) fb_compat_banner: ActionBanner,
+    pub(super) fb_compat_dismissed: Cell<bool>,
     pub(super) session_path: Option<std::path::PathBuf>,
     pub(super) last_crashed_session: RefCell<Option<SessionState>>,
     pub(super) download_manager: Rc<DownloadManager>,
@@ -90,6 +155,8 @@ pub(crate) struct Inner {
     pub(super) translator_pending_jobs: RefCell<Vec<String>>,
     pub(super) translator_inflight_requests:
         RefCell<std::collections::HashMap<String, webkit6::WebView>>,
+    pub(super) translator_nonces:
+        RefCell<std::collections::HashMap<String, std::rc::Weak<BrowserTab>>>,
     pub(super) history_popover: RefCell<Option<Rc<HistoryPopover>>>,
     pub(super) app_menu: RefCell<Option<Rc<AppMenu>>>,
     pub(super) omnibox_popup: Rc<OmniboxPopup>,
@@ -206,11 +273,23 @@ impl BrowserWindow {
         crash_banner.set_visible(false);
         crash_banner.add_css_class("take-crash-banner");
 
-        let restore_banner = adw::Banner::new(crate::i18n::tr("app.restore_banner"));
-        restore_banner.set_button_label(Some(crate::i18n::tr("app.restore_tabs")));
-        restore_banner.set_revealed(false);
-        restore_banner.set_visible(false);
-        restore_banner.add_css_class("take-restore-banner");
+        let restore_banner = ActionBanner::new(
+            crate::i18n::tr("app.restore_banner"),
+            crate::i18n::tr("app.restore_tabs"),
+            crate::i18n::tr("app.restore_dismiss"),
+            "take-restore-banner",
+            "take-restore-label",
+            "take-restore-confirm-btn",
+        );
+
+        let fb_compat_banner = ActionBanner::new(
+            crate::i18n::tr("app.fb_fp_banner"),
+            crate::i18n::tr("app.fb_fp_disable_btn"),
+            crate::i18n::tr("app.restore_dismiss"),
+            "take-compat-banner",
+            "take-compat-label",
+            "take-compat-confirm-btn",
+        );
 
         let view_paned = Paned::new(Orientation::Horizontal);
         view_paned.set_hexpand(true);
@@ -285,8 +364,9 @@ impl BrowserWindow {
         if !is_app_mode {
             toolbar_view.add_top_bar(&tab_bar);
         }
-        toolbar_view.add_top_bar(&restore_banner);
+        toolbar_view.add_top_bar(&restore_banner.revealer);
         toolbar_view.add_top_bar(&crash_banner);
+        toolbar_view.add_top_bar(&fb_compat_banner.revealer);
         toolbar_view.set_content(Some(&toast_overlay));
 
         let tab_overview = adw::TabOverview::new();
@@ -347,14 +427,25 @@ impl BrowserWindow {
         if let Ok(Some(val)) = db.get_setting("shield_fingerprint") {
             engine.set_anti_fingerprint(val != "false");
         }
+        let strict_fp = match db.get_setting("shield_strict_fingerprint") {
+            Ok(Some(val)) => val == "true",
+            _ => matches!(
+                db.get_setting("privacy_level").ok().flatten().as_deref(),
+                Some("3") | Some("4")
+            ),
+        };
+        engine.set_strict_fingerprint(strict_fp);
+        if let Ok(Some(val)) = db.get_setting("shield_standardize_language") {
+            engine.set_standardize_language(val == "true");
+        }
         if let Ok(Some(val)) = db.get_setting("shield_itp") {
-            engine.network_manager().set_itp_enabled(val != "false");
+            engine.set_itp_enabled(val != "false");
         }
         if let Ok(Some(val)) = db.get_setting("shield_https_only") {
             engine.set_https_only(val != "false");
         }
         if let Ok(Some(val)) = db.get_setting("cookie_policy") {
-            engine.network_manager().set_cookie_policy(&val);
+            engine.set_cookie_policy(&val);
         }
         if let Ok(exceptions) = db.get_all_site_privacy_exceptions() {
             if !exceptions.is_empty() {
@@ -414,6 +505,12 @@ impl BrowserWindow {
             None
         };
 
+        let fb_compat_dismissed = db
+            .get_setting("fb_compat_dismissed")
+            .ok()
+            .flatten()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+
         let session_guard = Rc::new(PrivateSessionGuard::new());
 
         let inner = Rc::new(Inner {
@@ -439,6 +536,8 @@ impl BrowserWindow {
             permission_bar,
             crash_banner,
             restore_banner,
+            fb_compat_banner,
+            fb_compat_dismissed: Cell::new(fb_compat_dismissed),
             session_path,
             last_crashed_session: RefCell::new(last_crashed_session),
             download_manager,
@@ -450,6 +549,7 @@ impl BrowserWindow {
             translator_host_ready: Cell::new(false),
             translator_pending_jobs: RefCell::new(Vec::new()),
             translator_inflight_requests: RefCell::new(std::collections::HashMap::new()),
+            translator_nonces: RefCell::new(std::collections::HashMap::new()),
             history_popover: RefCell::new(None),
             app_menu: RefCell::new(None),
             omnibox_popup,
@@ -605,8 +705,7 @@ impl BrowserWindow {
                     inner.restore_session(&session);
                 }
             } else if had_crash && target.is_none() && !is_test_suite {
-                inner.restore_banner.set_visible(true);
-                inner.restore_banner.set_revealed(true);
+                inner.restore_banner.set_visible_revealed(true);
             }
 
             inner.save_current_session(false);
@@ -785,6 +884,54 @@ impl Inner {
         }
     }
 
+    pub(super) fn is_facebook_url(url: &str) -> bool {
+        let trimmed = url.trim();
+        if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+            return false;
+        }
+        let host = crate::storage::database::BrowserDatabase::normalize_exception_domain(trimmed);
+        host == "facebook.com" || host.ends_with(".facebook.com")
+    }
+
+    /// Pure visibility predicate for the Facebook compatibility banner.
+    pub(super) fn should_show_fb_compat_banner(
+        is_facebook: bool,
+        crashed: bool,
+        fp_disabled_for_site: bool,
+        dismissed: bool,
+    ) -> bool {
+        !dismissed && !crashed && is_facebook && !fp_disabled_for_site
+    }
+
+    pub(super) fn update_compat_banner(&self) {
+        let should_show = if self.fb_compat_dismissed.get() {
+            false
+        } else if let Some(tab) = self.current_tab() {
+            let url = {
+                let logical = tab.logical_url();
+                if !logical.is_empty() && logical != "about:blank" {
+                    logical
+                } else {
+                    tab.view()
+                        .and_then(|v| v.uri())
+                        .map(|u| u.to_string())
+                        .unwrap_or_default()
+                }
+            };
+            Self::should_show_fb_compat_banner(
+                Self::is_facebook_url(&url),
+                tab.crashed_reason().is_some(),
+                self.engine
+                    .borrow()
+                    .is_fingerprint_disabled_for_url_with_privacy(&url, tab.is_private),
+                false,
+            )
+        } else {
+            false
+        };
+        self.fb_compat_banner.set_visible_revealed(should_show);
+    }
+
     pub(super) fn tab_view(&self) -> &adw::TabView {
         if self.is_private_mode.get() {
             &self.private_tab_view
@@ -882,6 +1029,36 @@ mod tests {
         ));
         assert!(!BrowserWindow::is_dangerous_system_dir(
             std::path::Path::new("/tmp/my_downloads")
+        ));
+    }
+
+    #[test]
+    fn test_is_facebook_url() {
+        assert!(Inner::is_facebook_url("https://www.facebook.com/"));
+        assert!(Inner::is_facebook_url("https://facebook.com/r.php"));
+        assert!(Inner::is_facebook_url("http://m.facebook.com/login"));
+        assert!(!Inner::is_facebook_url("https://notfacebook.com/"));
+        assert!(!Inner::is_facebook_url("https://facebook.com.evil.com/"));
+        assert!(!Inner::is_facebook_url("https://www.reddit.com/"));
+        assert!(!Inner::is_facebook_url("take://settings"));
+    }
+
+    #[test]
+    fn test_should_show_fb_compat_banner() {
+        assert!(Inner::should_show_fb_compat_banner(
+            true, false, false, false
+        ));
+        assert!(!Inner::should_show_fb_compat_banner(
+            true, false, false, true
+        ));
+        assert!(!Inner::should_show_fb_compat_banner(
+            true, false, true, false
+        ));
+        assert!(!Inner::should_show_fb_compat_banner(
+            true, true, false, false
+        ));
+        assert!(!Inner::should_show_fb_compat_banner(
+            false, false, false, false
         ));
     }
 }

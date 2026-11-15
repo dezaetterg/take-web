@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gtk4::gio;
 use webkit6::{
@@ -9,18 +10,18 @@ use webkit6::{
 /// Target maximum disk cache size: 500 MB (in bytes).
 pub const MAX_DISK_CACHE_BYTES: u64 = 500 * 1024 * 1024;
 
-/// Standard Accept header for Safari on macOS (eliminates libsoup/WebKitGTK fingerprinting)
+/// Standard Accept header for WebKit (eliminates libsoup/WebKitGTK fingerprinting)
 pub const HARDENED_ACCEPT_HEADER: &str =
     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 /// Standard Accept-Encoding header
 #[allow(dead_code)]
 pub const HARDENED_ACCEPT_ENCODING_HEADER: &str = "gzip, deflate, br";
-/// Standard User-Agent header for Hardened profile
+/// Standardized native Linux WebKit User-Agent for Hardened profile (matches host OS & JSC stack, without bogus Version/60.5)
 pub const HARDENED_USER_AGENT: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15";
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15";
 
 pub const HARDENED_TLS_PRIORITY: &str =
-    "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-CIPHER-ALL:+AES-128-GCM:+AES-256-GCM:+CHACHA20-POLY1305:+ECDHE-ECDSA:+ECDHE-RSA:-MAC-ALL:+AEAD";
+    "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-KX-ALL:+ECDHE-ECDSA:+ECDHE-RSA:-CIPHER-ALL:+AES-128-GCM:+AES-256-GCM:+CHACHA20-POLY1305:-MAC-ALL:+AEAD:-GROUP-ALL:+GROUP-X25519:+GROUP-SECP256R1:+GROUP-SECP384R1";
 
 pub fn apply_tls_hardening() {
     if std::env::var_os("G_TLS_GNUTLS_PRIORITY").is_none() {
@@ -31,7 +32,7 @@ pub fn apply_tls_hardening() {
 #[derive(Clone)]
 pub struct NetworkManager {
     session: NetworkSession,
-    https_only: Cell<bool>,
+    https_only: Rc<Cell<bool>>,
 }
 
 impl NetworkManager {
@@ -63,26 +64,39 @@ impl NetworkManager {
         let cache_str = cache_dir.to_str();
         let data_str = data_dir.to_str();
 
-        // 1. Memory pressure configuration (must be configured before creating NetworkSession):
-        // Dynamically configured according to physical RAM and memory pressure:
-        // <=4GB: 384MB, <=8GB: 512MB, >8GB: 768MB with progressive cleanup thresholds.
-        let (limit_mb, cons_threshold, strict_threshold, kill_threshold) =
-            crate::browser::performance::detect_memory_pressure_plan();
-        let mut pressure = MemoryPressureSettings::new();
-        pressure.set_memory_limit(limit_mb);
-        // Set in descending order (kill -> strict -> conservative) so that
-        // conservative < strict < kill invariant holds at every step against defaults.
-        pressure.set_kill_threshold(kill_threshold);
-        pressure.set_strict_threshold(strict_threshold);
-        pressure.set_conservative_threshold(cons_threshold);
-        pressure.set_poll_interval(5.0);
-        NetworkSession::set_memory_pressure_settings(&mut pressure);
+        static MEMORY_PRESSURE_ONCE: std::sync::Once = std::sync::Once::new();
+        MEMORY_PRESSURE_ONCE.call_once(|| {
+            // 1. Memory pressure configuration (must be configured before creating first NetworkSession):
+            // Dynamically configured according to physical RAM and memory pressure:
+            // <=4GB: 384MB, <=8GB: 512MB, >8GB: 768MB with progressive cleanup thresholds.
+            let (limit_mb, cons_threshold, strict_threshold, kill_threshold) =
+                crate::browser::performance::detect_memory_pressure_plan();
+            let mut pressure = MemoryPressureSettings::new();
+            pressure.set_memory_limit(limit_mb);
+            // Set in descending order (kill -> strict -> conservative) so that
+            // conservative < strict < kill invariant holds at every step against defaults.
+            pressure.set_kill_threshold(kill_threshold);
+            pressure.set_strict_threshold(strict_threshold);
+            pressure.set_conservative_threshold(cons_threshold);
+            pressure.set_poll_interval(5.0);
+            NetworkSession::set_memory_pressure_settings(&mut pressure);
+            log::info!(
+                "NetworkSession memory pressure configured: limit={}MB (cons={:.2}, strict={:.2}, kill={:.2})",
+                limit_mb,
+                cons_threshold,
+                strict_threshold,
+                kill_threshold,
+            );
+        });
 
         // 2. Persistent NetworkSession using ~/.cache/takeweb/http-cache/
         let session = NetworkSession::new(data_str, cache_str);
 
-        // 3. Intelligent Tracking Prevention (ITP)
+        // 3. Intelligent Tracking Prevention (ITP) & default third-party cookie isolation
         session.set_itp_enabled(true);
+        if let Some(cm) = session.cookie_manager() {
+            cm.set_accept_policy(CookieAcceptPolicy::NoThirdParty);
+        }
 
         // 4. Enable favicon database
         if let Some(dm) = session.website_data_manager() {
@@ -100,17 +114,13 @@ impl NetworkManager {
         });
 
         log::info!(
-            "NetworkSession initialized: cache_dir={}, itp=true, https_only=true, memory_limit={}MB (cons={:.2}, strict={:.2}, kill={:.2})",
+            "NetworkSession initialized: cache_dir={}, itp=true, https_only=true",
             cache_dir.display(),
-            limit_mb,
-            cons_threshold,
-            strict_threshold,
-            kill_threshold,
         );
 
         Self {
             session,
-            https_only: Cell::new(true),
+            https_only: Rc::new(Cell::new(true)),
         }
     }
 
@@ -119,19 +129,27 @@ impl NetworkManager {
         apply_tls_hardening();
         let session = NetworkSession::new_ephemeral();
         session.set_itp_enabled(true);
+        if let Some(cm) = session.cookie_manager() {
+            cm.set_accept_policy(CookieAcceptPolicy::NoThirdParty);
+        }
         if let Some(dm) = session.website_data_manager() {
             dm.set_favicons_enabled(false);
         }
         session.set_tls_errors_policy(TLSErrorsPolicy::Fail);
         Self {
             session,
-            https_only: Cell::new(true),
+            https_only: Rc::new(Cell::new(true)),
         }
     }
 
     /// Accessor for the underlying WebKit NetworkSession.
     pub fn session(&self) -> &NetworkSession {
         &self.session
+    }
+
+    /// Returns whether HTTPS-Only mode is currently enabled on this NetworkManager.
+    pub fn is_https_only(&self) -> bool {
+        self.https_only.get()
     }
 
     /// Toggles Intelligent Tracking Prevention (ITP).
@@ -146,15 +164,19 @@ impl NetworkManager {
         log::info!("HTTPS-Only mode set to: {enabled}");
     }
 
+    /// Parses a string cookie policy setting into a WebKit CookieAcceptPolicy.
+    pub fn parse_cookie_policy(policy_str: &str) -> CookieAcceptPolicy {
+        match policy_str {
+            "always" => CookieAcceptPolicy::Always,
+            "never" => CookieAcceptPolicy::Never,
+            _ => CookieAcceptPolicy::NoThirdParty,
+        }
+    }
+
     /// Updates WebKit cookie accept policy.
     pub fn set_cookie_policy(&self, policy_str: &str) {
         if let Some(cm) = self.session.cookie_manager() {
-            let policy = match policy_str {
-                "always" => CookieAcceptPolicy::Always,
-                "never" => CookieAcceptPolicy::Never,
-                _ => CookieAcceptPolicy::NoThirdParty,
-            };
-            cm.set_accept_policy(policy);
+            cm.set_accept_policy(Self::parse_cookie_policy(policy_str));
             log::info!("Cookie accept policy updated to: {policy_str}");
         }
     }
@@ -258,10 +280,17 @@ impl NetworkManager {
         }
     }
 
-    /// Standardizes outgoing request headers to match standard Safari on macOS
-    /// when running under the Hardened profile. Spares images, fonts, stylesheets,
-    /// and media subresources from header rewriting to maximize HTTP/2 header compression.
-    pub fn sanitize_request_headers(request: &webkit6::URIRequest) {
+    /// Standardizes outgoing request headers (Accept, Accept-Language, and Client Hints)
+    /// when anti-fingerprinting or language standardization is enabled. Spares images,
+    /// fonts, stylesheets, and media subresources from header rewriting to preserve HTTP/2 compression.
+    pub fn sanitize_request_headers(
+        request: &webkit6::URIRequest,
+        sanitize_fp_headers: bool,
+        standardize_language: bool,
+    ) {
+        if !sanitize_fp_headers && !standardize_language {
+            return;
+        }
         let Some(headers) = request.http_headers() else {
             return;
         };
@@ -279,41 +308,52 @@ impl NetworkManager {
             }
         }
 
-        // Fast-path extension check for image/font resources
+        // Fast-path extension check for image/font resources (ignore query/fragment suffixes)
         if let Some(uri) = request.uri() {
-            let u = uri.to_ascii_lowercase();
-            if u.ends_with(".png")
-                || u.ends_with(".jpg")
-                || u.ends_with(".jpeg")
-                || u.ends_with(".webp")
-                || u.ends_with(".gif")
-                || u.ends_with(".svg")
-                || u.ends_with(".ico")
-                || u.ends_with(".avif")
-                || u.ends_with(".woff")
-                || u.ends_with(".woff2")
-                || u.ends_with(".ttf")
+            let path_part = uri
+                .split(['?', '#'])
+                .next()
+                .unwrap_or(uri.as_str())
+                .to_ascii_lowercase();
+            if path_part.ends_with(".png")
+                || path_part.ends_with(".jpg")
+                || path_part.ends_with(".jpeg")
+                || path_part.ends_with(".webp")
+                || path_part.ends_with(".gif")
+                || path_part.ends_with(".svg")
+                || path_part.ends_with(".ico")
+                || path_part.ends_with(".avif")
+                || path_part.ends_with(".woff")
+                || path_part.ends_with(".woff2")
+                || path_part.ends_with(".ttf")
             {
                 return;
             }
         }
 
-        let should_replace_accept = match headers.one("Accept") {
-            Some(acc) => acc.contains("q=0.01"),
-            None => false,
-        };
-        if should_replace_accept {
-            headers.replace("Accept", HARDENED_ACCEPT_HEADER);
-        }
-        let accept_lang = crate::i18n::current_language().accept_language_header();
-        headers.replace("Accept-Language", accept_lang);
+        if sanitize_fp_headers {
+            let should_replace_accept = match headers.one("Accept") {
+                Some(acc) => acc.contains("q=0.01"),
+                None => false,
+            };
+            if should_replace_accept {
+                headers.replace("Accept", HARDENED_ACCEPT_HEADER);
+            }
 
-        // Remove Chromium / Linux Client Hints headers
-        headers.remove("Sec-CH-UA");
-        headers.remove("Sec-CH-UA-Mobile");
-        headers.remove("Sec-CH-UA-Platform");
-        headers.remove("Sec-CH-UA-Model");
-        headers.remove("Sec-CH-UA-Platform-Version");
+            // Remove Chromium / Linux Client Hints headers
+            headers.remove("Sec-CH-UA");
+            headers.remove("Sec-CH-UA-Mobile");
+            headers.remove("Sec-CH-UA-Platform");
+            headers.remove("Sec-CH-UA-Model");
+            headers.remove("Sec-CH-UA-Platform-Version");
+        }
+
+        let accept_lang = if standardize_language {
+            crate::i18n::UiLanguage::En.accept_language_header()
+        } else {
+            crate::i18n::current_language().accept_language_header()
+        };
+        headers.replace("Accept-Language", accept_lang);
     }
 }
 
@@ -389,7 +429,7 @@ mod tests {
             headers.append("Accept-Language", "ru-RU");
             headers.append("Sec-CH-UA", "\"Chromium\";v=\"120\"");
         }
-        NetworkManager::sanitize_request_headers(&req);
+        NetworkManager::sanitize_request_headers(&req, true, false);
         if let Some(headers) = req.http_headers() {
             assert_eq!(
                 headers.one("Accept").as_deref(),
@@ -401,6 +441,15 @@ mod tests {
             );
             assert_eq!(headers.one("Sec-CH-UA"), None);
         }
+
+        let req_en = webkit6::URIRequest::new("https://example.com");
+        if let Some(headers) = req_en.http_headers() {
+            headers.append("Accept-Language", "ru-RU");
+        }
+        NetworkManager::sanitize_request_headers(&req_en, true, true);
+        if let Some(headers) = req_en.http_headers() {
+            assert_eq!(headers.one("Accept-Language").as_deref(), Some("en-US"));
+        }
     }
 
     #[test]
@@ -410,7 +459,7 @@ mod tests {
             headers.append("Accept", "image/webp,image/*;q=0.8");
             headers.append("Sec-CH-UA", "\"Chromium\";v=\"120\"");
         }
-        NetworkManager::sanitize_request_headers(&req);
+        NetworkManager::sanitize_request_headers(&req, true, true);
         if let Some(headers) = req.http_headers() {
             assert_eq!(
                 headers.one("Accept").as_deref(),
@@ -425,6 +474,44 @@ mod tests {
     }
 
     #[test]
+    fn test_sanitize_request_headers_preserves_subresources_with_query() {
+        let req = webkit6::URIRequest::new("https://example.com/image.png?width=512&format=png");
+        if let Some(headers) = req.http_headers() {
+            headers.append("Accept", "image/webp,image/*;q=0.8");
+            headers.append("Sec-CH-UA", "\"Chromium\";v=\"120\"");
+        }
+        NetworkManager::sanitize_request_headers(&req, true, true);
+        if let Some(headers) = req.http_headers() {
+            assert_eq!(
+                headers.one("Sec-CH-UA").as_deref(),
+                Some("\"Chromium\";v=\"120\"")
+            );
+        }
+    }
+
+    #[test]
+    fn test_hardened_user_agent_is_linux_webkit() {
+        assert!(HARDENED_USER_AGENT.contains("X11; Linux x86_64"));
+        assert!(HARDENED_USER_AGENT
+            .contains("AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15"));
+        assert!(!HARDENED_USER_AGENT.contains("Version/60.5"));
+        assert!(!HARDENED_USER_AGENT.contains("Version/18.2"));
+        assert!(!HARDENED_USER_AGENT.contains("Macintosh"));
+        assert_eq!(
+            NetworkManager::parse_cookie_policy("always"),
+            CookieAcceptPolicy::Always
+        );
+        assert_eq!(
+            NetworkManager::parse_cookie_policy("never"),
+            CookieAcceptPolicy::Never
+        );
+        assert_eq!(
+            NetworkManager::parse_cookie_policy("no_third_party"),
+            CookieAcceptPolicy::NoThirdParty
+        );
+    }
+
+    #[test]
     fn test_tls_hardening_priority() {
         assert!(HARDENED_TLS_PRIORITY.contains("VERS-TLS1.3"));
         assert!(HARDENED_TLS_PRIORITY.contains("VERS-TLS1.2"));
@@ -432,8 +519,10 @@ mod tests {
         assert!(HARDENED_TLS_PRIORITY.contains("AES-128-GCM"));
         assert!(HARDENED_TLS_PRIORITY.contains("AES-256-GCM"));
         assert!(HARDENED_TLS_PRIORITY.contains("CHACHA20-POLY1305"));
+        assert!(HARDENED_TLS_PRIORITY.contains("-KX-ALL"));
         assert!(HARDENED_TLS_PRIORITY.contains("ECDHE"));
-        assert!(!HARDENED_TLS_PRIORITY.contains("-GROUP-ALL"));
+        assert!(HARDENED_TLS_PRIORITY
+            .contains("-GROUP-ALL:+GROUP-X25519:+GROUP-SECP256R1:+GROUP-SECP384R1"));
 
         std::env::remove_var("G_TLS_GNUTLS_PRIORITY");
         apply_tls_hardening();

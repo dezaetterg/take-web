@@ -91,6 +91,7 @@ fn main() -> glib::ExitCode {
     i18n::init_locale(configured_lang.as_deref());
 
     // MUST run before GTK/WebKit init
+    browser::engine::configure_isolated_fontconfig();
     browser::performance::apply_tuning();
     browser::performance::configure_graphics_environment();
 

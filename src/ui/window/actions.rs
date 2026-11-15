@@ -48,8 +48,8 @@ impl Inner {
                     if !session.tabs.is_empty() {
                         self.restore_session(&session);
                         self.toast(crate::i18n::tr("app.session_restored"));
-                        self.restore_banner.set_revealed(false);
-                        self.restore_banner.set_visible(false);
+                        self.restore_banner.set_visible_revealed(false);
+                        let _ = self.last_crashed_session.borrow_mut().take();
                     } else {
                         self.toast(crate::i18n::tr("app.session_empty"));
                     }
@@ -180,6 +180,17 @@ impl Inner {
         self.engine
             .borrow()
             .sync_site_privacy_exceptions(&exceptions, on_done);
+        self.reapply_tab_settings();
+    }
+
+    pub(super) fn reapply_tab_settings(&self) {
+        let eng = self.engine.borrow();
+        for tab in self.tabs.borrow().iter() {
+            let logical = tab.logical_url();
+            if let Some(view) = tab.view() {
+                eng.apply_settings_for_uri(&view, &logical);
+            }
+        }
     }
 
     pub(super) fn enter_fullscreen(&self) {
@@ -214,13 +225,17 @@ impl Inner {
     }
 
     pub(super) fn apply_theme_setting(&self, theme: &str) {
+        self.apply_theme_setting_with_persist(theme, true);
+    }
+
+    pub(super) fn apply_theme_setting_with_persist(&self, theme: &str, persist: bool) {
         let style_mgr = adw::StyleManager::default();
         let is_dark = match theme {
             "light" => {
                 style_mgr.set_color_scheme(adw::ColorScheme::ForceLight);
                 false
             }
-            "dark" => {
+            "dark" | "purple" => {
                 style_mgr.set_color_scheme(adw::ColorScheme::ForceDark);
                 true
             }
@@ -229,54 +244,57 @@ impl Inner {
                 style_mgr.is_dark()
             }
         };
-        let _ = self.db.set_setting("theme", theme);
+        if persist {
+            let stored = if theme == "purple" { "dark" } else { theme };
+            let _ = self.db.set_setting("theme", stored);
+        }
         self.sync_theme_classes(is_dark);
+    }
+
+    pub(super) fn current_data_theme_js(&self) -> String {
+        let theme_str = if self.is_dark() { "dark" } else { "light" };
+        format!(
+            "if (document.documentElement && (location.protocol === 'take:' || location.protocol === 'about:' || document.documentElement.hasAttribute('data-take-error'))) document.documentElement.setAttribute('data-theme', '{theme_str}');"
+        )
     }
 
     pub(super) fn sync_theme_classes(&self, is_dark: bool) {
         self.theme_dark.set(is_dark);
-        if is_dark {
-            self.window.remove_css_class("light-mode");
-            self.window.add_css_class("dark-mode");
-            self.split_view.remove_css_class("light-mode");
-            self.split_view.add_css_class("dark-mode");
-            self.sidebar.container.remove_css_class("light-mode");
-            self.sidebar.container.add_css_class("dark-mode");
-            self.downloads_popover
-                .popover()
-                .remove_css_class("light-mode");
-            if let Some(h) = self.history_popover.borrow().as_ref() {
-                h.popover().remove_css_class("light-mode");
-            }
-            if let Some(m) = self.app_menu.borrow().as_ref() {
-                m.popover.remove_css_class("light-mode");
-            }
-            self.omnibox_popup.popover().remove_css_class("light-mode");
-            self.shield_popover.popover().remove_css_class("light-mode");
-            self.translate_popover
-                .popover()
-                .remove_css_class("light-mode");
-        } else {
-            self.window.remove_css_class("dark-mode");
-            self.window.add_css_class("light-mode");
-            self.split_view.remove_css_class("dark-mode");
-            self.split_view.add_css_class("light-mode");
-            self.sidebar.container.remove_css_class("dark-mode");
-            self.sidebar.container.add_css_class("light-mode");
-            self.downloads_popover.popover().add_css_class("light-mode");
-            if let Some(h) = self.history_popover.borrow().as_ref() {
-                h.popover().add_css_class("light-mode");
-            }
-            if let Some(m) = self.app_menu.borrow().as_ref() {
-                m.popover.add_css_class("light-mode");
-            }
-            self.omnibox_popup.popover().add_css_class("light-mode");
-            self.shield_popover.popover().add_css_class("light-mode");
-            self.translate_popover.popover().add_css_class("light-mode");
-        }
 
-        let theme_str = if is_dark { "dark" } else { "light" };
-        let js = format!("if (document.documentElement) document.documentElement.setAttribute('data-theme', '{theme_str}');");
+        let set_widget_theme = |w: &gtk4::Widget| {
+            if is_dark {
+                w.remove_css_class("light-mode");
+                w.add_css_class("dark-mode");
+            } else {
+                w.remove_css_class("dark-mode");
+                w.add_css_class("light-mode");
+            }
+        };
+
+        set_widget_theme(self.window.upcast_ref());
+        set_widget_theme(self.split_view.upcast_ref());
+        set_widget_theme(self.sidebar.container.upcast_ref());
+
+        let set_popover_theme = |p: &gtk4::Popover| {
+            if is_dark {
+                p.remove_css_class("light-mode");
+            } else {
+                p.add_css_class("light-mode");
+            }
+        };
+
+        set_popover_theme(self.downloads_popover.popover());
+        if let Some(h) = self.history_popover.borrow().as_ref() {
+            set_popover_theme(h.popover());
+        }
+        if let Some(m) = self.app_menu.borrow().as_ref() {
+            set_popover_theme(&m.popover);
+        }
+        set_popover_theme(self.omnibox_popup.popover());
+        set_popover_theme(self.shield_popover.popover());
+        set_popover_theme(self.translate_popover.popover());
+
+        let js = self.current_data_theme_js();
         for tab in self.tabs.borrow().iter() {
             if let Some(view) = tab.view() {
                 view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
@@ -357,7 +375,8 @@ impl Inner {
         payload: serde_json::Value,
     ) {
         let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
-        if !crate::browser::BrowserEngine::is_internal_uri(&uri) {
+        let logical = crate::browser::BrowserEngine::logical_url(&uri);
+        if !uri.starts_with("take://") && !logical.starts_with("take://") {
             log::warn!("{function}: view navigated away from an internal page, payload dropped");
             return;
         }
@@ -407,14 +426,9 @@ impl Inner {
     }
 
     pub(super) fn push_settings_page_data(&self, view: &webkit6::WebView) {
-        let token = self.engine.borrow().ipc_token().to_string();
         let update_info = self.latest_update.borrow().clone();
         let enrich = move |payload: &mut serde_json::Value| {
             if let Some(map) = payload.as_object_mut() {
-                map.insert(
-                    "ipc_token".to_string(),
-                    serde_json::Value::String(token.clone()),
-                );
                 if let Some(ref info) = update_info {
                     map.insert(
                         "update_available".to_string(),
@@ -472,6 +486,11 @@ impl Inner {
                 .unwrap_or_default();
             let is_exception = if !domain.is_empty() {
                 self.db.is_protection_exception(&domain).unwrap_or(false)
+                    || (tab.is_private
+                        && self
+                            .engine
+                            .borrow()
+                            .is_fingerprint_disabled_for_url_with_privacy(&u, true))
             } else {
                 false
             };
@@ -484,17 +503,19 @@ impl Inner {
             .update_state(&url, is_protected, tracker_count, &tracker_list);
     }
 
-    pub(super) fn record_tracker_blocked(&self, domain: &str, rule: &str) {
-        if let Some(tab) = self.current_tab() {
-            let mut list = tab.blocked_trackers.borrow_mut();
-            if !list.contains(&domain.to_string()) {
-                list.push(domain.to_string());
+    pub(super) fn record_tracker_blocked(&self, domain: &str, rule: &str, is_private: bool) {
+        if self.is_private_mode.get() == is_private {
+            if let Some(tab) = self.current_tab() {
+                let mut list = tab.blocked_trackers.borrow_mut();
+                if !list.contains(&domain.to_string()) {
+                    list.push(domain.to_string());
+                }
+            }
+            if self.shield_popover.popover().is_visible() {
+                self.refresh_shield_popover();
             }
         }
-        if self.shield_popover.popover().is_visible() {
-            self.refresh_shield_popover();
-        }
-        if self.is_private_mode.get() {
+        if is_private || self.is_private_mode.get() {
             return;
         }
         if self.async_db.is_enabled() {
@@ -504,8 +525,8 @@ impl Inner {
         }
     }
 
-    pub(super) fn record_fingerprint_defended(&self, vector: &str, count: u64) {
-        if self.is_private_mode.get() {
+    pub(super) fn record_fingerprint_defended(&self, vector: &str, count: u64, is_private: bool) {
+        if is_private || self.is_private_mode.get() {
             return;
         }
         if self.async_db.is_enabled() {
@@ -577,6 +598,8 @@ impl Inner {
                 | "webrtc_protection"
                 | "shield_adblock"
                 | "shield_fingerprint"
+                | "shield_strict_fingerprint"
+                | "shield_standardize_language"
                 | "shield_itp"
                 | "shield_https_only"
                 | "cookie_policy"
@@ -704,18 +727,7 @@ impl Inner {
 
         match key {
             "theme" => {
-                let style_mgr = adw::StyleManager::default();
-                match value {
-                    "light" => style_mgr.set_color_scheme(adw::ColorScheme::ForceLight),
-                    "dark" => style_mgr.set_color_scheme(adw::ColorScheme::ForceDark),
-                    _ => style_mgr.set_color_scheme(adw::ColorScheme::Default),
-                }
-                let is_dark = match value {
-                    "dark" => true,
-                    "light" => false,
-                    _ => style_mgr.is_dark(),
-                };
-                self.sync_theme_classes(is_dark);
+                self.apply_theme_setting_with_persist(value, false);
             }
             "default_zoom" => {
                 if let Ok(zoom_num) = value.parse::<f64>() {
@@ -769,12 +781,7 @@ impl Inner {
             "enable_javascript" => {
                 let enabled = value != "false";
                 self.engine.borrow().set_javascript_enabled(enabled);
-                for tab in self.tabs.borrow().iter() {
-                    let logical = tab.logical_url();
-                    if let Some(view) = tab.view() {
-                        self.engine.borrow().apply_settings_for_uri(&view, &logical);
-                    }
-                }
+                self.reapply_tab_settings();
             }
             "block_autoplay" => {
                 self.engine.borrow().set_block_autoplay(value == "true");
@@ -787,21 +794,25 @@ impl Inner {
             }
             "shield_fingerprint" => {
                 self.engine.borrow().set_anti_fingerprint(value != "false");
+                self.reapply_tab_settings();
             }
-            "shield_itp" => {
+            "shield_strict_fingerprint" => {
+                self.engine.borrow().set_strict_fingerprint(value == "true");
+                self.reapply_tab_settings();
+            }
+            "shield_standardize_language" => {
                 self.engine
                     .borrow()
-                    .network_manager()
-                    .set_itp_enabled(value != "false");
+                    .set_standardize_language(value == "true");
+            }
+            "shield_itp" => {
+                self.engine.borrow().set_itp_enabled(value != "false");
             }
             "shield_https_only" => {
                 self.engine.borrow().set_https_only(value != "false");
             }
             "cookie_policy" => {
-                self.engine
-                    .borrow()
-                    .network_manager()
-                    .set_cookie_policy(value);
+                self.engine.borrow().set_cookie_policy(value);
             }
             "privacy_level" => {
                 log::info!("Privacy level updated: {value}");
@@ -1451,19 +1462,6 @@ impl Inner {
         );
     }
 
-    pub(super) fn find_tab_by_url_or_current(self: &Rc<Self>, url: &str) -> Option<Rc<BrowserTab>> {
-        if !url.is_empty() {
-            for tab in self.tabs.borrow().iter() {
-                if tab.logical_url() == url
-                    || tab.view().and_then(|v| v.uri()).as_deref() == Some(url)
-                {
-                    return Some(Rc::clone(tab));
-                }
-            }
-        }
-        self.current_tab()
-    }
-
     pub(super) fn maybe_trigger_auto_translate(
         self: &Rc<Self>,
         tab: &Rc<BrowserTab>,
@@ -1572,7 +1570,20 @@ impl Inner {
         }
     }
 
-    pub(super) fn on_reader_mode_changed(&self, active: bool) {
+    pub(super) fn on_reader_mode_changed(&self, active: bool, source_url: &str) {
+        let Some(tab) = self.current_tab() else {
+            return;
+        };
+        let matches_active_tab = !source_url.is_empty()
+            && (tab
+                .view()
+                .and_then(|v| v.uri())
+                .is_some_and(|u| u.as_str() == source_url)
+                || tab.logical_url() == source_url);
+        if !matches_active_tab {
+            log::debug!("Ignored takeReaderMode IPC from inactive tab: {source_url}");
+            return;
+        }
         self.is_reader_active.set(active);
         if active {
             self.header.reader_button.add_css_class("suggested-action");

@@ -1364,8 +1364,12 @@ mod tests {
         assert!(db.get_bookmarks(None)?.is_empty());
 
         // Validate scheme allowlist: javascript:, data:, file: must be rejected
-        assert!(db.add_bookmark("Evil", "javascript:alert(1)", None).is_err());
-        assert!(db.add_bookmark("Data", "data:text/html,test", None).is_err());
+        assert!(db
+            .add_bookmark("Evil", "javascript:alert(1)", None)
+            .is_err());
+        assert!(db
+            .add_bookmark("Data", "data:text/html,test", None)
+            .is_err());
         assert!(db.add_bookmark("File", "file:///etc/passwd", None).is_err());
 
         // Test delete_favorite_bookmark isolation
@@ -1633,7 +1637,9 @@ mod tests {
         assert!(!BrowserDatabase::is_valid_exception_domain("co.uk"));
         assert!(!BrowserDatabase::is_valid_exception_domain("localhost"));
         assert!(BrowserDatabase::is_valid_exception_domain("example.com"));
-        assert!(BrowserDatabase::is_valid_exception_domain("sub.example.co.uk"));
+        assert!(BrowserDatabase::is_valid_exception_domain(
+            "sub.example.co.uk"
+        ));
 
         db.set_site_privacy_exception("com", true, true)?;
         assert!(db.get_site_privacy_exception("com")?.is_none());

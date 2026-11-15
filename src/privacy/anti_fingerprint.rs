@@ -23,14 +23,21 @@ pub fn generate_session_secret() -> String {
     format!("{:016x}{:016x}", glib::monotonic_time(), std::process::id())
 }
 
-/// Builds the stealth user script with per-domain exceptions for anti-fingerprinting and adblock.
-pub fn create_user_script_with_exceptions(
+/// Builds the stealth user script with per-domain exceptions, language, and strict Linux mode options.
+pub fn create_user_script_with_options(
     secret: &str,
     fp_disabled_domains: &[String],
     adblock_disabled_domains: &[String],
+    standardize_language: bool,
+    strict_fp_mode: bool,
 ) -> UserScript {
-    let script =
-        build_script_with_exceptions(secret, fp_disabled_domains, adblock_disabled_domains);
+    let script = build_script_with_options(
+        secret,
+        fp_disabled_domains,
+        adblock_disabled_domains,
+        standardize_language,
+        strict_fp_mode,
+    );
     let mut block_patterns: Vec<String> = Vec::new();
     for d in fp_disabled_domains {
         let clean = d.trim().to_ascii_lowercase();
@@ -53,25 +60,33 @@ pub fn create_user_script_with_exceptions(
 
 #[cfg(test)]
 pub fn build_script_with_secret(secret: &str) -> String {
-    build_script_with_exceptions(secret, &[], &[])
+    build_script_with_options(secret, &[], &[], false, false)
 }
 
-/// Substitutes the session salt and per-domain exception lists into the stealth JavaScript payload.
-pub fn build_script_with_exceptions(
+/// Substitutes the session salt, per-domain exception lists, language mode, and strict mode flag.
+pub fn build_script_with_options(
     secret: &str,
     fp_disabled_domains: &[String],
     adblock_disabled_domains: &[String],
+    standardize_language: bool,
+    strict_fp_mode: bool,
 ) -> String {
-    let lang = crate::i18n::current_language();
+    let lang = if standardize_language {
+        crate::i18n::UiLanguage::En
+    } else {
+        crate::i18n::current_language()
+    };
     let (nav_lang, nav_langs) = match lang {
         crate::i18n::UiLanguage::Ru => ("ru-RU", "['ru-RU', 'ru', 'en-US', 'en']"),
-        crate::i18n::UiLanguage::En => ("en-US", "['en-US', 'en']"),
+        crate::i18n::UiLanguage::En => ("en-US", "['en-US']"),
     };
     let fp_json = serde_json::to_string(fp_disabled_domains).unwrap_or_else(|_| "[]".to_string());
     let adblock_json =
         serde_json::to_string(adblock_disabled_domains).unwrap_or_else(|_| "[]".to_string());
+    let strict_flag = if strict_fp_mode { "true" } else { "false" };
     ANTI_FINGERPRINT_SCRIPT
         .replace("/*__TAKE_SESSION_SECRET__*/", secret)
+        .replace("/*__TAKE_STRICT_FP_MODE__*/", strict_flag)
         .replace("/*__TAKE_NAV_LANG__*/", nav_lang)
         .replace("/*__TAKE_NAV_LANGS__*/", nav_langs)
         .replace("/*__TAKE_FP_DISABLED_DOMAINS__*/[]", &fp_json)
@@ -85,7 +100,8 @@ mod tests {
     #[test]
     fn test_script_is_non_empty_and_valid() {
         assert!(!ANTI_FINGERPRINT_SCRIPT.trim().is_empty());
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("farbledCanvases"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("readOnlyAudioBuffers"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("clonedChannelCache"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("SESSION_SALT"));
         assert!(!ANTI_FINGERPRINT_SCRIPT.contains("__take_anti_fingerprint_installed__"));
         assert!(!ANTI_FINGERPRINT_SCRIPT.contains("__take_farbled__"));
@@ -99,15 +115,37 @@ mod tests {
 
     #[test]
     fn test_user_agent_and_platform_spoofing() {
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("Macintosh; Intel Mac OS X 10_15_7"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("MacIntel"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("Apple Computer, Inc."));
+        let balanced = build_script_with_options("secret", &[], &[], false, false);
+        assert!(balanced.contains("const STRICT_FP_MODE = false;"));
+        assert!(balanced.contains("X11; Linux x86_64"));
+        assert!(balanced.contains("AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15"));
+        assert!(!balanced.contains("Version/60.5"));
+        assert!(!balanced.contains("MacIntel"));
+        assert!(!balanced.contains("'Apple GPU'"));
+
+        let strict = build_script_with_options("secret", &[], &[], true, true);
+        assert!(strict.contains("const STRICT_FP_MODE = true;"));
+        assert!(strict.contains("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15"));
+        assert!(!strict.contains("Version/60.5"));
+        assert!(strict.contains("const TARGET_PLATFORM = 'Linux x86_64';"));
+        assert!(!strict.contains("Macintosh"));
+        assert!(!strict.contains("MacIntel"));
+        assert!(!strict.contains("Apple Computer, Inc."));
+        assert!(!strict.contains("'Apple GPU'"));
+        assert!(strict.contains("'en-US'"));
+        assert!(strict.contains("['en-US']"));
     }
 
     #[test]
     fn test_timezone_and_date_masking() {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("America/New_York"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("getTimezoneOffset"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("nyOffsetMinutes"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("installDateAndIntlSpoof"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("DateTimeFormat"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("toLocaleString"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("toLocaleTimeString"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("toTimeString"));
     }
 
     #[test]
@@ -119,14 +157,34 @@ mod tests {
 
     #[test]
     fn test_font_shield_present() {
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("fonts.check"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("queryLocalFonts"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("ALLOWED_MACOS_FONTS"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("'courier'"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("'palatino'"));
-        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("offsetWidth"));
-        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("offsetHeight"));
-        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("getBoundingClientRect"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("ALLOWED_LINUX_FONTS"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("ALLOWED_STRICT_FONTS"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("FontFaceSet.prototype.check"));
+        // Strict Linux DOM & CSS font probing shield
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("isAllowedStrictFont"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("FORBIDDEN_FONTS"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("offsetWidth"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("offsetHeight"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("getBoundingClientRect"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("getClientRects"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("Range.prototype"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("measureText"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("bookman old style"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("bitstream vera sans mono"));
+        // Heuristic Guessing that caused /fonts false-positive inflation must remain removed
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("lower.includes('mono')"));
+    }
+
+    #[test]
+    fn test_iframe_origin_client_rects_and_matchmedia() {
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("getEffectiveHostname"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("ancestorOrigins"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("perturbDomRect"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("perturbDomRectList"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("window.matchMedia"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("-webkit-device-pixel-ratio"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("prefers-color-scheme"));
     }
 
     #[test]
@@ -143,14 +201,23 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("toBlob"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("createPrng"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("getDomainSeed"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("createPerturbedCanvasClone"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("applyRgbaPixelNoise"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("clearColor"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("data[pixelIdx + 3] = 1"));
     }
 
     #[test]
     fn test_webgl_masking_present() {
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("UNMASKED_VENDOR_WEBGL"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("UNMASKED_RENDERER_WEBGL"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("Apple Inc."));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("Apple GPU"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("readPixels"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("WebGLRenderingContext"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("WebGL2RenderingContext"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("Mesa Intel(R) UHD Graphics 620 (KBL GT2)"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("const TARGET_WEBGL_VENDOR = 'Intel';"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("spoofWebGLParameter"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("isBlockedWebGLExtension"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("return 16384"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("'Apple GPU'"));
     }
 
     #[test]
@@ -159,6 +226,10 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("copyFromChannel"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("getFloatFrequencyData"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("getByteFrequencyData"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("readOnlyAudioBuffers"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("clonedChannelCache"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("startRendering"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("decodeAudioData"));
     }
 
     #[test]
@@ -175,16 +246,20 @@ mod tests {
     }
 
     #[test]
-    fn test_hardware_concurrency_and_device_memory_fixed() {
-        assert!(ANTI_FINGERPRINT_SCRIPT
-            .contains("definePropertyStealth(Navigator.prototype, 'hardwareConcurrency', 8)"));
-        assert!(ANTI_FINGERPRINT_SCRIPT
-            .contains("definePropertyStealth(Navigator.prototype, 'deviceMemory', 8)"));
+    fn test_hardware_concurrency_fixed_without_device_memory() {
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("const HW_CORE_POOL = [2, 4, 8, 16];"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains(
+            "definePropertyStealth(Navigator.prototype, 'hardwareConcurrency', TARGET_HW_CONCURRENCY)"
+        ));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("delete Navigator.prototype.deviceMemory"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("'deviceMemory', 8"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("Object.defineProperty(navProto, 'plugins'"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("WebKit PDF Helper "));
     }
 
     #[test]
     fn test_timer_coarsening_present() {
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("TIMER_RESOLUTION_MS = 20"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("TIMER_RESOLUTION_MS = STRICT_FP_MODE ? 20 : 2"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("performance.now"));
         assert!(!ANTI_FINGERPRINT_SCRIPT.contains("requestAnimationFrame"));
     }
@@ -193,6 +268,13 @@ mod tests {
     fn test_media_devices_and_webrtc_protection() {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("enumerateDevices"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("RTCPeerConnection"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("createOffer"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("createAnswer"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("localDescription"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("currentLocalDescription"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("pendingLocalDescription"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("addEventListener"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("removeEventListener"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("userAgentData"));
     }
 
@@ -215,6 +297,32 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("WorkerNavigator"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("wrapWorkerConstructor"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("SharedWorker"));
+        let (_, worker_section) = ANTI_FINGERPRINT_SCRIPT
+            .split_once("const workerPrelude =")
+            .expect("workerPrelude present");
+        let (worker_prelude, _) = worker_section
+            .split_once("let cspBlocksBlobWorkers")
+            .expect("workerPrelude end");
+        assert!(worker_prelude.contains("Linux x86_64"));
+        assert!(!worker_prelude.contains("MacIntel"));
+        assert!(!worker_prelude.contains("Apple GPU"));
+        assert!(worker_prelude.contains("Mesa Intel(R) UHD Graphics 620 (KBL GT2)"));
+        assert!(worker_prelude.contains("HW_CONCURRENCY"));
+        assert!(worker_prelude.contains("delete WorkerNavigator.prototype.deviceMemory"));
+        assert!(!worker_prelude.contains("'deviceMemory', 8"));
+        assert!(worker_prelude.contains("TIMER_MS"));
+        assert!(worker_prelude.contains("nyOffsetMinutes"));
+        assert!(worker_prelude.contains("installDateAndIntlSpoof"));
+        assert!(worker_prelude.contains("spoofWebGLParameter"));
+        assert!(worker_prelude.contains("isBlockedWebGLExtension"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("internalWorkerBlobUrls"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("revokeObjectURL"));
+        assert!(!worker_prelude.contains("d[p + 3] = 1"));
+
+        let balanced = build_script_with_options("sec", &[], &[], false, false);
+        assert!(balanced.contains("const STRICT_FP_MODE = false;"));
+        let strict = build_script_with_options("sec", &[], &[], false, true);
+        assert!(strict.contains("const STRICT_FP_MODE = true;"));
     }
 
     #[test]
@@ -227,5 +335,34 @@ mod tests {
     fn test_isolated_world_bridge_and_webkit_masking() {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("__take_bridge_"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("delete window.webkit"));
+    }
+
+    #[test]
+    fn test_record_defense_reentrancy_guard() {
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("nativeSetTimeout"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("nativeClearTimeout"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("inRecordDefense"));
+    }
+
+    #[test]
+    fn test_dom_geometry_single_wrap_and_strict_sanitization() {
+        assert_eq!(
+            ANTI_FINGERPRINT_SCRIPT
+                .matches("ProtoOwner.getBoundingClientRect = registerNative")
+                .count(),
+            1
+        );
+        assert_eq!(
+            ANTI_FINGERPRINT_SCRIPT
+                .matches("ProtoOwner.getClientRects = registerNative")
+                .count(),
+            1
+        );
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("Element.prototype.getBoundingClientRect ="));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("Range.prototype.getBoundingClientRect ="));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("Element.prototype.getClientRects ="));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("Range.prototype.getClientRects ="));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("sanitizeRectTarget"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("owner instanceof Range"));
     }
 }

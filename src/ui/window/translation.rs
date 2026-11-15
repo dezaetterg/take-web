@@ -43,6 +43,39 @@ impl Inner {
         }
     }
 
+    pub(super) fn ensure_translator_injected(
+        &self,
+        tab: &Rc<BrowserTab>,
+        web_view: &webkit6::WebView,
+    ) {
+        let mut nonces = self.translator_nonces.borrow_mut();
+        nonces.retain(|_, weak| weak.strong_count() > 0);
+        let existing_nonce = nonces.iter().find_map(|(k, weak)| {
+            weak.upgrade()
+                .filter(|t| Rc::ptr_eq(t, tab))
+                .map(|_| k.clone())
+        });
+        let nonce = existing_nonce.unwrap_or_else(|| {
+            let fresh = glib::uuid_string_random().to_string();
+            nonces.insert(fresh.clone(), Rc::downgrade(tab));
+            fresh
+        });
+        drop(nonces);
+
+        let nonce_json = serde_json::to_string(&nonce).unwrap_or_else(|_| "\"\"".to_string());
+        let init_js = format!(
+            "window.__TAKE_TAB_NONCE__ = {nonce_json}; if (!window.__TakeTranslator) {{ {} }}",
+            crate::browser::translator::PAGE_TRANSLATOR_SCRIPT
+        );
+        web_view.evaluate_javascript(
+            &init_js,
+            Some(crate::browser::engine::IPC_WORLD),
+            None,
+            None::<&gio::Cancellable>,
+            |_| {},
+        );
+    }
+
     pub(super) fn start_bergamot_translation_flow_for_tab(
         self: &Rc<Self>,
         tab_opt: Option<Rc<BrowserTab>>,
@@ -74,18 +107,8 @@ impl Inner {
         let action_owned = action.to_string();
         let request_id_owned = request_id.to_string();
 
-        // Ensure page translator script is injected lazily on demand into isolated IPC_WORLD
-        let init_js = format!(
-            "if (!window.__TakeTranslator) {{ {} }}",
-            crate::browser::translator::PAGE_TRANSLATOR_SCRIPT
-        );
-        web_view.evaluate_javascript(
-            &init_js,
-            Some(crate::browser::engine::IPC_WORLD),
-            None,
-            None::<&gio::Cancellable>,
-            |_| {},
-        );
+        // Ensure page translator script and per-tab nonce are injected into isolated IPC_WORLD
+        self.ensure_translator_injected(&tab, &web_view);
 
         glib::spawn_future_local(async move {
             let weak_progress = weak_this.clone();

@@ -19,14 +19,14 @@ impl UiLanguage {
 
     pub fn accept_language_header(self) -> &'static str {
         match self {
-            Self::En => "en-US,en;q=0.9",
+            Self::En => "en-US",
             Self::Ru => "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
         }
     }
 
     pub fn webkit_preferred_languages(self) -> &'static [&'static str] {
         match self {
-            Self::En => &["en-US", "en"],
+            Self::En => &["en-US"],
             Self::Ru => &["ru-RU", "ru", "en-US", "en"],
         }
     }

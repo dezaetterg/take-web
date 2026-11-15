@@ -152,6 +152,31 @@ pub fn detect_memory_pressure_plan() -> (u32, f64, f64, f64) {
     calculate_memory_pressure_plan(total_mb, is_low)
 }
 
+/// WebKitWebProcess memory pressure plan (passed to `WebContextBuilder::memory_pressure_settings`):
+/// triggers conservative/strict GC and image/decoded cache eviction early (~300-512 MB), while
+/// giving active heavy SPAs headroom up to the hard kill threshold (691-1843 MB) so a single
+/// runaway tab cannot grow to gigabytes and invoke the Linux OOM killer.
+pub(crate) fn calculate_web_process_memory_pressure_plan(
+    total_ram_mb: u64,
+    is_low_mem: bool,
+) -> (u32, f64, f64, f64) {
+    if total_ram_mb <= 4096 || is_low_mem {
+        (1024, 0.35, 0.60, 0.90)
+    } else if total_ram_mb <= 8192 {
+        (2048, 0.25, 0.45, 0.90)
+    } else {
+        (3584, 0.16, 0.32, 0.90)
+    }
+}
+
+pub fn detect_web_process_memory_pressure_plan() -> (u32, f64, f64, f64) {
+    let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let total_mb = parse_meminfo_total_mb(&meminfo).unwrap_or(8192);
+    let ratio = parse_meminfo_ratio(&meminfo).unwrap_or(0.5);
+    let is_low = low_memory(ratio);
+    calculate_web_process_memory_pressure_plan(total_mb, is_low)
+}
+
 pub(crate) fn vendor_from_id(id: &str) -> Option<GpuVendor> {
     let trimmed = id.trim().to_lowercase();
     match trimmed.as_str() {
@@ -586,6 +611,9 @@ pub fn apply_tuning() -> bool {
         std::env::set_var("MIMALLOC_PURGE_DELAY", "250");
     }
 
+    // Rely on WebKit MemoryPressureSettings and MIMALLOC_PURGE_DELAY to cap WebProcess RAM;
+    // overriding JSC heap fractions / 250ms GC periods stalls heavy JS SPAs by several seconds.
+
     crate::browser::network::apply_tls_hardening();
 
     // Logging: must be emitted once at startup
@@ -596,14 +624,30 @@ pub fn apply_tuning() -> bool {
     low_mem
 }
 
-/// Calls Linux glibc malloc_trim to return free dynamic heap arenas to the kernel.
+/// Coalesces and offloads Linux glibc `malloc_trim(0)` off the GTK UI thread to return
+/// free dynamic heap arenas to the kernel without stalling event processing (P2).
 pub fn trim_process_memory() {
     #[cfg(target_os = "linux")]
-    unsafe {
-        extern "C" {
-            fn malloc_trim(pad: usize) -> std::os::raw::c_int;
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static PENDING: AtomicBool = AtomicBool::new(false);
+        if PENDING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let _ = std::thread::Builder::new()
+                .name("takeweb-trim".into())
+                .spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    PENDING.store(false, Ordering::Release);
+                    unsafe {
+                        extern "C" {
+                            fn malloc_trim(pad: usize) -> std::os::raw::c_int;
+                        }
+                        malloc_trim(0);
+                    }
+                });
         }
-        malloc_trim(0);
     }
 }
 
@@ -767,8 +811,15 @@ pub fn calculate_desired_graphics_config_internal(
     }
 
     // 3. WebKit DMA-BUF:
-    // Only disable if explicitly requested via TAKEWEB_WEBKIT_DMABUF=off, if software rendering is forced,
-    // or if running in a VM / lacking DRM render nodes.
+    // On NVIDIA + X11/XWayland (has_x), zero-copy DMA-BUF is required for smooth fullscreen
+    // scrolling; forcing SHM saturates CPU and stutters on NVIDIA (e.g. RTX 4060).
+    // On pure Wayland (!has_x), default to safe SHM transport unless explicitly opted into DMA-BUF.
+    let dmabuf_opt_in = env::var("TAKEWEB_WEBKIT_DMABUF")
+        .map(|v| v == "on" || v == "1")
+        .unwrap_or(false);
+    let dmabuf_force_shm = env::var("TAKEWEB_WEBKIT_DMABUF")
+        .map(|v| v == "shm")
+        .unwrap_or(false);
     let dmabuf_disabled = force_software || should_disable_dmabuf(has_render_node, is_vm);
     if env::var("TAKEWEB_WEBKIT_DMABUF")
         .map(|v| v == "off")
@@ -777,8 +828,25 @@ pub fn calculate_desired_graphics_config_internal(
         || env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some()
     {
         config.push(("WEBKIT_DISABLE_DMABUF_RENDERER".into(), "1".into()));
-    } else if effective_nvidia && has_x && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
+    } else if effective_nvidia
+        && dmabuf_force_shm
+        && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none()
+        && env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
+    {
+        config.push(("WEBKIT_DMABUF_RENDERER_FORCE_SHM".into(), "1".into()));
+    } else if effective_nvidia
+        && has_x
+        && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none()
+        && env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
+    {
         config.push(("WEBKIT_FORCE_DMABUF_RENDERER".into(), "1".into()));
+    } else if effective_nvidia
+        && !has_x
+        && !dmabuf_opt_in
+        && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none()
+        && env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
+    {
+        config.push(("WEBKIT_DMABUF_RENDERER_FORCE_SHM".into(), "1".into()));
     }
 
     // 4. NVIDIA VSync, EGL alignment & Layer Tiling:
@@ -797,9 +865,6 @@ pub fn calculate_desired_graphics_config_internal(
         // Explicit sync protocol fallback to prevent syncobj acquisition crashes
         if env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none() {
             config.push(("__NV_DISABLE_EXPLICIT_SYNC".into(), "1".into()));
-        }
-        if env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none() {
-            config.push(("WEBKIT_DMABUF_RENDERER_FORCE_SHM".into(), "1".into()));
         }
     }
 
@@ -833,31 +898,38 @@ pub fn calculate_desired_graphics_config_internal(
         if env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
             config.push(("WEBKIT_DISABLE_COMPOSITING_MODE".into(), "1".into()));
         }
+    } else if effective_nvidia && has_x {
+        // NVIDIA + X11/XWayland: keep GPU painting conservative (1 thread) to avoid libnvidia-eglcore
+        // races while enabling accelerated compositing so fullscreen scrolling stays fluid.
+        if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
+            config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
+        }
+        if env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none()
+            && !env::var("TAKEWEB_FORCE_COMPOSITING_MODE")
+                .map(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+                .unwrap_or(false)
+        {
+            config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
+        }
     } else if effective_nvidia {
-        // NVIDIA proprietary driver (libnvidia-eglcore): keep GPU painting thread count conservative (1)
-        // to prevent multi-threaded EGL data races and segfaults in libnvidia-eglcore on process navigation/exit.
-        // Full GPU acceleration is preserved on the main compositor thread via WEBKIT_FORCE_COMPOSITING_MODE.
+        // NVIDIA on pure Wayland without XWayland: paint Skia tiles on CPU threads with SHM
+        // buffer transport to avoid Wayland explicit-sync/EGL blanking issues.
         if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
-            config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
+            config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "0".into()));
         }
-        if env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none() {
-            config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
-        }
-    } else if vendor == Some(GpuVendor::Intel) {
-        // Intel iGPU: Keep GPU painting thread count conservative (1) to prevent EGL lockups on Mesa iris/crocus
-        if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
-            config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
-        }
-        if env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none() {
-            config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
-        }
-    } else {
-        if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
-            config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
-        }
-        if env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none() {
-            config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
-        }
+    } else if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
+        // Keep GPU painting threads conservative (1) on Intel/AMD to prevent Mesa EGL races,
+        // and let WebKit enter compositing mode on demand rather than forcing AC layers everywhere
+        // (mitigates WebKitGTK 2.52 Skia backdrop-filter compositing memory bloat).
+        config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
+    }
+    if !(effective_nvidia && has_x && !is_software_mode && has_render_node)
+        && env::var("TAKEWEB_FORCE_COMPOSITING_MODE")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+        && env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none()
+    {
+        config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
     }
 
     // High-refresh-rate displays: allow explicit uncap via TAKEWEB_DISABLE_FRAME_RATE_LIMIT=1.
@@ -1110,7 +1182,6 @@ mod tests {
                     "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
                     "1".to_string(),
                 ),
-                ("WEBKIT_FORCE_COMPOSITING_MODE".to_string(), "1".to_string()),
                 (
                     "GST_PLUGIN_FEATURE_RANK".to_string(),
                     "vah264dec:MAX,vaapih264dec:MAX,vavp9dec:MAX,vaapivp9dec:MAX,vaav1dec:MAX,vaapidecodebin:MAX".to_string()
@@ -1226,20 +1297,19 @@ mod tests {
             vec![
                 ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
                 ("MALLOC_ARENA_MAX".to_string(), "2".to_string()),
-                ("__NV_DISABLE_EXPLICIT_SYNC".to_string(), "1".to_string()),
                 (
                     "WEBKIT_DMABUF_RENDERER_FORCE_SHM".to_string(),
                     "1".to_string()
                 ),
+                ("__NV_DISABLE_EXPLICIT_SYNC".to_string(), "1".to_string()),
                 (
                     "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
                     "3".to_string(),
                 ),
                 (
                     "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
-                    "1".to_string(),
+                    "0".to_string(),
                 ),
-                ("WEBKIT_FORCE_COMPOSITING_MODE".to_string(), "1".to_string()),
                 ("WEBKIT_GST_DISABLE_GL_SINK".to_string(), "1".to_string()),
                 (
                     "GST_PLUGIN_FEATURE_RANK".to_string(),
@@ -1564,6 +1634,26 @@ mod tests {
         assert_eq!(
             calculate_memory_pressure_plan(16384, false),
             (512, 0.50, 0.72, 0.90)
+        );
+    }
+
+    #[test]
+    fn test_calculate_web_process_memory_pressure_plan() {
+        assert_eq!(
+            calculate_web_process_memory_pressure_plan(4096, false),
+            (1024, 0.35, 0.60, 0.90)
+        );
+        assert_eq!(
+            calculate_web_process_memory_pressure_plan(16384, true),
+            (1024, 0.35, 0.60, 0.90)
+        );
+        assert_eq!(
+            calculate_web_process_memory_pressure_plan(8192, false),
+            (2048, 0.25, 0.45, 0.90)
+        );
+        assert_eq!(
+            calculate_web_process_memory_pressure_plan(16384, false),
+            (3584, 0.16, 0.32, 0.90)
         );
     }
 }

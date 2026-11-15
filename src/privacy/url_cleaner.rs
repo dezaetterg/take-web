@@ -81,8 +81,62 @@ impl UrlCleaner {
         }
     }
 
+    /// Returns `true` for authentication, OAuth, or SSO URLs whose query parameters
+    /// and redirect state must never be rewritten or re-encoded.
+    pub fn is_auth_or_oauth_url(raw_url: &str) -> bool {
+        let Ok(parsed) = Url::parse(raw_url.trim()) else {
+            return false;
+        };
+        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+        let path = parsed.path().to_ascii_lowercase();
+        if matches!(
+            host.as_str(),
+            "accounts.google.com"
+                | "accounts.youtube.com"
+                | "appleid.apple.com"
+                | "login.microsoftonline.com"
+                | "login.live.com"
+                | "api.twitter.com"
+                | "auth.mozilla.org"
+        ) {
+            return true;
+        }
+        if (host == "github.com" && path.starts_with("/login"))
+            || ((host == "facebook.com" || host == "www.facebook.com" || host == "m.facebook.com")
+                && (path.contains("/oauth") || path.starts_with("/login")))
+        {
+            return true;
+        }
+        if path.contains("/o/oauth2")
+            || path.contains("/oauth2")
+            || path.contains("/oauth/")
+            || path.starts_with("/gsi/")
+            || path.contains("/v3/signin")
+            || path.contains("/dialog/oauth")
+            || path.contains("/auth/realms/")
+        {
+            return true;
+        }
+        parsed.query_pairs().any(|(k, _)| {
+            matches!(
+                k.as_ref(),
+                "redirect_uri"
+                    | "client_id"
+                    | "response_type"
+                    | "code_challenge"
+                    | "oauth_token"
+                    | "SAMLRequest"
+                    | "SAMLResponse"
+                    | "flowName"
+            )
+        })
+    }
+
     /// Strips tracking parameters from a URL string, returning the cleaned URL
     /// (or the original string if unchanged) along with the count of removed parameters.
+    ///
+    /// Non-tracking query parameters are preserved as exact raw slices so percent-encoding
+    /// (`%20` vs `+`, trailing `=`, signed tokens) is never altered.
     pub fn clean_url_counted(raw_url: &str) -> (String, usize) {
         let trimmed = raw_url.trim();
 
@@ -96,24 +150,38 @@ impl UrlCleaner {
             return (trimmed.to_string(), 0);
         }
 
+        if Self::is_auth_or_oauth_url(trimmed) {
+            return (trimmed.to_string(), 0);
+        }
+
         let mut parsed = match Url::parse(trimmed) {
             Ok(url) => url,
             Err(_) => return (trimmed.to_string(), 0),
         };
 
-        let pairs: Vec<(String, String)> = parsed.query_pairs().into_owned().collect();
-        if pairs.is_empty() {
+        let Some(raw_query) = parsed.query().map(str::to_string) else {
+            return (trimmed.to_string(), 0);
+        };
+        if raw_query.is_empty() {
             return (trimmed.to_string(), 0);
         }
 
-        let mut kept_pairs = Vec::with_capacity(pairs.len());
+        let mut kept_raw_parts: Vec<&str> = Vec::new();
         let mut removed_count = 0;
 
-        for (k, v) in pairs {
-            if is_tracking_param(&k) {
+        for raw_pair in raw_query.split('&') {
+            if raw_pair.is_empty() {
+                continue;
+            }
+            let raw_key = raw_pair.split_once('=').map(|(k, _)| k).unwrap_or(raw_pair);
+            let decoded_key = url::form_urlencoded::parse(raw_key.as_bytes())
+                .next()
+                .map(|(k, _)| k.into_owned())
+                .unwrap_or_else(|| raw_key.to_string());
+            if is_tracking_param(&decoded_key) {
                 removed_count += 1;
             } else {
-                kept_pairs.push((k, v));
+                kept_raw_parts.push(raw_pair);
             }
         }
 
@@ -121,12 +189,11 @@ impl UrlCleaner {
             return (trimmed.to_string(), 0);
         }
 
-        if kept_pairs.is_empty() {
-            // Strip the query string entirely
+        if kept_raw_parts.is_empty() {
             parsed.set_query(None);
         } else {
-            // Re-serialize only legitimate non-tracking query pairs
-            parsed.query_pairs_mut().clear().extend_pairs(&kept_pairs);
+            let joined = kept_raw_parts.join("&");
+            parsed.set_query(Some(&joined));
         }
 
         (parsed.to_string(), removed_count)
@@ -207,5 +274,24 @@ mod tests {
         let (cleaned, count) = UrlCleaner::clean_url_counted(raw);
         assert_eq!(count, 3);
         assert_eq!(cleaned, "https://example.com/?q=1");
+    }
+
+    #[test]
+    fn test_preserves_raw_encoding_and_oauth_urls() {
+        let raw = "https://example.com/search?q=hello%20world&empty=&plus=a+b&utm_source=x";
+        assert_eq!(
+            UrlCleaner::clean_url(raw).as_deref(),
+            Some("https://example.com/search?q=hello%20world&empty=&plus=a+b")
+        );
+
+        let google_oauth = "https://accounts.google.com/o/oauth2/v2/auth?client_id=123&redirect_uri=https%3A%2F%2Fwww.reddit.com%2Fauth%2Fgoogle&state=abc%20123&utm_source=reddit";
+        assert_eq!(UrlCleaner::clean_url(google_oauth), None);
+        assert!(UrlCleaner::is_auth_or_oauth_url(google_oauth));
+
+        let gsi = "https://accounts.google.com/gsi/iframe/select?client_id=123&ref=x";
+        assert_eq!(UrlCleaner::clean_url(gsi), None);
+
+        let generic_oauth = "https://www.reddit.com/oauth/authorize?client_id=abc&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&si=keep";
+        assert_eq!(UrlCleaner::clean_url(generic_oauth), None);
     }
 }

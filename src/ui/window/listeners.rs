@@ -33,14 +33,37 @@ pub(super) fn setup_window_listeners(
                             log::warn!("failed to set site privacy exception: {e}");
                         }
                     }
+                    let weak_reload = Rc::downgrade(&this);
                     let view_weak = this
                         .current_tab()
                         .and_then(|t| t.view())
                         .map(|v| v.downgrade());
+                    let logical_for_reload = this
+                        .current_tab()
+                        .map(|t| t.logical_url())
+                        .unwrap_or_default();
                     this.sync_site_exceptions_to_engine(Some(move || {
+                        if let Some(inner_ref) = weak_reload.upgrade() {
+                            let eng = inner_ref.engine.borrow();
+                            for tab in inner_ref.tabs.borrow().iter() {
+                                let logical = tab.logical_url();
+                                if let Some(v) = tab.view() {
+                                    eng.apply_settings_for_uri(&v, &logical);
+                                }
+                            }
+                        }
                         if let Some(vw) = view_weak {
                             if let Some(view) = vw.upgrade() {
-                                view.reload();
+                                if !logical_for_reload.is_empty()
+                                    && view
+                                        .uri()
+                                        .as_deref()
+                                        .is_none_or(|u| u.is_empty() || u == "about:blank")
+                                {
+                                    view.load_uri(&logical_for_reload);
+                                } else {
+                                    view.reload();
+                                }
                             }
                         }
                     }));
@@ -153,9 +176,10 @@ pub(super) fn setup_window_listeners(
                             true,
                         );
                         if let Some(view) = tab.view() {
+                            this.ensure_translator_injected(&tab, &view);
                             view.evaluate_javascript(
                                 &js,
-                                None,
+                                Some(crate::browser::engine::IPC_WORLD),
                                 None,
                                 None::<&gio::Cancellable>,
                                 |_| {},
@@ -180,7 +204,7 @@ pub(super) fn setup_window_listeners(
                     if let Some(view) = tab.view() {
                         view.evaluate_javascript(
                             &js,
-                            None,
+                            Some(crate::browser::engine::IPC_WORLD),
                             None,
                             None::<&gio::Cancellable>,
                             |_| {},
@@ -221,7 +245,13 @@ pub(super) fn setup_window_listeners(
                 if let Some(tab) = this.current_tab() {
                     let js = crate::browser::translator::build_restore_page_js();
                     if let Some(view) = tab.view() {
-                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                        view.evaluate_javascript(
+                            js,
+                            Some(crate::browser::engine::IPC_WORLD),
+                            None,
+                            None::<&gio::Cancellable>,
+                            |_| {},
+                        );
                     }
                     this.toast(crate::i18n::tr("translate_status_restored"));
                 }
@@ -291,19 +321,35 @@ pub(super) fn setup_window_listeners(
         });
     }
 
-    // Connect restore banner action
+    // Connect restore banner actions (restore or dismiss crashed session)
     {
         let weak_restore = Rc::downgrade(inner);
-        inner.restore_banner.connect_button_clicked(move |banner| {
-            if let Some(this) = weak_restore.upgrade() {
-                banner.set_revealed(false);
-                banner.set_visible(false);
-                if let Some(session) = this.last_crashed_session.borrow().clone() {
-                    this.restore_session(&session);
-                    this.toast(crate::i18n::tr("app.session_restored"));
+        inner
+            .restore_banner
+            .primary_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_restore.upgrade() {
+                    this.restore_banner.set_visible_revealed(false);
+                    if let Some(session) = this.last_crashed_session.borrow_mut().take() {
+                        this.restore_session(&session);
+                        this.toast(crate::i18n::tr("app.session_restored"));
+                    }
                 }
-            }
-        });
+            });
+    }
+    {
+        let weak_dismiss = Rc::downgrade(inner);
+        inner
+            .restore_banner
+            .dismiss_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_dismiss.upgrade() {
+                    this.restore_banner.set_visible_revealed(false);
+                    let _ = this.last_crashed_session.borrow_mut().take();
+                    let has_tabs = !this.snapshot_open_tabs().is_empty();
+                    this.save_current_session(!has_tabs);
+                }
+            });
     }
 
     // Connect crash banner reload button
@@ -315,13 +361,124 @@ pub(super) fn setup_window_listeners(
                 banner.set_visible(false);
                 if let Some(tab) = this.current_tab() {
                     tab.clear_crashed();
-                    log::info!("Reloading crashed tab #{}", tab.id);
+                    let logical = tab.logical_url();
+                    log::info!("Reloading crashed tab #{} ({logical})", tab.id);
                     if let Some(view) = tab.view() {
-                        view.reload();
+                        this.engine.borrow().apply_settings_for_uri(&view, &logical);
+                        if view
+                            .uri()
+                            .as_deref()
+                            .is_none_or(|u| u.is_empty() || u == "about:blank")
+                            && !logical.is_empty()
+                        {
+                            tab.load_url(&logical);
+                        } else {
+                            view.reload();
+                        }
                     }
                 }
             }
         });
+    }
+
+    // Connect Facebook compatibility banner actions (disable anti-FP for facebook.com or dismiss)
+    {
+        let weak_fb = Rc::downgrade(inner);
+        inner
+            .fb_compat_banner
+            .primary_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_fb.upgrade() {
+                    this.fb_compat_banner.set_visible_revealed(false);
+                    let private = this.is_private_mode.get()
+                        || this.current_tab().is_some_and(|t| t.is_private);
+                    let view_weak = this
+                        .current_tab()
+                        .and_then(|t| t.view())
+                        .map(|v| v.downgrade());
+                    let logical_for_reload = this
+                        .current_tab()
+                        .map(|t| t.logical_url())
+                        .unwrap_or_default();
+
+                    if private {
+                        this.engine
+                            .borrow()
+                            .add_private_fp_exception("facebook.com");
+                        this.reapply_tab_settings();
+                        if let Some(vw) = view_weak {
+                            if let Some(view) = vw.upgrade() {
+                                if !logical_for_reload.is_empty()
+                                    && view
+                                        .uri()
+                                        .as_deref()
+                                        .is_none_or(|u| u.is_empty() || u == "about:blank")
+                                {
+                                    view.load_uri(&logical_for_reload);
+                                } else {
+                                    view.reload();
+                                }
+                            }
+                        }
+                        this.sync_chrome();
+                        this.toast(crate::i18n::tr("app.fb_fp_disabled_toast"));
+                    } else {
+                        let existing_disable_adblock = this
+                            .db
+                            .get_site_privacy_exception("facebook.com")
+                            .ok()
+                            .flatten()
+                            .map(|e| e.disable_adblock)
+                            .unwrap_or(false);
+                        if let Err(e) = this.db.set_site_privacy_exception(
+                            "facebook.com",
+                            existing_disable_adblock,
+                            true,
+                        ) {
+                            log::warn!("failed to add facebook.com fingerprint exception: {e}");
+                        }
+                        let weak_reload = Rc::downgrade(&this);
+                        this.sync_site_exceptions_to_engine(Some(move || {
+                            if let Some(inner_ref) = weak_reload.upgrade() {
+                                inner_ref.reapply_tab_settings();
+                                if let Some(vw) = view_weak {
+                                    if let Some(view) = vw.upgrade() {
+                                        if !logical_for_reload.is_empty()
+                                            && view
+                                                .uri()
+                                                .as_deref()
+                                                .is_none_or(|u| u.is_empty() || u == "about:blank")
+                                        {
+                                            view.load_uri(&logical_for_reload);
+                                        } else {
+                                            view.reload();
+                                        }
+                                    }
+                                }
+                                inner_ref.sync_chrome();
+                                inner_ref.toast(crate::i18n::tr("app.fb_fp_disabled_toast"));
+                            }
+                        }));
+                        this.refresh_settings_pages();
+                        this.sync_chrome();
+                    }
+                }
+            });
+    }
+    {
+        let weak_fb_dismiss = Rc::downgrade(inner);
+        inner
+            .fb_compat_banner
+            .dismiss_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_fb_dismiss.upgrade() {
+                    this.fb_compat_dismissed.set(true);
+                    this.fb_compat_banner.set_visible_revealed(false);
+                    if let Err(e) = this.db.set_setting("fb_compat_dismissed", "1") {
+                        log::warn!("failed to persist fb_compat_dismissed: {e}");
+                    }
+                }
+            });
     }
 
     // Setup system lock & sleep listener for private session and wake theme refresh
@@ -347,12 +504,7 @@ pub(super) fn setup_window_listeners(
                         .ok()
                         .flatten()
                         .unwrap_or_else(|| "dark".to_string());
-                    let is_dark = match saved.as_str() {
-                        "light" => false,
-                        "dark" => true,
-                        _ => adw::StyleManager::default().is_dark(),
-                    };
-                    this.sync_theme_classes(is_dark);
+                    this.apply_theme_setting_with_persist(&saved, false);
                     this.window.queue_draw();
                 }
             },
@@ -499,10 +651,12 @@ pub(super) fn setup_window_listeners(
     inner
         .engine
         .borrow()
-        .setup_tracker_block_listener(move |domain, rule| {
+        .setup_tracker_block_listener(move |domain, rule, is_private| {
             if let Some(this) = weak_tracker.upgrade() {
-                this.record_tracker_blocked(domain, rule);
-                this.privacy_stats_changed();
+                this.record_tracker_blocked(domain, rule, is_private);
+                if !is_private {
+                    this.privacy_stats_changed();
+                }
             }
         });
 
@@ -510,10 +664,12 @@ pub(super) fn setup_window_listeners(
     inner
         .engine
         .borrow()
-        .setup_fingerprint_listener(move |vector, count| {
+        .setup_fingerprint_listener(move |vector, count, is_private| {
             if let Some(this) = weak_fp.upgrade() {
-                this.record_fingerprint_defended(vector, count);
-                this.privacy_stats_changed();
+                this.record_fingerprint_defended(vector, count, is_private);
+                if !is_private {
+                    this.privacy_stats_changed();
+                }
             }
         });
 
@@ -536,6 +692,25 @@ pub(super) fn setup_window_listeners(
                 return;
             };
             let Ok(payload) = serde_json::from_str::<serde_json::Value>(json_str) else {
+                return;
+            };
+            let nonce = payload.get("nonce").and_then(|v| v.as_str()).unwrap_or("");
+            if nonce.is_empty() {
+                log::warn!("SECURITY ALERT: Blocked takeTranslate IPC without tab nonce");
+                return;
+            }
+            let verified_tab = {
+                let mut nonces = this.translator_nonces.borrow_mut();
+                nonces.retain(|_, weak| weak.strong_count() > 0);
+                nonces.get(nonce).and_then(|weak| weak.upgrade()).filter(|t| {
+                    this.tabs
+                        .borrow()
+                        .iter()
+                        .any(|live| Rc::ptr_eq(live, t))
+                })
+            };
+            let Some(verified_tab) = verified_tab else {
+                log::warn!("SECURITY ALERT: Blocked takeTranslate IPC with unknown or stale tab nonce");
                 return;
             };
             let msg_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -561,10 +736,8 @@ pub(super) fn setup_window_listeners(
                         .and_then(|v| v.as_str())
                         .unwrap_or("req")
                         .to_string();
-                    let url = payload.get("url").and_then(|v| v.as_str()).unwrap_or("");
-                    let target_tab = this.find_tab_by_url_or_current(url);
                     this.start_bergamot_translation_flow_for_tab(
-                        target_tab,
+                        Some(verified_tab),
                         &source_lang,
                         &target_lang,
                         &action,
@@ -577,7 +750,7 @@ pub(super) fn setup_window_listeners(
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_string();
-                    if request_id.is_empty() {
+                    if request_id.is_empty() || request_id.len() > 64 {
                         return;
                     }
                     let is_pivot = payload
@@ -593,6 +766,15 @@ pub(super) fn setup_window_listeners(
                                 .collect()
                         })
                         .unwrap_or_default();
+                    if pairs.is_empty()
+                        || pairs.len() > 4
+                        || !pairs
+                            .iter()
+                            .all(|p| crate::browser::translator::find_model_spec(p).is_some())
+                    {
+                        log::warn!("SECURITY ALERT: Blocked translateBatch with invalid pairs");
+                        return;
+                    }
                     let texts: Vec<String> = payload
                         .get("texts")
                         .and_then(|v| v.as_array())
@@ -602,19 +784,26 @@ pub(super) fn setup_window_listeners(
                                 .collect()
                         })
                         .unwrap_or_default();
-                    if let Some(tab) = this.current_tab() {
-                        if let Some(view) = tab.view() {
-                            this.translator_inflight_requests
-                                .borrow_mut()
-                                .insert(request_id.clone(), view);
-                            let js = crate::browser::translator::build_host_run_job_js(
-                                &request_id,
-                                &pairs,
-                                is_pivot,
-                                &texts,
-                            );
-                            this.dispatch_to_translator_host(js);
-                        }
+                    let total_text_bytes: usize = texts.iter().map(|s| s.len()).sum();
+                    if texts.is_empty() || texts.len() > 64 || total_text_bytes > 65_536 {
+                        log::warn!(
+                            "SECURITY ALERT: Blocked translateBatch exceeding batch limits (count={}, bytes={})",
+                            texts.len(),
+                            total_text_bytes
+                        );
+                        return;
+                    }
+                    if let Some(view) = verified_tab.view() {
+                        this.translator_inflight_requests
+                            .borrow_mut()
+                            .insert(request_id.clone(), view);
+                        let js = crate::browser::translator::build_host_run_job_js(
+                            &request_id,
+                            &pairs,
+                            is_pivot,
+                            &texts,
+                        );
+                        this.dispatch_to_translator_host(js);
                     }
                 }
                 "pageLanguageDetected" => {
@@ -623,17 +812,15 @@ pub(super) fn setup_window_listeners(
                         .and_then(|v| v.as_str())
                         .unwrap_or("en")
                         .to_string();
-                    let url = payload
-                        .get("url")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    if let Some(tab) = this.find_tab_by_url_or_current(&url) {
-                        *tab.detected_lang.borrow_mut() = Some(lang.clone());
-                        this.maybe_trigger_auto_translate(&tab, &lang, &url);
-                    }
+                    let url = verified_tab.logical_url();
+                    *verified_tab.detected_lang.borrow_mut() = Some(lang.clone());
+                    this.maybe_trigger_auto_translate(&verified_tab, &lang, &url);
                 }
-                "translationFinished" => {
+                "translationFinished"
+                    if this
+                        .current_tab()
+                        .is_some_and(|cur| Rc::ptr_eq(&cur, &verified_tab)) =>
+                {
                     this.translate_popover.mark_translated();
                     this.toast(crate::i18n::tr("translate_status_done"));
                 }
@@ -699,7 +886,7 @@ pub(super) fn setup_window_listeners(
                         );
                         view.evaluate_javascript(
                             &js,
-                            None,
+                            Some(crate::browser::engine::IPC_WORLD),
                             None,
                             None::<&gio::Cancellable>,
                             |_| {},
@@ -728,7 +915,7 @@ pub(super) fn setup_window_listeners(
                         );
                         view.evaluate_javascript(
                             &js,
-                            None,
+                            Some(crate::browser::engine::IPC_WORLD),
                             None,
                             None::<&gio::Cancellable>,
                             |_| {},
@@ -743,9 +930,9 @@ pub(super) fn setup_window_listeners(
     inner
         .engine
         .borrow()
-        .setup_reader_mode_listener(move |active, _url| {
+        .setup_reader_mode_listener(move |active, url| {
             if let Some(this) = weak_reader_ipc.upgrade() {
-                this.on_reader_mode_changed(active);
+                this.on_reader_mode_changed(active, url);
             }
         });
 
@@ -774,7 +961,9 @@ pub(super) fn setup_window_listeners(
                     } else {
                         url.to_string()
                     };
-                    if crate::storage::database::BrowserDatabase::validate_http_url(&full_url).is_none() {
+                    if crate::storage::database::BrowserDatabase::validate_http_url(&full_url)
+                        .is_none()
+                    {
                         log::warn!("SECURITY: Rejected non-http/https favorite URL: {full_url}");
                         return;
                     }
@@ -804,8 +993,14 @@ pub(super) fn setup_window_listeners(
                     let trimmed = url.trim_end_matches('/');
                     let with_slash = format!("{trimmed}/");
                     let c1 = this.db.delete_favorite_bookmark_by_url(url).unwrap_or(0);
-                    let c2 = this.db.delete_favorite_bookmark_by_url(trimmed).unwrap_or(0);
-                    let c3 = this.db.delete_favorite_bookmark_by_url(&with_slash).unwrap_or(0);
+                    let c2 = this
+                        .db
+                        .delete_favorite_bookmark_by_url(trimmed)
+                        .unwrap_or(0);
+                    let c3 = this
+                        .db
+                        .delete_favorite_bookmark_by_url(&with_slash)
+                        .unwrap_or(0);
                     if c1 > 0 || c2 > 0 || c3 > 0 {
                         deleted = true;
                     }
@@ -884,8 +1079,7 @@ pub(super) fn setup_window_listeners(
                 .flatten()
                 .unwrap_or_else(|| "dark".to_string());
             if saved == "system" || saved == "auto" {
-                let is_dark = mgr.is_dark();
-                this.sync_theme_classes(is_dark);
+                this.sync_theme_classes(mgr.is_dark());
             }
         }
     });
@@ -940,14 +1134,30 @@ pub(super) fn setup_window_listeners(
         if let Ok(Some(v)) = inner.db.get_setting("shield_fingerprint") {
             engine.set_anti_fingerprint(v != "false");
         }
+        let strict_fp = match inner.db.get_setting("shield_strict_fingerprint") {
+            Ok(Some(v)) => v == "true",
+            _ => matches!(
+                inner
+                    .db
+                    .get_setting("privacy_level")
+                    .ok()
+                    .flatten()
+                    .as_deref(),
+                Some("3") | Some("4")
+            ),
+        };
+        engine.set_strict_fingerprint(strict_fp);
+        if let Ok(Some(v)) = inner.db.get_setting("shield_standardize_language") {
+            engine.set_standardize_language(v == "true");
+        }
         if let Ok(Some(v)) = inner.db.get_setting("shield_itp") {
-            engine.network_manager().set_itp_enabled(v != "false");
+            engine.set_itp_enabled(v != "false");
         }
         if let Ok(Some(v)) = inner.db.get_setting("shield_https_only") {
             engine.set_https_only(v != "false");
         }
         if let Ok(Some(v)) = inner.db.get_setting("cookie_policy") {
-            engine.network_manager().set_cookie_policy(&v);
+            engine.set_cookie_policy(&v);
         }
     }
 

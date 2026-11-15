@@ -302,7 +302,7 @@ impl Inner {
                     .map(|h| h.strip_prefix("www.").unwrap_or(h).to_string())
             })
             .unwrap_or_default();
-        let (adblock_active, fingerprint_active) = if !domain.is_empty() {
+        let (adblock_active, mut fingerprint_active) = if !domain.is_empty() {
             match self.db.get_site_privacy_exception(&domain) {
                 Ok(Some(ex)) => (!ex.disable_adblock, !ex.disable_fingerprint),
                 _ => (true, true),
@@ -310,6 +310,15 @@ impl Inner {
         } else {
             (true, true)
         };
+        if fingerprint_active
+            && self.current_tab().is_some_and(|t| t.is_private)
+            && self
+                .engine
+                .borrow()
+                .is_fingerprint_disabled_for_url_with_privacy(&url, true)
+        {
+            fingerprint_active = false;
+        }
         let tracker_list: Vec<String> = if let Some(tab) = self.current_tab() {
             tab.blocked_trackers.borrow().clone()
         } else {
@@ -323,6 +332,7 @@ impl Inner {
             tracker_count,
             &tracker_list,
         );
+        self.update_compat_banner();
     }
 
     pub(super) fn current_search_engine(&self) -> String {

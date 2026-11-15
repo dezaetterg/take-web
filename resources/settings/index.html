@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{settings.title}}</title>
     <link rel="stylesheet" href="settings.css">
+    <script id="takeweb-i18n-data" type="application/json">{{locales_json}}</script>
 </head>
 <body>
     <div class="settings-app">
@@ -399,6 +400,32 @@
 
                         <div class="setting-row">
                             <div class="setting-info">
+                                <span class="setting-name">{{settings.strict_fingerprint_title}}</span>
+                                <span class="setting-desc">{{settings.strict_fingerprint_desc}}</span>
+                            </div>
+                            <div class="setting-control">
+                                <label class="switch">
+                                    <input type="checkbox" id="shield-strict-fingerprint">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <span class="setting-name">{{settings.standardize_language_title}}</span>
+                                <span class="setting-desc">{{settings.standardize_language_desc}}</span>
+                            </div>
+                            <div class="setting-control">
+                                <label class="switch">
+                                    <input type="checkbox" id="shield-standardize-language">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
                                 <span class="setting-name">{{settings.itp_title}}</span>
                                 <span class="setting-desc">{{settings.itp_desc}}</span>
                             </div>
@@ -600,14 +627,6 @@
                                                 <svg class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
                                                 <div class="option-text-group">
                                                     <span class="option-name">{{settings.theme_light}}</span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div class="custom-select-option" role="option" data-value="purple">
-                                            <div class="option-main">
-                                                <svg class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 14.93V17a1 1 0 0 1-2 0v-.07A8.006 8.006 0 0 1 4.07 10H5a1 1 0 0 1 0-2h-.93A8.006 8.006 0 0 1 11 4.07V5a1 1 0 0 1 2 0v-.93A8.006 8.006 0 0 1 19.93 11H19a1 1 0 0 1 0 2h.93A8.006 8.006 0 0 1 13 16.93z"/></svg>
-                                                <div class="option-text-group">
-                                                    <span class="option-name">{{settings.theme_purple}}</span>
                                                 </div>
                                             </div>
                                         </div>

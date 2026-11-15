@@ -66,7 +66,10 @@
                 window.webkit.messageHandlers &&
                 window.webkit.messageHandlers.takeTranslate
             ) {
-                window.webkit.messageHandlers.takeTranslate.postMessage(JSON.stringify(payload));
+                const msg = Object.assign({}, payload, {
+                    nonce: window.__TAKE_TAB_NONCE__ || ''
+                });
+                window.webkit.messageHandlers.takeTranslate.postMessage(JSON.stringify(msg));
                 return true;
             }
         } catch (err) {

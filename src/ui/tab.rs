@@ -39,7 +39,7 @@ pub struct BrowserTab {
     pub discarded_state: RefCell<Option<DiscardedTabState>>,
     /// WebKit reports no URI until the provisional load starts, so remember what was asked for.
     requested_url: Rc<RefCell<String>>,
-    pub is_crashed: Cell<Option<WebProcessTerminationReason>>,
+    pub is_crashed: Rc<Cell<Option<WebProcessTerminationReason>>>,
     pub is_private: bool,
     pub detected_lang: RefCell<Option<String>>,
     pub auto_translated_for_uri: RefCell<Option<String>>,
@@ -48,6 +48,7 @@ pub struct BrowserTab {
     pub has_dirty_form: Cell<bool>,
     pub last_media_position: Cell<Option<f64>>,
     crash_retry: RefCell<Option<(String, Instant)>>,
+    pub web_process_group: Cell<u64>,
 }
 
 impl BrowserTab {
@@ -70,7 +71,13 @@ impl BrowserTab {
     }
 
     pub fn connect_internal_signals(&self, web_view: &WebView) {
-        Self::connect_view_signals(&self.page, web_view, self.is_private, &self.requested_url);
+        Self::connect_view_signals(
+            &self.page,
+            web_view,
+            self.is_private,
+            &self.requested_url,
+            &self.is_crashed,
+        );
     }
 
     /// Adds a tab at the end of the strip (or right after `parent`, which also makes
@@ -123,8 +130,9 @@ impl BrowserTab {
             .map(|u| BrowserEngine::logical_url(&u))
             .unwrap_or_default();
         let requested_url = Rc::new(RefCell::new(initial_url));
+        let is_crashed = Rc::new(Cell::new(None));
         if let Some(ref view) = web_view {
-            Self::connect_view_signals(&page, view, is_private, &requested_url);
+            Self::connect_view_signals(&page, view, is_private, &requested_url, &is_crashed);
         }
         Self {
             id,
@@ -133,7 +141,7 @@ impl BrowserTab {
             page,
             discarded_state: RefCell::new(None),
             requested_url,
-            is_crashed: Cell::new(None),
+            is_crashed,
             is_private,
             detected_lang: RefCell::new(None),
             auto_translated_for_uri: RefCell::new(None),
@@ -142,6 +150,7 @@ impl BrowserTab {
             has_dirty_form: Cell::new(false),
             last_media_position: Cell::new(None),
             crash_retry: RefCell::new(None),
+            web_process_group: Cell::new(Self::next_web_process_group()),
         }
     }
 
@@ -205,7 +214,7 @@ impl BrowserTab {
             page,
             discarded_state: RefCell::new(Some(discarded_state)),
             requested_url,
-            is_crashed: Cell::new(None),
+            is_crashed: Rc::new(Cell::new(None)),
             is_private,
             detected_lang: RefCell::new(None),
             auto_translated_for_uri: RefCell::new(None),
@@ -214,7 +223,25 @@ impl BrowserTab {
             has_dirty_form: Cell::new(false),
             last_media_position: Cell::new(None),
             crash_retry: RefCell::new(None),
+            web_process_group: Cell::new(Self::next_web_process_group()),
         }
+    }
+
+    pub fn next_web_process_group() -> u64 {
+        static PROCESS_GROUP_COUNTER: AtomicU64 = AtomicU64::new(1);
+        PROCESS_GROUP_COUNTER.fetch_add(1, Ordering::SeqCst)
+    }
+
+    /// Returns true if another live (non-discarded, live WebView) tab still shares `group_id`.
+    /// Prevents `terminate_web_process()` on a closed/discarded popup from killing its opener tab.
+    pub fn any_live_peer_in_process_group(
+        group_id: u64,
+        excluded_tab_id: u64,
+        peers: impl IntoIterator<Item = (u64, u64, bool)>,
+    ) -> bool {
+        peers.into_iter().any(|(tab_id, peer_group, is_live)| {
+            tab_id != excluded_tab_id && peer_group == group_id && is_live
+        })
     }
 
     pub fn display_title_for_url(url: &str) -> String {
@@ -273,7 +300,8 @@ impl BrowserTab {
             .map(|u| BrowserEngine::logical_url(&u))
             .unwrap_or_default();
         let requested_url = Rc::new(RefCell::new(initial_url));
-        Self::connect_view_signals(&page, &web_view, is_private, &requested_url);
+        let is_crashed = Rc::new(Cell::new(None));
+        Self::connect_view_signals(&page, &web_view, is_private, &requested_url, &is_crashed);
 
         Self {
             id,
@@ -282,7 +310,7 @@ impl BrowserTab {
             page,
             discarded_state: RefCell::new(None),
             requested_url,
-            is_crashed: Cell::new(None),
+            is_crashed,
             is_private,
             detected_lang: RefCell::new(None),
             auto_translated_for_uri: RefCell::new(None),
@@ -291,6 +319,7 @@ impl BrowserTab {
             has_dirty_form: Cell::new(false),
             last_media_position: Cell::new(None),
             crash_retry: RefCell::new(None),
+            web_process_group: Cell::new(Self::next_web_process_group()),
         }
     }
 
@@ -335,6 +364,7 @@ impl BrowserTab {
         web_view: &WebView,
         is_private: bool,
         requested_url: &Rc<RefCell<String>>,
+        is_crashed: &Rc<Cell<Option<WebProcessTerminationReason>>>,
     ) {
         Self::attach_ctrl_scroll_zoom(web_view);
 
@@ -364,10 +394,11 @@ impl BrowserTab {
                     page.invalidate_thumbnail();
                     let is_dark = libadwaita::StyleManager::default().is_dark();
                     let theme_str = if is_dark { "dark" } else { "light" };
+                    let internal_guard = "document.documentElement && (location.protocol === 'take:' || location.protocol === 'about:' || document.documentElement.hasAttribute('data-take-error'))";
                     let js = if is_private {
-                        format!("if (document.documentElement) {{ document.documentElement.setAttribute('data-theme', '{theme_str}'); document.documentElement.setAttribute('data-private', 'true'); if (document.body) document.body.classList.add('private-session'); }}")
+                        format!("if ({internal_guard}) {{ document.documentElement.setAttribute('data-theme', '{theme_str}'); document.documentElement.setAttribute('data-private', 'true'); if (document.body) document.body.classList.add('private-session'); }}")
                     } else {
-                        format!("if (document.documentElement) document.documentElement.setAttribute('data-theme', '{theme_str}');")
+                        format!("if ({internal_guard}) document.documentElement.setAttribute('data-theme', '{theme_str}');")
                     };
                     view.evaluate_javascript(&js, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
                 }
@@ -415,12 +446,19 @@ impl BrowserTab {
         ));
 
         let load_retry: Rc<RefCell<Option<(String, Instant)>>> = Rc::new(RefCell::new(None));
+        let crashed_flag = Rc::clone(is_crashed);
         web_view.connect_load_failed(clone!(
             #[weak]
             page,
             #[upgrade_or]
             false,
             move |view, _event, failing_uri, error| {
+                // If the WebProcess just terminated (e.g., OOM ExceededMemoryLimit),
+                // keep the crash banner visible and do not auto-retry into an OOM loop.
+                if crashed_flag.get().is_some() {
+                    page.set_loading(false);
+                    return false;
+                }
                 let domain = error.domain().as_str();
                 let code = error.code();
                 let msg_lower = error.message().to_lowercase();
@@ -738,5 +776,31 @@ mod tests {
         assert_eq!(BrowserTab::compute_next_zoom(3.0, -1.0), Some(3.0));
         assert_eq!(BrowserTab::compute_next_zoom(0.3, 1.0), Some(0.3));
         assert_eq!(BrowserTab::compute_next_zoom(1.0, 0.0), None);
+    }
+
+    #[test]
+    fn test_web_process_group_live_peer_guard() {
+        let g1 = BrowserTab::next_web_process_group();
+        let g2 = BrowserTab::next_web_process_group();
+        assert_ne!(g1, g2);
+
+        // Popup (tab 2) closing while opener (tab 1) in same process group g1 is live -> keep process!
+        assert!(BrowserTab::any_live_peer_in_process_group(
+            g1,
+            2,
+            [(1, g1, true), (3, g2, true)],
+        ));
+        // Closing opener (tab 1) after popup (tab 2) was already removed -> safe to terminate!
+        assert!(!BrowserTab::any_live_peer_in_process_group(
+            g1,
+            1,
+            [(3, g2, true)],
+        ));
+        // Peer sharing group is already discarded (is_live=false) -> safe to terminate!
+        assert!(!BrowserTab::any_live_peer_in_process_group(
+            g1,
+            2,
+            [(1, g1, false), (3, g2, true)],
+        ));
     }
 }

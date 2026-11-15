@@ -798,22 +798,69 @@ banner.take-crash-banner button:hover {
    Session Restore Banner
    ========================================================================== */
 
-banner.take-restore-banner {
-    background-color: rgba(10, 132, 255, 0.14);
+.take-restore-banner,
+.take-compat-banner {
     border: none;
+    color: @take_text_primary;
+    padding: 6px 12px;
+    min-height: 36px;
+}
+
+.take-restore-banner {
+    background-color: rgba(10, 132, 255, 0.14);
+}
+
+.take-restore-label,
+.take-compat-label {
+    font-weight: 700;
     color: @take_text_primary;
 }
 
-banner.take-restore-banner button {
+.take-restore-confirm-btn {
     background-color: @take_accent;
     color: #ffffff;
     font-weight: 600;
     border-radius: 7px;
     padding: 4px 14px;
+    border: none;
 }
 
-banner.take-restore-banner button:hover {
+.take-restore-confirm-btn:hover {
     background-color: #2b95ff;
+}
+
+.take-restore-dismiss-btn {
+    background-color: rgba(255, 255, 255, 0.10);
+    color: @take_text_primary;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 4px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.take-restore-dismiss-btn:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+/* ==========================================================================
+   Site Compatibility Banner
+   ========================================================================== */
+
+.take-compat-banner {
+    background-color: rgba(255, 159, 10, 0.16);
+}
+
+.take-compat-confirm-btn {
+    background-color: #ff9f0a;
+    color: #111111;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 4px 14px;
+    border: none;
+}
+
+.take-compat-confirm-btn:hover {
+    background-color: #ffb340;
 }
 
 /* ==========================================================================
@@ -1542,11 +1589,6 @@ window.take-browser-window.light-mode .take-web-view popover separator,
 popover.menu.light-mode separator {
     background-color: rgba(0, 0, 0, 0.08);
 }
-    background-color: #ffffff;
-    color: #1f2328;
-    border: 1px solid rgba(0, 0, 0, 0.12);
-    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.15);
-}
 
 popover.light-mode > arrow,
 popover.take-app-menu-popover.light-mode > arrow,
@@ -2103,22 +2145,6 @@ popover.take-sleeping-tabs-popover > contents {
     box-shadow: 0 4px 14px rgba(248, 81, 73, 0.25);
 }
 
-/* Private browsing mode window and chrome accents */
-.take-browser-window.take-private-mode headerbar {
-    background: linear-gradient(180deg, rgba(74, 25, 120, 0.35) 0%, rgba(20, 16, 28, 0.95) 100%);
-    border-bottom: 1px solid rgba(163, 113, 247, 0.3);
-}
-
-.take-browser-window.take-private-mode .take-tab-bar {
-    background-color: rgba(26, 18, 38, 0.92);
-    border-bottom: 1px solid rgba(163, 113, 247, 0.2);
-}
-
-.take-browser-window.take-private-mode .take-address-capsule {
-    border-color: rgba(163, 113, 247, 0.4);
-    box-shadow: 0 0 0 1px rgba(163, 113, 247, 0.15);
-}
-
 /* Security Button in Address Capsule */
 .take-security-button {
     background: transparent;
@@ -2337,7 +2363,6 @@ switch.take-shield-switch:checked {
 
 popover.take-translate-popover > contents {
     min-width: 275px;
-    max-width: 295px;
     padding: 10px 12px;
     border-radius: 14px;
     background-color: #1a1d24;

@@ -903,32 +903,6 @@ body.light-mode {
     filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.12));
 }
 
-:root[data-theme="purple"] {
-    --bg-main: radial-gradient(ellipse at 50% 10%, #26113b 0%, #160c28 50%, #0d0718 100%);
-    --bg-sidebar: rgba(22, 12, 40, 0.98);
-    --bg-card: rgba(255, 255, 255, 0.05);
-    --bg-card-hover: rgba(255, 255, 255, 0.09);
-    --border-card: rgba(186, 126, 255, 0.16);
-    --border-card-hover: rgba(186, 126, 255, 0.35);
-    --text-primary: #ffffff;
-    --text-secondary: #c4b5fd;
-    --accent: #a855f7;
-    --accent-hover: #c084fc;
-    --accent-glow: rgba(168, 85, 247, 0.35);
-}
-
-:root[data-theme="purple"] html,
-:root[data-theme="purple"] body {
-    background-color: #0d0718 !important;
-}
-
-:root[data-theme="purple"] .settings-sidebar,
-:root[data-theme="purple"] .take-settings-sidebar {
-    background: #160c28 !important;
-    border-right: 1px solid rgba(186, 126, 255, 0.16) !important;
-    contain: paint;
-}
-
 :root[data-theme="light"] .nav-item {
     color: #57606a;
 }

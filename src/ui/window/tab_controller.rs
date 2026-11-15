@@ -32,6 +32,32 @@ thread_local! {
 impl Inner {
     // ---- tab lifecycle -------------------------------------------------
 
+    fn has_live_process_group_peer(&self, group_id: u64, excluded_tab_id: u64) -> bool {
+        let tabs = self.tabs.borrow();
+        BrowserTab::any_live_peer_in_process_group(
+            group_id,
+            excluded_tab_id,
+            tabs.iter().map(|other| {
+                let is_live = !other.is_discarded()
+                    && other
+                        .web_view
+                        .try_borrow()
+                        .map(|v| v.is_some())
+                        .unwrap_or(true);
+                (other.id, other.web_process_group.get(), is_live)
+            }),
+        )
+    }
+
+    fn schedule_view_process_cleanup(view: webkit6::WebView, terminate_process: bool) {
+        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+            if terminate_process {
+                view.terminate_web_process();
+            }
+            crate::browser::performance::trim_process_memory();
+        });
+    }
+
     pub(super) fn open_tab(
         self: &Rc<Self>,
         url: &str,
@@ -214,8 +240,6 @@ impl Inner {
             self.memory_manager.switch_to_tab(tab.id);
         }
 
-        self.window.add_css_class("take-private-mode");
-        self.header.container.add_css_class("take-private-mode");
         self.overview_dock.set_private_mode(true);
         self.sidebar.set_anonymous_mode(true);
 
@@ -259,8 +283,6 @@ impl Inner {
             self.memory_manager.switch_to_tab(tab.id);
         }
 
-        self.window.remove_css_class("take-private-mode");
-        self.header.container.remove_css_class("take-private-mode");
         self.overview_dock.set_private_mode(false);
         self.sidebar.set_anonymous_mode(false);
 
@@ -402,11 +424,9 @@ impl Inner {
         self.memory_manager.unregister_tab(tab.id);
         tab.container.remove(&view);
 
-        // Schedule safe deferred termination of the discarded tab web process
-        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
-            view.terminate_web_process();
-            crate::browser::performance::trim_process_memory();
-        });
+        let terminate_process =
+            !self.has_live_process_group_peer(tab.web_process_group.get(), tab.id);
+        Self::schedule_view_process_cleanup(view, terminate_process);
 
         *tab.discarded_state.borrow_mut() = Some(crate::ui::tab::DiscardedTabState {
             url: url.clone(),
@@ -477,6 +497,8 @@ impl Inner {
         } else {
             self.engine.borrow().create_web_view()
         };
+        tab.web_process_group
+            .set(BrowserTab::next_web_process_group());
 
         new_view.add_css_class("take-web-view");
         if is_priv {
@@ -708,6 +730,7 @@ impl Inner {
                 *tab_load.auto_translated_for_uri.borrow_mut() = None;
                 if let Some(this) = if_selected(&weak, &page_load) {
                     this.update_crash_banner(None);
+                    this.update_compat_banner();
                     this.permission_bar.dismiss_all();
                     this.translate_popover.reset_for_navigation();
                     this.refresh_shield_popover();
@@ -731,12 +754,23 @@ impl Inner {
                     let effective = tab_load.logical_url();
                     this.engine.borrow().apply_settings_for_uri(view, &effective);
                 }
+                if let Some(this) = if_selected(&weak, &page_load) {
+                    this.update_compat_banner();
+                }
+            }
+
+            if event == LoadEvent::Redirected {
+                if let (Some(this), Some(uri)) = (weak.upgrade(), view.uri()) {
+                    this.engine.borrow().apply_settings_for_uri(view, &uri);
+                }
+                if let Some(this) = if_selected(&weak, &page_load) {
+                    this.update_compat_banner();
+                }
             }
 
             if event == LoadEvent::Committed || event == LoadEvent::Finished {
                 if let Some(this) = weak.upgrade() {
-                    let theme_str = if this.is_dark() { "dark" } else { "light" };
-                    let js = format!("if (document.documentElement) document.documentElement.setAttribute('data-theme', '{theme_str}');");
+                    let js = this.current_data_theme_js();
                     view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
                 }
             }
@@ -928,6 +962,20 @@ impl Inner {
         let weak = Rc::downgrade(self);
         let opener_page = page_weak.clone();
         view.connect_create(move |opener, nav_action| {
+            let opener_uri = opener.uri().map(|u| u.to_string()).unwrap_or_default();
+            let target_uri = nav_action
+                .request()
+                .and_then(|r| r.uri())
+                .map(|u| u.to_string())
+                .unwrap_or_default();
+            if (target_uri.starts_with("take://") && !opener_uri.starts_with("take://"))
+                || (target_uri.starts_with("file://") && !opener_uri.starts_with("file://"))
+            {
+                log::warn!(
+                    "SECURITY ALERT: Blocked untrusted window.open({target_uri}) from {opener_uri}"
+                );
+                return None;
+            }
             let this = weak.upgrade()?;
             let parent = opener_page.upgrade();
             let is_priv = this.is_private_mode.get();
@@ -947,6 +995,10 @@ impl Inner {
             } else {
                 BrowserTab::from_web_view(web_view.clone(), target_view, parent.as_ref())
             });
+            if let Some(parent_tab) = parent.as_ref().and_then(|p| this.tab_for_page(p)) {
+                tab.web_process_group
+                    .set(parent_tab.web_process_group.get());
+            }
             this.is_creating_tab.set(false);
             this.register_tab(&tab);
             let select = nav_action.mouse_button() != 2;
@@ -984,6 +1036,10 @@ impl Inner {
                 PolicyDecisionType::NavigationAction => {
                     if let Some(nav_decision) = decision.downcast_ref::<NavigationPolicyDecision>() {
                         let nav_action = nav_decision.navigation_action();
+                        let is_redirect = nav_action
+                            .as_ref()
+                            .map(|a| a.is_redirect())
+                            .unwrap_or(false);
                         let is_middle_click = nav_action
                             .as_ref()
                             .map(|a| a.mouse_button() == 2)
@@ -1012,13 +1068,16 @@ impl Inner {
                                     .unwrap_or(false);
                                 let req_url_current = tab_policy.requested_url();
                                 let logical_url_current = tab_policy.logical_url();
+                                let logical_target = crate::browser::BrowserEngine::logical_url(&uri);
                                 let is_explicit_tab_request = (!req_url_current.is_empty()
                                     && (req_url_current == uri.as_str()
+                                        || req_url_current == logical_target.as_str()
                                         || NetworkManager::enforce_https_upgrade(&req_url_current)
                                             .as_deref()
                                             == Some(uri.as_str())))
                                     || (!logical_url_current.is_empty()
                                         && (logical_url_current == uri.as_str()
+                                            || logical_url_current == logical_target.as_str()
                                             || NetworkManager::enforce_https_upgrade(&logical_url_current)
                                                 .as_deref()
                                                 == Some(uri.as_str())));
@@ -1080,37 +1139,58 @@ impl Inner {
                                     return true;
                                 }
 
-                                // 2. Block web pages from navigating to internal scheme via link clicks or form submissions
+                                // 2. Block web pages from navigating or redirecting to internal scheme via any navigation type
                                 if uri.starts_with("take://") {
-                                    let is_external_link = !is_from_internal_page
-                                        && !current_view_uri.is_empty()
-                                        && (nav_type == Some(webkit6::NavigationType::LinkClicked)
-                                            || nav_type == Some(webkit6::NavigationType::FormSubmitted)
-                                            || nav_type == Some(webkit6::NavigationType::FormResubmitted));
-                                    if is_external_link {
+                                    let is_allowed_internal = is_from_internal_page
+                                        || is_explicit_tab_request
+                                        || current_view_uri.is_empty()
+                                        || nav_type == Some(webkit6::NavigationType::BackForward)
+                                        || nav_type == Some(webkit6::NavigationType::Reload);
+                                    if !is_allowed_internal {
                                         log::warn!("SECURITY ALERT: Blocked untrusted external navigation to internal URI: {uri} from {current_view_uri}");
                                         decision.ignore();
                                         return true;
                                     }
                                 }
 
-                                let effective_uri = if (is_main_frame || is_from_internal_page) && is_get_method {
+                                let https_only = weak_policy
+                                    .upgrade()
+                                    .is_none_or(|this| this.engine.borrow().is_https_only());
+                                let effective_uri = if https_only
+                                    && (is_main_frame || is_from_internal_page)
+                                    && is_get_method
+                                {
                                     NetworkManager::enforce_https_upgrade(&uri)
                                         .unwrap_or_else(|| uri.to_string())
                                 } else {
                                     uri.to_string()
                                 };
 
+                                let is_oauth_or_auth = UrlCleaner::is_auth_or_oauth_url(uri.as_str())
+                                    || UrlCleaner::is_auth_or_oauth_url(&effective_uri);
+                                let can_rewrite_navigation = !is_redirect
+                                    && !is_oauth_or_auth
+                                    && (nav_type == Some(webkit6::NavigationType::LinkClicked)
+                                        || is_from_internal_page);
+
                                 if let Some(this) = weak_policy.upgrade() {
+                                    let current_page_adblock_off = !current_view_uri.is_empty()
+                                        && this.engine.borrow().is_adblock_disabled_for_url(&current_view_uri);
                                     let is_hardened = this.engine.borrow().current_profile().enables_url_tracking_protection()
-                                        && !this.engine.borrow().is_adblock_disabled_for_url(&effective_uri);
-                                    let cleaned_uri = if is_hardened && (is_main_frame || is_from_internal_page) && is_get_method {
+                                        && !this.engine.borrow().is_adblock_disabled_for_url(&effective_uri)
+                                        && !current_page_adblock_off;
+                                    let cleaned_uri = if is_hardened
+                                        && !is_oauth_or_auth
+                                        && can_rewrite_navigation
+                                        && is_get_method
+                                    {
                                         let cleaned = UrlCleaner::clean_url(&effective_uri);
                                         if cleaned.is_some() {
                                             if let Ok(parsed_u) = url::Url::parse(&effective_uri) {
                                                 if let Some(h) = parsed_u.host_str() {
-                                                    if !tab_policy.is_private {
-                                                        this.record_tracker_blocked(h, "URL Tracking Protection");
+                                                    let is_priv = tab_policy.is_private;
+                                                    this.record_tracker_blocked(h, "URL Tracking Protection", is_priv);
+                                                    if !is_priv {
                                                         this.refresh_privacy_pages();
                                                     }
                                                 }
@@ -1128,13 +1208,22 @@ impl Inner {
                                         }
                                         this.engine.borrow().apply_settings_for_uri(view, &final_target);
                                     }
-                                    if (is_main_frame || is_from_internal_page) && is_get_method && final_target != uri.as_str() {
+                                    if can_rewrite_navigation
+                                        && (is_main_frame || is_from_internal_page)
+                                        && is_get_method
+                                        && final_target != uri.as_str()
+                                        && !UrlCleaner::is_auth_or_oauth_url(&final_target)
+                                    {
                                         log::info!("Navigation policy rewrite: {uri} -> {final_target}");
                                         decision.ignore();
                                         view.load_uri(&final_target);
                                         return true;
                                     }
-                                } else if (is_main_frame || is_from_internal_page) && is_get_method && effective_uri != uri.as_str() {
+                                } else if can_rewrite_navigation
+                                    && (is_main_frame || is_from_internal_page)
+                                    && is_get_method
+                                    && effective_uri != uri.as_str()
+                                {
                                     log::info!("HTTPS-Only: upgrading in-flight navigation from {uri} to {effective_uri}");
                                     tab_policy.set_requested_url(&effective_uri);
                                     decision.ignore();
@@ -1355,10 +1444,7 @@ impl Inner {
             self.exit_private_browsing();
             self.private_tab_view.close_page_finish(page, true);
             if let Some(view) = maybe_view {
-                glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
-                    view.terminate_web_process();
-                    crate::browser::performance::trim_process_memory();
-                });
+                Self::schedule_view_process_cleanup(view, true);
             }
             self.toast(crate::i18n::tr("app.all_private_tabs_closed"));
             return;
@@ -1403,9 +1489,11 @@ impl Inner {
 
         let maybe_view = if let Some(tab) = self.tab_for_page(page) {
             self.memory_manager.unregister_tab(tab.id);
+            let closing_id = tab.id;
+            let closing_group = tab.web_process_group.get();
             if let Some(view) = tab.web_view.borrow_mut().take() {
                 tab.container.remove(&view);
-                Some(view)
+                Some((closing_id, closing_group, view))
             } else {
                 None
             }
@@ -1418,11 +1506,9 @@ impl Inner {
         } else {
             self.normal_tab_view.close_page_finish(page, true);
         }
-        if let Some(view) = maybe_view {
-            glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
-                view.terminate_web_process();
-                crate::browser::performance::trim_process_memory();
-            });
+        if let Some((closing_id, closing_group, view)) = maybe_view {
+            let terminate_process = !self.has_live_process_group_peer(closing_group, closing_id);
+            Self::schedule_view_process_cleanup(view, terminate_process);
         }
     }
 
@@ -1544,6 +1630,7 @@ impl Inner {
                     }
                     this.enforce_max_live_tabs();
                     this.update_crash_banner(tab.crashed_reason());
+                    this.update_compat_banner();
                     this.memory_manager.switch_to_tab(tab.id);
                     if let Some(view) = tab.view() {
                         view.queue_draw();
@@ -1557,6 +1644,7 @@ impl Inner {
                     }
                 } else {
                     this.update_crash_banner(None);
+                    this.update_compat_banner();
                     if this.find_bar.is_visible() {
                         this.find_bar.update_view(None);
                     }

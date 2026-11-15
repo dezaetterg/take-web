@@ -392,7 +392,8 @@ impl MemoryManager {
             };
 
             if let Some((view, uri_str)) = view_and_uri {
-                let discarded = Self::hibernate_tab_internal(id, &view, &uri_str, &self.discard_callback);
+                let discarded =
+                    Self::hibernate_tab_internal(id, &view, &uri_str, &self.discard_callback);
                 if discarded {
                     let mut tabs = self.tabs.borrow_mut();
                     if let Some(tab) = tabs.get_mut(&id) {
@@ -468,7 +469,9 @@ impl MemoryManager {
         };
         if ok {
             crate::browser::performance::trim_process_memory();
-            log::info!("MemoryManager: Tab id={id} ({uri_str}) -> Deep Hibernation (Tab Discarded)");
+            log::info!(
+                "MemoryManager: Tab id={id} ({uri_str}) -> Deep Hibernation (Tab Discarded)"
+            );
         }
         ok
     }
@@ -500,11 +503,16 @@ impl MemoryManager {
                 scroll_x,
                 scroll_y,
             } => {
-                log::info!("MemoryManager: Restoring hibernated tab id={id} -> reloading {saved_url}");
+                log::info!(
+                    "MemoryManager: Restoring hibernated tab id={id} -> reloading {saved_url}"
+                );
                 view.load_uri(&saved_url);
                 if scroll_x > 0 || scroll_y > 0 {
                     let js = format!("window.scrollTo({scroll_x}, {scroll_y});");
-                    view.connect_load_changed(move |v, event| {
+                    let sig_id: Rc<std::cell::Cell<Option<glib::SignalHandlerId>>> =
+                        Rc::new(std::cell::Cell::new(None));
+                    let sig_id_cb = sig_id.clone();
+                    let handler = view.connect_load_changed(move |v, event| {
                         if event == webkit6::LoadEvent::Finished {
                             v.evaluate_javascript(
                                 &js,
@@ -513,8 +521,12 @@ impl MemoryManager {
                                 None::<&gtk4::gio::Cancellable>,
                                 |_| {},
                             );
+                            if let Some(id) = sig_id_cb.take() {
+                                v.disconnect(id);
+                            }
                         }
                     });
+                    sig_id.set(Some(handler));
                 }
             }
             TabSuspensionState::LightSuspended => {
@@ -554,8 +566,7 @@ impl MemoryManager {
                 .filter(|(_, tab)| tab.is_suspended())
                 .map(|(&id, tab)| {
                     let view = tab.view.clone();
-                    let prev_state =
-                        std::mem::replace(&mut tab.state, TabSuspensionState::Active);
+                    let prev_state = std::mem::replace(&mut tab.state, TabSuspensionState::Active);
                     let was_muted = std::mem::take(&mut tab.was_muted_by_manager);
                     tab.last_suspended = None;
                     (id, view, prev_state, was_muted)

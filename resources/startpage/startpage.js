@@ -335,9 +335,7 @@ function initCustomization() {
     }
 
     const savedType = localStorage.getItem('takeweb_wallpaper_type');
-    if (isPrivateSession && (!savedType || savedType === 'none')) {
-        applyWallpaper('preset', 'purple_hills.png');
-    } else if (savedType === 'custom' && savedCustomPhoto) {
+    if (savedType === 'custom' && savedCustomPhoto) {
         applyWallpaper('custom', savedCustomPhoto);
     } else if (savedType === 'preset') {
         const presetUrl = localStorage.getItem('takeweb_wallpaper_preset_url');

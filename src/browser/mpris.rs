@@ -330,11 +330,18 @@ impl MprisController {
     pub fn update_playback(&self, status: PlaybackStatus, title: &str, artist: &str, url: &str) {
         let new_state = MediaState {
             status,
-            title: title.to_string(),
-            artist: artist.to_string(),
-            url: url.to_string(),
+            title: truncate_utf8(title, 256),
+            artist: truncate_utf8(artist, 256),
+            url: truncate_utf8(url, 2048),
         };
         let _ = self.update_tx.send(new_state);
+    }
+}
+
+fn truncate_utf8(s: &str, max_chars: usize) -> String {
+    match s.char_indices().nth(max_chars) {
+        Some((idx, _)) => s[..idx].to_string(),
+        None => s.to_string(),
     }
 }
 
@@ -382,10 +389,14 @@ pub const MEDIA_LISTENER_SCRIPT: &str = r#"
         }
     }, true);
 
-    function checkFormDirty() {
+    let lastDirtyState = null;
+    let formCheckTimer = null;
+
+    function checkFormDirtyNow() {
+        formCheckTimer = null;
         try {
             if (!window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers.takeMedia) return;
-            const inputs = document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]), textarea, [contenteditable="true"]');
+            const inputs = document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]), textarea, [contenteditable="true"], [contenteditable=""]');
             let isDirty = false;
             for (let i = 0; i < inputs.length; i++) {
                 const el = inputs[i];
@@ -394,11 +405,16 @@ pub const MEDIA_LISTENER_SCRIPT: &str = r#"
                         isDirty = true;
                         break;
                     }
-                } else if (el.isContentEditable && el.innerText && el.innerText.trim().length > 0) {
-                    isDirty = true;
-                    break;
+                } else if (el.isContentEditable) {
+                    const txt = el.textContent;
+                    if (txt && txt.trim().length > 0) {
+                        isDirty = true;
+                        break;
+                    }
                 }
             }
+            if (isDirty === lastDirtyState) return;
+            lastDirtyState = isDirty;
             window.webkit.messageHandlers.takeMedia.postMessage(JSON.stringify({
                 event: 'form_state',
                 dirty: isDirty,
@@ -407,13 +423,18 @@ pub const MEDIA_LISTENER_SCRIPT: &str = r#"
         } catch (_) {}
     }
 
-    document.addEventListener('input', checkFormDirty, true);
-    document.addEventListener('change', checkFormDirty, true);
+    function scheduleFormCheck() {
+        if (formCheckTimer !== null) return;
+        formCheckTimer = setTimeout(checkFormDirtyNow, 250);
+    }
+
+    document.addEventListener('input', scheduleFormCheck, true);
+    document.addEventListener('change', checkFormDirtyNow, true);
     document.addEventListener('submit', function() {
-        setTimeout(checkFormDirty, 100);
+        setTimeout(checkFormDirtyNow, 100);
     }, true);
     document.addEventListener('reset', function() {
-        setTimeout(checkFormDirty, 100);
+        setTimeout(checkFormDirtyNow, 100);
     }, true);
 })();
 "#;
