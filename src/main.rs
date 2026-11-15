@@ -82,9 +82,9 @@ fn main() -> glib::ExitCode {
     // Initialize locale based on saved user preference or system environment
     let db_path = glib::user_data_dir().join("takeweb/browser.db");
     let configured_lang = if db_path.exists() {
-        storage::database::BrowserDatabase::open(&db_path)
+        storage::database::BrowserDatabase::read_setting_readonly(&db_path, "ui_language")
             .ok()
-            .and_then(|db| db.get_setting("ui_language").ok().flatten())
+            .flatten()
     } else {
         None
     };

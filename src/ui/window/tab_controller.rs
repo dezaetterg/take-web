@@ -537,12 +537,15 @@ impl Inner {
 
     /// Enforces the LRU cap on live (non-discarded) WebViews.
     /// In normal browsing, scales live tabs to system RAM (8 to 20 live tabs) and requires
-    /// at least 600 seconds of inactivity before evicting a tab to avoid churning during active multitasking.
+    /// Keeps the live WebProcess count within `TAKEWEB_MAX_LIVE_TABS` (or RAM-based defaults)
+    /// while sparing the selected tab, audio tabs, and recently active tabs.
     pub(super) fn enforce_max_live_tabs(self: &Rc<Self>) {
-        let max_live_tabs: usize = match std::env::var("TAKEWEB_MAX_LIVE_TABS") {
-            Ok(v) => v.parse().unwrap_or(8),
-            Err(_) => Self::calculate_default_max_live_tabs(),
-        };
+        let explicit_cap = std::env::var("TAKEWEB_MAX_LIVE_TABS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok());
+        let max_live_tabs: usize = explicit_cap
+            .unwrap_or_else(Self::calculate_default_max_live_tabs)
+            .max(1);
 
         let tabs = self.tabs.borrow().clone();
         let selected_page = self.tab_view().selected_page();
@@ -558,10 +561,17 @@ impl Inner {
 
         let now = std::time::Instant::now();
         let is_low_memory = self.memory_manager.is_low_memory_mode();
-        let min_inactive_age = if is_low_memory {
-            std::time::Duration::from_secs(120)
+        let min_inactive_age = if let Some(secs) = std::env::var("TAKEWEB_MIN_INACTIVE_AGE_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+        {
+            std::time::Duration::from_secs(secs)
+        } else if explicit_cap.is_some() || total_live > max_live_tabs * 2 {
+            std::time::Duration::from_secs(5)
+        } else if is_low_memory || total_live > max_live_tabs {
+            std::time::Duration::from_secs(10)
         } else {
-            std::time::Duration::from_secs(2700)
+            std::time::Duration::from_secs(45)
         };
 
         // Candidates for discard: live, not selected, not playing audio, and inactive for at least min_inactive_age
@@ -583,7 +593,6 @@ impl Inner {
                 if !is_low_memory && tab.has_dirty_form.get() {
                     return false;
                 }
-                // Unless memory is critically low, spare tabs used within the last 600 seconds (or 60s in low memory)
                 if now.duration_since(tab.last_active.get()) < min_inactive_age {
                     return false;
                 }
@@ -610,11 +619,9 @@ impl Inner {
         let total_mb =
             crate::browser::performance::parse_meminfo_total_mb(&meminfo).unwrap_or(8192);
         if total_mb <= 4096 {
-            8
-        } else if total_mb <= 8192 {
-            14
+            3
         } else {
-            20
+            4
         }
     }
 

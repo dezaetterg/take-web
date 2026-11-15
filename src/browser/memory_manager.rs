@@ -7,14 +7,14 @@ use gtk4::prelude::*;
 use webkit6::prelude::*;
 use webkit6::WebView;
 
-/// Duration of inactivity before a background tab enters Light/Warm Suspend (10 minutes).
-pub const INACTIVE_TIMEOUT: Duration = Duration::from_secs(600);
-/// Duration after entering Suspend before a background tab enters Deep Hibernation / Discard (45 minutes).
-pub const HIBERNATION_TIMEOUT: Duration = Duration::from_secs(2700);
-/// Accelerated hibernation timeout under low memory or with many background tabs (10 minutes).
-pub const FAST_HIBERNATION_TIMEOUT: Duration = Duration::from_secs(600);
+/// Duration of inactivity before a background tab enters Light/Warm Suspend (3 minutes).
+pub const INACTIVE_TIMEOUT: Duration = Duration::from_secs(180);
+/// Duration after entering Suspend before a background tab enters Deep Hibernation / Discard (15 minutes).
+pub const HIBERNATION_TIMEOUT: Duration = Duration::from_secs(900);
+/// Accelerated hibernation timeout under low memory or with many background tabs (5 minutes).
+pub const FAST_HIBERNATION_TIMEOUT: Duration = Duration::from_secs(300);
 /// Periodic interval for checking tab activity and host memory.
-pub const POLL_INTERVAL_SECONDS: u32 = 15;
+pub const POLL_INTERVAL_SECONDS: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabSuspensionState {
@@ -60,6 +60,7 @@ impl TrackedTab {
 
 pub type LowMemoryCallback = Rc<dyn Fn(bool)>;
 pub type DiscardTabCallback = Rc<dyn Fn(u64) -> bool>;
+pub type TickCallback = Rc<dyn Fn()>;
 
 pub struct MemoryManager {
     tabs: Rc<RefCell<HashMap<u64, TrackedTab>>>,
@@ -68,6 +69,7 @@ pub struct MemoryManager {
     low_memory_mode: std::cell::Cell<bool>,
     low_mem_callback: RefCell<Option<LowMemoryCallback>>,
     discard_callback: RefCell<Option<DiscardTabCallback>>,
+    tick_callback: RefCell<Option<TickCallback>>,
 }
 
 impl MemoryManager {
@@ -83,6 +85,7 @@ impl MemoryManager {
             low_memory_mode: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
             discard_callback: RefCell::new(None),
+            tick_callback: RefCell::new(None),
         });
 
         mgr.start_timer();
@@ -103,14 +106,35 @@ impl MemoryManager {
         *self.timer_source.borrow_mut() = Some(source_id);
     }
 
+    /// Marks the previous active tab as background if it differs from `new_active_id`,
+    /// keeping `active_tab` synchronized across both registration and tab switches.
+    fn transition_previous_active_to_background(
+        tabs: &mut HashMap<u64, TrackedTab>,
+        active_tab: &RefCell<Option<u64>>,
+        new_active_id: u64,
+        now: Instant,
+    ) {
+        let mut active = active_tab.borrow_mut();
+        if let Some(prev_id) = *active {
+            if prev_id != new_active_id {
+                if let Some(prev_tab) = tabs.get_mut(&prev_id) {
+                    prev_tab.is_background = true;
+                    prev_tab.last_active = now;
+                }
+            }
+        }
+        *active = Some(new_active_id);
+    }
+
     /// Registers a newly opened tab.
     pub fn register_tab(&self, id: u64, view: &WebView, is_active: bool) {
+        let now = Instant::now();
         let mut tabs = self.tabs.borrow_mut();
         tabs.insert(
             id,
             TrackedTab {
                 view: view.downgrade(),
-                last_active: Instant::now(),
+                last_active: now,
                 last_suspended: None,
                 is_background: !is_active,
                 state: TabSuspensionState::Active,
@@ -119,7 +143,7 @@ impl MemoryManager {
         );
 
         if is_active {
-            *self.active_tab.borrow_mut() = Some(id);
+            Self::transition_previous_active_to_background(&mut tabs, &self.active_tab, id, now);
         }
 
         log::debug!(
@@ -142,26 +166,12 @@ impl MemoryManager {
 
     /// Called when the user switches to tab `id`.
     pub fn switch_to_tab(&self, id: u64) {
-        let prev_active = *self.active_tab.borrow();
         let now = Instant::now();
 
         // 1. Mark previous active tab as background and extract resume state if needed
         let to_resume = {
             let mut tabs = self.tabs.borrow_mut();
-
-            if let Some(prev_id) = prev_active {
-                if prev_id != id {
-                    if let Some(prev_tab) = tabs.get_mut(&prev_id) {
-                        prev_tab.is_background = true;
-                        prev_tab.last_active = now;
-                        log::debug!(
-                            "MemoryManager: Tab id={} moved to background at {:?}",
-                            prev_id,
-                            now
-                        );
-                    }
-                }
-            }
+            Self::transition_previous_active_to_background(&mut tabs, &self.active_tab, id, now);
 
             // 2. Wake up new active tab
             if let Some(current_tab) = tabs.get_mut(&id) {
@@ -182,8 +192,6 @@ impl MemoryManager {
                 None
             }
         };
-
-        *self.active_tab.borrow_mut() = Some(id);
 
         // 3. Perform GTK and WebKit operations strictly outside self.tabs.borrow_mut() (M5)
         if let Some((Some(view), prev_state, was_muted)) = to_resume {
@@ -207,6 +215,10 @@ impl MemoryManager {
         *self.discard_callback.borrow_mut() = Some(Rc::new(f));
     }
 
+    pub fn set_on_tick<F: Fn() + 'static>(&self, f: F) {
+        *self.tick_callback.borrow_mut() = Some(Rc::new(f));
+    }
+
     pub fn is_low_memory_mode(&self) -> bool {
         self.low_memory_mode.get()
     }
@@ -217,8 +229,8 @@ impl MemoryManager {
                 return Duration::from_secs(secs);
             }
         }
-        if self.low_memory_mode.get() || bg_count > 12 {
-            Duration::from_secs(120)
+        if self.low_memory_mode.get() || bg_count > 6 {
+            Duration::from_secs(60)
         } else {
             INACTIVE_TIMEOUT
         }
@@ -230,7 +242,7 @@ impl MemoryManager {
                 return Duration::from_secs(secs);
             }
         }
-        if self.low_memory_mode.get() || bg_count > 12 {
+        if self.low_memory_mode.get() || bg_count > 6 {
             FAST_HIBERNATION_TIMEOUT
         } else {
             HIBERNATION_TIMEOUT
@@ -280,10 +292,13 @@ impl MemoryManager {
                     }
                     TabSuspensionState::LightSuspended => {
                         let suspended_time = tab.last_suspended.unwrap_or(tab.last_active);
-                        if now.duration_since(suspended_time) >= hibernate_timeout {
-                            if self.low_memory_mode.get() {
+                        if self.low_memory_mode.get() {
+                            if now.duration_since(suspended_time) >= hibernate_timeout {
                                 to_deep_discard.push(*id);
-                            } else {
+                            }
+                        } else {
+                            let park_delay = (hibernate_timeout / 3).max(Duration::from_secs(1));
+                            if now.duration_since(suspended_time) >= park_delay {
                                 to_park.push(*id);
                             }
                         }
@@ -291,6 +306,15 @@ impl MemoryManager {
                     TabSuspensionState::ParkedInPageCache { .. } => {
                         if self.low_memory_mode.get() {
                             to_deep_discard.push(*id);
+                        } else {
+                            let parked_time = tab.last_suspended.unwrap_or(tab.last_active);
+                            let park_delay = (hibernate_timeout / 3).max(Duration::from_secs(1));
+                            let discard_delay = hibernate_timeout
+                                .saturating_sub(park_delay)
+                                .max(Duration::from_secs(1));
+                            if now.duration_since(parked_time) >= discard_delay {
+                                to_deep_discard.push(*id);
+                            }
                         }
                     }
                     TabSuspensionState::Hibernated { .. } => {}
@@ -405,6 +429,10 @@ impl MemoryManager {
                     }
                 }
             }
+        }
+
+        if let Some(ref cb) = *self.tick_callback.borrow() {
+            cb();
         }
     }
 
@@ -661,9 +689,9 @@ mod tests {
 
     #[test]
     fn test_inactivity_duration_constants() {
-        assert_eq!(INACTIVE_TIMEOUT, Duration::from_secs(600));
-        assert_eq!(HIBERNATION_TIMEOUT, Duration::from_secs(2700));
-        assert_eq!(FAST_HIBERNATION_TIMEOUT, Duration::from_secs(600));
+        assert_eq!(INACTIVE_TIMEOUT, Duration::from_secs(180));
+        assert_eq!(HIBERNATION_TIMEOUT, Duration::from_secs(900));
+        assert_eq!(FAST_HIBERNATION_TIMEOUT, Duration::from_secs(300));
     }
 
     #[test]
@@ -677,20 +705,21 @@ mod tests {
             low_memory_mode: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
             discard_callback: RefCell::new(None),
+            tick_callback: RefCell::new(None),
         };
 
-        // Normal mode with <= 12 tabs: 600s
-        assert_eq!(mgr.effective_timeout(2), Duration::from_secs(600));
-        assert_eq!(mgr.effective_timeout(12), Duration::from_secs(600));
+        // Normal mode with <= 6 tabs: 180s
+        assert_eq!(mgr.effective_timeout(2), Duration::from_secs(180));
+        assert_eq!(mgr.effective_timeout(6), Duration::from_secs(180));
 
-        // Normal mode with > 12 tabs: 120s
-        assert_eq!(mgr.effective_timeout(13), Duration::from_secs(120));
+        // Normal mode with > 6 tabs: 60s
+        assert_eq!(mgr.effective_timeout(7), Duration::from_secs(60));
 
-        // Low memory mode: always 120s
+        // Low memory mode: always 60s
         mgr.set_low_memory_mode(true);
         assert!(mgr.is_low_memory_mode());
-        assert_eq!(mgr.effective_timeout(1), Duration::from_secs(120));
-        assert_eq!(mgr.effective_timeout(6), Duration::from_secs(120));
+        assert_eq!(mgr.effective_timeout(1), Duration::from_secs(60));
+        assert_eq!(mgr.effective_timeout(6), Duration::from_secs(60));
     }
 
     #[test]
@@ -704,33 +733,34 @@ mod tests {
             low_memory_mode: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
             discard_callback: RefCell::new(None),
+            tick_callback: RefCell::new(None),
         };
 
-        // Normal mode with <= 12 tabs: 2700s
+        // Normal mode with <= 6 tabs: 900s
         assert_eq!(
             mgr.effective_hibernation_timeout(2),
-            Duration::from_secs(2700)
-        );
-        assert_eq!(
-            mgr.effective_hibernation_timeout(12),
-            Duration::from_secs(2700)
-        );
-
-        // Normal mode with > 12 tabs: 600s
-        assert_eq!(
-            mgr.effective_hibernation_timeout(13),
-            Duration::from_secs(600)
-        );
-
-        // Low memory mode: always 600s
-        mgr.set_low_memory_mode(true);
-        assert_eq!(
-            mgr.effective_hibernation_timeout(1),
-            Duration::from_secs(600)
+            Duration::from_secs(900)
         );
         assert_eq!(
             mgr.effective_hibernation_timeout(6),
-            Duration::from_secs(600)
+            Duration::from_secs(900)
+        );
+
+        // Normal mode with > 6 tabs: 300s
+        assert_eq!(
+            mgr.effective_hibernation_timeout(7),
+            Duration::from_secs(300)
+        );
+
+        // Low memory mode: always 300s
+        mgr.set_low_memory_mode(true);
+        assert_eq!(
+            mgr.effective_hibernation_timeout(1),
+            Duration::from_secs(300)
+        );
+        assert_eq!(
+            mgr.effective_hibernation_timeout(6),
+            Duration::from_secs(300)
         );
     }
 
@@ -820,6 +850,7 @@ mod tests {
             low_memory_mode: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
             discard_callback: RefCell::new(None),
+            tick_callback: RefCell::new(None),
         };
 
         // Suspend tab 2 by ID
@@ -840,6 +871,7 @@ mod tests {
             low_memory_mode: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
             discard_callback: RefCell::new(None),
+            tick_callback: RefCell::new(None),
         };
 
         let called_ids = Rc::new(RefCell::new(Vec::new()));
@@ -853,5 +885,44 @@ mod tests {
         assert!(cb(42));
         assert!(!cb(99));
         assert_eq!(*called_ids.borrow(), vec![42, 99]);
+    }
+
+    #[test]
+    fn test_transition_previous_active_to_background() {
+        let mut tabs = HashMap::new();
+        tabs.insert(
+            1,
+            TrackedTab {
+                view: glib::WeakRef::new(),
+                last_active: Instant::now(),
+                last_suspended: None,
+                is_background: false,
+                state: TabSuspensionState::Active,
+                was_muted_by_manager: false,
+            },
+        );
+        tabs.insert(
+            2,
+            TrackedTab {
+                view: glib::WeakRef::new(),
+                last_active: Instant::now(),
+                last_suspended: None,
+                is_background: false,
+                state: TabSuspensionState::Active,
+                was_muted_by_manager: false,
+            },
+        );
+
+        let active_tab = RefCell::new(Some(1));
+        MemoryManager::transition_previous_active_to_background(
+            &mut tabs,
+            &active_tab,
+            2,
+            Instant::now(),
+        );
+
+        assert!(tabs.get(&1).unwrap().is_background);
+        assert!(!tabs.get(&2).unwrap().is_background);
+        assert_eq!(*active_tab.borrow(), Some(2));
     }
 }

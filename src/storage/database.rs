@@ -894,6 +894,21 @@ impl BrowserDatabase {
             .optional()
     }
 
+    /// Reads a single setting without opening a read-write connection or running `init_schema`.
+    /// Intended for fast early startup checks (e.g. UI language before GTK initialization).
+    pub fn read_setting_readonly<P: AsRef<Path>>(path: P, key: &str) -> Result<Option<String>> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()
+    }
+
     pub fn get_all_settings(&self) -> Result<std::collections::HashMap<String, String>> {
         let mut stmt = self.conn.prepare("SELECT key, value FROM app_settings")?;
         let rows = stmt.query_map([], |row| {
@@ -1678,6 +1693,28 @@ mod tests {
         assert_eq!(db.is_auto_translate_enabled("fr"), Some("ru".to_string()));
         assert_eq!(db.is_auto_translate_enabled("ru"), None);
 
+        Ok(())
+    }
+
+    #[test]
+    fn read_setting_readonly_works_without_schema_init() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("takeweb_db_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+        let db_path = dir.join("readonly_check.db");
+        {
+            let db = BrowserDatabase::open(&db_path)?;
+            db.set_setting("ui_language", "ru")?;
+        }
+        assert_eq!(
+            BrowserDatabase::read_setting_readonly(&db_path, "ui_language")?,
+            Some("ru".to_string())
+        );
+        assert_eq!(
+            BrowserDatabase::read_setting_readonly(&db_path, "missing_key")?,
+            None
+        );
+        assert!(BrowserDatabase::read_setting_readonly(dir.join("nope.db"), "k").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 }

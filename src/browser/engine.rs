@@ -25,6 +25,60 @@ pub type EphemeralSessionCallback = Rc<dyn Fn(&webkit6::NetworkSession)>;
 /// Dedicated isolated world name for TakeWeb internal IPC, media listeners, and extensions.
 pub const IPC_WORLD: &str = "takeweb-ipc";
 
+/// Startup privacy configuration batched into [`BrowserEngine::with_startup_privacy`]
+/// to avoid redundant user-script rebuilds and content-filter compilations at boot.
+#[derive(Debug, Clone)]
+pub struct StartupPrivacyConfig {
+    pub adblock_enabled: bool,
+    pub anti_fp_enabled: bool,
+    pub strict_fp_enabled: bool,
+    pub standardize_language_enabled: bool,
+    pub itp_enabled: bool,
+    pub https_only_enabled: bool,
+    pub cookie_policy: String,
+    pub exceptions: Vec<crate::storage::models::SitePrivacyException>,
+}
+
+impl StartupPrivacyConfig {
+    #[cfg(test)]
+    pub fn default_for_profile(profile: BrowserProfile) -> Self {
+        Self {
+            adblock_enabled: true,
+            anti_fp_enabled: profile == BrowserProfile::Hardened,
+            strict_fp_enabled: false,
+            standardize_language_enabled: false,
+            itp_enabled: true,
+            https_only_enabled: true,
+            cookie_policy: "no_third_party".to_string(),
+            exceptions: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct FilterTarget {
+    slot: Rc<RefCell<Option<UserContentFilter>>>,
+    ucms: [UserContentManager; 4],
+    adblock_on: bool,
+    pending: Rc<std::cell::Cell<usize>>,
+}
+
+impl FilterTarget {
+    fn attach(&self, filter: UserContentFilter) {
+        if let Some(old_filter) = self.slot.borrow().as_ref() {
+            for ucm in &self.ucms {
+                ucm.remove_filter(old_filter);
+            }
+        }
+        if self.adblock_on {
+            for ucm in &self.ucms {
+                ucm.add_filter(&filter);
+            }
+        }
+        *self.slot.borrow_mut() = Some(filter);
+    }
+}
+
 pub struct BrowserEngine {
     web_context: WebContext,
     network_manager: NetworkManager,
@@ -182,7 +236,20 @@ pub fn configure_isolated_fontconfig() {
 }
 
 impl BrowserEngine {
+    #[cfg(test)]
     pub fn new(profile: BrowserProfile, test_mode: bool) -> Self {
+        Self::with_startup_privacy(
+            profile,
+            test_mode,
+            StartupPrivacyConfig::default_for_profile(profile),
+        )
+    }
+
+    pub fn with_startup_privacy(
+        profile: BrowserProfile,
+        test_mode: bool,
+        config: StartupPrivacyConfig,
+    ) -> Self {
         let (wp_limit_mb, wp_cons, wp_strict, wp_kill) =
             super::performance::detect_web_process_memory_pressure_plan();
         let mut wp_pressure = MemoryPressureSettings::new();
@@ -190,13 +257,13 @@ impl BrowserEngine {
         wp_pressure.set_conservative_threshold(wp_cons);
         wp_pressure.set_strict_threshold(wp_strict);
         wp_pressure.set_kill_threshold(wp_kill);
-        wp_pressure.set_poll_interval(3.0);
+        wp_pressure.set_poll_interval(2.0);
 
         let web_context = WebContext::builder()
             .memory_pressure_settings(&wp_pressure)
             .build();
         log::info!(
-            "WebProcess memory pressure configured: limit={wp_limit_mb}MB, cons={wp_cons:.2}, strict={wp_strict:.2}, kill={wp_kill:.2}, poll=3s"
+            "WebProcess memory pressure configured: limit={wp_limit_mb}MB, cons={wp_cons:.2}, strict={wp_strict:.2}, kill={wp_kill:.2}, poll=2s"
         );
 
         // DocumentBrowser cache model provides optimal RAM economy while keeping Back/Forward PageCache.
@@ -206,8 +273,12 @@ impl BrowserEngine {
         // Internal pages are served from memory over `take://`; no file:// access needed.
         scheme_handler::register(&web_context);
 
-        // Set WebKit preferred languages according to configured UI language
-        let preferred = crate::i18n::current_language().webkit_preferred_languages();
+        // Set WebKit preferred languages according to configured UI or English standardization
+        let preferred = if config.standardize_language_enabled {
+            crate::i18n::UiLanguage::En.webkit_preferred_languages()
+        } else {
+            crate::i18n::current_language().webkit_preferred_languages()
+        };
         let spell = crate::i18n::current_language().spell_checking_languages();
         web_context.set_preferred_languages(preferred);
         web_context.set_spell_checking_languages(spell);
@@ -218,6 +289,9 @@ impl BrowserEngine {
         // Persistent NetworkSession with 500 MB disk cache in ~/.cache/takeweb/http-cache/,
         // ITP enabled, and HTTPS-Only / strict TLS policy.
         let network_manager = NetworkManager::new();
+        network_manager.set_itp_enabled(config.itp_enabled);
+        network_manager.set_https_only(config.https_only_enabled);
+        network_manager.set_cookie_policy(&config.cookie_policy);
 
         let ipc_token = glib::uuid_string_random().to_string();
         let action_token = glib::uuid_string_random().to_string();
@@ -294,6 +368,8 @@ impl BrowserEngine {
         }
 
         let content_filter = Rc::new(RefCell::new(None));
+        let (fp_disabled, adblock_disabled) =
+            Self::partition_privacy_exceptions(&config.exceptions);
         let engine = Self {
             web_context,
             network_manager,
@@ -320,16 +396,18 @@ impl BrowserEngine {
             action_token,
             session_secret,
             test_mode,
-            adblock_enabled: std::cell::Cell::new(true),
-            anti_fp_enabled: Rc::new(std::cell::Cell::new(profile == BrowserProfile::Hardened)),
-            strict_fp_enabled: Rc::new(std::cell::Cell::new(false)),
-            standardize_language_enabled: Rc::new(std::cell::Cell::new(false)),
-            itp_enabled: std::cell::Cell::new(true),
-            https_only_enabled: std::cell::Cell::new(true),
-            cookie_policy: RefCell::new("no_third_party".to_string()),
-            fp_disabled_domains: Rc::new(RefCell::new(Vec::new())),
+            adblock_enabled: std::cell::Cell::new(config.adblock_enabled),
+            anti_fp_enabled: Rc::new(std::cell::Cell::new(config.anti_fp_enabled)),
+            strict_fp_enabled: Rc::new(std::cell::Cell::new(config.strict_fp_enabled)),
+            standardize_language_enabled: Rc::new(std::cell::Cell::new(
+                config.standardize_language_enabled,
+            )),
+            itp_enabled: std::cell::Cell::new(config.itp_enabled),
+            https_only_enabled: std::cell::Cell::new(config.https_only_enabled),
+            cookie_policy: RefCell::new(config.cookie_policy),
+            fp_disabled_domains: Rc::new(RefCell::new(fp_disabled)),
             private_fp_disabled_domains: Rc::new(RefCell::new(Vec::new())),
-            adblock_disabled_domains: Rc::new(RefCell::new(Vec::new())),
+            adblock_disabled_domains: Rc::new(RefCell::new(adblock_disabled)),
             filter_cancellable: RefCell::new(None),
             filter_saves_pending: Rc::new(std::cell::Cell::new(0)),
         };
@@ -524,6 +602,51 @@ impl BrowserEngine {
         }
     }
 
+    fn content_filter_signature(data: &[u8]) -> String {
+        let mut h1: u64 = 0xcbf29ce484222325;
+        let mut h2: u64 = 0x9e3779b97f4a7c15;
+        for &b in data {
+            h1 ^= u64::from(b);
+            h1 = h1.wrapping_mul(0x100000001b3);
+            h2 = h2.wrapping_add(u64::from(b)).rotate_left(13);
+            h2 = h2.wrapping_mul(0xbf58476d1ce4e5b9);
+        }
+        format!("{h1:016x}-{h2:016x}-{}", data.len())
+    }
+
+    fn save_and_attach_filter<F: FnOnce() + 'static>(
+        store: &UserContentFilterStore,
+        rules_bytes: &glib::Bytes,
+        sig_path: std::path::PathBuf,
+        rules_sig: String,
+        cancellable: &gio::Cancellable,
+        target: FilterTarget,
+        on_done: Option<F>,
+    ) {
+        target.pending.set(target.pending.get() + 1);
+        store.save(
+            "take_default_filters",
+            rules_bytes,
+            Some(cancellable),
+            move |result| {
+                target.pending.set(target.pending.get().saturating_sub(1));
+                match result {
+                    Ok(filter) => {
+                        let _ = std::fs::write(&sig_path, &rules_sig);
+                        target.attach(filter);
+                        log::info!("Compiled and loaded WebKit content blocker rules");
+                    }
+                    Err(err) => {
+                        log::warn!("Could not compile WebKit content blocker rules: {err}");
+                    }
+                }
+                if let Some(done) = on_done {
+                    done();
+                }
+            },
+        );
+    }
+
     pub fn rebuild_content_filter<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
         let mut filter_dir = glib::user_cache_dir();
         filter_dir.push("takeweb");
@@ -569,56 +692,80 @@ impl BrowserEngine {
         let cancellable = gio::Cancellable::new();
         *self.filter_cancellable.borrow_mut() = Some(cancellable.clone());
 
+        let rules_sig = Self::content_filter_signature(rules_json.as_bytes());
+        let sig_path = filter_dir.join("take_default_filters.sig");
+        let sig_matches = std::fs::read_to_string(&sig_path)
+            .map(|existing| existing == rules_sig)
+            .unwrap_or(false);
+
         let rules_bytes = glib::Bytes::from_owned(rules_json.into_bytes());
         let store = UserContentFilterStore::new(&filter_dir.to_string_lossy());
-        let slot = self.content_filter.clone();
-        let ucms = [
-            self.work_user_content_manager.clone(),
-            self.hardened_user_content_manager.clone(),
-            self.private_work_user_content_manager.clone(),
-            self.private_hardened_user_content_manager.clone(),
-        ];
-        let adblock_on = self.adblock_enabled.get();
-        let pending = self.filter_saves_pending.clone();
-        pending.set(pending.get() + 1);
+        let target = FilterTarget {
+            slot: self.content_filter.clone(),
+            ucms: [
+                self.work_user_content_manager.clone(),
+                self.hardened_user_content_manager.clone(),
+                self.private_work_user_content_manager.clone(),
+                self.private_hardened_user_content_manager.clone(),
+            ],
+            adblock_on: self.adblock_enabled.get(),
+            pending: self.filter_saves_pending.clone(),
+        };
 
-        store.save(
-            "take_default_filters",
-            &rules_bytes,
-            Some(&cancellable),
-            move |result| {
-                pending.set(pending.get().saturating_sub(1));
+        if sig_matches {
+            let store_clone = store.clone();
+            let cancel_clone = cancellable.clone();
+            let target_load = target.clone();
+            target.pending.set(target.pending.get() + 1);
+            store.load("take_default_filters", Some(&cancellable), move |result| {
+                target_load
+                    .pending
+                    .set(target_load.pending.get().saturating_sub(1));
                 match result {
                     Ok(filter) => {
-                        if let Some(old_filter) = slot.borrow().as_ref() {
-                            for ucm in &ucms {
-                                ucm.remove_filter(old_filter);
-                            }
+                        target_load.attach(filter);
+                        log::info!("Loaded precompiled WebKit content blocker rules from cache");
+                        if let Some(done) = on_done {
+                            done();
                         }
-                        if adblock_on {
-                            for ucm in &ucms {
-                                ucm.add_filter(&filter);
-                            }
-                        }
-                        *slot.borrow_mut() = Some(filter);
-                        log::info!("Compiled and loaded WebKit content blocker rules");
                     }
-                    Err(err) => {
-                        log::warn!("Could not compile WebKit content blocker rules: {err}");
+                    Err(err) if !cancel_clone.is_cancelled() => {
+                        log::debug!(
+                            "Content filter cache miss ({err}); recompiling WebKit filter rules"
+                        );
+                        Self::save_and_attach_filter(
+                            &store_clone,
+                            &rules_bytes,
+                            sig_path,
+                            rules_sig,
+                            &cancel_clone,
+                            target_load,
+                            on_done,
+                        );
+                    }
+                    Err(_) => {
+                        if let Some(done) = on_done {
+                            done();
+                        }
                     }
                 }
-                if let Some(done) = on_done {
-                    done();
-                }
-            },
-        );
+            });
+        } else {
+            Self::save_and_attach_filter(
+                &store,
+                &rules_bytes,
+                sig_path,
+                rules_sig,
+                &cancellable,
+                target,
+                on_done,
+            );
+        }
     }
 
-    pub fn sync_site_privacy_exceptions<F: FnOnce() + 'static>(
-        &self,
+    fn partition_privacy_exceptions(
         exceptions: &[crate::storage::models::SitePrivacyException],
-        on_done: Option<F>,
-    ) {
+    ) -> (Vec<String>, Vec<String>) {
         let mut fp_disabled = Vec::new();
         let mut adblock_disabled = Vec::new();
         for ex in exceptions {
@@ -634,6 +781,15 @@ impl BrowserEngine {
                 adblock_disabled.push(norm);
             }
         }
+        (fp_disabled, adblock_disabled)
+    }
+
+    pub fn sync_site_privacy_exceptions<F: FnOnce() + 'static>(
+        &self,
+        exceptions: &[crate::storage::models::SitePrivacyException],
+        on_done: Option<F>,
+    ) {
+        let (fp_disabled, adblock_disabled) = Self::partition_privacy_exceptions(exceptions);
         *self.fp_disabled_domains.borrow_mut() = fp_disabled;
         *self.adblock_disabled_domains.borrow_mut() = adblock_disabled;
         self.rebuild_user_scripts();
@@ -1317,6 +1473,9 @@ impl BrowserEngine {
     }
 
     pub fn set_adblock_enabled(&self, enabled: bool) {
+        if self.adblock_enabled.get() == enabled {
+            return;
+        }
         self.adblock_enabled.set(enabled);
         if let Some(filter) = self.content_filter.borrow().as_ref() {
             for ucm in self.all_ucms() {
@@ -1337,6 +1496,9 @@ impl BrowserEngine {
 
     /// Sets whether anti-fingerprinting protection is enabled.
     pub fn set_anti_fingerprint(&self, enabled: bool) {
+        if self.anti_fp_enabled.get() == enabled {
+            return;
+        }
         self.anti_fp_enabled.set(enabled);
         self.web_settings
             .set_user_agent(Some(self.active_hardened_user_agent()));
@@ -1349,6 +1511,9 @@ impl BrowserEngine {
 
     /// Enables or disables Strict Linux fingerprinting protection (DOM/CSS font shielding + 20ms timer).
     pub fn set_strict_fingerprint(&self, enabled: bool) {
+        if self.strict_fp_enabled.get() == enabled {
+            return;
+        }
         self.strict_fp_enabled.set(enabled);
         self.web_settings
             .set_user_agent(Some(self.active_hardened_user_agent()));
@@ -1364,6 +1529,9 @@ impl BrowserEngine {
 
     /// Standardizes HTTP Accept-Language and navigator.language/languages to `en-US` when enabled.
     pub fn set_standardize_language(&self, enabled: bool) {
+        if self.standardize_language_enabled.get() == enabled {
+            return;
+        }
         self.standardize_language_enabled.set(enabled);
         let preferred = if enabled {
             crate::i18n::UiLanguage::En.webkit_preferred_languages()
@@ -1381,6 +1549,9 @@ impl BrowserEngine {
     }
 
     pub fn set_itp_enabled(&self, enabled: bool) {
+        if self.itp_enabled.get() == enabled {
+            return;
+        }
         self.itp_enabled.set(enabled);
         self.network_manager.set_itp_enabled(enabled);
         if let Some(ref eph) = *self.ephemeral_network_manager.borrow() {
@@ -1389,6 +1560,9 @@ impl BrowserEngine {
     }
 
     pub fn set_cookie_policy(&self, policy: &str) {
+        if *self.cookie_policy.borrow() == policy {
+            return;
+        }
         *self.cookie_policy.borrow_mut() = policy.to_string();
         self.network_manager.set_cookie_policy(policy);
         if let Some(ref eph) = *self.ephemeral_network_manager.borrow() {
@@ -1397,6 +1571,9 @@ impl BrowserEngine {
     }
 
     pub fn set_https_only(&self, enabled: bool) {
+        if self.https_only_enabled.get() == enabled {
+            return;
+        }
         self.https_only_enabled.set(enabled);
         self.network_manager.set_https_only(enabled);
         if let Some(ref eph) = *self.ephemeral_network_manager.borrow() {
@@ -1791,5 +1968,37 @@ mod tests {
         assert!(
             !engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true)
         );
+
+        assert_eq!(
+            BrowserEngine::content_filter_signature(b"abc"),
+            BrowserEngine::content_filter_signature(b"abc")
+        );
+        assert_ne!(
+            BrowserEngine::content_filter_signature(b"abc"),
+            BrowserEngine::content_filter_signature(b"abd")
+        );
+
+        let startup_cfg = StartupPrivacyConfig {
+            adblock_enabled: false,
+            anti_fp_enabled: true,
+            strict_fp_enabled: true,
+            standardize_language_enabled: true,
+            itp_enabled: false,
+            https_only_enabled: false,
+            cookie_policy: "never".to_string(),
+            exceptions: vec![crate::storage::models::SitePrivacyException {
+                domain: "example.com".to_string(),
+                disable_adblock: true,
+                disable_fingerprint: true,
+                created_at: 0,
+            }],
+        };
+        let batched =
+            BrowserEngine::with_startup_privacy(BrowserProfile::Hardened, true, startup_cfg);
+        assert!(batched.is_strict_fingerprint_enabled());
+        assert!(batched.is_standardize_language_enabled());
+        assert!(!batched.is_https_only());
+        assert!(batched.is_adblock_disabled_for_url("https://sub.example.com/"));
+        assert!(batched.is_fingerprint_disabled_for_url("https://sub.example.com/"));
     }
 }

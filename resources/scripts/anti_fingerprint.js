@@ -70,15 +70,36 @@
     const origToString = Function.prototype.toString;
 
     function registerNative(fn, name, origFn) {
-        const wrapper = {
-            [name](...args) {
-                return fn.apply(this, args);
-            }
-        }[name];
         const targetLen = origFn && typeof origFn.length === 'number' ? origFn.length : fn.length;
-        try {
-            Object.defineProperty(wrapper, 'length', { value: targetLen, configurable: true });
-        } catch (_) {}
+        // Specialize arity wrappers to avoid per-call ...args rest-array allocation on hot DOM/CSS hooks
+        const wrapper = targetLen === 0
+            ? {
+                [name]() {
+                    return arguments.length === 0 ? fn.call(this) : fn.apply(this, arguments);
+                }
+            }[name]
+            : targetLen === 1
+            ? {
+                [name](a0) {
+                    return arguments.length <= 1 ? fn.call(this, a0) : fn.apply(this, arguments);
+                }
+            }[name]
+            : targetLen === 2
+            ? {
+                [name](a0, a1) {
+                    return arguments.length <= 2 ? fn.call(this, a0, a1) : fn.apply(this, arguments);
+                }
+            }[name]
+            : {
+                [name]() {
+                    return fn.apply(this, arguments);
+                }
+            }[name];
+        if (wrapper.length !== targetLen) {
+            try {
+                Object.defineProperty(wrapper, 'length', { value: targetLen, configurable: true });
+            } catch (_) {}
+        }
         overriddenFns.set(wrapper, `function ${name}() { [native code] }`);
         overriddenFns.set(fn, `function ${name}() { [native code] }`);
         return wrapper;
@@ -134,8 +155,15 @@
     // Within the same origin: run 1 === run 2 (guarantees canvas/webgl test consistency).
     // Across different origins: origin A !== origin B (satisfies first-party isolation / randomization).
     // Keyed with unguessable cryptographic SESSION_SALT to prevent trackers from reversing noise.
+    let cachedSeedHost = null;
+    let cachedDomainSeed = 0;
+
     function getDomainSeed() {
-        const hostname = getEffectiveHostname();
+        const quickHost = (typeof window !== 'undefined' && window.location && window.location.hostname) || '';
+        const hostname = quickHost || getEffectiveHostname();
+        if (hostname === cachedSeedHost) {
+            return cachedDomainSeed;
+        }
         // FNV-1a 32-bit hash with session key prefix
         let hash = 2166136261;
         const key = SESSION_SALT + ':' + hostname;
@@ -149,7 +177,9 @@
         hash ^= hash >>> 13;
         hash = Math.imul(hash, 0xc2b2ae35);
         hash ^= hash >>> 16;
-        return hash >>> 0;
+        cachedSeedHost = hostname;
+        cachedDomainSeed = hash >>> 0;
+        return cachedDomainSeed;
     }
 
     // Mulberry32 fast PRNG
@@ -594,20 +624,23 @@
             try {
                 const dateProxy = nativeCtorWrap(new Proxy(OrigDate, {
                     construct(target, a, newTarget) {
-                        const nt = newTarget === dateProxy ? target : newTarget;
-                        if (!a || a.length === 0) return Reflect.construct(target, [], nt);
+                        const isDirect = newTarget === dateProxy;
+                        if (!a || a.length === 0) {
+                            return isDirect ? new target() : Reflect.construct(target, [], newTarget);
+                        }
                         if (a.length === 1) {
-                            if (typeof a[0] === 'string') {
-                                const m = LOCAL_ISO_RE.exec(a[0].trim());
+                            const a0 = a[0];
+                            if (typeof a0 === 'string') {
+                                const m = LOCAL_ISO_RE.exec(a0.trim());
                                 if (m) {
                                     const msVal = wallToUtcMs(
                                         Number(m[1]), Number(m[2]) - 1, Number(m[3]),
                                         Number(m[4]), Number(m[5]), m[6] ? Number(m[6]) : 0, m[7] ? Number(m[7].padEnd(3, '0')) : 0
                                     );
-                                    return Reflect.construct(target, [msVal], nt);
+                                    return isDirect ? new target(msVal) : Reflect.construct(target, [msVal], newTarget);
                                 }
                             }
-                            return Reflect.construct(target, [a[0]], nt);
+                            return isDirect ? new target(a0) : Reflect.construct(target, [a0], newTarget);
                         }
                         const yRaw = Number(a[0]);
                         const year = (yRaw >= 0 && yRaw <= 99) ? 1900 + Math.trunc(yRaw) : yRaw;
@@ -617,7 +650,8 @@
                         const min = a.length > 4 ? Number(a[4]) : 0;
                         const sec = a.length > 5 ? Number(a[5]) : 0;
                         const ms = a.length > 6 ? Number(a[6]) : 0;
-                        return Reflect.construct(target, [wallToUtcMs(year, month, day, hr, min, sec, ms)], nt);
+                        const utcMs = wallToUtcMs(year, month, day, hr, min, sec, ms);
+                        return isDirect ? new target(utcMs) : Reflect.construct(target, [utcMs], newTarget);
                     },
                     apply() {
                         return new OrigDate().toString();
@@ -880,10 +914,17 @@
             .filter(Boolean);
     }
 
+    const fontSetCache = new WeakMap();
+
     function getLoadedFontFamilies(fontSet) {
-        const loaded = new Set();
         const target = fontSet || (typeof document !== 'undefined' && document.fonts ? document.fonts : null);
-        if (!target || typeof target.forEach !== 'function') return loaded;
+        if (!target || typeof target.forEach !== 'function') return new Set();
+        const curSize = typeof target.size === 'number' ? target.size : -1;
+        let cached = fontSetCache.get(target);
+        if (cached && !cached.dirty && cached.size === curSize) {
+            return cached.loaded;
+        }
+        const loaded = new Set();
         try {
             target.forEach(face => {
                 if (face && face.family) {
@@ -891,6 +932,21 @@
                 }
             });
         } catch (_) {}
+        if (!cached) {
+            cached = { size: curSize, dirty: false, loaded };
+            fontSetCache.set(target, cached);
+            if (typeof target.addEventListener === 'function') {
+                const markDirty = () => { cached.dirty = true; };
+                try {
+                    target.addEventListener('loadingdone', markDirty);
+                    target.addEventListener('loadingerror', markDirty);
+                } catch (_) {}
+            }
+        } else {
+            cached.size = curSize;
+            cached.dirty = false;
+            cached.loaded = loaded;
+        }
         return loaded;
     }
 
@@ -998,7 +1054,7 @@
             if (nativeSetProperty) {
                 const hookedSetProperty = function(prop, val, priority) {
                     try {
-                        if (typeof prop === 'string' && typeof val === 'string') {
+                        if (typeof prop === 'string' && typeof val === 'string' && prop.length >= 4 && /font/i.test(prop)) {
                             const pLower = prop.trim().toLowerCase();
                             if ((pLower === 'font-family' || pLower === 'font') && hasDisallowedFont(val)) {
                                 recordDefense('fonts', 1);
@@ -1006,7 +1062,9 @@
                             }
                         }
                     } catch (_) {}
-                    return nativeSetProperty.apply(this, arguments);
+                    return arguments.length <= 3
+                        ? nativeSetProperty.call(this, prop, val, priority)
+                        : nativeSetProperty.apply(this, arguments);
                 };
                 styleProto.setProperty = registerNative(hookedSetProperty, 'setProperty', nativeSetProperty);
             }
@@ -1021,7 +1079,7 @@
                             return origSet.call(this, sanitizeFontString(val));
                         }
                     } catch (_) {}
-                    return origSet.apply(this, arguments);
+                    return origSet.call(this, val);
                 };
                 try {
                     Object.defineProperty(styleProto, propName, {
@@ -1048,7 +1106,7 @@
                             }
                         }
                     } catch (_) {}
-                    return origCssTextSet.apply(this, arguments);
+                    return origCssTextSet.call(this, val);
                 };
                 try {
                     Object.defineProperty(styleProto, 'cssText', {
@@ -1065,7 +1123,13 @@
             const origSetAttr = Element.prototype.setAttribute;
             const hookedSetAttr = function(name, value) {
                 try {
-                    if (typeof name === 'string' && name.toLowerCase() === 'style' && typeof value === 'string' && /font/i.test(value)) {
+                    if (
+                        typeof name === 'string' &&
+                        name.length === 5 &&
+                        (name === 'style' || name.toLowerCase() === 'style') &&
+                        typeof value === 'string' &&
+                        /font/i.test(value)
+                    ) {
                         const res = sanitizeCssText(value);
                         if (res.changed) {
                             recordDefense('fonts', 1);
@@ -1073,20 +1137,40 @@
                         }
                     }
                 } catch (_) {}
-                return origSetAttr.apply(this, arguments);
+                return arguments.length === 2
+                    ? origSetAttr.call(this, name, value)
+                    : origSetAttr.apply(this, arguments);
             };
             Element.prototype.setAttribute = registerNative(hookedSetAttr, 'setAttribute', origSetAttr);
         }
 
-        const withSanitizedInlineFont = (el, readFn) => {
-            const st = el && el.style;
-            if (!st) return readFn();
+        const sanitizedCleanStyles = new WeakMap();
+
+        const getPendingInlineFontStyle = (el) => {
+            if (!el || typeof el.hasAttribute !== 'function' || !el.hasAttribute('style')) {
+                return null;
+            }
+            const raw = el.getAttribute('style');
+            if (typeof raw !== 'string' || !/font/i.test(raw)) {
+                return null;
+            }
+            if (sanitizedCleanStyles.get(el) === raw) {
+                return null;
+            }
+            return raw;
+        };
+
+        const callWithSanitizedInlineFont = (el, owner, origFn) => {
+            const raw = getPendingInlineFontStyle(el);
+            if (raw === null) return origFn.call(owner);
+            const st = el.style;
+            if (!st) return origFn.call(owner);
             const origFamily = st.fontFamily;
             if (origFamily && nativeSetFontFamily && hasDisallowedFont(origFamily)) {
                 recordDefense('fonts', 1);
                 nativeSetFontFamily.call(st, sanitizeFontString(origFamily));
                 try {
-                    return readFn();
+                    return origFn.call(owner);
                 } finally {
                     nativeSetFontFamily.call(st, origFamily);
                 }
@@ -1096,12 +1180,13 @@
                 recordDefense('fonts', 1);
                 nativeSetFont.call(st, sanitizeFontString(origFont));
                 try {
-                    return readFn();
+                    return origFn.call(owner);
                 } finally {
                     nativeSetFont.call(st, origFont);
                 }
             }
-            return readFn();
+            sanitizedCleanStyles.set(el, raw);
+            return origFn.call(owner);
         };
 
         if (typeof HTMLElement !== 'undefined' && HTMLElement.prototype) {
@@ -1109,7 +1194,7 @@
             if (owDesc && owDesc.get && owDesc.configurable) {
                 const origOW = owDesc.get;
                 const hookedOW = function() {
-                    return withSanitizedInlineFont(this, () => origOW.call(this));
+                    return callWithSanitizedInlineFont(this, this, origOW);
                 };
                 try {
                     Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
@@ -1123,7 +1208,7 @@
             if (ohDesc && ohDesc.get && ohDesc.configurable) {
                 const origOH = ohDesc.get;
                 const hookedOH = function() {
-                    return withSanitizedInlineFont(this, () => origOH.call(this));
+                    return callWithSanitizedInlineFont(this, this, origOH);
                 };
                 try {
                     Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
@@ -1141,11 +1226,11 @@
                 return c ? (c.nodeType === 1 ? c : c.parentElement) : null;
             } catch (_) { return null; }
         };
-        sanitizeRectTarget = (owner, readFn) => {
+        sanitizeRectTarget = (owner, origFn) => {
             const el = (typeof Range !== 'undefined' && owner instanceof Range)
                 ? getRangeEl(owner)
                 : owner;
-            return withSanitizedInlineFont(el, readFn);
+            return callWithSanitizedInlineFont(el, owner, origFn);
         };
 
         if (typeof CanvasRenderingContext2D !== 'undefined' && CanvasRenderingContext2D.prototype && CanvasRenderingContext2D.prototype.measureText) {
@@ -1216,9 +1301,9 @@
     // Deterministic subpixel perturbation per session+domain across Element and Range rects,
     // preserving exact 0 dimensions, geometric invariants (right = x + width), and DOMRect/DOMRectList APIs.
     try {
-        const rectDelta = (saltTag, rawVal) => {
+        const rectDelta = (baseSeed, saltTag, rawVal) => {
             if (!rawVal || !Number.isFinite(rawVal)) return 0;
-            let h = (getDomainSeed() ^ saltTag) >>> 0;
+            let h = (baseSeed ^ saltTag) >>> 0;
             const q = Math.round(rawVal * 64);
             h ^= (q | 0);
             h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
@@ -1236,10 +1321,11 @@
             const rw = rect.width;
             const rh = rect.height;
             if (rx === 0 && ry === 0 && rw === 0 && rh === 0) return rect;
-            const nx = rx === 0 ? 0 : rx + rectDelta(0x52435431, rx);
-            const ny = ry === 0 ? 0 : ry + rectDelta(0x52435432, ry);
-            const nw = rw === 0 ? 0 : Math.max(0.001, rw + rectDelta(0x52435433, rw));
-            const nh = rh === 0 ? 0 : Math.max(0.001, rh + rectDelta(0x52435434, rh));
+            const baseSeed = getDomainSeed();
+            const nx = rx === 0 ? 0 : rx + rectDelta(baseSeed, 0x52435431, rx);
+            const ny = ry === 0 ? 0 : ry + rectDelta(baseSeed, 0x52435432, ry);
+            const nw = rw === 0 ? 0 : Math.max(0.001, rw + rectDelta(baseSeed, 0x52435433, rw));
+            const nh = rh === 0 ? 0 : Math.max(0.001, rh + rectDelta(baseSeed, 0x52435434, rh));
             if (typeof DOMRect === 'function') {
                 return new DOMRect(nx, ny, nw, nh);
             }
@@ -1290,15 +1376,31 @@
             if (!ProtoOwner) continue;
             if (ProtoOwner.getBoundingClientRect) {
                 const origGetRect = ProtoOwner.getBoundingClientRect;
-                ProtoOwner.getBoundingClientRect = registerNative(function() {
-                    return perturbDomRect(sanitizeRectTarget(this, () => origGetRect.apply(this, arguments)));
-                }, 'getBoundingClientRect', origGetRect);
+                ProtoOwner.getBoundingClientRect = registerNative(
+                    STRICT_FP_MODE
+                        ? function() {
+                            return perturbDomRect(sanitizeRectTarget(this, origGetRect));
+                        }
+                        : function() {
+                            return perturbDomRect(origGetRect.call(this));
+                        },
+                    'getBoundingClientRect',
+                    origGetRect
+                );
             }
             if (ProtoOwner.getClientRects) {
                 const origGetRects = ProtoOwner.getClientRects;
-                ProtoOwner.getClientRects = registerNative(function() {
-                    return perturbDomRectList(sanitizeRectTarget(this, () => origGetRects.apply(this, arguments)));
-                }, 'getClientRects', origGetRects);
+                ProtoOwner.getClientRects = registerNative(
+                    STRICT_FP_MODE
+                        ? function() {
+                            return perturbDomRectList(sanitizeRectTarget(this, origGetRects));
+                        }
+                        : function() {
+                            return perturbDomRectList(origGetRects.call(this));
+                        },
+                    'getClientRects',
+                    origGetRects
+                );
             }
         }
     } catch (_) {}

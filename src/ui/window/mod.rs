@@ -420,38 +420,50 @@ impl BrowserWindow {
             .translate_button
             .set_popover(Some(translate_popover.popover()));
 
-        let engine = BrowserEngine::new(BrowserProfile::Hardened, is_test_suite);
-        if let Ok(Some(val)) = db.get_setting("shield_adblock") {
-            engine.set_adblock_enabled(val != "false");
-        }
-        if let Ok(Some(val)) = db.get_setting("shield_fingerprint") {
-            engine.set_anti_fingerprint(val != "false");
-        }
-        let strict_fp = match db.get_setting("shield_strict_fingerprint") {
-            Ok(Some(val)) => val == "true",
-            _ => matches!(
-                db.get_setting("privacy_level").ok().flatten().as_deref(),
+        let settings = db.get_all_settings().unwrap_or_default();
+        let strict_fp = match settings
+            .get("shield_strict_fingerprint")
+            .map(|s| s.as_str())
+        {
+            Some(val) => val == "true",
+            None => matches!(
+                settings.get("privacy_level").map(|s| s.as_str()),
                 Some("3") | Some("4")
             ),
         };
-        engine.set_strict_fingerprint(strict_fp);
-        if let Ok(Some(val)) = db.get_setting("shield_standardize_language") {
-            engine.set_standardize_language(val == "true");
-        }
-        if let Ok(Some(val)) = db.get_setting("shield_itp") {
-            engine.set_itp_enabled(val != "false");
-        }
-        if let Ok(Some(val)) = db.get_setting("shield_https_only") {
-            engine.set_https_only(val != "false");
-        }
-        if let Ok(Some(val)) = db.get_setting("cookie_policy") {
-            engine.set_cookie_policy(&val);
-        }
-        if let Ok(exceptions) = db.get_all_site_privacy_exceptions() {
-            if !exceptions.is_empty() {
-                engine.sync_site_privacy_exceptions(&exceptions, None::<fn()>);
-            }
-        }
+        let startup_privacy = crate::browser::engine::StartupPrivacyConfig {
+            adblock_enabled: settings
+                .get("shield_adblock")
+                .map(|v| v != "false")
+                .unwrap_or(true),
+            anti_fp_enabled: settings
+                .get("shield_fingerprint")
+                .map(|v| v != "false")
+                .unwrap_or(true),
+            strict_fp_enabled: strict_fp,
+            standardize_language_enabled: settings
+                .get("shield_standardize_language")
+                .map(|v| v == "true")
+                .unwrap_or(false),
+            itp_enabled: settings
+                .get("shield_itp")
+                .map(|v| v != "false")
+                .unwrap_or(true),
+            https_only_enabled: settings
+                .get("shield_https_only")
+                .map(|v| v != "false")
+                .unwrap_or(true),
+            cookie_policy: settings
+                .get("cookie_policy")
+                .cloned()
+                .unwrap_or_else(|| "no_third_party".to_string()),
+            exceptions: db.get_all_site_privacy_exceptions().unwrap_or_default(),
+        };
+        let engine = BrowserEngine::with_startup_privacy(
+            BrowserProfile::Hardened,
+            is_test_suite,
+            startup_privacy,
+        );
         let dl_mgr = Rc::clone(&download_manager);
         let dl_popover = Rc::clone(&downloads_popover);
         let dl_header = header.clone();
@@ -606,6 +618,14 @@ impl BrowserWindow {
                 }
             });
         }
+        {
+            let weak_tick = Rc::downgrade(&inner);
+            inner.memory_manager.set_on_tick(move || {
+                if let Some(this) = weak_tick.upgrade() {
+                    this.enforce_max_live_tabs();
+                }
+            });
+        }
 
         // Track focus when clicking left pane in Split View
         for tv in [&inner.normal_tab_view, &inner.private_tab_view] {
@@ -688,13 +708,34 @@ impl BrowserWindow {
             inner.refresh_tabs_and_groups();
 
             if std::env::var("TAKEWEB_TEST_CYCLE_TABS").is_ok() {
+                let cycle_ms: u64 = std::env::var("TAKEWEB_TEST_CYCLE_MS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|&ms| ms >= 100)
+                    .unwrap_or(1200);
                 let inner_cycle = Rc::clone(&inner);
-                glib::timeout_add_seconds_local(3, move || {
-                    let n = inner_cycle.tab_view().n_pages();
-                    for i in 0..n {
-                        let page = inner_cycle.tab_view().nth_page(i);
-                        inner_cycle.tab_view().set_selected_page(&page);
-                    }
+                glib::timeout_add_seconds_local(2, move || {
+                    let idx = Rc::new(std::cell::Cell::new(0u32));
+                    let inner_step = Rc::clone(&inner_cycle);
+                    glib::timeout_add_local(
+                        std::time::Duration::from_millis(cycle_ms),
+                        move || {
+                            let view = inner_step.tab_view();
+                            let n = view.n_pages() as u32;
+                            let current = idx.get();
+                            if current >= n {
+                                return glib::ControlFlow::Break;
+                            }
+                            let page = view.nth_page(current as i32);
+                            view.set_selected_page(&page);
+                            idx.set(current + 1);
+                            if current + 1 >= n {
+                                glib::ControlFlow::Break
+                            } else {
+                                glib::ControlFlow::Continue
+                            }
+                        },
+                    );
                     glib::ControlFlow::Break
                 });
             }

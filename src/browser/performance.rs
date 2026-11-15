@@ -133,14 +133,14 @@ pub(crate) fn calculate_memory_pressure_plan(
     is_low_mem: bool,
 ) -> (u32, f64, f64, f64) {
     if total_ram_mb <= 4096 || is_low_mem {
-        // Systems with <= 4GB RAM or low available RAM: cap at 384 MB, trim aggressively
-        (384, 0.40, 0.60, 0.85)
+        // Systems with <= 4GB RAM or low available RAM: cap at 256 MB, trim aggressively
+        (256, 0.35, 0.55, 0.85)
     } else if total_ram_mb <= 8192 {
-        // Systems with <= 8GB RAM: cap at 448 MB
-        (448, 0.45, 0.68, 0.88)
+        // Systems with <= 8GB RAM: cap at 320 MB
+        (320, 0.40, 0.60, 0.88)
     } else {
-        // High RAM systems (> 8GB): cap at 512 MB
-        (512, 0.50, 0.72, 0.90)
+        // High RAM systems (> 8GB): cap at 384 MB
+        (384, 0.45, 0.65, 0.90)
     }
 }
 
@@ -161,11 +161,11 @@ pub(crate) fn calculate_web_process_memory_pressure_plan(
     is_low_mem: bool,
 ) -> (u32, f64, f64, f64) {
     if total_ram_mb <= 4096 || is_low_mem {
-        (1024, 0.35, 0.60, 0.90)
+        (640, 0.32, 0.52, 0.88)
     } else if total_ram_mb <= 8192 {
-        (2048, 0.25, 0.45, 0.90)
+        (1024, 0.25, 0.45, 0.88)
     } else {
-        (3584, 0.16, 0.32, 0.90)
+        (1536, 0.20, 0.36, 0.88)
     }
 }
 
@@ -608,7 +608,7 @@ pub fn apply_tuning() -> bool {
     let profile = detect_hardware_profile();
 
     if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
-        std::env::set_var("MIMALLOC_PURGE_DELAY", "250");
+        std::env::set_var("MIMALLOC_PURGE_DELAY", "100");
     }
 
     // Rely on WebKit MemoryPressureSettings and MIMALLOC_PURGE_DELAY to cap WebProcess RAM;
@@ -1614,26 +1614,26 @@ mod tests {
 
     #[test]
     fn test_calculate_memory_pressure_plan() {
-        // <= 4GB RAM or low memory: 384 MB
+        // <= 4GB RAM or low memory: 256 MB
         assert_eq!(
             calculate_memory_pressure_plan(4096, false),
-            (384, 0.40, 0.60, 0.85)
+            (256, 0.35, 0.55, 0.85)
         );
         assert_eq!(
             calculate_memory_pressure_plan(16384, true),
-            (384, 0.40, 0.60, 0.85)
+            (256, 0.35, 0.55, 0.85)
         );
 
-        // <= 8GB RAM: 448 MB
+        // <= 8GB RAM: 320 MB
         assert_eq!(
             calculate_memory_pressure_plan(8192, false),
-            (448, 0.45, 0.68, 0.88)
+            (320, 0.40, 0.60, 0.88)
         );
 
-        // > 8GB RAM: 512 MB
+        // > 8GB RAM: 384 MB
         assert_eq!(
             calculate_memory_pressure_plan(16384, false),
-            (512, 0.50, 0.72, 0.90)
+            (384, 0.45, 0.65, 0.90)
         );
     }
 
@@ -1641,19 +1641,19 @@ mod tests {
     fn test_calculate_web_process_memory_pressure_plan() {
         assert_eq!(
             calculate_web_process_memory_pressure_plan(4096, false),
-            (1024, 0.35, 0.60, 0.90)
+            (640, 0.32, 0.52, 0.88)
         );
         assert_eq!(
             calculate_web_process_memory_pressure_plan(16384, true),
-            (1024, 0.35, 0.60, 0.90)
+            (640, 0.32, 0.52, 0.88)
         );
         assert_eq!(
             calculate_web_process_memory_pressure_plan(8192, false),
-            (2048, 0.25, 0.45, 0.90)
+            (1024, 0.25, 0.45, 0.88)
         );
         assert_eq!(
             calculate_web_process_memory_pressure_plan(16384, false),
-            (3584, 0.16, 0.32, 0.90)
+            (1536, 0.20, 0.36, 0.88)
         );
     }
 }
