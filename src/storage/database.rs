@@ -370,6 +370,21 @@ impl BrowserDatabase {
         rows.collect()
     }
 
+    pub fn get_tab_group_counts(&self) -> Result<Vec<(String, String, usize)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT g.id, g.name, COUNT(t.id)
+             FROM tab_groups g
+             LEFT JOIN tab_group_tabs t ON t.group_id = g.id
+             GROUP BY g.id, g.name
+             ORDER BY g.created_at ASC, g.rowid ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let count: i64 = row.get(2)?;
+            Ok((row.get(0)?, row.get(1)?, count.max(0) as usize))
+        })?;
+        rows.collect()
+    }
+
     pub fn delete_tab_group(&self, id: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM tab_groups WHERE id = ?1", params![id])?;
@@ -513,6 +528,7 @@ impl BrowserDatabase {
         }
     }
 
+    #[cfg(test)]
     pub fn is_bookmarked(&self, url: &str) -> Result<bool> {
         let found: Option<i64> = self
             .conn
@@ -523,6 +539,16 @@ impl BrowserDatabase {
             )
             .optional()?;
         Ok(found.is_some())
+    }
+
+    pub fn get_all_bookmark_urls(&self) -> Result<std::collections::HashSet<String>> {
+        let mut stmt = self.conn.prepare("SELECT url FROM bookmarks")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut set = std::collections::HashSet::new();
+        for row in rows {
+            set.insert(row?);
+        }
+        Ok(set)
     }
 
     pub fn delete_bookmark(&self, id: i64) -> Result<()> {
@@ -947,6 +973,7 @@ impl BrowserDatabase {
         Ok(std::collections::HashMap::new())
     }
 
+    #[cfg(test)]
     pub fn is_auto_translate_enabled(&self, source_lang: &str) -> Option<String> {
         let global_enabled = self
             .get_setting("translate_auto_enabled")
@@ -980,6 +1007,7 @@ impl BrowserDatabase {
         None
     }
 
+    #[cfg(test)]
     pub fn is_any_auto_translate_enabled(&self) -> bool {
         if let Ok(Some(v)) = self.get_setting("translate_auto_enabled") {
             if v == "true" {
@@ -1118,10 +1146,7 @@ impl BrowserDatabase {
             "co.uk", "org.uk", "gov.uk", "ac.uk", "com.au", "net.au", "org.au", "co.nz", "co.jp",
             "com.br", "co.za", "com.tr", "co.in", "com.mx", "com.ru", "net.ru", "org.ru",
         ];
-        if KNOWN_SECOND_LEVEL_TLDS.contains(&norm) {
-            return false;
-        }
-        true
+        !KNOWN_SECOND_LEVEL_TLDS.contains(&norm)
     }
 
     pub fn get_all_site_privacy_exceptions(&self) -> Result<Vec<SitePrivacyException>> {
@@ -1205,6 +1230,7 @@ impl BrowserDatabase {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn is_protection_exception(&self, domain: &str) -> Result<bool> {
         Ok(self
             .get_site_privacy_exception(domain)?
@@ -1227,6 +1253,20 @@ impl BrowserDatabase {
         Ok(())
     }
 
+    pub fn get_all_domain_zooms(&self) -> Result<std::collections::HashMap<String, f64>> {
+        let mut stmt = self.conn.prepare("SELECT domain, zoom FROM domain_zoom")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
+        })?;
+        let mut map = std::collections::HashMap::new();
+        for row in rows {
+            let (domain, zoom) = row?;
+            map.insert(domain, zoom);
+        }
+        Ok(map)
+    }
+
+    #[cfg(test)]
     pub fn get_domain_zoom(&self, domain: &str) -> Result<Option<f64>> {
         let domain_lower = domain.trim().to_lowercase();
         let mut stmt = self
@@ -1270,6 +1310,9 @@ mod tests {
         db.set_domain_zoom("rust-lang.org", 0.9)?;
         assert_eq!(db.get_domain_zoom("rust-lang.org")?, Some(0.9));
         assert_eq!(db.get_domain_zoom("example.com")?, Some(1.50));
+        let all_zooms = db.get_all_domain_zooms()?;
+        assert_eq!(all_zooms.get("example.com"), Some(&1.50));
+        assert_eq!(all_zooms.get("rust-lang.org"), Some(&0.9));
 
         db.clear_domain_zoom()?;
         assert_eq!(db.get_domain_zoom("example.com")?, None);
@@ -1390,6 +1433,9 @@ mod tests {
         // Test delete_favorite_bookmark isolation
         let regular = db.add_bookmark("General", "https://general.org", None)?;
         let fav = db.add_bookmark("Fav", "https://favorite.org", Some(FAVORITES_FOLDER))?;
+        let urls = db.get_all_bookmark_urls()?;
+        assert!(urls.contains("https://general.org"));
+        assert!(urls.contains("https://favorite.org"));
         assert_eq!(db.delete_favorite_bookmark(regular)?, 0);
         assert!(db.is_bookmarked("https://general.org")?);
         assert_eq!(db.delete_favorite_bookmark(fav)?, 1);
@@ -1451,6 +1497,14 @@ mod tests {
 
         db.save_group_tabs("work", &tabs[1..])?;
         assert_eq!(db.get_group_tabs("work")?.len(), 1);
+        let counts = db.get_tab_group_counts()?;
+        assert_eq!(
+            counts,
+            vec![
+                ("work".to_string(), "Работа".to_string(), 1),
+                ("home".to_string(), "Личное".to_string(), 0),
+            ]
+        );
 
         let new_tab_id = db.add_tab_to_group("work", "GitHub", "https://github.com", false)?;
         let updated = db.get_group_tabs("work")?;

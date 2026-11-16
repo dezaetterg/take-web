@@ -49,6 +49,9 @@ pub struct BrowserTab {
     pub last_media_position: Cell<Option<f64>>,
     crash_retry: RefCell<Option<(String, Instant)>>,
     pub web_process_group: Cell<u64>,
+    pub is_error_page: Rc<Cell<bool>>,
+    error_load_pending: Rc<Cell<bool>>,
+    pub translator_injected: Cell<bool>,
 }
 
 impl BrowserTab {
@@ -77,6 +80,8 @@ impl BrowserTab {
             self.is_private,
             &self.requested_url,
             &self.is_crashed,
+            &self.is_error_page,
+            &self.error_load_pending,
         );
     }
 
@@ -131,8 +136,18 @@ impl BrowserTab {
             .unwrap_or_default();
         let requested_url = Rc::new(RefCell::new(initial_url));
         let is_crashed = Rc::new(Cell::new(None));
+        let is_error_page = Rc::new(Cell::new(false));
+        let error_load_pending = Rc::new(Cell::new(false));
         if let Some(ref view) = web_view {
-            Self::connect_view_signals(&page, view, is_private, &requested_url, &is_crashed);
+            Self::connect_view_signals(
+                &page,
+                view,
+                is_private,
+                &requested_url,
+                &is_crashed,
+                &is_error_page,
+                &error_load_pending,
+            );
         }
         Self {
             id,
@@ -151,6 +166,9 @@ impl BrowserTab {
             last_media_position: Cell::new(None),
             crash_retry: RefCell::new(None),
             web_process_group: Cell::new(Self::next_web_process_group()),
+            is_error_page,
+            error_load_pending,
+            translator_injected: Cell::new(false),
         }
     }
 
@@ -224,6 +242,9 @@ impl BrowserTab {
             last_media_position: Cell::new(None),
             crash_retry: RefCell::new(None),
             web_process_group: Cell::new(Self::next_web_process_group()),
+            is_error_page: Rc::new(Cell::new(false)),
+            error_load_pending: Rc::new(Cell::new(false)),
+            translator_injected: Cell::new(false),
         }
     }
 
@@ -301,7 +322,17 @@ impl BrowserTab {
             .unwrap_or_default();
         let requested_url = Rc::new(RefCell::new(initial_url));
         let is_crashed = Rc::new(Cell::new(None));
-        Self::connect_view_signals(&page, &web_view, is_private, &requested_url, &is_crashed);
+        let is_error_page = Rc::new(Cell::new(false));
+        let error_load_pending = Rc::new(Cell::new(false));
+        Self::connect_view_signals(
+            &page,
+            &web_view,
+            is_private,
+            &requested_url,
+            &is_crashed,
+            &is_error_page,
+            &error_load_pending,
+        );
 
         Self {
             id,
@@ -320,6 +351,9 @@ impl BrowserTab {
             last_media_position: Cell::new(None),
             crash_retry: RefCell::new(None),
             web_process_group: Cell::new(Self::next_web_process_group()),
+            is_error_page,
+            error_load_pending,
+            translator_injected: Cell::new(false),
         }
     }
 
@@ -365,8 +399,18 @@ impl BrowserTab {
         is_private: bool,
         requested_url: &Rc<RefCell<String>>,
         is_crashed: &Rc<Cell<Option<WebProcessTerminationReason>>>,
+        is_error_page: &Rc<Cell<bool>>,
+        error_load_pending: &Rc<Cell<bool>>,
     ) {
         Self::attach_ctrl_scroll_zoom(web_view);
+
+        let err_state_start = Rc::clone(is_error_page);
+        let err_pend_start = Rc::clone(error_load_pending);
+        web_view.connect_load_changed(move |_, event| {
+            if event == webkit6::LoadEvent::Started {
+                err_state_start.set(err_pend_start.replace(false));
+            }
+        });
 
         web_view.connect_title_notify(clone!(
             #[weak]
@@ -374,6 +418,7 @@ impl BrowserTab {
             move |view| Self::sync_title(&page, view)
         ));
 
+        let err_state_load = Rc::clone(is_error_page);
         web_view.connect_is_loading_notify(clone!(
             #[weak]
             page,
@@ -392,15 +437,27 @@ impl BrowserTab {
                 Self::sync_icon(&page, view, is_private);
                 if !loading {
                     page.invalidate_thumbnail();
-                    let is_dark = libadwaita::StyleManager::default().is_dark();
-                    let theme_str = if is_dark { "dark" } else { "light" };
-                    let internal_guard = "document.documentElement && (location.protocol === 'take:' || location.protocol === 'about:' || document.documentElement.hasAttribute('data-take-error'))";
-                    let js = if is_private {
-                        format!("if ({internal_guard}) {{ document.documentElement.setAttribute('data-theme', '{theme_str}'); document.documentElement.setAttribute('data-private', 'true'); if (document.body) document.body.classList.add('private-session'); }}")
-                    } else {
-                        format!("if ({internal_guard}) document.documentElement.setAttribute('data-theme', '{theme_str}');")
-                    };
-                    view.evaluate_javascript(&js, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
+                    let is_internal = view
+                        .uri()
+                        .as_deref()
+                        .is_some_and(|u| u.starts_with("take:") || u.starts_with("about:"));
+                    if err_state_load.get() || is_internal {
+                        let is_dark = libadwaita::StyleManager::default().is_dark();
+                        let theme_str = if is_dark { "dark" } else { "light" };
+                        let internal_guard = "document.documentElement && (location.protocol === 'take:' || location.protocol === 'about:' || document.documentElement.hasAttribute('data-take-error'))";
+                        let js = if is_private {
+                            format!("if ({internal_guard}) {{ document.documentElement.setAttribute('data-theme', '{theme_str}'); document.documentElement.setAttribute('data-private', 'true'); if (document.body) document.body.classList.add('private-session'); }}")
+                        } else {
+                            format!("if ({internal_guard}) document.documentElement.setAttribute('data-theme', '{theme_str}');")
+                        };
+                        view.evaluate_javascript(
+                            &js,
+                            None,
+                            None,
+                            None::<&gtk4::gio::Cancellable>,
+                            |_| {},
+                        );
+                    }
                 }
             }
         ));
@@ -447,6 +504,7 @@ impl BrowserTab {
 
         let load_retry: Rc<RefCell<Option<(String, Instant)>>> = Rc::new(RefCell::new(None));
         let crashed_flag = Rc::clone(is_crashed);
+        let err_pend_fail = Rc::clone(error_load_pending);
         web_view.connect_load_failed(clone!(
             #[weak]
             page,
@@ -514,6 +572,7 @@ impl BrowserTab {
                 log::warn!("Load failed for '{failing_uri}': {error} ({domain}:{code})");
                 page.set_loading(false);
                 let html = crate::browser::error_page::render_error_page(failing_uri, error);
+                err_pend_fail.set(true);
                 view.load_alternate_html(&html, failing_uri, None);
                 true
             }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -9,6 +9,7 @@ use gtk4::prelude::*;
 
 pub struct FaviconManager {
     cache: Arc<Mutex<HashMap<String, gdk::Texture>>>,
+    saving: Arc<Mutex<HashSet<String>>>,
     dir: PathBuf,
 }
 
@@ -21,6 +22,7 @@ impl FaviconManager {
             let _ = fs::create_dir_all(&dir);
             Self {
                 cache: Arc::new(Mutex::new(HashMap::new())),
+                saving: Arc::new(Mutex::new(HashSet::new())),
                 dir,
             }
         })
@@ -78,8 +80,59 @@ impl FaviconManager {
             cache.insert(d.clone(), texture.clone());
         }
         let file_path = self.dir.join(format!("{}.png", d));
-        if !file_path.exists() {
-            let _ = texture.save_to_png(&file_path);
+        if file_path.exists() {
+            return;
+        }
+        let width = texture.width();
+        let height = texture.height();
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        if let Ok(mut saving) = self.saving.lock() {
+            if !saving.insert(d.clone()) {
+                return;
+            }
+        }
+        let stride = (width as usize).saturating_mul(4);
+        let Some(total) = stride.checked_mul(height as usize) else {
+            if let Ok(mut saving) = self.saving.lock() {
+                saving.remove(&d);
+            }
+            return;
+        };
+        let mut pixels = vec![0u8; total];
+        texture.download(&mut pixels, stride);
+
+        let saving_ref = Arc::clone(&self.saving);
+        let dir = self.dir.clone();
+        let domain_key = d.clone();
+        let spawned = std::thread::Builder::new()
+            .name("takeweb-favicon".into())
+            .spawn(move || {
+                let tmp_path = dir.join(format!(".{domain_key}.{}.tmp.png", std::process::id()));
+                let bytes = glib::Bytes::from_owned(pixels);
+                let mem_tex = gdk::MemoryTexture::new(
+                    width,
+                    height,
+                    gdk::MemoryFormat::B8g8r8a8Premultiplied,
+                    &bytes,
+                    stride,
+                );
+                if mem_tex.save_to_png(&tmp_path).is_ok() {
+                    if fs::rename(&tmp_path, &file_path).is_err() {
+                        let _ = fs::remove_file(&tmp_path);
+                    }
+                } else {
+                    let _ = fs::remove_file(&tmp_path);
+                }
+                if let Ok(mut saving) = saving_ref.lock() {
+                    saving.remove(&domain_key);
+                }
+            });
+        if spawned.is_err() {
+            if let Ok(mut saving) = self.saving.lock() {
+                saving.remove(&d);
+            }
         }
     }
 

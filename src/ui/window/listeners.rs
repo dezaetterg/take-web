@@ -264,8 +264,8 @@ pub(super) fn setup_window_listeners(
             .translate_popover
             .set_check_auto_translate_fn(move |src_lang| {
                 if let Some(this) = weak_check_auto.upgrade() {
-                    this.db.is_auto_translate_enabled(src_lang).is_some()
-                        || this.db.is_any_auto_translate_enabled()
+                    this.auto_translate_target_for(src_lang).is_some()
+                        || this.has_auto_translate_enabled()
                 } else {
                     false
                 }
@@ -291,6 +291,16 @@ pub(super) fn setup_window_listeners(
                             let _ = this.db.set_auto_translate_language("auto", Some(tgt));
                         } else {
                             let _ = this.db.set_auto_translate_language("auto", None);
+                        }
+                        this.auto_translate_enabled.set(enabled);
+                        *this.auto_translate_target.borrow_mut() = tgt.to_string();
+                        let mut langs = this.auto_translate_languages.borrow_mut();
+                        if enabled {
+                            langs.insert(src.to_string(), tgt.to_string());
+                            langs.insert("auto".to_string(), tgt.to_string());
+                        } else {
+                            langs.remove(src);
+                            langs.remove("auto");
                         }
                     }
                     if enabled {

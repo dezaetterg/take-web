@@ -178,6 +178,15 @@ pub(crate) struct Inner {
     pub(super) switching_group: Cell<bool>,
     pub(super) refresh_pending: Cell<bool>,
     pub(super) stats_refresh_pending: Cell<bool>,
+    pub(super) sync_chrome_pending: Cell<bool>,
+    pub(super) reclaim_source: RefCell<Option<glib::SourceId>>,
+    pub(super) last_webprocess_reclaim: Cell<Option<std::time::Instant>>,
+    pub(super) bookmark_urls: RefCell<std::collections::HashSet<String>>,
+    pub(super) domain_zooms: RefCell<std::collections::HashMap<String, f64>>,
+    pub(super) cached_group_counts: RefCell<Vec<(String, String, usize)>>,
+    pub(super) auto_translate_enabled: Cell<bool>,
+    pub(super) auto_translate_target: RefCell<String>,
+    pub(super) auto_translate_languages: RefCell<std::collections::HashMap<String, String>>,
     pub(super) theme_dark: Cell<bool>,
     pub(super) is_app_mode: Cell<bool>,
     pub(super) is_split_view: Cell<bool>,
@@ -517,11 +526,23 @@ impl BrowserWindow {
             None
         };
 
-        let fb_compat_dismissed = db
-            .get_setting("fb_compat_dismissed")
-            .ok()
-            .flatten()
+        let fb_compat_dismissed = settings
+            .get("fb_compat_dismissed")
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let auto_translate_enabled = settings
+            .get("translate_auto_enabled")
+            .is_some_and(|v| v == "true");
+        let auto_translate_target = settings
+            .get("translate_auto_target_lang")
+            .cloned()
+            .unwrap_or_else(|| "ru".to_string());
+        let auto_translate_languages: std::collections::HashMap<String, String> = settings
+            .get("translate_auto_languages")
+            .and_then(|json_str| serde_json::from_str(json_str).ok())
+            .unwrap_or_default();
+        let bookmark_urls = db.get_all_bookmark_urls().unwrap_or_default();
+        let domain_zooms = db.get_all_domain_zooms().unwrap_or_default();
+        let cached_group_counts = db.get_tab_group_counts().unwrap_or_default();
 
         let session_guard = Rc::new(PrivateSessionGuard::new());
 
@@ -583,6 +604,15 @@ impl BrowserWindow {
             switching_group: Cell::new(false),
             refresh_pending: Cell::new(false),
             stats_refresh_pending: Cell::new(false),
+            sync_chrome_pending: Cell::new(false),
+            reclaim_source: RefCell::new(None),
+            last_webprocess_reclaim: Cell::new(None),
+            bookmark_urls: RefCell::new(bookmark_urls),
+            domain_zooms: RefCell::new(domain_zooms),
+            cached_group_counts: RefCell::new(cached_group_counts),
+            auto_translate_enabled: Cell::new(auto_translate_enabled),
+            auto_translate_target: RefCell::new(auto_translate_target),
+            auto_translate_languages: RefCell::new(auto_translate_languages),
             theme_dark: Cell::new(true),
             is_app_mode: Cell::new(is_app_mode),
             is_split_view: Cell::new(false),

@@ -412,22 +412,6 @@ impl ShieldPopover {
         self.popover.popdown();
     }
 
-    pub fn update_state(
-        &self,
-        url: &str,
-        is_protected: bool,
-        blocked_trackers: usize,
-        tracker_names: &[String],
-    ) {
-        self.update_granular_state(
-            url,
-            is_protected,
-            is_protected,
-            blocked_trackers,
-            tracker_names,
-        );
-    }
-
     pub fn update_granular_state(
         &self,
         url: &str,

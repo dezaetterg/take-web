@@ -295,43 +295,9 @@ impl Inner {
             self.header.app_title_label.set_label(&title);
         }
 
-        let domain = url::Url::parse(&url)
-            .ok()
-            .and_then(|u| {
-                u.host_str()
-                    .map(|h| h.strip_prefix("www.").unwrap_or(h).to_string())
-            })
-            .unwrap_or_default();
-        let (adblock_active, mut fingerprint_active) = if !domain.is_empty() {
-            match self.db.get_site_privacy_exception(&domain) {
-                Ok(Some(ex)) => (!ex.disable_adblock, !ex.disable_fingerprint),
-                _ => (true, true),
-            }
-        } else {
-            (true, true)
-        };
-        if fingerprint_active
-            && self.current_tab().is_some_and(|t| t.is_private)
-            && self
-                .engine
-                .borrow()
-                .is_fingerprint_disabled_for_url_with_privacy(&url, true)
-        {
-            fingerprint_active = false;
+        if self.shield_popover.popover().is_visible() {
+            self.refresh_shield_popover();
         }
-        let tracker_list: Vec<String> = if let Some(tab) = self.current_tab() {
-            tab.blocked_trackers.borrow().clone()
-        } else {
-            Vec::new()
-        };
-        let tracker_count = tracker_list.len();
-        self.shield_popover.update_granular_state(
-            &url,
-            adblock_active,
-            fingerprint_active,
-            tracker_count,
-            &tracker_list,
-        );
         self.update_compat_banner();
     }
 
@@ -433,9 +399,7 @@ impl Inner {
             && !tab.is_private
             && !self.is_private_mode.get()
         {
-            if let Err(err) = self.db.set_domain_zoom(&domain, zoom) {
-                log::warn!("Failed to persist domain zoom for {domain}: {err}");
-            }
+            self.persist_domain_zoom(&domain, zoom);
         }
     }
 

@@ -6,7 +6,6 @@ authors = ["dezaetterg <dezaetterg@users.noreply.github.com>"]
 description = "Fast, privacy-focused open-source web browser for Linux"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/dezaetterg/take-web"
-homepage = "https://github.com/dezaetterg/take-web"
 readme = "README.md"
 keywords = ["browser", "gtk4", "libadwaita", "webkitgtk", "privacy"]
 categories = ["gui", "network-programming"]

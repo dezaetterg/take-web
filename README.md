@@ -16,9 +16,15 @@ A lightweight Linux browser built with GTK4, Libadwaita, and WebKitGTK. Vertical
 
 ## Why I Built It
 
-I wanted a browser that could handle a dozen tabs on my desktop PC without chewing through all available RAM, and without phoning home to remote telemetry endpoints. Chrome and Firefox are heavy, and existing WebKit browsers for Linux are either unmaintained or lacking essential daily-driver features. TakeWeb fits my specific workflow: GNOME on Wayland, vertical tabs, and minimal trust in websites.
+I wanted a browser that could handle a dozen tabs without chewing through all available RAM and without phoning home to telemetry endpoints. Other WebKit browsers for Linux were either unmaintained or missing basic features I use daily. TakeWeb fits my workflow: vertical tabs, minimal trust in sites, and native GTK4 controls.
 
-Status: Beta. I use it as my daily driver, but it has not been tested widely across different hardware combinations yet. Expect edge cases and report any bugs you find via issues.
+**Status: Beta (`0.1.2-beta`).** I use it as a daily driver, and it has been tested manually across four Linux setups:
+- Intel Core i7-3520M + Intel HD Graphics 4000 (Linux Mint, Cinnamon on X11)
+- AMD Radeon R7 360 (Debian 13 Trixie, GNOME on Wayland)
+- NVIDIA RTX 3070 (Arch Linux, GNOME on Wayland)
+- NVIDIA RTX 4060, Ryzen 5 5600, 32 GiB RAM (PikaOS / Debian Sid, GNOME on Wayland)
+
+Wider hardware and distro combinations are still untested. Expect bugs in page compatibility, GPU/compositor behavior, or memory usage on heavy web apps, and report issues with `RUST_LOG=info` logs.
 
 | Light theme | Dark theme |
 | :---: | :---: |
@@ -39,21 +45,22 @@ Status: Beta. I use it as my daily driver, but it has not been tested widely acr
 | <img src="assets/screenshots/tab_overview.png" width="420" alt="Tab Overview"> | <img src="assets/screenshots/reader_mode.png" width="420" alt="Reader Mode"> |
 
 **Privacy and Security**
-- Ad and tracker blocking via native WebKit content filtering rules (`WebKitUserContentFilter`). Filtering runs before page parsing, without needing third-party extensions. The Take Shield popover displays blocked trackers for the current site.
-- Built-in anti-fingerprinting: Canvas and WebGL buffer noise, coarsened `performance.now()`, masked media device enumeration, and protected system fonts.
-- Automatic query parameter stripping: removes `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `mc_eid`, and `_openstat` when navigating or copying links.
-- Third-party cookies disabled by default. Private windows run with an ephemeral in-memory context: cookies and cache discard on close.
+- Ad and tracker blocking via native WebKit content filtering (`WebKitUserContentFilter`). Rules compile into bytecode and filter requests before page parsing. Take Shield lists blocked trackers per site and lets you toggle adblock and anti-fingerprinting independently.
+- Built-in anti-fingerprinting (`Balanced` by default, `Strict` optional): Canvas and WebGL readback noise seeded per domain and session, coarsened `performance.now()`, masked media devices, `America/New_York` timezone alignment, Linux WebKit User-Agent alignment, and restricted font visibility (`document.fonts.check` / `Strict` CSS font shield).
+- Per-site compatibility controls: a dismissible banner offers a one-click fingerprint exemption for `facebook.com` if a session lags or fails checks; private windows also support session-only exemptions that wipe on close.
+- Automatic query parameter stripping: removes `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, and `_openstat` (among others) on navigation and copy.
+- Third-party cookies disabled by default. Private windows use an ephemeral in-memory context and can be password-locked (`Ctrl+Shift+L`).
 - Language synchronization: HTTP `Accept-Language`, `navigator.languages`, and search engine query parameters match your configured UI language.
-- Zero telemetry. The only network connections made by the browser itself are on-demand translation model downloads when requested by the user.
+- No built-in telemetry. The only network connections initiated by the browser itself are manual update checks against GitHub Releases and on-demand Bergamot translation model downloads.
 
 **Offline Translations**
-- Page and selected text translations run completely offline using Mozilla Bergamot (WASM). No text is ever sent to external translation APIs. Language models download on demand into `~/.local/share/takeweb/models/bergamot/`.
+- Page and selected text translations run locally using Mozilla Bergamot (WASM). Text is not sent to external translation APIs. Language models download on demand into `~/.local/share/takeweb/models/bergamot/`.
 
 **Memory Management**
-- Lazy Tab Loading: Background and restored tabs initialize as lightweight zero-allocation widget stubs without spawning WebKitWebProcess child instances until selected.
-- True Tab Discarding & LRU Cap: Background tabs idle into deep hibernation, dropping their WebViews to eliminate child WebProcess memory. An LRU process cap maintains at most 4 live rendering processes simultaneously while protecting tabs playing audio or video.
-- Global Allocator: Integrates Microsoft `mimalloc` to prevent heap fragmentation.
-- Bounded Caching: SQLite memory cache is clamped to 2 MB per connection, and HTTP disk cache is constrained to 500 MB with automatic LRU eviction.
+- Lazy Tab Loading: background and restored tabs start as lightweight widget stubs without spawning a `WebKitWebProcess` until selected.
+- True Tab Discarding & Dynamic LRU Cap: inactive tabs drop their WebView while keeping serialized history, scroll offset, and media `currentTime`, and tabs with unsubmitted forms or active audio/video are spared. The live tab cap scales with RAM (`4` on <=4 GiB, `6` on <=8 GiB, `8` on <=16 GiB, `10` on >16 GiB, tightened to `(cap / 2).max(3)` under low memory, or overridden via `TAKEWEB_MAX_LIVE_TABS`).
+- Cross-origin `WebProcessCache` eviction: monitors child `WebKitWebProcess` count/RSS via `/proc` and triggers `WTF::MemoryPressureHandler::releaseMemory(No, No)` after navigation bursts or tab closes so stale cross-site processes do not stay resident.
+- Global Allocator & Caches: uses `mimalloc` in the UI process, glibc `mallopt` + env tuning for WebKit processes, SQLite cache clamped to 2 MB per connection, and a 500 MB LRU-pruned HTTP disk cache.
 
 **Storage and Customization**
 - Bookmarks and history stored in SQLite with WAL mode, FTS5 full-text search directly from the address bar, and asynchronous writes off the UI thread.
@@ -73,7 +80,7 @@ For full technical specifications on fingerprint masking, WebRTC leak mitigation
 ## Requirements
 
 - Linux x86_64.
-- **Wayland session.** On systems with GNOME + Wayland + NVIDIA proprietary drivers, the browser routes its GTK surface through XWayland (`GDK_BACKEND=x11`). This works around an upstream Mutter/WebKitGTK fence sync bug that otherwise throttles frame rates to ~20 FPS. TakeWeb is optimized for Wayland; running in pure X11 environments is known to have poor rendering performance.
+- **Wayland or X11.** Tested on GNOME (Wayland) across NVIDIA RTX 4060 / 3070 and AMD Radeon R7 360, and on Linux Mint Cinnamon (X11) with Intel HD Graphics 4000. On NVIDIA proprietary drivers with Wayland + XWayland available, TakeWeb routes the GTK window through XWayland (`GDK_BACKEND=x11`, `GSK_RENDERER=gl`) to avoid a Mutter/WebKitGTK sync stall. Pure X11 behavior can vary depending on compositor and GPU driver.
 - GTK 4.12+, Libadwaita 1.5+, WebKitGTK 6.0 (2.52+), SQLite 3.40+, GStreamer 1.22+ (plugins good, bad, ugly, and libav for video decoding).
 - Build requirements: Rust 1.92+ and header files for the libraries above.
 - Bubblewrap (`bwrap`) for the sandboxed WebProcess.
@@ -106,16 +113,25 @@ Packages can be built with `scripts/build_dist.sh` after running `cargo build --
 
 TakeWeb runs across three separate process tiers: the native GTK4 UI process, the WebKit network process (caching, content filters, TLS), and the isolated WebProcess running inside a Bubblewrap sandbox. Internal `take://` scheme handlers authenticate via a cryptographic session token so external web pages cannot spoof internal interfaces. Detailed specifications, diagrams, and benchmarks are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Memory Benchmarks
+## Testing and Benchmarks
 
-TakeWeb employs lazy tab loading, true tab discarding, and an LRU process cap to maintain a minimal memory footprint in multi-tab browsing:
+All tests on `0.1.2-beta` run in three layers:
+1. **CI and unit tests (`cargo test`):** 143 Rust unit tests check URL cleaning, tracker rules, GnuTLS cipher strings, anti-fingerprinting script flags, SQLite/FTS5 operations, async database writes, memory pressure heuristics, `/proc` parsers, and `en.json`/`ru.json` key parity. CI also enforces `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`.
+2. **Engine integration suite (`takeweb --test-suite`):** launches WebKitGTK in an isolated mode and checks `backdrop-filter`, custom fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`.
+3. **Isolated process-tree benchmarks and stress tests:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) spawns TakeWeb and Google Chrome in clean temporary `XDG_*` / `--user-data-dir` directories and sums `PSS` (and `RSS`) directly from `/proc/<pid>/smaps_rollup` across all child processes (`takeweb`, `WebKitNetworkProcess`, `WebKitWebProcess`, `bwrap`, `xdg-dbus-proxy`). Alongside `--offline` local HTML/Canvas fixtures, we ran adversarial stress tests covering 8-hop cross-origin redirect chains, 15 cross-origin `<iframe>` embeds, rapid `title`/`history.replaceState` storms, and live sites (Wikipedia, Reddit) on the RTX 4060 PikaOS machine:
 
-* **1 Active Tab (DuckDuckGo):** ~512 MiB PSS
-* **5 Tabs (1 Active, 4 Lazy):** ~305 MiB PSS
-* **5 Tabs (All Cycled, Max 4 Live via LRU):** ~1063 MiB PSS (vs Chrome 1118 MiB)
-* **10 Tabs (All Cycled, Max 4 Live via LRU):** ~793 MiB PSS (vs Chrome ~2100 MiB)
+| Scenario | TakeWeb (`0.1.2-beta`) | Google Chrome |
+| :--- | :--- | :--- |
+| Cold Start (`about:blank`) | `384.5 MiB` PSS / `735.8 MiB` RSS (`8` procs) | `582.3 MiB` PSS / `1836.6 MiB` RSS (`17` procs) |
+| 1 Tab (`--offline` fixture) | `512.8 MiB` PSS / `890.9 MiB` RSS (`8` procs) | `594.5 MiB` PSS / `1872.6 MiB` RSS (`17` procs) |
+| 10 Tabs (`1 Active, 9 Lazy`) | `544.7 MiB` PSS / `934.6 MiB` RSS (`8` procs) | `697.8 MiB` PSS / `2943.0 MiB` RSS (10 Loaded, `26` procs) |
+| 10 Tabs Cycled (`Default Limits` / `LRU Cap=4`) | `1052.2 MiB` / `812.0 MiB` PSS | `697.8 MiB` PSS (`10 Loaded`) |
+| 10 Tabs Idle Hibernation (22s wait) | `1648.2 -> 796.5 MiB` PSS (`-51.7%`) | — |
+| 8 Cross-Origin Redirects (1 Tab) | `526.3 MiB` PSS (`8` procs) | `615.0 MiB` PSS (`17` procs) |
+| Wikipedia Linux / Reddit (9s live) | `651.0` / `534.5 MiB` PSS | `676.2` / `600.4 MiB` PSS |
+| Warm Startup (`/ping` local server) | `583.6 ms` (Cold `1727.7 ms`) | `294.5 ms` (Cold `314.6 ms`) |
 
-For full, reproducible benchmark data, methodology, and comparisons against Chrome and Cactus Browser, see [BENCHMARKS.md](BENCHMARKS.md).
+Chrome starts faster, while TakeWeb keeps lower idle/single-tab PSS/RSS and sheds background tab memory through lazy stubs and discarding. Full tables, hardware details, and caveats are in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Environment Variables
 
@@ -126,7 +142,13 @@ These variables are intended for performance tuning and graphics diagnostics.
 | `TAKEWEB_GFX_TUNING` | `1` (default), `0` | Set `0` to disable automatic graphics driver workarounds |
 | `TAKEWEB_GDK_BACKEND` | `x11`, `wayland` | Force a specific GDK display backend |
 | `TAKEWEB_GSK_RENDERER` | `gl`, `vulkan`, `cairo` | Select the GTK4 scene renderer |
-| `TAKEWEB_WEBKIT_DMABUF` | `on`, `off` | Set `off` to disable hardware DMA-BUF texture sharing |
+| `TAKEWEB_WEBKIT_DMABUF` | `on`, `off`, `shm` | Control DMA-BUF vs shared-memory texture transport |
+| `TAKEWEB_FORCE_COMPOSITING_MODE` | `1`, `0` | Override WebKit forced compositing mode |
+| `TAKEWEB_DISABLE_FRAME_RATE_LIMIT` | `1`, `0` (default) | Set `1` to disable WebKit's built-in frame rate limit |
+| `TAKEWEB_MAX_LIVE_TABS` | integer (`>=1`) | Override automatic RAM-based LRU live tab cap |
+| `TAKEWEB_MIN_INACTIVE_AGE_SECS` | integer | Override idle grace seconds before LRU tab eviction |
+| `TAKEWEB_ENABLE_PAGE_CACHE` | `1`, `0` (default) | Opt in to WebKit in-memory Back/Forward PageCache |
+| `TAKEWEB_FORCE_GRAPHICS_REEXEC` | `1`, `0` (default) | Opt into legacy startup process `exec()` re-apply |
 | `TAKEWEB_NVIDIA` | `1`, `0` | Override automatic NVIDIA GPU detection |
 | `TAKEWEB_GPU_VENDOR` | `0x10de`, `0x8086`, `0x1002` | Manually specify GPU vendor ID (NVIDIA, Intel, AMD) |
 | `TAKEWEB_VAAPI_VENDOR` | `0x8086`, `0x1002` | Specify GPU vendor for hardware video decoding (VA-API) |
@@ -136,9 +158,10 @@ These variables are intended for performance tuning and graphics diagnostics.
 ```bash
 cargo run --release
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+target/release/takeweb --test-suite
 ```
 
-Unit tests verify URL resolution, tracker classifications, cookie policies, and i18n parity between `en.json` and `ru.json`. The GitHub Actions CI runs these same checks.
+The GitHub Actions workflow runs formatting, `clippy -D warnings`, and the 143 unit tests.
 
 ## License
 

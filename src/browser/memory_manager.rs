@@ -252,16 +252,28 @@ impl MemoryManager {
     /// Checks all background tabs and advances them through the two-tier lifecycle:
     /// Active -> Light Suspended (after 20s/10s) -> Warm BFCache Parking / Deep Hibernation (after 600s/60s).
     pub fn check_inactive_tabs(&self) {
-        // Dynamic real-time host memory check
-        if let Some(ratio) = crate::browser::performance::detect_meminfo_ratio() {
-            let is_low = crate::browser::performance::low_memory(ratio);
-            if self.low_memory_mode.get() != is_low {
-                self.set_low_memory_mode(is_low);
-                log::info!(
-                    "MemoryManager: Dynamic memory pressure update: low_memory={is_low} (ratio={:.2})",
-                    ratio
-                );
-            }
+        // Dynamic real-time host + WebKitWebProcess memory pressure check
+        let live_tabs = self
+            .tabs
+            .borrow()
+            .values()
+            .filter(|t| t.view.upgrade().is_some() && !t.is_hibernated())
+            .count();
+        let (wp_count, wp_rss_mb) = crate::browser::performance::measure_child_web_process_stats();
+        let mem_ratio = crate::browser::performance::detect_meminfo_ratio();
+        let is_low = crate::browser::performance::evaluate_memory_pressure(
+            self.low_memory_mode.get(),
+            mem_ratio,
+            wp_count,
+            wp_rss_mb,
+            live_tabs,
+        );
+        if self.low_memory_mode.get() != is_low {
+            self.set_low_memory_mode(is_low);
+            log::info!(
+                "MemoryManager: Dynamic memory pressure update: low_memory={is_low} (ratio={:.2}, wp_count={wp_count}, wp_rss_mb={wp_rss_mb}, live_tabs={live_tabs})",
+                mem_ratio.unwrap_or(1.0)
+            );
         }
 
         let mut to_suspend: Vec<u64> = Vec::new();

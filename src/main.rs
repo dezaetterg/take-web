@@ -44,7 +44,11 @@ fn main() -> glib::ExitCode {
     // Enforce modern TLS 1.2+ with AEAD ciphers across all GIO/GnuTLS/libsoup network operations
     browser::network::apply_tls_hardening();
 
-    if std::env::var_os("TAKEWEB_GRAPHICS_REEXEC").is_none() {
+    // Set graphics, WebKit, and malloc environment variables in-process before GTK/WebKit init
+    // to avoid a slow startup self-re-exec; opt into re-exec via TAKEWEB_FORCE_GRAPHICS_REEXEC=1.
+    if std::env::var_os("TAKEWEB_FORCE_GRAPHICS_REEXEC").is_some()
+        && std::env::var_os("TAKEWEB_GRAPHICS_REEXEC").is_none()
+    {
         let cfg = browser::performance::calculate_graphics_config();
         if !cfg.is_empty() {
             if let Ok(exe) = std::env::current_exe() {
@@ -79,6 +83,11 @@ fn main() -> glib::ExitCode {
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
+    // MUST run before GTK/WebKit init
+    browser::performance::configure_graphics_environment();
+    browser::performance::apply_tuning();
+    browser::engine::configure_isolated_fontconfig();
+
     // Initialize locale based on saved user preference or system environment
     let db_path = glib::user_data_dir().join("takeweb/browser.db");
     let configured_lang = if db_path.exists() {
@@ -89,11 +98,6 @@ fn main() -> glib::ExitCode {
         None
     };
     i18n::init_locale(configured_lang.as_deref());
-
-    // MUST run before GTK/WebKit init
-    browser::engine::configure_isolated_fontconfig();
-    browser::performance::apply_tuning();
-    browser::performance::configure_graphics_environment();
 
     let args: Vec<String> = std::env::args().collect();
     let is_test_suite = args.iter().any(|arg| arg == "--test-suite");

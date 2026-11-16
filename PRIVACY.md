@@ -1,16 +1,14 @@
-# TakeWeb Privacy and Security Architecture
+# TakeWeb Privacy and Security Architecture (`0.1.2-beta`)
 
-This document describes the technical defenses implemented in TakeWeb to mitigate device fingerprinting, tracking, and transport-level vulnerabilities.
+[Русская версия](PRIVACY.ru.md)
 
-## Threat Model and Boundaries
+This document describes the privacy mechanisms implemented in `TakeWeb 0.1.2-beta`, along with their limitations and site-compatibility tradeoffs.
 
-> **Important Disclaimer**
-> 
-> TakeWeb is not a Tor replacement. Your public IP is still visible to websites and your ISP.
-> 
-> TakeWeb does not route network traffic through an anonymization overlay network. Websites you visit can identify your public egress IP address unless you utilize an external VPN or SOCKS proxy.
+## Threat Model and Beta Disclaimer
 
-TakeWeb defends against cross-site tracking, behavioral fingerprinting, and cryptographic degradation while preserving web platform compatibility.
+> **Beta Status and Limitations**
+>
+> TakeWeb is beta software, not a formal anonymity suite or a Tor replacement. Websites and your ISP still see your public IP address unless you use a VPN or proxy. Anti-fingerprinting runs primarily through WebKit settings and a document-start UserScript, so advanced anti-bot or fingerprinting scripts can still notice WebKitGTK characteristics or behave unexpectedly on complex web apps.
 
 ```
 +-----------------------------------------------------------------------+
@@ -19,11 +17,11 @@ TakeWeb defends against cross-site tracking, behavioral fingerprinting, and cryp
                                     |
                     +---------------+---------------+
                     |                               |
-          [Blocked at Source]              [Masked and Farbled]
-          * WebRTC IP discovery            * HTML5 Canvas readout
+          [Blocked / Stripped]             [Masked / Farbled]
+          * WebRTC IP discovery            * HTML5 Canvas readback
           * Third-party tracking cookies   * WebGL vendor / renderer
-          * Known telemetry endpoints      * Hardware concurrency / RAM
-          * URL click identifiers          * System font enumeration
+          * Known tracker rules (filter)   * AudioContext buffers
+          * URL click identifiers          * ClientRects / Font probing
                     |                               |
                     +---------------+---------------+
                                     |
@@ -35,99 +33,75 @@ TakeWeb defends against cross-site tracking, behavioral fingerprinting, and cryp
 
 ---
 
-## 1. Blocked Vectors
+## 1. Blocked and Stripped Vectors
 
 ### WebRTC IP Leaks
-Standard WebRTC implementations leak private local network addresses (RFC 1918) and public IPv4/IPv6 addresses via ICE candidate gathering. TakeWeb neutralizes this vector:
-* Peer connection candidates are filtered before exposure to web scripts.
-* `navigator.mediaDevices.enumerateDevices` returns dummy device identifiers without exposing hardware model strings.
+When WebRTC protection is active (`anti_fingerprint.js` / engine settings), ICE candidate gathering is filtered so local LAN addresses (RFC 1918) and public addresses are not leaked via peer connections, and `navigator.mediaDevices.enumerateDevices` returns generic fallback entries without hardware model labels.
 
-### Third-Party Cookies and Cross-Site State
-* WebKit Intelligent Tracking Prevention (ITP) is enabled by default.
-* Cookie jars and local storage are partitioned by top-level origin.
-* Ephemeral sessions operate in isolated memory without writing cookies or cache files to persistent disk.
+### Cookies and Cross-Site Storage
+- WebKit Intelligent Tracking Prevention (ITP) is enabled by default.
+- Cookie acceptance policy defaults to `no_third_party`.
+- Private windows use an ephemeral in-memory `NetworkSession` (`localStorage`, `IndexedDB`, cookies, and cache clear on close) and can be locked with a password (`Ctrl+Shift+L`).
 
-### Network Trackers and Telemetry
-* Ad and tracker blocking operates at the native WebKit engine level via compiled `UserContentFilter` rules.
-* Network requests matching known tracker domains and telemetry endpoints (such as `gen_204` or `client_204`) are intercepted before dispatch.
-* Because filtering occurs inside the network process before DOM injection, client-side detection scripts find no injected extension elements, resulting in `Adblock: Not Detected` on tools such as BrowserLeaks.
+### Network Trackers
+- Ad and tracker blocking runs natively in WebKit via `WebKitUserContentFilter` rules compiled from `resources/filters/default_rules.json`.
+- Filtering happens inside WebKit before DOM injection, so pages do not see extra extension DOM elements.
+- Known blocker/analytics requests are counted locally per domain and displayed in the Take Shield popover.
 
 ### URL Query Stripping
-Navigation URLs are automatically sanitized. Common tracking parameters (`utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `fbclid`, `gclid`, `yclid`, `mc_eid`) are stripped before request initiation.
+Navigation URLs and copied links strip known tracking parameters in [`src/privacy/url_cleaner.rs`](src/privacy/url_cleaner.rs):
+- Prefix match: `utm_*` (`utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `utm_id`, etc.).
+- Exact parameters: `gclid`, `gbraid`, `wbraid`, `_ga`, `_gl`, `gad_source`, `gclsrc`, `dclid`, `fbclid`, `igshid`, `fref`, `yclid`, `ymclid`, `_openstat`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, `_hsenc`, `_hsmi`, `vero_id`, `vero_conv`, `mkt_tok`, `zanpid`, `wickedid`, `irclickid`, `ref_src`, `ref_url`, `from_source`.
+- Functional OAuth parameters and fragments are preserved.
 
 ---
 
-## 2. Masked Vectors
+## 2. Masked Vectors and Protection Modes
 
-### Canvas Fingerprinting
-Canvas fingerprinting scripts draw hidden graphics to measure variations in OS font rasterization, subpixel rendering, and GPU composition. TakeWeb protects canvas extraction:
-* Methods `toDataURL`, `toBlob`, and `getImageData` apply deterministic per-domain noise.
-* The noise generator uses a PRNG seeded with a session secret combined with the origin domain. The seed refreshes on every application launch, preventing long-term identifier retention.
-* Microscopic probe requests (such as 1x1 test pixels) pass through unmodified. This neutralizes canary trap heuristics while ensuring full fingerprint surfaces receive protection.
+TakeWeb exposes two anti-fingerprinting modes in Settings (`take://settings`), backed by a 256-bit random session secret generated per launch from `/dev/urandom`:
 
-### WebGL Hardware Masking
-* Unmasked renderer and vendor parameters (`0x9245` and `0x9246`) report standardized identifiers (`Apple Inc.` and `Apple GPU`).
-* WebGL `readPixels` buffers exceeding microscopic dimensions receive subtle pseudorandom noise.
+### `Balanced` (Default) vs `Strict`
+- **Balanced (`STRICT_FP_MODE = false`):** protects Canvas (`toDataURL`, `toBlob`, `getImageData`), WebGL, AudioContext (`getChannelData`, `copyFromChannel`, frequency data, `decodeAudioData`, `OfflineAudioContext.startRendering`), WebRTC, `navigator.hardwareConcurrency`, `navigator.platform` / User-Agent, timezone, `Screen` dimensions, touch capabilities, and `FontFaceSet.prototype.check` / `queryLocalFonts` without hooking synchronous layout properties (`offsetWidth`, `getBoundingClientRect` DOM style rewrites).
+- **Strict (`STRICT_FP_MODE = true`):** adds strict font whitelist sanitization across inline layout geometry (`offsetWidth`, `offsetHeight`, `getBoundingClientRect`, `getClientRects`, `Range.prototype`, `measureText`) and strict font rules (`ALLOWED_STRICT_FONTS`), at the cost of measurable DOM/layout latency (`~40 ms` vs `~26 ms` in offline speed tests).
 
-### Hardware and Platform Spoofing
-* `navigator.hardwareConcurrency` returns a fixed value of `8`.
-* `navigator.deviceMemory` returns a fixed value of `8`.
-* `navigator.maxTouchPoints` returns `0`.
-* Navigator platform and user-agent strings are aligned to macOS Safari to blend into standard consumer browser populations.
-* Date and timezone APIs enforce UTC alignment to avoid exposing geographic location.
+### Concrete Values Exposed to Web Content
+- **User-Agent & Platform:** aligned to native Linux WebKit (`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15` and `Linux x86_64`) without synthetic `Version/60.5` or mismatched `MacIntel` strings.
+- **Canvas:** deterministic PRNG noise seeded from origin domain + ephemeral session salt (`toDataURL`, `toBlob`, `getImageData`). Single-pixel (`1x1`) readbacks pass through untouched to avoid canary traps while protecting larger canvases.
+- **WebGL:** standardized to `Intel` (`TARGET_WEBGL_VENDOR`) and `Mesa Intel(R) UHD Graphics 620 (KBL GT2)`, normalized parameter ceiling (`16384`), blocked sensitive debug extensions, and subtle `readPixels` noise.
+- **AudioContext:** per-session cloned buffer perturbation across `AudioBuffer` / `AnalyserNode` readouts.
+- **Hardware Concurrency & RAM:** `navigator.hardwareConcurrency` selects from `HW_CORE_POOL = [2, 4, 8, 16]` based on session seed; `Navigator.prototype.deviceMemory` is deleted (consistent with WebKit/Safari behavior).
+- **Display, Touch & Timezone:** screen normalized to `1920x1080`, touch points set to `0`, and `Date` / `Intl.DateTimeFormat` aligned to `America/New_York`.
+- **Stealth Wrappers:** wrapped APIs preserve `[native code]` via `Function.prototype.toString` and construct behavior matching native builtins.
+- **System Fonts (`fontconfig`):** isolated fontconfig rules hide optional host user font directories outside standard system sets.
 
-### Feature Detection and Stealth
-Browser fingerprinting suites inspect native function integrity via `Function.prototype.toString`:
-* All modified methods preserve the native function string representation (`function name() { [native code] }`).
-* Function wrappers are constructed without a `.prototype` property and throw errors if called with `new`, matching native browser builtins.
-* Canvas WebP exports (`toDataURL('image/webp')` and `toBlob`) provide valid base64 fallbacks to prevent platform-specific feature detection discrepancies.
+### Per-Site Compatibility Controls
+Because aggressive anti-fingerprinting breaks or slows down some web applications:
+- **Take Shield:** clicking the shield icon lets you disable Content Blocker or Anti-Fingerprinting independently per domain.
+- **Private Windows:** per-site exceptions in private mode stay in RAM (`private_fp_disabled_domains`) and clear when all private tabs close.
+- **Facebook Compatibility Banner:** navigating to `facebook.com` offers a dismissible banner to add a fingerprint exemption or dismiss permanently.
 
 ---
 
-## 3. Cryptographic Transport Security
+## 3. TLS Transport Configuration
 
-WebKitGTK and GIO networking operations enforce strict cryptographic limits via GnuTLS priority rules:
+GIO / libsoup networking enforces [`HARDENED_TLS_PRIORITY`](src/browser/network.rs#L23-L24) via `G_TLS_GNUTLS_PRIORITY`:
 
+```text
+NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-KX-ALL:+ECDHE-ECDSA:+ECDHE-RSA:-CIPHER-ALL:+AES-128-GCM:+AES-256-GCM:+CHACHA20-POLY1305:-MAC-ALL:+AEAD:-GROUP-ALL:+GROUP-X25519:+GROUP-SECP256R1:+GROUP-SECP384R1
 ```
-NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-CIPHER-ALL:+AES-256-GCM:+AES-128-GCM:+CHACHA20-POLY1305:-KX-ALL:+ECDHE-RSA:+ECDHE-ECDSA:-MAC-ALL:+AEAD
-```
 
-* **Permitted Protocols**: TLS 1.2 and TLS 1.3 only.
-* **Prohibited Protocols**: SSL 3.0, TLS 1.0, and TLS 1.1 are completely disabled.
-* **Cipher Suites**: Restricted to AEAD ciphers (AES-256-GCM, AES-128-GCM, and CHACHA20-POLY1305).
-* **Key Exchange**: Ephemeral Diffie-Hellman only (ECDHE-RSA and ECDHE-ECDSA) ensuring Perfect Forward Secrecy.
-* **Prohibited Ciphers**: Legacy CBC ciphers, RC4, 3DES, SHA-1 certificates, and static RSA key exchanges without forward secrecy are rejected at the handshake stage.
+- **Protocols:** TLS 1.2 and TLS 1.3 only (`SSL 3.0`, `TLS 1.0`, `TLS 1.1` disabled).
+- **Ciphers and Key Exchange:** AEAD ciphers (`AES-128-GCM`, `AES-256-GCM`, `CHACHA20-POLY1305`) with `ECDHE-ECDSA` / `ECDHE-RSA` over `X25519`, `secp256r1`, and `secp384r1` (explicitly listed to avoid `HelloRetryRequest` +1 RTT stalls).
 
 ---
 
-## 4. Empirical Verification and Test Results
+## 4. How Privacy Is Verified (and What Is Not Claimed)
 
-The effectiveness of TakeWeb privacy controls has been validated against public testing suites: EFF Cover Your Tracks and the BrowserLeaks audit framework.
-
-### EFF Cover Your Tracks
-
-Testing conducted on the Electronic Frontier Foundation (EFF) [Cover Your Tracks](https://coveryourtracks.eff.org) suite confirmed full mitigation across primary tracking categories:
-
-* **Tracking Ads**: Blocked.
-* **Invisible Trackers**: Blocked.
-* **Fingerprint Protection**: Randomized fingerprint verified. The browser presents a distinct signature on each run, preventing cross-session tracking.
-
-<p align="center">
-  <img src="assets/screenshots/privacy_test.png" width="800" alt="EFF Cover Your Tracks test result">
-</p>
-
-### BrowserLeaks Comprehensive Audit
-
-Direct testing against the [BrowserLeaks](https://browserleaks.com) suite demonstrates the real-world operation of each defense layer:
-
-| Audit Module | Observed Result | Technical Assessment |
-| :--- | :--- | :--- |
-| **WebRTC Leak** | `RTCPeerConnection: False`, `RTCDataChannel: False`. Status: `No Leak`. Local IP: `-`, Public IP: `-`. Media Devices: generic fallback (`n/a`). | Complete closure of P2P IP leakage channels. Private LAN and public egress addresses are never exposed to JavaScript. |
-| **Canvas Fingerprint (Session 1)** | Signature: `06D1546CBE6CE2BA5AE0C7EE53D9CFAE` | Dynamic canvas noise active. Signature generated from domain seed and ephemeral session salt. |
-| **Canvas Fingerprint (Session 2, Post-Restart)** | Signature: `DE824B17EE20DA2D340B3116456F370` | Uncorrelated signature across application lifecycles. Trackers cannot correlate sessions across browser restarts. |
-| **WebGL Hardware Masking** | Vendor: `Apple Inc.`, Renderer: `Apple GPU`. Unmasked Vendor: `Apple Inc.`, Unmasked Renderer: `Apple GPU`. | Host graphics hardware (such as NVIDIA GeForce RTX 4060) is entirely hidden. The device presents as standard Apple hardware. |
-| **Font Enumeration** | 12 fonts and 7 unique metrics detected. | Enforced font shield limits script visibility from 100+ native Linux packages to a uniform web-safe set. |
-| **Geolocation API** | Origin permissions: `denied`. Global permissions: `denied`. | Location requests are intercepted and require explicit confirmation through a native GTK4 dialog. |
-| **Content Filters & Proxy** | Proxy: `not detected`. Tor IP: `not detected`. Adblock: `not detected`. Canvas Protection: `not detected`. | Native WebKit content filtering operates without DOM injection artifacts. Stealth wrappers hide canvas protection canary traps. |
-| **Feature Detection** | `Canvas.toDataURL image/webp`: `true`. Features count: `322/322`. Signature: `6283BD...`. | Valid WebP fallback resolves Linux WebKitGTK platform variance without exposing synthetic environments. |
-| **TLS Client Test** | TLS 1.0: `Disabled`. TLS 1.1: `Disabled`. Permitted ciphers: AEAD (`AES-GCM`, `CHACHA20`). | Legacy protocols, CBC ciphers, and SHA-1 signatures are completely blocked at the socket layer. Network fingerprint matches modern Safari. |
+1. **Automated Unit Tests (`cargo test`):** the Rust test suite verifies:
+   - Exact tracking-parameter stripping and preservation of functional/OAuth query strings (`privacy::url_cleaner::tests`).
+   - TLS priority string enforcement and HTTPS-Only upgrade rules (`browser::network::tests`).
+   - Presence of single-wrap ClientRects hooks, audio/Canvas/WebGL/WebRTC guards, Linux UA consistency without `MacIntel`/`Apple GPU`, timezone alignment, stealth wrapper properties, and private exception isolation (`privacy::anti_fingerprint::tests`, `browser::engine::tests`).
+   - Tracker hit coalescing and database isolation (`storage::async_db::tests`, `storage::database::tests`).
+2. **Public Web Checkers (historical manual checks):**
+   - Earlier builds were checked against EFF [Cover Your Tracks](https://coveryourtracks.eff.org) (`assets/screenshots/privacy_test.png`: blocking tracking ads/invisible trackers, randomized fingerprint) and [BrowserLeaks](https://browserleaks.com).
+   - **Important caveats:** online fingerprint checkers are point-in-time web tests on a single machine, not a formal cryptographic or security audit. Websites using custom WebKit behavioral probes, CSS feature detection, or your real IP address can still distinguish or correlate sessions.

@@ -370,7 +370,7 @@
         if (val === 'light') {
             document.documentElement.setAttribute('data-theme', 'light');
             document.body.classList.add('light-mode');
-        } else if (val === 'dark' || val === 'purple') {
+        } else if (val === 'dark') {
             document.documentElement.setAttribute('data-theme', 'dark');
             document.body.classList.remove('light-mode');
         } else {
@@ -386,8 +386,8 @@
     }
 
     function initTheme() {
-        const rawTheme = localStorage.getItem('theme') || 'system';
-        handleThemeChange(rawTheme === 'purple' ? 'dark' : rawTheme);
+        const theme = localStorage.getItem('theme') || 'system';
+        handleThemeChange(theme);
     }
 
     // -------------------------------------------------------------------------
@@ -1090,8 +1090,7 @@
                 val = data[selectEl.id];
             }
             if (val !== undefined && val !== null) {
-                const rawVal = String(val);
-                const strVal = (key === 'theme' && rawVal === 'purple') ? 'dark' : rawVal;
+                const strVal = String(val);
                 selectEl.dataset.value = strVal;
                 let activeOption = null;
                 const options = selectEl.querySelectorAll('.custom-select-option');

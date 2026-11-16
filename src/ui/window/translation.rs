@@ -74,6 +74,7 @@ impl Inner {
             None::<&gio::Cancellable>,
             |_| {},
         );
+        tab.translator_injected.set(true);
     }
 
     pub(super) fn start_bergamot_translation_flow_for_tab(

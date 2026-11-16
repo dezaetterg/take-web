@@ -585,10 +585,32 @@ pub fn detect_hardware_profile() -> HardwareProfile {
     })
 }
 
+/// Tunes glibc malloc arenas/trim thresholds for this process (UI process C allocations).
+/// Env vars still configure child `WebKitWebProcess`/`WebKitNetworkProcess` before spawn.
+fn apply_malloc_tuning() {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        extern "C" {
+            fn mallopt(
+                param: std::os::raw::c_int,
+                value: std::os::raw::c_int,
+            ) -> std::os::raw::c_int;
+        }
+        // M_TRIM_THRESHOLD = -1, M_ARENA_MAX = -8 in glibc <malloc.h>
+        if env::var_os("MALLOC_TRIM_THRESHOLD_").is_none() {
+            let _ = mallopt(-1, 65536);
+        }
+        if env::var_os("MALLOC_ARENA_MAX").is_none() {
+            let _ = mallopt(-8, 2);
+        }
+    }
+}
+
 /// Discovers hardware capabilities and applies system tuning before GTK/WebKit initialization.
 ///
 /// Returns whether the system is currently under low available memory (<15%).
 pub fn apply_tuning() -> bool {
+    apply_malloc_tuning();
     let cpu_count = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
@@ -622,6 +644,176 @@ pub fn apply_tuning() -> bool {
     );
 
     low_mem
+}
+
+pub fn detect_total_ram_mb() -> u64 {
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| parse_meminfo_total_mb(&s))
+        .unwrap_or(8192)
+}
+
+pub(crate) fn parse_proc_children(content: &str) -> Vec<u32> {
+    content
+        .split_whitespace()
+        .filter_map(|tok| tok.parse::<u32>().ok())
+        .collect()
+}
+
+pub(crate) fn parse_proc_statm_rss_pages(content: &str) -> u64 {
+    content
+        .split_whitespace()
+        .nth(1)
+        .and_then(|tok| tok.parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+#[cfg(target_os = "linux")]
+fn page_size_bytes() -> u64 {
+    unsafe {
+        extern "C" {
+            fn sysconf(name: std::os::raw::c_int) -> std::os::raw::c_long;
+        }
+        // _SC_PAGESIZE = 30 on Linux
+        let sz = sysconf(30);
+        if sz > 0 {
+            sz as u64
+        } else {
+            4096
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn page_size_bytes() -> u64 {
+    4096
+}
+
+fn collect_proc_children_for_pid(pid_dir: &str) -> Vec<u32> {
+    let mut children = Vec::new();
+    let task_dir = format!("/proc/{pid_dir}/task");
+    if let Ok(entries) = std::fs::read_dir(task_dir) {
+        for entry in entries.flatten() {
+            let children_path = entry.path().join("children");
+            if let Ok(text) = std::fs::read_to_string(children_path) {
+                children.extend(parse_proc_children(&text));
+            }
+        }
+    }
+    children
+}
+
+/// Counts descendant `WebKitWebProcess` processes (including sandboxed `bwrap` children)
+/// and sums their resident memory (RSS) in MiB using Linux `/proc`.
+pub fn measure_child_web_process_stats() -> (usize, u64) {
+    #[cfg(target_os = "linux")]
+    {
+        let mut visited = std::collections::HashSet::new();
+        let mut queue = std::collections::VecDeque::new();
+
+        for child in collect_proc_children_for_pid("self") {
+            if visited.insert(child) {
+                queue.push_back((child, 0u8));
+            }
+        }
+
+        let mut wp_count = 0usize;
+        let mut total_rss_pages = 0u64;
+
+        while let Some((pid, depth)) = queue.pop_front() {
+            let comm_path = format!("/proc/{pid}/comm");
+            if let Ok(comm) = std::fs::read_to_string(&comm_path) {
+                // Linux TASK_COMM_LEN truncates process names to 15 chars ("WebKitWebProces")
+                if comm.trim().starts_with("WebKitWebProces") {
+                    wp_count += 1;
+                    if let Ok(statm) = std::fs::read_to_string(format!("/proc/{pid}/statm")) {
+                        total_rss_pages =
+                            total_rss_pages.saturating_add(parse_proc_statm_rss_pages(&statm));
+                    }
+                    continue;
+                }
+            }
+
+            if depth < 3 {
+                for child in collect_proc_children_for_pid(&pid.to_string()) {
+                    if visited.insert(child) {
+                        queue.push_back((child, depth + 1));
+                    }
+                }
+            }
+        }
+
+        let total_rss_mb = total_rss_pages.saturating_mul(page_size_bytes()) / (1024 * 1024);
+        (wp_count, total_rss_mb)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        (0, 0)
+    }
+}
+
+/// Determines whether WebKit/Tab memory pressure mode should be active, combining host
+/// available RAM with descendant `WebKitWebProcess` process count and aggregate RSS.
+/// Uses hysteresis when already active so pressure mode does not flap on borderline loads.
+pub(crate) fn should_trigger_memory_pressure(
+    currently_active: bool,
+    mem_ratio: Option<f64>,
+    total_ram_mb: u64,
+    wp_count: usize,
+    wp_rss_mb: u64,
+    live_tabs: usize,
+) -> bool {
+    let host_low = mem_ratio.map(low_memory).unwrap_or(false);
+    if host_low {
+        return true;
+    }
+
+    let rss_budget_mb = (total_ram_mb / 6).clamp(1024, 3072);
+    let max_expected_wps = live_tabs.saturating_add(4);
+
+    if currently_active {
+        let host_still_tight = mem_ratio.map(|r| r < 0.20).unwrap_or(false);
+        let wp_excessive = live_tabs > 0 && wp_count > live_tabs.saturating_add(2);
+        let rss_still_high = wp_rss_mb >= (rss_budget_mb * 3) / 4;
+        host_still_tight || wp_excessive || rss_still_high
+    } else {
+        let wp_runaway = live_tabs > 0 && wp_count > max_expected_wps;
+        let rss_exceeded = wp_rss_mb >= rss_budget_mb;
+        wp_runaway || rss_exceeded
+    }
+}
+
+pub fn evaluate_memory_pressure(
+    currently_active: bool,
+    mem_ratio: Option<f64>,
+    wp_count: usize,
+    wp_rss_mb: u64,
+    live_tabs: usize,
+) -> bool {
+    let total_ram_mb = detect_total_ram_mb();
+    should_trigger_memory_pressure(
+        currently_active,
+        mem_ratio,
+        total_ram_mb,
+        wp_count,
+        wp_rss_mb,
+        live_tabs,
+    )
+}
+
+/// Returns whether WebKit's cross-site `WebProcessCache` should be gently evicted
+/// based on live tab count and child `WebKitWebProcess` count / aggregate RSS.
+pub fn should_reclaim_web_process_cache(
+    total_ram_mb: u64,
+    wp_count: usize,
+    wp_rss_mb: u64,
+    live_tabs: usize,
+) -> bool {
+    if live_tabs == 0 {
+        return wp_count > 1;
+    }
+    let soft_rss_budget_mb = (total_ram_mb / 8).clamp(768, 2048);
+    wp_count > live_tabs.saturating_add(2) || wp_rss_mb >= soft_rss_budget_mb
 }
 
 /// Coalesces and offloads Linux glibc `malloc_trim(0)` off the GTK UI thread to return
@@ -1655,5 +1847,70 @@ mod tests {
             calculate_web_process_memory_pressure_plan(16384, false),
             (1536, 0.20, 0.36, 0.88)
         );
+    }
+
+    #[test]
+    fn test_proc_parsers_and_memory_pressure_evaluation() {
+        assert_eq!(parse_proc_children("101 202\n303 "), vec![101, 202, 303]);
+        assert!(parse_proc_children("").is_empty());
+
+        assert_eq!(
+            parse_proc_statm_rss_pages("123456 65536 12000 1 0 9000 0"),
+            65536
+        );
+        assert_eq!(parse_proc_statm_rss_pages(""), 0);
+
+        // Normal healthy desktop: 32GB host, 40% free, 2 live tabs, 3 WebProcesses, 600MB RSS
+        assert!(!should_trigger_memory_pressure(
+            false,
+            Some(0.40),
+            32768,
+            3,
+            600,
+            2,
+        ));
+
+        // Runaway PSON/PageCache process retention: 1 live tab holding 11 WebProcesses
+        assert!(should_trigger_memory_pressure(
+            false,
+            Some(0.60),
+            32768,
+            11,
+            900,
+            1,
+        ));
+
+        // Aggregate WebProcess RSS exceeds 3072MB cap on >=18GB host even with ample free host RAM
+        assert!(should_trigger_memory_pressure(
+            false,
+            Some(0.55),
+            32768,
+            4,
+            3100,
+            4,
+        ));
+
+        // Hysteresis keeps pressure mode active until RSS drops below 75% of budget
+        assert!(should_trigger_memory_pressure(
+            true,
+            Some(0.55),
+            32768,
+            4,
+            2500,
+            4,
+        ));
+        assert!(!should_trigger_memory_pressure(
+            true,
+            Some(0.55),
+            32768,
+            3,
+            1800,
+            2,
+        ));
+
+        // WebProcessCache reclaim triggers gently before full low-memory mode
+        assert!(!should_reclaim_web_process_cache(32768, 3, 500, 1));
+        assert!(should_reclaim_web_process_cache(32768, 4, 500, 1));
+        assert!(should_reclaim_web_process_cache(16384, 3, 2100, 1));
     }
 }

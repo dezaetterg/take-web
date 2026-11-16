@@ -49,12 +49,73 @@ impl Inner {
         )
     }
 
-    fn schedule_view_process_cleanup(view: webkit6::WebView, terminate_process: bool) {
+    fn live_tab_count(&self) -> usize {
+        self.tabs
+            .borrow()
+            .iter()
+            .filter(|t| {
+                !t.is_discarded() && t.web_view.try_borrow().map(|v| v.is_some()).unwrap_or(true)
+            })
+            .count()
+    }
+
+    /// Trailing-edge debounced post-navigation / post-close check that evicts orphaned
+    /// cross-site `WebProcessCache` processes via `MemoryPressureHandler` when process count
+    /// or RSS exceeds normal bounds, respecting a 3s cooldown.
+    pub(super) fn schedule_excess_webprocess_reclaim(self: &Rc<Self>) {
+        if let Some(prev) = self.reclaim_source.borrow_mut().take() {
+            prev.remove();
+        }
+        let min_delay = std::time::Duration::from_millis(1500);
+        let delay = if let Some(last) = self.last_webprocess_reclaim.get() {
+            let cooldown = std::time::Duration::from_secs(3);
+            cooldown.saturating_sub(last.elapsed()).max(min_delay)
+        } else {
+            min_delay
+        };
+        let weak = Rc::downgrade(self);
+        let source_id = glib::timeout_add_local_once(delay, move || {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            *this.reclaim_source.borrow_mut() = None;
+
+            let live_tabs = this.live_tab_count();
+            let (wp_count, wp_rss_mb) =
+                crate::browser::performance::measure_child_web_process_stats();
+            let total_ram_mb = crate::browser::performance::detect_total_ram_mb();
+            if crate::browser::performance::should_reclaim_web_process_cache(
+                total_ram_mb,
+                wp_count,
+                wp_rss_mb,
+                live_tabs,
+            ) {
+                this.last_webprocess_reclaim
+                    .set(Some(std::time::Instant::now()));
+                let evicted = this.engine.borrow().trigger_webkit_memory_pressure_relief();
+                crate::browser::performance::trim_process_memory();
+                log::info!(
+                    "WebProcess reclaim check: wp_count={wp_count} wp_rss={wp_rss_mb}MiB live_tabs={live_tabs} evicted={evicted}"
+                );
+            }
+        });
+        *self.reclaim_source.borrow_mut() = Some(source_id);
+    }
+
+    fn schedule_view_process_cleanup(
+        self: &Rc<Self>,
+        view: webkit6::WebView,
+        terminate_process: bool,
+    ) {
+        let weak = Rc::downgrade(self);
         glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
             if terminate_process {
                 view.terminate_web_process();
             }
             crate::browser::performance::trim_process_memory();
+            if let Some(this) = weak.upgrade() {
+                this.schedule_excess_webprocess_reclaim();
+            }
         });
     }
 
@@ -426,7 +487,7 @@ impl Inner {
 
         let terminate_process =
             !self.has_live_process_group_peer(tab.web_process_group.get(), tab.id);
-        Self::schedule_view_process_cleanup(view, terminate_process);
+        self.schedule_view_process_cleanup(view, terminate_process);
 
         *tab.discarded_state.borrow_mut() = Some(crate::ui::tab::DiscardedTabState {
             url: url.clone(),
@@ -543,24 +604,28 @@ impl Inner {
         let explicit_cap = std::env::var("TAKEWEB_MAX_LIVE_TABS")
             .ok()
             .and_then(|v| v.parse::<usize>().ok());
+        let is_low_memory = self.memory_manager.is_low_memory_mode();
         let max_live_tabs: usize = explicit_cap
-            .unwrap_or_else(Self::calculate_default_max_live_tabs)
+            .unwrap_or_else(|| {
+                let base_cap = Self::calculate_default_max_live_tabs();
+                if is_low_memory {
+                    (base_cap / 2).max(3)
+                } else {
+                    base_cap
+                }
+            })
             .max(1);
 
         let tabs = self.tabs.borrow().clone();
         let selected_page = self.tab_view().selected_page();
 
-        let total_live = tabs
-            .iter()
-            .filter(|t| t.web_view.borrow().is_some() && !t.is_discarded())
-            .count();
+        let total_live = self.live_tab_count();
 
         if total_live <= max_live_tabs {
             return;
         }
 
         let now = std::time::Instant::now();
-        let is_low_memory = self.memory_manager.is_low_memory_mode();
         let min_inactive_age = if let Some(secs) = std::env::var("TAKEWEB_MIN_INACTIVE_AGE_SECS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
@@ -593,10 +658,7 @@ impl Inner {
                 if !is_low_memory && tab.has_dirty_form.get() {
                     return false;
                 }
-                if now.duration_since(tab.last_active.get()) < min_inactive_age {
-                    return false;
-                }
-                true
+                now.duration_since(tab.last_active.get()) >= min_inactive_age
             })
             .collect();
 
@@ -614,15 +676,20 @@ impl Inner {
         }
     }
 
-    fn calculate_default_max_live_tabs() -> usize {
-        let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
-        let total_mb =
-            crate::browser::performance::parse_meminfo_total_mb(&meminfo).unwrap_or(8192);
+    pub(crate) fn calculate_max_live_tabs_for_ram(total_mb: u64) -> usize {
         if total_mb <= 4096 {
-            3
-        } else {
             4
+        } else if total_mb <= 8192 {
+            6
+        } else if total_mb <= 16384 {
+            8
+        } else {
+            10
         }
+    }
+
+    fn calculate_default_max_live_tabs() -> usize {
+        Self::calculate_max_live_tabs_for_ram(crate::browser::performance::detect_total_ram_mb())
     }
 
     pub(super) fn attach_tab_signals(
@@ -637,7 +704,7 @@ impl Inner {
             let page_weak = page_weak.clone();
             move || {
                 if let Some(this) = if_selected(&weak, &page_weak) {
-                    this.sync_chrome();
+                    this.schedule_sync_chrome();
                 }
             }
         };
@@ -673,8 +740,9 @@ impl Inner {
                 && !tab_zoom.is_private
                 && !this.is_private_mode.get()
             {
-                if let Err(err) = this.db.set_domain_zoom(&domain, zoom) {
-                    log::warn!("Failed to persist domain zoom for {domain}: {err}");
+                let domain_lower = domain.to_ascii_lowercase();
+                if this.domain_zooms.borrow().get(&domain_lower).copied() != Some(zoom) {
+                    this.persist_domain_zoom(&domain_lower, zoom);
                 }
             }
         });
@@ -745,6 +813,7 @@ impl Inner {
             }
 
             if event == LoadEvent::Committed {
+                tab_load.translator_injected.set(false);
                 if let Some(uri) = view.uri() {
                     let logical = BrowserEngine::logical_url(&uri);
                     let prev_req = tab_load.logical_url();
@@ -777,8 +846,15 @@ impl Inner {
 
             if event == LoadEvent::Committed || event == LoadEvent::Finished {
                 if let Some(this) = weak.upgrade() {
-                    let js = this.current_data_theme_js();
-                    view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+                    if tab_load.is_error_page.get()
+                        || view
+                            .uri()
+                            .as_deref()
+                            .is_some_and(|u| u.starts_with("take:") || u.starts_with("about:"))
+                    {
+                        let js = this.current_data_theme_js();
+                        view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
                 }
             }
 
@@ -802,7 +878,10 @@ impl Inner {
                     };
                     let domain = FaviconManager::extract_domain(&logical);
                     if !domain.is_empty() && !BrowserEngine::is_internal_uri(&logical) {
-                        if let Ok(Some(saved_zoom)) = this.db.get_domain_zoom(&domain) {
+                        let domain_lower = domain.to_ascii_lowercase();
+                        if let Some(saved_zoom) =
+                            this.domain_zooms.borrow().get(&domain_lower).copied()
+                        {
                             view.set_zoom_level(saved_zoom);
                             if let Some(curr) = this.current_tab() {
                                 if curr.id == tab_load.id {
@@ -836,13 +915,16 @@ impl Inner {
                             this.record_history_visit(&title, &logical);
                         }
                         this.trigger_auto_translate_if_needed(&tab_load, &logical);
-                        view.evaluate_javascript(
-                            "if (window.__TakeTranslator && window.__TakeTranslator.detectPageLanguage) { window.__TakeTranslator.detectPageLanguage(); }",
-                            Some(crate::browser::engine::IPC_WORLD),
-                            None,
-                            None::<&gio::Cancellable>,
-                            |_| {},
-                        );
+                        this.schedule_excess_webprocess_reclaim();
+                        if tab_load.translator_injected.get() {
+                            view.evaluate_javascript(
+                                "if (window.__TakeTranslator && window.__TakeTranslator.detectPageLanguage) { window.__TakeTranslator.detectPageLanguage(); }",
+                                Some(crate::browser::engine::IPC_WORLD),
+                                None,
+                                None::<&gio::Cancellable>,
+                                |_| {},
+                            );
+                        }
                     }
 
                     if let Some(pos) = tab_load.last_media_position.get() {
@@ -1451,7 +1533,7 @@ impl Inner {
             self.exit_private_browsing();
             self.private_tab_view.close_page_finish(page, true);
             if let Some(view) = maybe_view {
-                Self::schedule_view_process_cleanup(view, true);
+                self.schedule_view_process_cleanup(view, true);
             }
             self.toast(crate::i18n::tr("app.all_private_tabs_closed"));
             return;
@@ -1515,7 +1597,7 @@ impl Inner {
         }
         if let Some((closing_id, closing_group, view)) = maybe_view {
             let terminate_process = !self.has_live_process_group_peer(closing_group, closing_id);
-            Self::schedule_view_process_cleanup(view, terminate_process);
+            self.schedule_view_process_cleanup(view, terminate_process);
         }
     }
 
@@ -1772,27 +1854,19 @@ impl Inner {
         }
 
         let active = self.active_group.borrow().clone();
-        let groups = match self.db.get_tab_groups() {
-            Ok(groups) => groups,
-            Err(err) => {
-                log::warn!("cannot load tab groups: {err}");
-                Vec::new()
-            }
-        };
-        let group_entries: Vec<GroupEntry> = groups
-            .into_iter()
-            .map(|group| {
-                let tab_count = if active.as_deref() == Some(group.id.as_str()) {
+        let group_entries: Vec<GroupEntry> = self
+            .cached_group_counts
+            .borrow()
+            .iter()
+            .map(|(id, name, cached_count)| {
+                let tab_count = if active.as_deref() == Some(id.as_str()) {
                     self.normal_tab_view.n_pages() as usize
                 } else {
-                    self.db
-                        .get_group_tabs(&group.id)
-                        .map(|t| t.len())
-                        .unwrap_or(0)
+                    *cached_count
                 };
                 GroupEntry {
-                    id: group.id,
-                    name: group.name,
+                    id: id.clone(),
+                    name: name.clone(),
                     tab_count,
                 }
             })
@@ -1849,6 +1923,7 @@ impl Inner {
                 if let Err(err) = self.db.save_group_tabs(group_id, &snapshot) {
                     log::warn!("cannot save tabs of group {group_id}: {err}");
                 }
+                self.invalidate_tab_group_cache();
             }
             None => *self.ungrouped_snapshot.borrow_mut() = snapshot,
         }
@@ -1954,12 +2029,16 @@ impl Inner {
                     if let Err(err) = this.db.rename_tab_group(id, &name) {
                         log::warn!("cannot rename group {id}: {err}");
                     }
+                    this.invalidate_tab_group_cache();
                     this.refresh_tabs_and_groups();
                 }
                 None => {
                     let id = Self::new_group_id();
                     match this.db.create_tab_group(&id, &name, None, None) {
-                        Ok(()) => this.switch_group(Some(id)),
+                        Ok(()) => {
+                            this.invalidate_tab_group_cache();
+                            this.switch_group(Some(id));
+                        }
                         Err(err) => {
                             log::warn!("cannot create group {name}: {err}");
                             this.toast(crate::i18n::tr("tab_groups.create_failed"));
@@ -1981,6 +2060,7 @@ impl Inner {
             log::warn!("cannot delete group {id}: {err}");
             self.toast(crate::i18n::tr("tab_groups.delete_failed"));
         }
+        self.invalidate_tab_group_cache();
         self.refresh_tabs_and_groups();
     }
 
@@ -1996,6 +2076,7 @@ impl Inner {
         } else if let Err(err) = self.db.save_group_tabs(id, &[]) {
             log::warn!("cannot clear tabs of group {id}: {err}");
         }
+        self.invalidate_tab_group_cache();
         self.refresh_tabs_and_groups();
     }
 

@@ -235,7 +235,7 @@ impl Inner {
                 style_mgr.set_color_scheme(adw::ColorScheme::ForceLight);
                 false
             }
-            "dark" | "purple" => {
+            "dark" => {
                 style_mgr.set_color_scheme(adw::ColorScheme::ForceDark);
                 true
             }
@@ -245,8 +245,7 @@ impl Inner {
             }
         };
         if persist {
-            let stored = if theme == "purple" { "dark" } else { theme };
-            let _ = self.db.set_setting("theme", stored);
+            let _ = self.db.set_setting("theme", theme);
         }
         self.sync_theme_classes(is_dark);
     }
@@ -470,37 +469,92 @@ impl Inner {
         }
     }
 
+    pub(super) fn schedule_sync_chrome(self: &Rc<Self>) {
+        if self.sync_chrome_pending.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = weak.upgrade() {
+                this.sync_chrome_pending.set(false);
+                this.sync_chrome();
+            }
+        });
+    }
+
+    pub(super) fn persist_domain_zoom(&self, domain: &str, zoom: f64) {
+        let domain_lower = domain.trim().to_ascii_lowercase();
+        if domain_lower.is_empty() {
+            return;
+        }
+        self.domain_zooms
+            .borrow_mut()
+            .insert(domain_lower.clone(), zoom);
+        if self.async_db.is_enabled() {
+            self.async_db.set_domain_zoom(&domain_lower, zoom);
+        } else if let Err(err) = self.db.set_domain_zoom(&domain_lower, zoom) {
+            log::warn!("Failed to persist domain zoom for {domain_lower}: {err}");
+        }
+    }
+
+    pub(super) fn invalidate_tab_group_cache(&self) {
+        match self.db.get_tab_group_counts() {
+            Ok(counts) => *self.cached_group_counts.borrow_mut() = counts,
+            Err(err) => log::warn!("cannot load tab groups: {err}"),
+        }
+    }
+
+    pub(super) fn has_auto_translate_enabled(&self) -> bool {
+        self.auto_translate_enabled.get() || !self.auto_translate_languages.borrow().is_empty()
+    }
+
+    pub(super) fn auto_translate_target_for(&self, source_lang: &str) -> Option<String> {
+        let global_target = self.auto_translate_target.borrow();
+        if self.auto_translate_enabled.get() && source_lang != global_target.as_str() {
+            return Some(global_target.clone());
+        }
+        let langs = self.auto_translate_languages.borrow();
+        if let Some(target) = langs.get(source_lang) {
+            if source_lang != target {
+                return Some(target.clone());
+            }
+        }
+        if let Some(target) = langs.get("auto") {
+            if source_lang != target {
+                return Some(target.clone());
+            }
+        }
+        None
+    }
+
     pub(super) fn refresh_shield_popover(&self) {
         if !self.shield_popover.popover().is_visible() {
             return;
         }
-        let (url, is_protected, tracker_list) = if let Some(tab) = self.current_tab() {
-            let u = tab.logical_url();
-            let domain = url::Url::parse(&u)
-                .ok()
-                .and_then(|parsed| {
-                    parsed
-                        .host_str()
-                        .map(|h| h.strip_prefix("www.").unwrap_or(h).to_string())
-                })
-                .unwrap_or_default();
-            let is_exception = if !domain.is_empty() {
-                self.db.is_protection_exception(&domain).unwrap_or(false)
-                    || (tab.is_private
-                        && self
-                            .engine
-                            .borrow()
-                            .is_fingerprint_disabled_for_url_with_privacy(&u, true))
+        let (url, adblock_active, fingerprint_active, tracker_list) =
+            if let Some(tab) = self.current_tab() {
+                let u = tab.logical_url();
+                let (disable_adblock, disable_fp) = self
+                    .engine
+                    .borrow()
+                    .site_exception_flags(&u, tab.is_private);
+                (
+                    u,
+                    !disable_adblock,
+                    !disable_fp,
+                    tab.blocked_trackers.borrow().clone(),
+                )
             } else {
-                false
+                (String::new(), true, true, Vec::new())
             };
-            (u, !is_exception, tab.blocked_trackers.borrow().clone())
-        } else {
-            (String::new(), true, Vec::new())
-        };
         let tracker_count = tracker_list.len();
-        self.shield_popover
-            .update_state(&url, is_protected, tracker_count, &tracker_list);
+        self.shield_popover.update_granular_state(
+            &url,
+            adblock_active,
+            fingerprint_active,
+            tracker_count,
+            &tracker_list,
+        );
     }
 
     pub(super) fn record_tracker_blocked(&self, domain: &str, rule: &str, is_private: bool) {
@@ -1201,19 +1255,16 @@ impl Inner {
     }
 
     pub(super) fn is_bookmarked(&self, url: &str) -> bool {
-        if !is_web_url(url) {
-            return false;
-        }
-        self.db.is_bookmarked(url).unwrap_or_else(|err| {
-            log::warn!("bookmark lookup failed for {url}: {err}");
-            false
-        })
+        is_web_url(url) && self.bookmark_urls.borrow().contains(url)
     }
 
     pub(super) fn refresh_library(&self) {
         if self.is_private_mode.get() {
             self.sidebar.render_reading_list(&[]);
             self.sidebar.render_bookmarks(&[]);
+            if let Ok(urls) = self.db.get_all_bookmark_urls() {
+                *self.bookmark_urls.borrow_mut() = urls;
+            }
             return;
         }
         match self.db.get_reading_list(false) {
@@ -1221,7 +1272,11 @@ impl Inner {
             Err(err) => log::warn!("cannot load reading list: {err}"),
         }
         match self.db.get_bookmarks(None) {
-            Ok(bookmarks) => self.sidebar.render_bookmarks(&bookmarks),
+            Ok(bookmarks) => {
+                *self.bookmark_urls.borrow_mut() =
+                    bookmarks.iter().map(|b| b.url.clone()).collect();
+                self.sidebar.render_bookmarks(&bookmarks);
+            }
             Err(err) => log::warn!("cannot load bookmarks: {err}"),
         }
     }
@@ -1478,7 +1533,7 @@ impl Inner {
             }
         }
 
-        if let Some(target_lang) = self.db.is_auto_translate_enabled(detected_lang) {
+        if let Some(target_lang) = self.auto_translate_target_for(detected_lang) {
             if detected_lang != target_lang {
                 *tab.auto_translated_for_uri.borrow_mut() = Some(url.to_string());
                 log::info!(
@@ -1508,7 +1563,7 @@ impl Inner {
             return;
         }
 
-        if !self.db.is_any_auto_translate_enabled() {
+        if !self.has_auto_translate_enabled() {
             return;
         }
 
@@ -1518,12 +1573,7 @@ impl Inner {
             }
         }
 
-        let target_lang = self
-            .db
-            .get_setting("translate_auto_target_lang")
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| "ru".to_string());
+        let target_lang = self.auto_translate_target.borrow().clone();
 
         let detected = tab.detected_lang.borrow().clone();
 

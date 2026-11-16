@@ -336,7 +336,7 @@ impl BrowserEngine {
             s.set_enable_developer_extras(test_mode || cfg!(debug_assertions));
             s.set_enable_smooth_scrolling(true);
             s.set_enable_back_forward_navigation_gestures(true);
-            s.set_enable_page_cache(true);
+            s.set_enable_page_cache(Self::page_cache_enabled_from_env());
             s.set_enable_site_specific_quirks(true);
             s.set_enable_encrypted_media(true);
             s.set_enable_media_capabilities(true);
@@ -602,16 +602,73 @@ impl BrowserEngine {
         }
     }
 
+    fn hash_fnv_pair(h1: &mut u64, h2: &mut u64, bytes: &[u8]) {
+        for &b in bytes {
+            *h1 ^= u64::from(b);
+            *h1 = h1.wrapping_mul(0x100000001b3);
+            *h2 = h2.wrapping_add(u64::from(b)).rotate_left(13);
+            *h2 = h2.wrapping_mul(0xbf58476d1ce4e5b9);
+        }
+    }
+
+    #[cfg(test)]
     fn content_filter_signature(data: &[u8]) -> String {
+        Self::content_filter_signature_with_exceptions(data, &[])
+    }
+
+    fn content_filter_signature_with_exceptions(data: &[u8], exceptions: &[String]) -> String {
         let mut h1: u64 = 0xcbf29ce484222325;
         let mut h2: u64 = 0x9e3779b97f4a7c15;
-        for &b in data {
-            h1 ^= u64::from(b);
-            h1 = h1.wrapping_mul(0x100000001b3);
-            h2 = h2.wrapping_add(u64::from(b)).rotate_left(13);
-            h2 = h2.wrapping_mul(0xbf58476d1ce4e5b9);
+        Self::hash_fnv_pair(&mut h1, &mut h2, data);
+        if exceptions.is_empty() {
+            return format!("{h1:016x}-{h2:016x}-{}", data.len());
         }
-        format!("{h1:016x}-{h2:016x}-{}", data.len())
+        Self::hash_fnv_pair(&mut h1, &mut h2, b"\0");
+        let mut extra_len = 0usize;
+        for domain in exceptions {
+            Self::hash_fnv_pair(&mut h1, &mut h2, domain.as_bytes());
+            Self::hash_fnv_pair(&mut h1, &mut h2, b"\0");
+            extra_len += domain.len() + 1;
+        }
+        format!("{h1:016x}-{h2:016x}-{}-{extra_len}", data.len())
+    }
+
+    fn normalized_adblock_domains(domains: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = domains
+            .iter()
+            .map(|d| crate::storage::database::BrowserDatabase::normalize_exception_domain(d))
+            .filter(|d| !d.is_empty() && d.is_ascii())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn build_content_filter_bytes(
+        embedded_default_rules: &'static str,
+        exception_domains: &[String],
+    ) -> glib::Bytes {
+        if exception_domains.is_empty() {
+            return glib::Bytes::from_static(embedded_default_rules.as_bytes());
+        }
+        if let Ok(mut arr) = serde_json::from_str::<Vec<serde_json::Value>>(embedded_default_rules)
+        {
+            let if_domain: Vec<String> =
+                exception_domains.iter().map(|d| format!("*{d}")).collect();
+            arr.push(serde_json::json!({
+                "trigger": {
+                    "url-filter": ".*",
+                    "if-domain": if_domain
+                },
+                "action": {
+                    "type": "ignore-previous-rules"
+                }
+            }));
+            if let Ok(serialized) = serde_json::to_vec(&arr) {
+                return glib::Bytes::from_owned(serialized);
+            }
+        }
+        glib::Bytes::from_static(embedded_default_rules.as_bytes())
     }
 
     fn save_and_attach_filter<F: FnOnce() + 'static>(
@@ -658,33 +715,8 @@ impl BrowserEngine {
         static EMBEDDED_DEFAULT_RULES: &str =
             include_str!("../../resources/filters/default_rules.json");
 
-        let adblock_disabled = self.adblock_disabled_domains.borrow().clone();
-        let rules_json = if adblock_disabled.is_empty() {
-            EMBEDDED_DEFAULT_RULES.to_string()
-        } else if let Ok(mut arr) =
-            serde_json::from_str::<Vec<serde_json::Value>>(EMBEDDED_DEFAULT_RULES)
-        {
-            let if_domain: Vec<String> = adblock_disabled
-                .iter()
-                .map(|d| crate::storage::database::BrowserDatabase::normalize_exception_domain(d))
-                .filter(|d| !d.is_empty() && d.is_ascii())
-                .map(|d| format!("*{d}"))
-                .collect();
-            if !if_domain.is_empty() {
-                arr.push(serde_json::json!({
-                    "trigger": {
-                        "url-filter": ".*",
-                        "if-domain": if_domain
-                    },
-                    "action": {
-                        "type": "ignore-previous-rules"
-                    }
-                }));
-            }
-            serde_json::to_string(&arr).unwrap_or_else(|_| EMBEDDED_DEFAULT_RULES.to_string())
-        } else {
-            EMBEDDED_DEFAULT_RULES.to_string()
-        };
+        let exception_domains =
+            Self::normalized_adblock_domains(&self.adblock_disabled_domains.borrow());
 
         if let Some(prev) = self.filter_cancellable.borrow_mut().take() {
             prev.cancel();
@@ -692,13 +724,15 @@ impl BrowserEngine {
         let cancellable = gio::Cancellable::new();
         *self.filter_cancellable.borrow_mut() = Some(cancellable.clone());
 
-        let rules_sig = Self::content_filter_signature(rules_json.as_bytes());
+        let rules_sig = Self::content_filter_signature_with_exceptions(
+            EMBEDDED_DEFAULT_RULES.as_bytes(),
+            &exception_domains,
+        );
         let sig_path = filter_dir.join("take_default_filters.sig");
         let sig_matches = std::fs::read_to_string(&sig_path)
             .map(|existing| existing == rules_sig)
             .unwrap_or(false);
 
-        let rules_bytes = glib::Bytes::from_owned(rules_json.into_bytes());
         let store = UserContentFilterStore::new(&filter_dir.to_string_lossy());
         let target = FilterTarget {
             slot: self.content_filter.clone(),
@@ -733,6 +767,10 @@ impl BrowserEngine {
                         log::debug!(
                             "Content filter cache miss ({err}); recompiling WebKit filter rules"
                         );
+                        let rules_bytes = Self::build_content_filter_bytes(
+                            EMBEDDED_DEFAULT_RULES,
+                            &exception_domains,
+                        );
                         Self::save_and_attach_filter(
                             &store_clone,
                             &rules_bytes,
@@ -751,6 +789,8 @@ impl BrowserEngine {
                 }
             });
         } else {
+            let rules_bytes =
+                Self::build_content_filter_bytes(EMBEDDED_DEFAULT_RULES, &exception_domains);
             Self::save_and_attach_filter(
                 &store,
                 &rules_bytes,
@@ -817,6 +857,23 @@ impl BrowserEngine {
         Self::host_matches_list(url_or_host, &self.adblock_disabled_domains.borrow())
     }
 
+    /// Returns per-site `(disable_adblock, disable_fingerprint)` exception flags purely from
+    /// in-memory domain lists without hitting SQLite.
+    pub fn site_exception_flags(&self, url_or_host: &str, is_private: bool) -> (bool, bool) {
+        if url_or_host.is_empty() || Self::is_internal_uri(url_or_host) {
+            return (false, false);
+        }
+        let disable_adblock =
+            Self::host_matches_list(url_or_host, &self.adblock_disabled_domains.borrow());
+        let disable_fp = Self::host_matches_list(url_or_host, &self.fp_disabled_domains.borrow())
+            || (is_private
+                && Self::host_matches_list(
+                    url_or_host,
+                    &self.private_fp_disabled_domains.borrow(),
+                ));
+        (disable_adblock, disable_fp)
+    }
+
     #[cfg(test)]
     pub fn is_fingerprint_disabled_for_url(&self, url_or_host: &str) -> bool {
         self.is_fingerprint_disabled_for_url_with_privacy(url_or_host, false)
@@ -853,17 +910,108 @@ impl BrowserEngine {
         self.rebuild_user_scripts();
     }
 
+    fn page_cache_enabled_from_env() -> bool {
+        std::env::var("TAKEWEB_ENABLE_PAGE_CACHE")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    }
+
+    /// Sends a non-critical memory pressure notification through WebKitGTK's
+    /// `WTF::MemoryPressureHandler::releaseMemory(Critical::No, Synchronous::No)`
+    /// (falling back to `triggerMemoryPressureEvent(false)`) so WebKit evicts stale
+    /// cross-site processes from `WebProcessCache` without reloading open live tabs.
+    #[cfg(target_os = "linux")]
+    pub fn trigger_webkit_memory_pressure_relief(&self) -> bool {
+        if !gtk4::glib::MainContext::default().is_owner() {
+            return false;
+        }
+        use std::ffi::c_void;
+        use std::os::raw::{c_char, c_int};
+        use std::sync::OnceLock;
+
+        type SingletonFn = unsafe extern "C" fn() -> *mut c_void;
+        type ReleaseMemoryFn = unsafe extern "C" fn(*mut c_void, c_int, c_int);
+        type TriggerEventFn = unsafe extern "C" fn(*mut c_void, bool);
+
+        struct ResolvedSymbols {
+            singleton: SingletonFn,
+            release_memory: Option<ReleaseMemoryFn>,
+            trigger_event: Option<TriggerEventFn>,
+        }
+
+        static SYMBOLS: OnceLock<Option<ResolvedSymbols>> = OnceLock::new();
+        let Some(syms) = SYMBOLS
+            .get_or_init(|| unsafe {
+                extern "C" {
+                    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+                }
+                let singleton_ptr = dlsym(
+                    std::ptr::null_mut(),
+                    c"_ZN3WTF21MemoryPressureHandler9singletonEv".as_ptr(),
+                );
+                if singleton_ptr.is_null() {
+                    return None;
+                }
+                let rel_ptr = dlsym(
+                    std::ptr::null_mut(),
+                    c"_ZN3WTF21MemoryPressureHandler13releaseMemoryENS_8CriticalENS_11SynchronousE"
+                        .as_ptr(),
+                );
+                let trig_ptr = dlsym(
+                    std::ptr::null_mut(),
+                    c"_ZN3WTF21MemoryPressureHandler26triggerMemoryPressureEventEb".as_ptr(),
+                );
+                Some(ResolvedSymbols {
+                    singleton: std::mem::transmute::<*mut c_void, SingletonFn>(singleton_ptr),
+                    release_memory: (!rel_ptr.is_null())
+                        .then(|| std::mem::transmute::<*mut c_void, ReleaseMemoryFn>(rel_ptr)),
+                    trigger_event: (!trig_ptr.is_null())
+                        .then(|| std::mem::transmute::<*mut c_void, TriggerEventFn>(trig_ptr)),
+                })
+            })
+            .as_ref()
+        else {
+            return false;
+        };
+
+        unsafe {
+            let handler = (syms.singleton)();
+            if handler.is_null() {
+                return false;
+            }
+            if let Some(release_memory) = syms.release_memory {
+                // Critical::No (0), Synchronous::No (0) bypasses triggerMemoryPressureEvent's hold-off timer.
+                release_memory(handler, 0, 0);
+                return true;
+            }
+            if let Some(trigger_event) = syms.trigger_event {
+                trigger_event(handler, false);
+                return true;
+            }
+            false
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn trigger_webkit_memory_pressure_relief(&self) -> bool {
+        false
+    }
+
     /// Dynamically updates WebKit cache model and page cache state when host memory pressure changes.
     pub fn update_memory_pressure_mode(&self, low_mem: bool) {
         if low_mem {
             self.web_context.set_cache_model(CacheModel::DocumentViewer);
             self.web_settings.set_enable_page_cache(false);
             self.compat_settings.set_enable_page_cache(false);
+            if self.trigger_webkit_memory_pressure_relief() {
+                log::info!("engine: evicted WebProcessCache via MemoryPressureHandler");
+            }
         } else {
+            let page_cache = Self::page_cache_enabled_from_env();
             self.web_context
                 .set_cache_model(CacheModel::DocumentBrowser);
-            self.web_settings.set_enable_page_cache(true);
-            self.compat_settings.set_enable_page_cache(true);
+            self.web_settings.set_enable_page_cache(page_cache);
+            self.compat_settings.set_enable_page_cache(page_cache);
         }
         log::info!("engine: cache_model updated (low_mem={low_mem})");
     }
@@ -1976,6 +2124,33 @@ mod tests {
         assert_ne!(
             BrowserEngine::content_filter_signature(b"abc"),
             BrowserEngine::content_filter_signature(b"abd")
+        );
+        let norm = BrowserEngine::normalized_adblock_domains(&[
+            "https://www.Example.COM/foo".to_string(),
+            "example.com".to_string(),
+            "alpha.org".to_string(),
+        ]);
+        assert_eq!(
+            norm,
+            vec!["alpha.org".to_string(), "example.com".to_string()]
+        );
+        assert_eq!(
+            BrowserEngine::content_filter_signature_with_exceptions(b"abc", &[]),
+            BrowserEngine::content_filter_signature(b"abc")
+        );
+        assert_ne!(
+            BrowserEngine::content_filter_signature_with_exceptions(b"abc", &norm),
+            BrowserEngine::content_filter_signature(b"abc")
+        );
+        assert_eq!(
+            BrowserEngine::content_filter_signature_with_exceptions(b"abc", &norm),
+            BrowserEngine::content_filter_signature_with_exceptions(
+                b"abc",
+                &BrowserEngine::normalized_adblock_domains(&[
+                    "alpha.org".to_string(),
+                    "example.com".to_string()
+                ])
+            )
         );
 
         let startup_cfg = StartupPrivacyConfig {

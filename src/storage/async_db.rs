@@ -57,6 +57,10 @@ enum Command {
         key: String,
         value: String,
     },
+    DomainZoom {
+        domain: String,
+        zoom: f64,
+    },
     SitePermission {
         origin: String,
         perm_type: String,
@@ -153,6 +157,13 @@ impl AsyncDb {
         self.send(Command::Setting {
             key: key.to_owned(),
             value: value.to_owned(),
+        });
+    }
+
+    pub fn set_domain_zoom(&self, domain: &str, zoom: f64) {
+        self.send(Command::DomainZoom {
+            domain: domain.to_owned(),
+            zoom,
         });
     }
 
@@ -292,6 +303,11 @@ fn worker_loop(db: &BrowserDatabase, rx: mpsc::Receiver<Command>) {
                     log::warn!("AsyncDb: setting write failed: {err}");
                 }
             }
+            Command::DomainZoom { domain, zoom } => {
+                if let Err(err) = db.set_domain_zoom(&domain, zoom) {
+                    log::warn!("AsyncDb: domain zoom write failed: {err}");
+                }
+            }
             Command::SitePermission {
                 origin,
                 perm_type,
@@ -387,12 +403,14 @@ mod tests {
 
         writer.record_history_visit("Example", "https://example.com/");
         writer.set_setting("theme", "dark");
+        writer.set_domain_zoom("example.com", 1.25);
         writer.flush_blocking();
 
         assert_eq!(
             main_db.get_setting("theme").unwrap().as_deref(),
             Some("dark")
         );
+        assert_eq!(main_db.get_domain_zoom("example.com").unwrap(), Some(1.25));
         assert_eq!(main_db.search_history("example", 5).unwrap().len(), 1);
 
         drop(writer);
