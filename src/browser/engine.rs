@@ -2007,10 +2007,104 @@ mod tests {
     }
 
     #[test]
-    fn test_ipc_token_and_compat_settings() {
+    fn test_ipc_token_and_filter_helpers() {
         let token = glib::uuid_string_random().to_string();
         assert_eq!(token.len(), 36);
         assert_eq!(token.matches('-').count(), 4);
+
+        let secret = crate::privacy::anti_fingerprint::generate_session_secret();
+        assert!(!secret.is_empty());
+
+        let fc_path = ensure_isolated_fontconfig_file().expect("fontconfig file generated");
+        let fc_xml = std::fs::read_to_string(&fc_path).expect("read generated fontconfig");
+        assert!(fc_xml.contains("<glob>*/.fonts*</glob>"));
+        assert!(!fc_xml.contains("<glob>*/urw-base35*</glob>"));
+        assert!(fc_xml.contains("<glob>*/applefonts*</glob>"));
+
+        assert_eq!(
+            BrowserEngine::content_filter_signature(b"abc"),
+            BrowserEngine::content_filter_signature(b"abc")
+        );
+        assert_ne!(
+            BrowserEngine::content_filter_signature(b"abc"),
+            BrowserEngine::content_filter_signature(b"abd")
+        );
+        let norm = BrowserEngine::normalized_adblock_domains(&[
+            "https://www.Example.COM/foo".to_string(),
+            "example.com".to_string(),
+            "alpha.org".to_string(),
+        ]);
+        assert_eq!(
+            norm,
+            vec!["alpha.org".to_string(), "example.com".to_string()]
+        );
+        assert_eq!(
+            BrowserEngine::content_filter_signature_with_exceptions(b"abc", &[]),
+            BrowserEngine::content_filter_signature(b"abc")
+        );
+        assert_ne!(
+            BrowserEngine::content_filter_signature_with_exceptions(b"abc", &norm),
+            BrowserEngine::content_filter_signature(b"abc")
+        );
+        assert_eq!(
+            BrowserEngine::content_filter_signature_with_exceptions(b"abc", &norm),
+            BrowserEngine::content_filter_signature_with_exceptions(
+                b"abc",
+                &BrowserEngine::normalized_adblock_domains(&[
+                    "alpha.org".to_string(),
+                    "example.com".to_string()
+                ])
+            )
+        );
+
+        let work_defaults = StartupPrivacyConfig::default_for_profile(BrowserProfile::Work);
+        assert!(!work_defaults.anti_fp_enabled);
+        let hardened_defaults = StartupPrivacyConfig::default_for_profile(BrowserProfile::Hardened);
+        assert!(hardened_defaults.anti_fp_enabled);
+
+        let (fp_disabled, adblock_disabled) = BrowserEngine::partition_privacy_exceptions(&[
+            crate::storage::models::SitePrivacyException {
+                domain: "https://www.Example.COM/path".to_string(),
+                disable_adblock: true,
+                disable_fingerprint: true,
+                created_at: 0,
+            },
+            crate::storage::models::SitePrivacyException {
+                domain: "ads-only.org".to_string(),
+                disable_adblock: true,
+                disable_fingerprint: false,
+                created_at: 0,
+            },
+        ]);
+        assert_eq!(fp_disabled, vec!["example.com".to_string()]);
+        assert_eq!(
+            adblock_disabled,
+            vec!["example.com".to_string(), "ads-only.org".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_engine_webkit_profiles_and_sessions() {
+        use gtk4::prelude::DisplayExt;
+
+        if gtk4::init().is_err() {
+            eprintln!(
+                "Skipping test_engine_webkit_profiles_and_sessions: no GDK display available"
+            );
+            return;
+        }
+        let Some(display) = gtk4::gdk::Display::default() else {
+            eprintln!(
+                "Skipping test_engine_webkit_profiles_and_sessions: missing default GDK display"
+            );
+            return;
+        };
+        if let Err(err) = display.prepare_gl() {
+            eprintln!(
+                "Skipping test_engine_webkit_profiles_and_sessions: GDK GL unavailable ({err})"
+            );
+            return;
+        }
 
         let work_engine = BrowserEngine::new(BrowserProfile::Work, true);
         assert_eq!(work_engine.ipc_token().len(), 36);
@@ -2081,12 +2175,6 @@ mod tests {
             Some(crate::browser::network::HARDENED_USER_AGENT)
         );
 
-        let fc_path = ensure_isolated_fontconfig_file().expect("fontconfig file generated");
-        let fc_xml = std::fs::read_to_string(&fc_path).expect("read generated fontconfig");
-        assert!(fc_xml.contains("<glob>*/.fonts*</glob>"));
-        assert!(!fc_xml.contains("<glob>*/urw-base35*</glob>"));
-        assert!(fc_xml.contains("<glob>*/applefonts*</glob>"));
-
         engine.set_https_only(false);
         engine.set_itp_enabled(false);
         engine.set_cookie_policy("never");
@@ -2115,42 +2203,6 @@ mod tests {
         engine.wipe_ephemeral_network();
         assert!(
             !engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true)
-        );
-
-        assert_eq!(
-            BrowserEngine::content_filter_signature(b"abc"),
-            BrowserEngine::content_filter_signature(b"abc")
-        );
-        assert_ne!(
-            BrowserEngine::content_filter_signature(b"abc"),
-            BrowserEngine::content_filter_signature(b"abd")
-        );
-        let norm = BrowserEngine::normalized_adblock_domains(&[
-            "https://www.Example.COM/foo".to_string(),
-            "example.com".to_string(),
-            "alpha.org".to_string(),
-        ]);
-        assert_eq!(
-            norm,
-            vec!["alpha.org".to_string(), "example.com".to_string()]
-        );
-        assert_eq!(
-            BrowserEngine::content_filter_signature_with_exceptions(b"abc", &[]),
-            BrowserEngine::content_filter_signature(b"abc")
-        );
-        assert_ne!(
-            BrowserEngine::content_filter_signature_with_exceptions(b"abc", &norm),
-            BrowserEngine::content_filter_signature(b"abc")
-        );
-        assert_eq!(
-            BrowserEngine::content_filter_signature_with_exceptions(b"abc", &norm),
-            BrowserEngine::content_filter_signature_with_exceptions(
-                b"abc",
-                &BrowserEngine::normalized_adblock_domains(&[
-                    "alpha.org".to_string(),
-                    "example.com".to_string()
-                ])
-            )
         );
 
         let startup_cfg = StartupPrivacyConfig {

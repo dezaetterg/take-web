@@ -21,7 +21,7 @@
 - Для Chrome передаётся отдельный `--user-data-dir` и флаги `--no-first-run --no-default-browser-check --disable-sync --password-store=basic`.
 
 ### Три уровня проверки
-1. **CI и модульные тесты (`cargo test`):** 143 юнит-теста проверяют очистку URL, классификатор трекеров, строку шифров GnuTLS, параметры anti-FP скрипта, парсеры `/proc`, эвристики давления памяти, SQLite и очередь `AsyncDb`, логику гибернации и паритет ключей `en.json` / `ru.json`. Дополнительно прогоняются `cargo fmt --check` и `cargo clippy --all-targets -- -D warnings`.
+1. **CI и модульные тесты (`cargo test`):** 144 юнит-теста проверяют очистку URL, классификатор трекеров, строку шифров GnuTLS, параметры anti-FP скрипта, парсеры `/proc`, эвристики давления памяти, SQLite и очередь `AsyncDb`, логику гибернации и паритет ключей `en.json` / `ru.json`. Дополнительно прогоняются `cargo fmt --check` и `cargo clippy --all-targets -- -D warnings`.
 2. **Интеграционная проверка движка (`takeweb --test-suite`):** запускает реальный `WebKitWebView` в тестовом окружении и проверяет работу `backdrop-filter`, пользовательских шрифтов, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`.
 3. **Оффлайн-стенд (`benchmarks/benchmark.py --offline`) и стресс-тесты:**
    - Флаг `--offline` поднимает локальный HTTP-сервер на `127.0.0.1` (`60` DOM-карточек и отрисовка `<canvas>`), убирая влияние интернета, CDN и меняющегося содержимого сайтов.

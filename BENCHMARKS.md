@@ -21,7 +21,7 @@ Each test case runs inside a clean temporary directory:
 - Chrome runs with a clean `--user-data-dir` and `--no-first-run --no-default-browser-check --disable-sync --password-store=basic`.
 
 ### Three Test Layers
-1. **CI and unit tests (`cargo test`):** 143 unit tests verify URL normalization and tracker stripping, GnuTLS cipher strings, anti-fingerprinting script generation, `/proc` parsers, memory-pressure heuristics, SQLite + `AsyncDb` queues, hibernation state logic, and translation parity between `en.json` and `ru.json`.
+1. **CI and unit tests (`cargo test`):** 144 unit tests verify URL normalization and tracker stripping, GnuTLS cipher strings, anti-fingerprinting script generation, `/proc` parsers, memory-pressure heuristics, SQLite + `AsyncDb` queues, hibernation state logic, and translation parity between `en.json` and `ru.json`.
 2. **Engine smoke check (`takeweb --test-suite`):** opens WebKitGTK in isolated test mode and runs live DOM checks for CSS `backdrop-filter`, custom web fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`.
 3. **Offline fixture suite (`benchmarks/benchmark.py --offline`) + adversarial stress tests:**
    - `--offline` serves deterministic local pages on `127.0.0.1` (`60` styled `.card` blocks plus a `<canvas>` text render) so CDN variance, third-party ads, and network latency do not skew comparisons.
