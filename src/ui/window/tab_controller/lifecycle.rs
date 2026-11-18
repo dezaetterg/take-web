@@ -1,0 +1,551 @@
+use std::rc::Rc;
+use gtk4::prelude::*;
+use webkit6::prelude::*;
+
+use super::super::{Inner, START_URL};
+use crate::browser::favicon::FaviconManager;
+use crate::browser::BrowserEngine;
+use crate::ui::private_lock_dialog::{show_setup_password_dialog, show_unlock_password_dialog};
+use crate::ui::tab::BrowserTab;
+
+impl Inner {
+    pub(crate) fn has_live_process_group_peer(&self, group_id: u64, excluded_tab_id: u64) -> bool {
+        let tabs = self.tabs.borrow();
+        BrowserTab::any_live_peer_in_process_group(
+            group_id,
+            excluded_tab_id,
+            tabs.iter().map(|other| {
+                let is_live = !other.is_discarded()
+                    && other
+                        .web_view
+                        .try_borrow()
+                        .map(|v| v.is_some())
+                        .unwrap_or(true);
+                (other.id, other.web_process_group.get(), is_live)
+            }),
+        )
+    }
+
+    fn live_tab_count(&self) -> usize {
+        self.tabs
+            .borrow()
+            .iter()
+            .filter(|t| {
+                !t.is_discarded() && t.web_view.try_borrow().map(|v| v.is_some()).unwrap_or(true)
+            })
+            .count()
+    }
+
+    /// Trailing-edge debounced post-navigation / post-close check that evicts orphaned
+    /// cross-site `WebProcessCache` processes via `MemoryPressureHandler` when process count
+    /// or RSS exceeds normal bounds, respecting a 3s cooldown.
+    pub(crate) fn schedule_excess_webprocess_reclaim(self: &Rc<Self>) {
+        if let Some(prev) = self.reclaim_source.borrow_mut().take() {
+            prev.remove();
+        }
+        let min_delay = std::time::Duration::from_millis(1500);
+        let delay = if let Some(last) = self.last_webprocess_reclaim.get() {
+            let cooldown = std::time::Duration::from_secs(3);
+            cooldown.saturating_sub(last.elapsed()).max(min_delay)
+        } else {
+            min_delay
+        };
+        let weak = Rc::downgrade(self);
+        let source_id = glib::timeout_add_local_once(delay, move || {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            *this.reclaim_source.borrow_mut() = None;
+
+            let live_tabs = this.live_tab_count();
+            let (wp_count, wp_rss_mb) =
+                crate::browser::performance::measure_child_web_process_stats();
+            let total_ram_mb = crate::browser::performance::detect_total_ram_mb();
+            if crate::browser::performance::should_reclaim_web_process_cache(
+                total_ram_mb,
+                wp_count,
+                wp_rss_mb,
+                live_tabs,
+            ) {
+                this.last_webprocess_reclaim
+                    .set(Some(std::time::Instant::now()));
+                let evicted = this.engine.borrow().trigger_webkit_memory_pressure_relief();
+                crate::browser::performance::trim_process_memory();
+                log::info!(
+                    "WebProcess reclaim check: wp_count={wp_count} wp_rss={wp_rss_mb}MiB live_tabs={live_tabs} evicted={evicted}"
+                );
+            }
+        });
+        *self.reclaim_source.borrow_mut() = Some(source_id);
+    }
+
+    pub(crate) fn schedule_view_process_cleanup(
+        self: &Rc<Self>,
+        view: webkit6::WebView,
+        terminate_process: bool,
+    ) {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+            if terminate_process {
+                view.terminate_web_process();
+            }
+            crate::browser::performance::trim_process_memory();
+            if let Some(this) = weak.upgrade() {
+                this.schedule_excess_webprocess_reclaim();
+            }
+        });
+    }
+
+
+    pub(crate) fn enter_private_browsing(self: &Rc<Self>) {
+        if self.is_private_mode.get() {
+            return;
+        }
+
+        if !self.session_guard.has_prompted() {
+            let this_set = Rc::clone(self);
+            let this_skip = Rc::clone(self);
+            show_setup_password_dialog(
+                &self.window,
+                move |password| {
+                    this_set.session_guard.set_password(&password);
+                    this_set.session_guard.set_has_prompted(true);
+                    this_set.do_enter_private_browsing();
+                },
+                move || {
+                    this_skip.session_guard.set_password("");
+                    this_skip.session_guard.set_has_prompted(true);
+                    this_skip.do_enter_private_browsing();
+                },
+            );
+            return;
+        }
+
+        if self.session_guard.has_password() && self.session_guard.is_locked() {
+            let this_unlock = Rc::clone(self);
+            let this_wipe = Rc::clone(self);
+            let guard = Rc::clone(&self.session_guard);
+            show_unlock_password_dialog(
+                &self.window,
+                move |password| guard.check_password(password),
+                move || {
+                    this_unlock.session_guard.set_locked(false);
+                    this_unlock.do_enter_private_browsing();
+                },
+                move || {
+                    this_wipe.wipe_private_session();
+                },
+            );
+            return;
+        }
+
+        self.do_enter_private_browsing();
+    }
+
+    pub(crate) fn do_enter_private_browsing(self: &Rc<Self>) {
+        if self.is_private_mode.get() {
+            return;
+        }
+        let was_open = self.tab_overview.borrow().is_open();
+        self.is_private_mode.set(true);
+        self.tab_bar.set_view(Some(&self.private_tab_view));
+        self.view_paned
+            .set_start_child(Some(&self.private_tab_view));
+
+        if self.private_tab_view.n_pages() == 0 {
+            self.open_tab(START_URL, None, true);
+        }
+
+        self.rebuild_tab_overview(&self.private_tab_view, was_open);
+
+        // Put all background normal browsing tabs to sleep (Warm Sleep)
+        let normal_tab_ids: Vec<u64> = self
+            .tabs
+            .borrow()
+            .iter()
+            .filter(|t| !t.is_private)
+            .map(|t| t.id)
+            .collect();
+        self.memory_manager.suspend_tabs_by_ids(&normal_tab_ids);
+
+        // Wake up active private tab
+        if let Some(tab) = self.current_tab() {
+            if tab.is_discarded() {
+                self.restore_tab(&tab);
+            }
+            self.memory_manager.switch_to_tab(tab.id);
+        }
+
+        self.overview_dock.set_private_mode(true);
+        self.sidebar.set_anonymous_mode(true);
+
+        self.sync_chrome();
+        self.refresh_tabs_and_groups();
+        self.toast(crate::i18n::tr("app.private_mode_notice"));
+    }
+
+    pub(crate) fn exit_private_browsing(self: &Rc<Self>) {
+        if !self.is_private_mode.get() {
+            return;
+        }
+        self.session_guard.set_locked(true);
+        let was_open = self.tab_overview.borrow().is_open();
+        self.is_private_mode.set(false);
+
+        // Ensure normal_tab_view has at least 1 tab so the browser never crashes on an empty view
+        if self.normal_tab_view.n_pages() == 0 {
+            self.open_tab(START_URL, None, true);
+        }
+
+        self.tab_bar.set_view(Some(&self.normal_tab_view));
+        self.view_paned.set_start_child(Some(&self.normal_tab_view));
+        self.rebuild_tab_overview(&self.normal_tab_view, was_open);
+
+        // Put all background private browsing tabs to sleep (Warm Sleep)
+        let private_tab_ids: Vec<u64> = self
+            .tabs
+            .borrow()
+            .iter()
+            .filter(|t| t.is_private)
+            .map(|t| t.id)
+            .collect();
+        self.memory_manager.suspend_tabs_by_ids(&private_tab_ids);
+
+        // Wake up active normal tab
+        if let Some(tab) = self.current_tab() {
+            if tab.is_discarded() {
+                self.restore_tab(&tab);
+            }
+            self.memory_manager.switch_to_tab(tab.id);
+        }
+
+        self.overview_dock.set_private_mode(false);
+        self.sidebar.set_anonymous_mode(false);
+
+        self.sync_chrome();
+        self.refresh_tabs_and_groups();
+    }
+
+    pub(crate) fn wipe_private_session(self: &Rc<Self>) {
+        self.session_guard.reset();
+        if self.is_private_mode.get() {
+            self.exit_private_browsing();
+        } else {
+            self.overview_dock.set_private_mode(false);
+        }
+
+        self.switching_group.set(true);
+        let mut views_to_terminate = Vec::new();
+        while self.private_tab_view.n_pages() > 0 {
+            let page = self.private_tab_view.nth_page(0);
+            if let Some(tab) = self.tab_for_page(&page) {
+                self.memory_manager.unregister_tab(tab.id);
+                if let Some(view) = tab.web_view.borrow_mut().take() {
+                    tab.container.remove(&view);
+                    views_to_terminate.push(view);
+                }
+            }
+            self.tabs.borrow_mut().retain(|tab| tab.page != page);
+            self.private_tab_view.close_page(&page);
+        }
+        self.switching_group.set(false);
+
+        if !views_to_terminate.is_empty() {
+            glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+                for view in views_to_terminate {
+                    view.terminate_web_process();
+                }
+                crate::browser::performance::trim_process_memory();
+            });
+        }
+
+        self.engine.borrow().wipe_ephemeral_network();
+
+        self.toast(crate::i18n::tr("app.private_session_ended"));
+    }
+
+
+    pub(crate) fn discard_tab(self: &Rc<Self>, tab_id: u64) -> bool {
+        let tab = self.tabs.borrow().iter().find(|t| t.id == tab_id).cloned();
+        let Some(tab) = tab else {
+            return false;
+        };
+
+        // Form loss protection (M4): Do not discard if user has unsaved form input, unless low memory
+        if tab.has_dirty_form.get() && !self.memory_manager.is_low_memory_mode() {
+            log::debug!("Skipping discard for tab #{}: unsaved form input", tab.id);
+            return false;
+        }
+
+        // Safety invariant: never discard the currently active/selected tab!
+        if self.tab_view().selected_page().as_ref() == Some(&tab.page) {
+            log::debug!("Skipping discard for currently active tab #{}", tab.id);
+            return false;
+        }
+        if tab.is_discarded() {
+            return false;
+        }
+
+        if let Some(view) = tab.view() {
+            if view.is_playing_audio() {
+                log::debug!(
+                    "Skipping discard for tab #{} because audio is playing",
+                    tab.id
+                );
+                return false;
+            }
+        }
+
+        // 1. Extract the actual current URL and page title BEFORE taking and dropping the WebView!
+        let url = if let Some(view) = tab.view() {
+            if let Some(uri) = view.uri() {
+                let logical = BrowserEngine::logical_url(&uri);
+                if !logical.is_empty() && logical != "about:blank" {
+                    logical
+                } else {
+                    tab.logical_url()
+                }
+            } else {
+                tab.logical_url()
+            }
+        } else {
+            tab.logical_url()
+        };
+
+        if url.is_empty() || url == "about:blank" {
+            log::debug!(
+                "Skipping discard for tab #{} with blank or empty URL",
+                tab.id
+            );
+            return false;
+        }
+
+        tab.set_requested_url(&url);
+
+        let page_title = tab.page.title().to_string();
+        let title = if page_title.trim().is_empty() {
+            url.clone()
+        } else {
+            page_title
+        };
+
+        // 2. Now take the WebView and unparent it from GTK
+        let Some(view) = tab.web_view.borrow_mut().take() else {
+            return false;
+        };
+
+        // 2. Capture session state (history, form inputs, scroll) before detaching
+        let session_state = view.session_state();
+        let media_progress = tab.last_media_position.get();
+
+        self.memory_manager.unregister_tab(tab.id);
+        tab.container.remove(&view);
+
+        let terminate_process =
+            !self.has_live_process_group_peer(tab.web_process_group.get(), tab.id);
+        self.schedule_view_process_cleanup(view, terminate_process);
+
+        *tab.discarded_state.borrow_mut() = Some(crate::ui::tab::DiscardedTabState {
+            url: url.clone(),
+            title: title.clone(),
+            scroll_x: 0,
+            scroll_y: 0,
+            session_state,
+            media_progress_secs: media_progress,
+        });
+
+        let domain = FaviconManager::extract_domain(&url);
+        let cached_fav = if !domain.is_empty() {
+            FaviconManager::global().get_cached(&domain)
+        } else {
+            None
+        };
+
+        if let Some(ref tex) = cached_fav {
+            tab.page.set_icon(Some(tex));
+        } else {
+            tab.page.set_icon(Some(&gtk4::gio::ThemedIcon::from_names(&[
+                "weather-few-clouds-symbolic",
+                "cloud-symbolic",
+                "web-browser-symbolic",
+            ])));
+        }
+        tab.page
+            .set_indicator_icon(Some(&gtk4::gio::ThemedIcon::new(
+                "weather-few-clouds-symbolic",
+            )));
+        tab.page
+            .set_indicator_tooltip(crate::i18n::tr("tab.sleeping_tab"));
+        tab.page.set_indicator_activatable(false);
+        let sleeping_suffix = crate::i18n::tr("tab.sleeping_tab");
+        tab.page
+            .set_tooltip(&format!("{title} ({sleeping_suffix})"));
+        tab.page.set_live_thumbnail(false);
+        tab.page.set_loading(false);
+        log::info!(
+            "Tab #{} ({url}) discarded: WebView detached and dropped to eliminate child WebKitWebProcess memory",
+            tab.id
+        );
+        true
+    }
+
+    pub(crate) fn restore_tab(self: &Rc<Self>, tab: &Rc<BrowserTab>) {
+        if !tab.is_discarded() {
+            return;
+        }
+
+        let state = tab.discarded_state.borrow_mut().take();
+        let (url, title, session_state, media_progress) = if let Some(s) = state {
+            (s.url, s.title, s.session_state, s.media_progress_secs)
+        } else {
+            (tab.logical_url(), tab.page.title().to_string(), None, None)
+        };
+
+        if !title.is_empty() {
+            tab.page.set_title(&title);
+            tab.page.set_tooltip(&title);
+        }
+        tab.page.set_indicator_icon(None::<&gtk4::gio::ThemedIcon>);
+        tab.page.set_loading(true);
+
+        let is_priv = tab.is_private || self.is_private_mode.get();
+        let new_view = if is_priv {
+            self.engine.borrow().create_private_web_view()
+        } else {
+            self.engine.borrow().create_web_view()
+        };
+        tab.web_process_group
+            .set(BrowserTab::next_web_process_group());
+
+        new_view.add_css_class("take-web-view");
+        if is_priv {
+            new_view.add_css_class("take-private-web-view");
+        }
+        new_view.set_background_color(&gtk4::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0));
+        new_view.set_hexpand(true);
+        new_view.set_vexpand(true);
+
+        tab.container.append(&new_view);
+        tab.connect_internal_signals(&new_view);
+        *tab.web_view.borrow_mut() = Some(new_view.clone());
+
+        let is_selected = self.tab_view().selected_page().as_ref() == Some(&tab.page);
+        self.memory_manager
+            .register_tab(tab.id, &new_view, is_selected);
+        self.attach_tab_signals(tab, &new_view);
+
+        self.engine.borrow().apply_settings_for_uri(&new_view, &url);
+
+        if let Some(ref s) = session_state {
+            new_view.restore_session_state(s);
+        }
+        if new_view.uri().is_none() && !url.is_empty() && url != "about:blank" {
+            tab.load_url(&url);
+        }
+        new_view.set_visible(true);
+        new_view.queue_draw();
+
+        tab.last_active.set(std::time::Instant::now());
+        if let Some(pos) = media_progress {
+            tab.last_media_position.set(Some(pos));
+        }
+        log::info!("Tab #{} restored from discard, reloading {}", tab.id, url);
+    }
+
+    /// Enforces the LRU cap on live (non-discarded) WebViews.
+    /// In normal browsing, scales live tabs to system RAM (8 to 20 live tabs) and requires
+    /// Keeps the live WebProcess count within `TAKEWEB_MAX_LIVE_TABS` (or RAM-based defaults)
+    /// while sparing the selected tab, audio tabs, and recently active tabs.
+    pub(crate) fn enforce_max_live_tabs(self: &Rc<Self>) {
+        let explicit_cap = std::env::var("TAKEWEB_MAX_LIVE_TABS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok());
+        let is_low_memory = self.memory_manager.is_low_memory_mode();
+        let max_live_tabs: usize = explicit_cap
+            .unwrap_or_else(|| {
+                let base_cap = Self::calculate_default_max_live_tabs();
+                if is_low_memory {
+                    (base_cap / 2).max(3)
+                } else {
+                    base_cap
+                }
+            })
+            .max(1);
+
+        let tabs = self.tabs.borrow().clone();
+        let selected_page = self.tab_view().selected_page();
+
+        let total_live = self.live_tab_count();
+
+        if total_live <= max_live_tabs {
+            return;
+        }
+
+        let now = std::time::Instant::now();
+        let min_inactive_age = if let Some(secs) = std::env::var("TAKEWEB_MIN_INACTIVE_AGE_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+        {
+            std::time::Duration::from_secs(secs)
+        } else if explicit_cap.is_some() || total_live > max_live_tabs * 2 {
+            std::time::Duration::from_secs(5)
+        } else if is_low_memory || total_live > max_live_tabs {
+            std::time::Duration::from_secs(10)
+        } else {
+            std::time::Duration::from_secs(45)
+        };
+
+        // Candidates for discard: live, not selected, not playing audio, and inactive for at least min_inactive_age
+        let mut candidates: Vec<Rc<BrowserTab>> = tabs
+            .into_iter()
+            .filter(|tab| {
+                if tab.web_view.borrow().is_none() || tab.is_discarded() {
+                    return false;
+                }
+                if selected_page.as_ref() == Some(&tab.page) {
+                    return false;
+                }
+                if let Some(view) = tab.view() {
+                    if view.is_playing_audio() {
+                        return false;
+                    }
+                }
+                // Protect tab with active unsubmitted form content from eviction during normal multitasking
+                if !is_low_memory && tab.has_dirty_form.get() {
+                    return false;
+                }
+                now.duration_since(tab.last_active.get()) >= min_inactive_age
+            })
+            .collect();
+
+        // Sort by last_active ascending (oldest first = LRU)
+        candidates.sort_by_key(|t| t.last_active.get());
+
+        let need_to_discard = total_live.saturating_sub(max_live_tabs);
+        for tab in candidates.into_iter().take(need_to_discard) {
+            log::info!(
+                "LRU Process Cap reached ({total_live} > {max_live_tabs}): discarding tab #{} ({})",
+                tab.id,
+                tab.logical_url()
+            );
+            self.discard_tab(tab.id);
+        }
+    }
+
+    pub(crate) fn calculate_max_live_tabs_for_ram(total_mb: u64) -> usize {
+        if total_mb <= 4096 {
+            4
+        } else if total_mb <= 8192 {
+            6
+        } else if total_mb <= 16384 {
+            8
+        } else {
+            10
+        }
+    }
+
+    fn calculate_default_max_live_tabs() -> usize {
+        Self::calculate_max_live_tabs_for_ram(crate::browser::performance::detect_total_ram_mb())
+    }
+
+}

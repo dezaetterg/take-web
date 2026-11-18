@@ -1,0 +1,569 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gtk4::prelude::*;
+use gtk4::{EventControllerScroll, EventControllerScrollFlags, PopoverMenu};
+use libadwaita as adw;
+use webkit6::prelude::*;
+
+use super::{tab_menu, BrowserWindow, Inner, START_URL};
+use crate::browser::BrowserEngine;
+use crate::ui::sidebar::{GroupEntry, TabEntry};
+use crate::ui::tab::BrowserTab;
+use crate::ui::window::session::{ClosedTab, MAX_CLOSED_TABS};
+
+thread_local! {
+    pub(crate) static DETACHED_TABS: RefCell<Vec<Rc<BrowserTab>>> = const { RefCell::new(Vec::new()) };
+}
+
+mod groups;
+mod lifecycle;
+mod signals;
+
+impl Inner {
+    pub(crate) fn open_tab(
+        self: &Rc<Self>,
+        url: &str,
+        parent: Option<&adw::TabPage>,
+        select: bool,
+    ) -> Rc<BrowserTab> {
+        let is_priv = self.is_private_mode.get();
+        let target_view = self.tab_view();
+        let active_tab = self.current_tab();
+        let effective_parent = match parent {
+            Some(p) => Some(p),
+            None if self.open_tabs_related.get() => active_tab.as_ref().map(|t| &t.page),
+            None => None,
+        };
+        if !select {
+            self.is_creating_tab.set(true);
+            let tab = Rc::new(BrowserTab::new_lazy(
+                url,
+                target_view,
+                effective_parent,
+                is_priv,
+            ));
+            self.is_creating_tab.set(false);
+            self.register_tab(&tab);
+            return tab;
+        }
+
+        self.is_creating_tab.set(true);
+        let tab = Rc::new(if is_priv {
+            BrowserTab::new_private(&self.engine.borrow(), target_view, effective_parent)
+        } else {
+            BrowserTab::new(&self.engine.borrow(), target_view, effective_parent)
+        });
+        self.is_creating_tab.set(false);
+        self.register_tab(&tab);
+        if let Some(view) = tab.view() {
+            self.engine.borrow().apply_settings_for_uri(&view, url);
+        }
+        tab.load_url(url);
+        target_view.set_selected_page(&tab.page);
+        self.enforce_max_live_tabs();
+        tab
+    }
+
+    pub(crate) fn effective_start_url(&self) -> String {
+        if let Ok(Some(custom)) = self.db.get_setting("custom_start_page_url") {
+            let trimmed = custom.trim();
+            if !trimmed.is_empty() && trimmed != "take://start" {
+                return BrowserEngine::resolve_url(trimmed);
+            }
+        }
+        START_URL.to_string()
+    }
+
+    pub(crate) fn open_user_tab(self: &Rc<Self>) {
+        let start = self.effective_start_url();
+        self.open_tab(&start, None, true);
+        self.header.focus_address();
+    }
+
+    pub(crate) fn toggle_tab_overview(self: &Rc<Self>) {
+        let overview = self.tab_overview.borrow().clone();
+        overview.set_open(!overview.is_open());
+    }
+
+    pub(crate) fn wire_tab_overview_signals(self: &Rc<Self>, overview: &adw::TabOverview) {
+        let weak_dock = Rc::downgrade(self);
+        overview.connect_open_notify(move |ov| {
+            let open = ov.is_open();
+            if let Some(this) = weak_dock.upgrade() {
+                this.overview_dock.set_visible(open);
+            }
+        });
+    }
+
+    pub(crate) fn rebuild_tab_overview(
+        self: &Rc<Self>,
+        target_view: &adw::TabView,
+        was_open: bool,
+    ) {
+        let old_overview = self.tab_overview.borrow().clone();
+        if old_overview.is_open() {
+            old_overview.set_open(false);
+        }
+        old_overview.set_child(None::<&gtk4::Widget>);
+        old_overview.set_view(None::<&adw::TabView>);
+
+        let new_overview = adw::TabOverview::new();
+        new_overview.set_view(Some(target_view));
+        new_overview.set_enable_search(true);
+        new_overview.set_enable_new_tab(false);
+        new_overview.set_child(Some(&self.toolbar_view));
+        new_overview.add_css_class("take-tab-overview");
+
+        self.wire_tab_overview_signals(&new_overview);
+        self.overview_overlay.set_child(Some(&new_overview));
+        *self.tab_overview.borrow_mut() = new_overview.clone();
+
+        if was_open && target_view.n_pages() > 0 {
+            new_overview.set_open(true);
+        }
+    }
+
+
+    pub(crate) fn register_tab(self: &Rc<Self>, tab: &Rc<BrowserTab>) {
+        if self.tabs.borrow().iter().any(|t| t.page == tab.page) {
+            return;
+        }
+        let is_selected = self.tab_view().selected_page().as_ref() == Some(&tab.page);
+        if let Some(view) = tab.view() {
+            self.memory_manager.register_tab(tab.id, &view, is_selected);
+            self.attach_tab_signals(tab, &view);
+        }
+        self.tabs.borrow_mut().push(Rc::clone(tab));
+
+        let weak = Rc::downgrade(self);
+        tab.page.connect_notify_local(None, move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.schedule_refresh();
+            }
+        });
+        self.schedule_refresh();
+    }
+
+
+    pub(crate) fn handle_close_page(self: &Rc<Self>, page: &adw::TabPage) {
+        let switching = self.switching_group.get();
+        let is_private = self
+            .tab_for_page(page)
+            .map(|t| t.is_private)
+            .unwrap_or(false)
+            || (0..self.private_tab_view.n_pages())
+                .any(|i| self.private_tab_view.nth_page(i) == *page);
+
+        if is_private
+            && !switching
+            && self.is_private_mode.get()
+            && self.private_tab_view.n_pages() <= 1
+        {
+            let maybe_view = if let Some(tab) = self.tab_for_page(page) {
+                self.memory_manager.unregister_tab(tab.id);
+                if let Some(view) = tab.web_view.borrow_mut().take() {
+                    tab.container.remove(&view);
+                    Some(view)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            self.tabs.borrow_mut().retain(|tab| tab.page != *page);
+            self.engine.borrow().wipe_ephemeral_network();
+            self.download_manager.clear_private_downloads();
+
+            // Smoothly exit private mode FIRST so overview and tab bar reparent to normal_tab_view
+            self.exit_private_browsing();
+            self.private_tab_view.close_page_finish(page, true);
+            if let Some(view) = maybe_view {
+                self.schedule_view_process_cleanup(view, true);
+            }
+            self.toast(crate::i18n::tr("app.all_private_tabs_closed"));
+            return;
+        }
+
+        // Closing the last tab closes the window, like Safari and Epiphany do, unless disabled in settings.
+        if !is_private
+            && !switching
+            && self.normal_tab_view.n_pages() <= 1
+            && !self.is_private_mode.get()
+        {
+            if self.close_window_with_last_tab.get() {
+                self.normal_tab_view.close_page_finish(page, false);
+                self.window.close();
+                return;
+            } else {
+                if let Some(tab) = self.tab_for_page(page) {
+                    tab.load_url(START_URL);
+                    self.header.focus_address();
+                }
+                self.normal_tab_view.close_page_finish(page, false);
+                return;
+            }
+        }
+
+        if !switching && !is_private {
+            if let Some(tab) = self.tab_for_page(page) {
+                let url = tab.logical_url();
+                if !url.is_empty() {
+                    let mut closed = self.closed_tabs.borrow_mut();
+                    closed.push(ClosedTab {
+                        title: page.title().to_string(),
+                        url,
+                        pinned: page.is_pinned(),
+                    });
+                    if closed.len() > MAX_CLOSED_TABS {
+                        closed.remove(0);
+                    }
+                }
+            }
+        }
+
+        let maybe_view = if let Some(tab) = self.tab_for_page(page) {
+            self.memory_manager.unregister_tab(tab.id);
+            let closing_id = tab.id;
+            let closing_group = tab.web_process_group.get();
+            if let Some(view) = tab.web_view.borrow_mut().take() {
+                tab.container.remove(&view);
+                Some((closing_id, closing_group, view))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        self.tabs.borrow_mut().retain(|tab| tab.page != *page);
+        if is_private {
+            self.private_tab_view.close_page_finish(page, true);
+        } else {
+            self.normal_tab_view.close_page_finish(page, true);
+        }
+        if let Some((closing_id, closing_group, view)) = maybe_view {
+            let terminate_process = !self.has_live_process_group_peer(closing_group, closing_id);
+            self.schedule_view_process_cleanup(view, terminate_process);
+        }
+    }
+
+    pub(crate) fn select_relative(&self, step: i32) {
+        let count = self.tab_view().n_pages();
+        if count < 2 {
+            return;
+        }
+        if let Some(selected) = self.tab_view().selected_page() {
+            let current = self.tab_view().page_position(&selected);
+            let next = (current + step).rem_euclid(count);
+            self.tab_view()
+                .set_selected_page(&self.tab_view().nth_page(next));
+        }
+    }
+
+    pub(crate) fn select_number(&self, number: i32) {
+        let count = self.tab_view().n_pages();
+        let index = if number >= 9 { count - 1 } else { number - 1 };
+        if index >= 0 && index < count {
+            self.tab_view()
+                .set_selected_page(&self.tab_view().nth_page(index));
+        }
+    }
+
+    pub(crate) fn connect_tab_view_signals(self: &Rc<Self>, tab_view: &adw::TabView) {
+        let weak = Rc::downgrade(self);
+        tab_view.connect_close_page(move |_, page| {
+            if let Some(this) = weak.upgrade() {
+                this.handle_close_page(page);
+                this.schedule_refresh();
+            }
+            glib::Propagation::Stop
+        });
+
+        let weak = Rc::downgrade(self);
+        tab_view.connect_page_detached(move |view, page, _| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let is_priv = view == &this.private_tab_view;
+            let was_tracked =
+                if let Some(pos) = this.tabs.borrow().iter().position(|t| t.page == *page) {
+                    let tab = this.tabs.borrow_mut().remove(pos);
+                    this.memory_manager.unregister_tab(tab.id);
+                    DETACHED_TABS.with(|dt| dt.borrow_mut().push(tab));
+                    true
+                } else {
+                    false
+                };
+
+            if was_tracked {
+                if !is_priv && this.normal_tab_view.n_pages() == 0 && !this.is_private_mode.get() {
+                    if this.close_window_with_last_tab.get() {
+                        this.window.close();
+                    } else {
+                        this.open_tab(START_URL, None, true);
+                    }
+                } else if is_priv
+                    && this.private_tab_view.n_pages() == 0
+                    && this.is_private_mode.get()
+                {
+                    this.exit_private_browsing();
+                }
+                this.schedule_refresh();
+            }
+        });
+
+        let weak = Rc::downgrade(self);
+        tab_view.connect_page_attached(move |view, page, _| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            if this.is_creating_tab.get() {
+                return;
+            }
+            let is_priv = view == &this.private_tab_view;
+            let stashed = DETACHED_TABS.with(|dt| {
+                let mut list = dt.borrow_mut();
+                list.iter()
+                    .position(|t| t.page == *page)
+                    .map(|pos| list.remove(pos))
+            });
+            if let Some(tab) = stashed {
+                this.register_tab(&tab);
+            } else if this.tab_for_page(page).is_none() {
+                if let Ok(container) = page.child().downcast::<gtk4::Box>() {
+                    let tab = Rc::new(BrowserTab::from_transferred(
+                        container,
+                        page.clone(),
+                        is_priv,
+                    ));
+                    this.register_tab(&tab);
+                }
+            }
+            this.schedule_refresh();
+        });
+
+        let weak = Rc::downgrade(self);
+        tab_view.connect_create_window(move |view| {
+            let this = weak.upgrade()?;
+            let is_priv = view == &this.private_tab_view;
+            let app = this
+                .window
+                .application()
+                .and_downcast::<adw::Application>()?;
+            let new_win = BrowserWindow::new_empty(&app, this.is_test_suite, is_priv);
+            new_win.present();
+            Some(new_win.tab_view().clone())
+        });
+
+        let weak = Rc::downgrade(self);
+        tab_view.connect_selected_page_notify(move |_| {
+            if let Some(this) = weak.upgrade() {
+                if let Some(tab) = this.current_tab() {
+                    tab.last_active.set(std::time::Instant::now());
+                    if tab.is_discarded() {
+                        this.restore_tab(&tab);
+                    }
+                    this.enforce_max_live_tabs();
+                    this.update_crash_banner(tab.crashed_reason());
+                    this.update_compat_banner();
+                    this.memory_manager.switch_to_tab(tab.id);
+                    if let Some(view) = tab.view() {
+                        view.queue_draw();
+                    }
+                    if let Some(menu) = this.app_menu.borrow().as_ref() {
+                        let zoom = tab.view().map(|v| v.zoom_level()).unwrap_or(1.0);
+                        menu.set_zoom_text(&format!("{}%", (zoom * 100.0).round() as i32));
+                    }
+                    if this.find_bar.is_visible() {
+                        this.find_bar.update_view(tab.view().as_ref());
+                    }
+                } else {
+                    this.update_crash_banner(None);
+                    this.update_compat_banner();
+                    if this.find_bar.is_visible() {
+                        this.find_bar.update_view(None);
+                    }
+                }
+                this.permission_bar.dismiss_all();
+                this.sync_chrome();
+                this.schedule_refresh();
+            }
+        });
+
+        let weak = Rc::downgrade(self);
+        tab_view.connect_page_reordered(move |_, _, _| {
+            if let Some(this) = weak.upgrade() {
+                this.schedule_refresh();
+            }
+        });
+
+        let weak = Rc::downgrade(self);
+        tab_view.connect_indicator_activated(move |_, page| {
+            if let Some(this) = weak.upgrade() {
+                if let Some(tab) = this.tab_for_page(page) {
+                    this.memory_manager.on_user_muted_toggle(tab.id);
+                    tab.toggle_mute();
+                }
+            }
+        });
+
+        let weak = Rc::downgrade(self);
+        tab_view.connect_setup_menu(move |view, page| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            *this.context_page.borrow_mut() = page.cloned();
+            if let Some(page) = page {
+                let muted = this
+                    .tab_for_page(page)
+                    .and_then(|tab| tab.view())
+                    .map(|v| v.is_muted())
+                    .unwrap_or(false);
+                view.set_menu_model(Some(&tab_menu(page.is_pinned(), muted)));
+            }
+        });
+    }
+
+    pub(crate) fn connect_tab_view(self: &Rc<Self>, tab_bar: &adw::TabBar) {
+        self.connect_tab_view_signals(&self.normal_tab_view);
+        self.connect_tab_view_signals(&self.private_tab_view);
+
+        let scroll = EventControllerScroll::new(EventControllerScrollFlags::BOTH_AXES);
+        let weak = Rc::downgrade(self);
+        scroll.connect_scroll(move |_, dx, dy| {
+            let Some(this) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let step = if dy > 0.0 || dx > 0.0 {
+                1
+            } else if dy < 0.0 || dx < 0.0 {
+                -1
+            } else {
+                0
+            };
+            if step != 0 {
+                this.select_relative(step);
+            }
+            glib::Propagation::Stop
+        });
+        tab_bar.add_controller(scroll);
+
+        let weak = Rc::downgrade(self);
+        self.window.connect_close_request(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.persist_active_group();
+                this.save_current_session(true);
+            }
+            glib::Propagation::Proceed
+        });
+    }
+
+    pub(crate) fn schedule_refresh(self: &Rc<Self>) {
+        if self.refresh_pending.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = weak.upgrade() {
+                this.refresh_pending.set(false);
+                this.refresh_tabs_and_groups();
+                this.persist_active_group();
+                this.save_current_session(false);
+            }
+        });
+    }
+
+    pub(crate) fn refresh_tabs_and_groups(&self) {
+        let selected = self.tab_view().selected_page();
+        let entries: Vec<TabEntry> = self
+            .pages()
+            .into_iter()
+            .map(|page| {
+                let url = self
+                    .tab_for_page(&page)
+                    .map(|t| t.logical_url())
+                    .unwrap_or_default();
+                TabEntry {
+                    selected: selected.as_ref() == Some(&page),
+                    page,
+                    url,
+                }
+            })
+            .collect();
+        self.sidebar.render_tabs(&entries);
+
+        if self.is_private_mode.get() {
+            self.sidebar.render_groups(&[], None);
+            self.sidebar.render_reading_list(&[]);
+            self.sidebar.render_bookmarks(&[]);
+            return;
+        }
+
+        let active = self.active_group.borrow().clone();
+        let group_entries: Vec<GroupEntry> = self
+            .cached_group_counts
+            .borrow()
+            .iter()
+            .map(|(id, name, cached_count)| {
+                let tab_count = if active.as_deref() == Some(id.as_str()) {
+                    self.normal_tab_view.n_pages() as usize
+                } else {
+                    *cached_count
+                };
+                GroupEntry {
+                    id: id.clone(),
+                    name: name.clone(),
+                    tab_count,
+                }
+            })
+            .collect();
+        self.sidebar
+            .render_groups(&group_entries, active.as_deref());
+    }
+
+    // ---- tab groups ------------------------------------------------------------
+
+
+    pub(crate) fn popup_tab_menu(&self, page: &adw::TabPage, rect: &gtk4::gdk::Rectangle) {
+        *self.context_page.borrow_mut() = Some(page.clone());
+        let muted = self
+            .tab_for_page(page)
+            .and_then(|tab| tab.view())
+            .map(|v| v.is_muted())
+            .unwrap_or(false);
+
+        let popover = PopoverMenu::from_model(Some(&tab_menu(page.is_pinned(), muted)));
+        popover.set_autohide(true);
+        popover.set_has_arrow(false);
+        popover.set_pointing_to(Some(rect));
+        popover.set_parent(&self.sidebar.container);
+
+        let key_ctrl = gtk4::EventControllerKey::new();
+        key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let pop_weak = popover.downgrade();
+        key_ctrl.connect_key_pressed(move |_, keyval, _, modifiers| {
+            if keyval == gtk4::gdk::Key::Alt_L
+                || keyval == gtk4::gdk::Key::Alt_R
+                || keyval == gtk4::gdk::Key::Super_L
+                || keyval == gtk4::gdk::Key::Super_R
+                || (keyval == gtk4::gdk::Key::Tab
+                    && modifiers.contains(gtk4::gdk::ModifierType::ALT_MASK))
+            {
+                if let Some(p) = pop_weak.upgrade() {
+                    p.popdown();
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        popover.add_controller(key_ctrl);
+        popover.connect_closed(|popover| {
+            let popover = popover.clone();
+            glib::idle_add_local_once(move || {
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+            });
+        });
+        popover.popup();
+    }
+}
