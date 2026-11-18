@@ -141,9 +141,20 @@ pub fn setup_icon_theme(display: &gtk4::gdk::Display) {
         }
     }
 
-    // Explicitly set the application icon theme to "TakeWeb"
+    // Explicitly set the application icon theme to "TakeWeb" by default
+    apply_icon_theme_mode(display, "takeweb");
+}
+
+/// Configures or resets the GTK icon theme name according to the selected mode.
+/// In "takeweb" mode (default), enforces the built-in "TakeWeb" symbolic icons.
+/// In "system" mode, resets the property so GTK uses the system-wide desktop icon theme.
+pub fn apply_icon_theme_mode(display: &gtk4::gdk::Display, mode: &str) {
     let settings = gtk4::Settings::for_display(display);
-    settings.set_gtk_icon_theme_name(Some("TakeWeb"));
+    if mode == "system" {
+        settings.reset_property("gtk-icon-theme-name");
+    } else {
+        settings.set_gtk_icon_theme_name(Some("TakeWeb"));
+    }
 }
 
 #[cfg(test)]

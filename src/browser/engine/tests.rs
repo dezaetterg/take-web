@@ -248,6 +248,14 @@ fn test_engine_webkit_profiles_and_sessions() {
     let work_engine = BrowserEngine::new(BrowserProfile::Work, true);
     assert_eq!(work_engine.ipc_token().len(), 36);
     assert_eq!(work_engine.action_token().len(), 36);
+
+    // Verify GTK icon theme switching logic
+    crate::ui::icons::apply_icon_theme_mode(&display, "takeweb");
+    let s = gtk4::Settings::for_display(&display);
+    assert_eq!(s.gtk_icon_theme_name().as_deref(), Some("TakeWeb"));
+    crate::ui::icons::apply_icon_theme_mode(&display, "system");
+    crate::ui::icons::apply_icon_theme_mode(&display, "takeweb");
+    assert_eq!(s.gtk_icon_theme_name().as_deref(), Some("TakeWeb"));
     assert_ne!(work_engine.ipc_token(), work_engine.action_token());
     assert!(work_engine.is_fingerprint_disabled_for_url("https://accounts.google.com/"));
     assert_eq!(

@@ -44,6 +44,22 @@ window.take-browser-window > contents {
     font-family: "Inter", "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
+window.take-browser-window.takeweb-standalone,
+window.take-browser-window.takeweb-standalone.background,
+window.take-browser-window.takeweb-standalone > .background,
+window.take-browser-window.takeweb-standalone > contents {
+    background-color: #14171d;
+    background-image: none;
+    color: @take_text_primary;
+}
+
+window.take-browser-window.takeweb-system-theme,
+window.take-browser-window.takeweb-system-theme.background,
+window.take-browser-window.takeweb-system-theme > .background,
+window.take-browser-window.takeweb-system-theme > contents {
+    font-family: inherit;
+}
+
 .take-overview-overlay,
 .take-tab-overview,
 taboverview,
@@ -78,6 +94,11 @@ headerbar.take-headerbar {
     padding: 0 8px;
 }
 
+window.take-browser-window.takeweb-system-theme headerbar.take-headerbar {
+    background-image: none;
+    background-color: transparent;
+}
+
 .take-nav-cluster {
     margin-left: 4px;
 }
@@ -89,9 +110,19 @@ headerbar.take-headerbar {
     min-width: 32px;
     min-height: 32px;
     padding: 0;
+    margin: 0 1px;
     color: @take_text_secondary;
     box-shadow: none;
+    -gtk-icon-size: 16px;
     transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.take-nav-button image {
+    -gtk-icon-size: 16px;
+    min-width: 16px;
+    min-height: 16px;
+    padding: 0;
+    margin: 0;
 }
 
 .take-nav-button:hover {
@@ -117,6 +148,7 @@ headerbar.take-headerbar {
     border-radius: 11px;
     padding: 0 4px 0 12px;
     min-height: 34px;
+    min-width: 220px;
     box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
     transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
@@ -188,8 +220,19 @@ menubutton.take-capsule-button > button {
     min-width: 28px;
     min-height: 28px;
     padding: 0;
+    margin: 0;
     color: @take_text_secondary;
+    -gtk-icon-size: 16px;
     transition: background-color 150ms ease, color 150ms ease;
+}
+
+.take-capsule-button image,
+menubutton.take-capsule-button > button image {
+    -gtk-icon-size: 16px;
+    min-width: 16px;
+    min-height: 16px;
+    padding: 0;
+    margin: 0;
 }
 
 .take-capsule-button:hover,
@@ -332,9 +375,20 @@ tabbar.take-tab-bar tab button.close {
     min-width: 20px;
     min-height: 20px;
     padding: 0;
+    margin: 0;
     color: @take_text_secondary;
     opacity: 0.75;
+    -gtk-icon-size: 14px;
     transition: opacity 140ms ease, background-color 140ms ease;
+}
+
+tabbar.take-tab-bar tab button.close-button image,
+tabbar.take-tab-bar tab button.close image {
+    -gtk-icon-size: 14px;
+    min-width: 14px;
+    min-height: 14px;
+    padding: 0;
+    margin: 0;
 }
 
 tabbar.take-tab-bar tab button.close-button:hover,

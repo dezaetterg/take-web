@@ -1079,6 +1079,14 @@ pub(super) fn setup_window_listeners(
         .unwrap_or_else(|| "dark".to_string());
     inner.apply_theme_setting(&saved_theme);
 
+    // Load & apply saved GTK interface style mode (takeweb by default)
+    let saved_gtk_theme_mode = inner
+        .db
+        .get_setting("gtk_theme_mode")
+        .unwrap_or(None)
+        .unwrap_or_else(|| "takeweb".to_string());
+    inner.apply_gtk_theme_mode(&saved_gtk_theme_mode);
+
     let weak_theme = Rc::downgrade(inner);
     adw::StyleManager::default().connect_dark_notify(move |mgr| {
         if let Some(this) = weak_theme.upgrade() {

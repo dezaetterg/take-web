@@ -42,6 +42,19 @@ fn app_settings_storage_and_update() -> Result<()> {
 
     db.set_setting("theme", "dark")?;
     assert_eq!(db.get_setting("theme")?, Some("dark".to_string()));
+
+    // Test gtk_theme_mode persistence
+    assert_eq!(db.get_setting("gtk_theme_mode")?, None);
+    db.set_setting("gtk_theme_mode", "takeweb")?;
+    assert_eq!(
+        db.get_setting("gtk_theme_mode")?,
+        Some("takeweb".to_string())
+    );
+    db.set_setting("gtk_theme_mode", "system")?;
+    assert_eq!(
+        db.get_setting("gtk_theme_mode")?,
+        Some("system".to_string())
+    );
     Ok(())
 }
 

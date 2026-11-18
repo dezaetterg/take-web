@@ -36,6 +36,7 @@ impl Inner {
                 | "clear_cache"
                 | "check_updates"
                 | "theme"
+                | "gtk_theme_mode"
                 | "default_zoom"
                 | "omnibox_suggestions"
                 | "open_tabs_related"
@@ -180,6 +181,11 @@ impl Inner {
         match key {
             "theme" => {
                 self.apply_theme_setting_with_persist(value, false);
+            }
+            "gtk_theme_mode" => {
+                let mode = if value == "system" { "system" } else { "takeweb" };
+                self.apply_gtk_theme_mode(mode);
+                self.refresh_settings_pages();
             }
             "default_zoom" => {
                 if let Ok(zoom_num) = value.parse::<f64>() {

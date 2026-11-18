@@ -197,6 +197,7 @@ pub(crate) struct Inner {
     pub(super) is_reader_active: Cell<bool>,
     pub(super) mpris_controller: RefCell<Option<Arc<crate::browser::mpris::MprisController>>>,
     pub(super) latest_update: RefCell<Option<crate::browser::updater::ReleaseUpdateInfo>>,
+    pub(super) gtk_theme_mode: RefCell<String>,
 }
 
 pub struct BrowserWindow {
@@ -205,6 +206,7 @@ pub struct BrowserWindow {
 
 thread_local! {
     static MPRIS_ACTIVE_WINDOW: std::cell::RefCell<Option<std::rc::Weak<Inner>>> = const { std::cell::RefCell::new(None) };
+    static ACTIVE_STYLE_PROVIDER: std::cell::RefCell<Option<CssProvider>> = const { std::cell::RefCell::new(None) };
 }
 
 impl BrowserWindow {
@@ -241,10 +243,16 @@ impl BrowserWindow {
         is_empty: bool,
         is_app_mode: bool,
     ) -> Self {
-        Self::load_styles();
-
         let (db, db_path) = Self::open_database(is_test_suite);
         let async_db = AsyncDb::open(db_path.as_deref());
+
+        let gtk_theme_mode = db
+            .get_setting("gtk_theme_mode")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "takeweb".to_string());
+        Self::apply_gtk_theme_mode_static(&gtk_theme_mode);
+
         let header = BrowserHeaderBar::new();
         let sidebar = BrowserSidebar::new();
 
@@ -406,6 +414,11 @@ impl BrowserWindow {
             .build();
         window.set_resizable(true);
         window.add_css_class("take-browser-window");
+        if gtk_theme_mode == "system" {
+            window.add_css_class("takeweb-system-theme");
+        } else {
+            window.add_css_class("takeweb-standalone");
+        }
         if is_app_mode {
             window.add_css_class("take-app-mode-window");
         }
@@ -623,6 +636,7 @@ impl BrowserWindow {
             is_reader_active: Cell::new(false),
             mpris_controller: RefCell::new(None),
             latest_update: RefCell::new(None),
+            gtk_theme_mode: RefCell::new(gtk_theme_mode),
         });
 
         // Connect dynamic memory pressure tuning to the engine
@@ -813,17 +827,30 @@ impl BrowserWindow {
         Self { inner }
     }
 
-    fn load_styles() {
-        let provider = CssProvider::new();
-        provider.load_from_string(include_str!("../../../resources/css/browser.css"));
+    pub(crate) fn apply_gtk_theme_mode_static(mode: &str) {
+        let Some(display) = Display::default() else {
+            return;
+        };
 
-        if let Some(display) = Display::default() {
-            gtk4::style_context_add_provider_for_display(
-                &display,
-                &provider,
-                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
-        }
+        ACTIVE_STYLE_PROVIDER.with(|cell| {
+            if let Some(old_provider) = cell.borrow_mut().take() {
+                gtk4::style_context_remove_provider_for_display(&display, &old_provider);
+            }
+
+            let provider = CssProvider::new();
+            provider.load_from_string(include_str!("../../../resources/css/browser.css"));
+
+            let priority = if mode == "system" {
+                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION
+            } else {
+                gtk4::STYLE_PROVIDER_PRIORITY_USER + 50
+            };
+
+            gtk4::style_context_add_provider_for_display(&display, &provider, priority);
+            *cell.borrow_mut() = Some(provider);
+
+            crate::ui::icons::apply_icon_theme_mode(&display, mode);
+        });
     }
 
     fn open_database(is_test_suite: bool) -> (BrowserDatabase, Option<std::path::PathBuf>) {
@@ -881,6 +908,19 @@ impl BrowserWindow {
 }
 
 impl Inner {
+    pub(crate) fn apply_gtk_theme_mode(&self, mode: &str) {
+        let normalized = if mode == "system" { "system" } else { "takeweb" };
+        BrowserWindow::apply_gtk_theme_mode_static(normalized);
+        *self.gtk_theme_mode.borrow_mut() = normalized.to_string();
+        if normalized == "system" {
+            self.window.remove_css_class("takeweb-standalone");
+            self.window.add_css_class("takeweb-system-theme");
+        } else {
+            self.window.remove_css_class("takeweb-system-theme");
+            self.window.add_css_class("takeweb-standalone");
+        }
+    }
+
     pub(super) fn toast(&self, text: &str) {
         self.toast_overlay.add_toast(adw::Toast::new(text));
     }
