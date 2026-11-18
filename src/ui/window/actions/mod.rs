@@ -1,0 +1,513 @@
+use std::rc::Rc;
+use gtk4::gio::{self, ActionEntry};
+use gtk4::prelude::*;
+use libadwaita as adw;
+use webkit6::prelude::*;
+
+use super::{set_sidebar_visible, BrowserWindow, Inner, SETTINGS_URL, TRACKERS_URL};
+use crate::browser::session_manager::SessionManager;
+use crate::ui::app_menu::AppMenuAction;
+use crate::ui::sidebar::{ActionHandler, SidebarAction};
+
+mod library;
+mod page_dispatch;
+mod pwa;
+mod settings_sync;
+mod split_view;
+
+impl Inner {
+    pub(crate) fn handle_app_menu_action(self: &Rc<Self>, action: AppMenuAction) {
+        match action {
+            AppMenuAction::NewTab => {
+                self.open_user_tab();
+            }
+            AppMenuAction::NewWindow => {
+                log::info!("AppMenu: NewWindow requested");
+                if let Some(app) = self.window.application().and_downcast::<adw::Application>() {
+                    let win = BrowserWindow::new(
+                        &app,
+                        self.is_test_suite,
+                        &[],
+                        self.is_private_mode.get(),
+                    );
+                    win.present();
+                }
+            }
+            AppMenuAction::RestoreSession => {
+                let to_restore = self.last_crashed_session.borrow().clone().or_else(|| {
+                    self.session_path
+                        .as_ref()
+                        .and_then(|p| SessionManager::load_session(p).ok().flatten())
+                });
+
+                if let Some(session) = to_restore {
+                    if !session.tabs.is_empty() {
+                        self.restore_session(&session);
+                        self.toast(crate::i18n::tr("app.session_restored"));
+                        self.restore_banner.set_visible_revealed(false);
+                        let _ = self.last_crashed_session.borrow_mut().take();
+                    } else {
+                        self.toast(crate::i18n::tr("app.session_empty"));
+                    }
+                } else {
+                    self.toast(crate::i18n::tr("app.session_not_found"));
+                }
+            }
+            AppMenuAction::OpenBookmarks => {
+                set_sidebar_visible(&self.split_view, true);
+                self.toast(crate::i18n::tr("sidebar.bookmarks_opened"));
+            }
+            AppMenuAction::OpenHistory => {
+                let h_opt = self.history_popover.borrow().clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(popover) = h_opt {
+                        popover.popup();
+                    }
+                });
+            }
+            AppMenuAction::OpenDownloads => {
+                self.header.downloads_button.set_visible(true);
+                let dl = self.downloads_popover.clone();
+                glib::idle_add_local_once(move || {
+                    dl.popup();
+                });
+            }
+            AppMenuAction::OpenReadingList => {
+                set_sidebar_visible(&self.split_view, true);
+                self.toast(crate::i18n::tr("sidebar.reading_list_opened"));
+            }
+            AppMenuAction::ZoomIn => {
+                self.zoom_in();
+            }
+            AppMenuAction::ZoomOut => {
+                self.zoom_out();
+            }
+            AppMenuAction::ZoomReset => {
+                self.zoom_reset();
+            }
+            AppMenuAction::Print => {
+                self.print_current_tab();
+            }
+            AppMenuAction::ToggleFullscreen => {
+                self.toggle_fullscreen();
+            }
+            AppMenuAction::FindInPage => {
+                if let Some(tab) = self.current_tab() {
+                    if let Some(view) = tab.view() {
+                        self.find_bar.show_for_view(&view);
+                    }
+                }
+            }
+            AppMenuAction::TranslatePage => {
+                if let Some(tab) = self.current_tab() {
+                    let detected = tab.detected_lang.borrow().clone();
+                    self.translate_popover
+                        .set_detected_language(detected.as_deref());
+                }
+                self.translate_popover.popup();
+            }
+            AppMenuAction::ToggleReaderMode => {
+                self.toggle_reader_mode();
+            }
+            AppMenuAction::ToggleSplitView => {
+                self.toggle_split_view();
+            }
+            AppMenuAction::InstallPwa => {
+                self.install_current_page_as_pwa();
+            }
+            AppMenuAction::ToggleTheme => {
+                self.toggle_theme();
+            }
+            AppMenuAction::OpenSettings => {
+                self.open_settings_page();
+            }
+            AppMenuAction::OpenPrivacyReport => {
+                self.open_tab(TRACKERS_URL, None, true);
+            }
+            AppMenuAction::OpenAbout => {
+                self.open_tab(&format!("{SETTINGS_URL}#about"), None, true);
+            }
+        }
+    }
+
+
+    pub(crate) fn connect_sidebar(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let handler: ActionHandler = Rc::new(move |action| {
+            if let Some(this) = weak.upgrade() {
+                this.handle_sidebar_action(action);
+            }
+        });
+        self.sidebar.set_handler(handler);
+    }
+
+    pub(crate) fn register_tab_actions(self: &Rc<Self>) {
+        let group = gio::SimpleActionGroup::new();
+
+        let make = |name: &str, run: fn(&Rc<Inner>, &adw::TabPage)| {
+            let weak = Rc::downgrade(self);
+            ActionEntry::builder(name)
+                .activate(move |_: &gio::SimpleActionGroup, _, _| {
+                    let Some(this) = weak.upgrade() else {
+                        return;
+                    };
+                    let page = this.context_page.borrow().clone();
+                    if let Some(page) = page {
+                        run(&this, &page);
+                    }
+                })
+                .build()
+        };
+
+        group.add_action_entries([
+            make("close", |this, page| this.tab_view().close_page(page)),
+            make("close-others", |this, page| {
+                this.tab_view().close_other_pages(page)
+            }),
+            make("close-right", |this, page| {
+                this.tab_view().close_pages_after(page)
+            }),
+            make("pin", |this, page| {
+                this.tab_view().set_page_pinned(page, !page.is_pinned())
+            }),
+            make("duplicate", |this, page| {
+                if let Some(tab) = this.tab_for_page(page) {
+                    let url = tab.logical_url();
+                    this.open_tab(&url, Some(page), true);
+                }
+            }),
+            make("mute", |this, page| {
+                if let Some(tab) = this.tab_for_page(page) {
+                    this.memory_manager.on_user_muted_toggle(tab.id);
+                    tab.toggle_mute();
+                }
+            }),
+            make("copy-url", |this, page| {
+                if let Some(tab) = this.tab_for_page(page) {
+                    this.window.clipboard().set_text(&tab.logical_url());
+                    this.toast(crate::i18n::tr("app.link_copied"));
+                }
+            }),
+        ]);
+
+        self.window.insert_action_group("tab", Some(&group));
+    }
+
+    pub(crate) fn register_window_actions(self: &Rc<Self>, app: &adw::Application) {
+        let make = |name: &str, run: fn(&Rc<Inner>)| {
+            let weak = Rc::downgrade(self);
+            ActionEntry::builder(name)
+                .activate(move |_: &adw::ApplicationWindow, _, _| {
+                    if let Some(this) = weak.upgrade() {
+                        run(&this);
+                    }
+                })
+                .build()
+        };
+
+        let weak = Rc::downgrade(self);
+        let goto_tab = ActionEntry::builder("goto-tab")
+            .parameter_type(Some(glib::VariantTy::INT32))
+            .activate(move |_: &adw::ApplicationWindow, _, param| {
+                if let (Some(this), Some(number)) =
+                    (weak.upgrade(), param.and_then(|p| p.get::<i32>()))
+                {
+                    this.select_number(number);
+                }
+            })
+            .build();
+
+        self.window.add_action_entries([
+            make("new-tab", |this| this.open_user_tab()),
+            make("close-tab", |this| {
+                if let Some(page) = this.tab_view().selected_page() {
+                    this.tab_view().close_page(&page);
+                }
+            }),
+            make("reopen-tab", |this| this.reopen_closed_tab()),
+            make("next-tab", |this| this.select_relative(1)),
+            make("prev-tab", |this| this.select_relative(-1)),
+            make("focus-address", |this| this.header.focus_address()),
+            make("reload", |this| {
+                if let Some(tab) = this.current_tab() {
+                    if let Some(view) = tab.view() {
+                        view.reload();
+                    }
+                }
+            }),
+            make("go-back", |this| {
+                if let Some(tab) = this.current_tab() {
+                    if let Some(view) = tab.view() {
+                        view.go_back();
+                    }
+                }
+            }),
+            make("go-forward", |this| {
+                if let Some(tab) = this.current_tab() {
+                    if let Some(view) = tab.view() {
+                        view.go_forward();
+                    }
+                }
+            }),
+            make("toggle-sidebar", |this| {
+                set_sidebar_visible(&this.split_view, !this.split_view.shows_sidebar());
+            }),
+            make("bookmark", |this| this.show_bookmark_dialog()),
+            make("reading-list", |this| this.add_current_to_reading_list()),
+            make("find", |this| {
+                if let Some(tab) = this.current_tab() {
+                    if let Some(view) = tab.view() {
+                        this.find_bar.show_for_view(&view);
+                    }
+                }
+            }),
+            make("translate-page", |this| {
+                if let Some(tab) = this.current_tab() {
+                    let detected = tab.detected_lang.borrow().clone();
+                    this.translate_popover
+                        .set_detected_language(detected.as_deref());
+                }
+                this.translate_popover.popup();
+            }),
+            make("toggle-fullscreen", |this| {
+                if this.window.is_fullscreen() {
+                    this.leave_fullscreen();
+                } else {
+                    this.enter_fullscreen();
+                }
+            }),
+            make("history", |this| {
+                if let Some(hist) = this.history_popover.borrow().as_ref() {
+                    hist.popup();
+                }
+            }),
+            make("downloads", |this| {
+                this.header.downloads_button.set_visible(true);
+                this.downloads_popover.popup();
+            }),
+            make("settings", |this| {
+                this.open_settings_page();
+            }),
+            make("toggle-tab-overview", |this| {
+                this.toggle_tab_overview();
+            }),
+            make("print", |this| {
+                this.print_current_tab();
+            }),
+            make("new-window", |this| {
+                if let Some(app) = this.window.application().and_downcast::<adw::Application>() {
+                    let win = BrowserWindow::new(
+                        &app,
+                        this.is_test_suite,
+                        &[],
+                        this.is_private_mode.get(),
+                    );
+                    win.present();
+                }
+            }),
+            make("toggle-private-mode", |this| {
+                if this.is_private_mode.get() {
+                    this.exit_private_browsing();
+                } else {
+                    this.enter_private_browsing();
+                }
+            }),
+            make("zoom-in", |this| {
+                this.zoom_in();
+            }),
+            make("zoom-out", |this| {
+                this.zoom_out();
+            }),
+            make("zoom-reset", |this| {
+                this.zoom_reset();
+            }),
+            make("toggle-split-view", |this| this.toggle_split_view()),
+            make("toggle-reader-mode", |this| this.toggle_reader_mode()),
+            make("install-pwa", |this| this.install_current_page_as_pwa()),
+            goto_tab,
+        ]);
+
+        let accels: [(&str, &[&str]); 28] = [
+            ("win.new-tab", &["<Primary>t"]),
+            ("win.new-window", &["<Primary>n"]),
+            ("win.close-tab", &["<Primary>w"]),
+            ("win.reopen-tab", &["<Primary><Shift>t"]),
+            ("win.next-tab", &["<Primary>Tab", "<Primary>Page_Down"]),
+            ("win.prev-tab", &["<Primary><Shift>Tab", "<Primary>Page_Up"]),
+            ("win.focus-address", &["<Primary>l", "<Alt>d"]),
+            ("win.reload", &["<Primary>r", "F5"]),
+            ("win.go-back", &["<Alt>Left"]),
+            ("win.go-forward", &["<Alt>Right"]),
+            ("win.toggle-sidebar", &["<Primary><Shift>s"]),
+            ("win.toggle-split-view", &["F3", "<Primary>backslash"]),
+            ("win.toggle-reader-mode", &["F9", "<Primary><Alt>r"]),
+            ("win.bookmark", &["<Primary>d"]),
+            ("win.reading-list", &["<Primary><Shift>d"]),
+            ("win.find", &["<Primary>f"]),
+            ("win.translate-page", &["<Alt><Shift>t"]),
+            ("win.toggle-fullscreen", &["F11"]),
+            ("win.history", &["<Primary>h"]),
+            ("win.downloads", &["<Primary>j"]),
+            ("win.settings", &["<Primary>comma"]),
+            ("win.toggle-tab-overview", &["<Primary><Shift>o", "F10"]),
+            ("win.print", &["<Primary>p"]),
+            (
+                "win.zoom-in",
+                &["<Primary>plus", "<Primary>equal", "<Primary>KP_Add"],
+            ),
+            ("win.zoom-out", &["<Primary>minus", "<Primary>KP_Subtract"]),
+            ("win.zoom-reset", &["<Primary>0", "<Primary>KP_0"]),
+            ("win.goto-tab(9)", &["<Primary>9"]),
+            ("win.goto-tab(1)", &["<Primary>1"]),
+        ];
+        for (action, keys) in accels {
+            app.set_accels_for_action(action, keys);
+        }
+        for number in 2..=8 {
+            app.set_accels_for_action(
+                &format!("win.goto-tab({number})"),
+                &[&format!("<Primary>{number}")],
+            );
+        }
+    }
+
+    pub(crate) fn handle_sidebar_action(self: &Rc<Self>, action: SidebarAction) {
+        match action {
+            SidebarAction::ClosePrivateSession => self.wipe_private_session(),
+            SidebarAction::NewTab => self.open_user_tab(),
+            SidebarAction::NewGroup => {
+                if self.is_private_mode.get() {
+                    self.toast(crate::i18n::tr("app.groups_disabled_in_private"));
+                } else {
+                    self.prompt_group_name(None);
+                }
+            }
+            SidebarAction::AddBookmark => {
+                if self.is_private_mode.get() {
+                    self.toast(crate::i18n::tr("app.bookmarks_disabled_in_private"));
+                } else {
+                    self.show_bookmark_dialog();
+                }
+            }
+            SidebarAction::SelectTab(page) => {
+                if self.tab_view().page_position(&page) >= 0 {
+                    self.tab_view().set_selected_page(&page);
+                }
+            }
+            SidebarAction::CloseTab(page) => {
+                if self.tab_view().page_position(&page) >= 0 {
+                    self.tab_view().close_page(&page);
+                }
+            }
+            SidebarAction::CycleTabGroup(pages) => {
+                let selected = self.tab_view().selected_page();
+                let next_page = if let Some(curr) = selected {
+                    if let Some(pos) = pages.iter().position(|p| p == &curr) {
+                        pages[(pos + 1) % pages.len()].clone()
+                    } else {
+                        pages.first().cloned().unwrap_or(curr)
+                    }
+                } else if let Some(first) = pages.first().cloned() {
+                    first
+                } else {
+                    return;
+                };
+                if self.tab_view().page_position(&next_page) >= 0 {
+                    self.tab_view().set_selected_page(&next_page);
+                }
+            }
+            SidebarAction::CloseDuplicateTab(pages) => {
+                let selected = self.tab_view().selected_page();
+                let to_close = if let Some(curr) = selected {
+                    if pages.iter().any(|p| p == &curr) {
+                        curr
+                    } else {
+                        pages.last().cloned().unwrap_or(curr)
+                    }
+                } else if let Some(last) = pages.last().cloned() {
+                    last
+                } else {
+                    return;
+                };
+                if self.tab_view().page_position(&to_close) >= 0 {
+                    self.tab_view().close_page(&to_close);
+                }
+            }
+            SidebarAction::TabContextMenu(page, rect) => self.popup_tab_menu(&page, &rect),
+            SidebarAction::SelectGroup(id) => self.switch_group(id),
+            SidebarAction::RenameGroup(id) => self.prompt_group_name(Some(id)),
+            SidebarAction::DeleteGroup(id) => self.delete_group(&id),
+            SidebarAction::CloseGroupTabs(id) => self.close_group_tabs(&id),
+            SidebarAction::OpenUrl(url) => self.open_in_current_tab(&url),
+            SidebarAction::OpenUrlInNewTab(url) => {
+                self.open_tab(&url, None, false);
+            }
+            SidebarAction::OpenReadingItem {
+                id,
+                url,
+                offline_path,
+            } => {
+                if let Some(path) = offline_path
+                    .as_deref()
+                    .filter(|p| std::path::Path::new(p).exists())
+                {
+                    self.open_in_current_tab(&format!("file://{path}"));
+                    self.toast(crate::i18n::tr("app.offline_copy_opened"));
+                } else {
+                    self.open_in_current_tab(&url);
+                    self.toast(crate::i18n::tr("app.offline_copy_not_found"));
+                }
+                if let Err(err) = self.db.mark_reading_item_read(id, true) {
+                    log::warn!("cannot mark reading item {id} as read: {err}");
+                }
+                self.library_changed();
+            }
+            SidebarAction::ToggleRead { id, read } => {
+                if let Err(err) = self.db.mark_reading_item_read(id, read) {
+                    log::warn!("cannot update reading item {id}: {err}");
+                } else if read {
+                    self.toast(crate::i18n::tr("app.marked_as_read"));
+                } else {
+                    self.toast(crate::i18n::tr("app.marked_as_unread"));
+                }
+                self.library_changed();
+            }
+            SidebarAction::DeleteReadingItem(id) => {
+                match self.db.delete_reading_item(id) {
+                    Ok(Some(path)) => {
+                        let file_path = std::path::Path::new(&path);
+                        if file_path.exists() {
+                            if let Err(err) = std::fs::remove_file(file_path) {
+                                log::warn!("cannot remove offline archive file {path}: {err}");
+                            } else {
+                                log::info!("Removed offline archive file {path}");
+                            }
+                        }
+                        self.toast(crate::i18n::tr("app.removed_from_reading_list"));
+                    }
+                    Ok(None) => {
+                        self.toast(crate::i18n::tr("app.removed_from_reading_list"));
+                    }
+                    Err(err) => {
+                        log::warn!("cannot delete reading item {id}: {err}");
+                        self.toast(crate::i18n::tr("app.delete_page_failed"));
+                    }
+                }
+                self.library_changed();
+            }
+            SidebarAction::DeleteBookmark(id) => {
+                match self.db.delete_bookmark(id) {
+                    Ok(()) => {
+                        self.toast(crate::i18n::tr("app.bookmark_deleted"));
+                    }
+                    Err(err) => {
+                        log::warn!("cannot delete bookmark {id}: {err}");
+                        self.toast(crate::i18n::tr("app.bookmark_delete_failed"));
+                    }
+                }
+                self.library_changed();
+            }
+        }
+    }
+
+}

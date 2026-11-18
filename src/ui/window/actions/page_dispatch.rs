@@ -1,0 +1,690 @@
+use std::rc::Rc;
+use gtk4::prelude::*;
+use libadwaita as adw;
+use webkit6::prelude::*;
+use webkit6::PrintOperation;
+
+use super::super::{
+    set_sidebar_visible, Inner, PRIVACY_URL, SETTINGS_URL, START_URL, TRACKERS_URL,
+};
+use crate::storage::page_data;
+use crate::storage::BrowserDatabase;
+use crate::ui::tab::BrowserTab;
+
+impl Inner {
+    pub(crate) fn print_current_tab(self: &Rc<Self>) {
+        if let Some(tab) = self.current_tab() {
+            let Some(view) = tab.view() else {
+                return;
+            };
+            let print_op = PrintOperation::new(&view);
+            let weak = Rc::downgrade(self);
+            print_op.connect_failed(move |_, err| {
+                if let Some(this) = weak.upgrade() {
+                    log::warn!("Print failed: {}", err.message());
+                    this.toast(crate::i18n::tr("app.print_failed"));
+                }
+            });
+            print_op.run_dialog(Some(&self.window));
+        }
+    }
+
+    pub(crate) fn notify_active_webview_resized(&self) {
+        if let Some(tab) = self.current_tab() {
+            if let Some(view) = tab.view() {
+                view.queue_draw();
+                let view_weak = view.downgrade();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+                    if let Some(v) = view_weak.upgrade() {
+                        v.queue_draw();
+                        v.evaluate_javascript(
+                            "try{window.dispatchEvent(new Event('resize'));document.documentElement.dispatchEvent(new Event('resize'));}catch(_){}",
+                            None,
+                            None,
+                            None::<&gio::Cancellable>,
+                            |_| {},
+                        );
+                    }
+                });
+            }
+        }
+    }
+
+
+    pub(crate) fn enter_fullscreen(&self) {
+        self.fullscreen_prev_sidebar
+            .set(self.split_view.shows_sidebar());
+        self.toolbar_view.set_reveal_top_bars(false);
+        self.header.container.set_visible(false);
+        self.tab_bar.set_visible(false);
+        set_sidebar_visible(&self.split_view, false);
+        self.window.fullscreen();
+    }
+
+    pub(crate) fn leave_fullscreen(&self) {
+        self.window.unfullscreen();
+        self.header.container.set_visible(true);
+        self.tab_bar.set_visible(true);
+        self.toolbar_view.set_reveal_top_bars(true);
+        set_sidebar_visible(&self.split_view, self.fullscreen_prev_sidebar.get());
+    }
+
+    pub(crate) fn toggle_fullscreen(&self) {
+        if self.window.is_fullscreen() {
+            self.leave_fullscreen();
+        } else {
+            self.enter_fullscreen();
+        }
+    }
+
+    /// Last theme applied to the UI (no database or StyleManager round-trip).
+    pub(crate) fn is_dark(&self) -> bool {
+        self.theme_dark.get()
+    }
+
+    pub(crate) fn apply_theme_setting(&self, theme: &str) {
+        self.apply_theme_setting_with_persist(theme, true);
+    }
+
+    pub(crate) fn apply_theme_setting_with_persist(&self, theme: &str, persist: bool) {
+        let style_mgr = adw::StyleManager::default();
+        let is_dark = match theme {
+            "light" => {
+                style_mgr.set_color_scheme(adw::ColorScheme::ForceLight);
+                false
+            }
+            "dark" => {
+                style_mgr.set_color_scheme(adw::ColorScheme::ForceDark);
+                true
+            }
+            _ => {
+                style_mgr.set_color_scheme(adw::ColorScheme::Default);
+                style_mgr.is_dark()
+            }
+        };
+        if persist {
+            let _ = self.db.set_setting("theme", theme);
+        }
+        self.sync_theme_classes(is_dark);
+    }
+
+    pub(crate) fn current_data_theme_js(&self) -> String {
+        let theme_str = if self.is_dark() { "dark" } else { "light" };
+        format!(
+            "if (document.documentElement && (location.protocol === 'take:' || location.protocol === 'about:' || document.documentElement.hasAttribute('data-take-error'))) document.documentElement.setAttribute('data-theme', '{theme_str}');"
+        )
+    }
+
+    pub(crate) fn sync_theme_classes(&self, is_dark: bool) {
+        self.theme_dark.set(is_dark);
+
+        let set_widget_theme = |w: &gtk4::Widget| {
+            if is_dark {
+                w.remove_css_class("light-mode");
+                w.add_css_class("dark-mode");
+            } else {
+                w.remove_css_class("dark-mode");
+                w.add_css_class("light-mode");
+            }
+        };
+
+        set_widget_theme(self.window.upcast_ref());
+        set_widget_theme(self.split_view.upcast_ref());
+        set_widget_theme(self.sidebar.container.upcast_ref());
+
+        let set_popover_theme = |p: &gtk4::Popover| {
+            if is_dark {
+                p.remove_css_class("light-mode");
+            } else {
+                p.add_css_class("light-mode");
+            }
+        };
+
+        set_popover_theme(self.downloads_popover.popover());
+        if let Some(h) = self.history_popover.borrow().as_ref() {
+            set_popover_theme(h.popover());
+        }
+        if let Some(m) = self.app_menu.borrow().as_ref() {
+            set_popover_theme(&m.popover);
+        }
+        set_popover_theme(self.omnibox_popup.popover());
+        set_popover_theme(self.shield_popover.popover());
+        set_popover_theme(self.translate_popover.popover());
+
+        let js = self.current_data_theme_js();
+        for tab in self.tabs.borrow().iter() {
+            if let Some(view) = tab.view() {
+                view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+            }
+        }
+    }
+
+    pub(crate) fn toggle_theme(self: &Rc<Self>) {
+        let is_currently_dark = self.is_dark();
+        let next_theme = if is_currently_dark { "light" } else { "dark" };
+        self.apply_theme_setting(next_theme);
+        if next_theme == "light" {
+            self.toast(crate::i18n::tr("app.light_theme_enabled"));
+        } else {
+            self.toast(crate::i18n::tr("app.dark_theme_enabled"));
+        }
+    }
+
+    pub(crate) fn close_all_popovers(&self) {
+        self.shield_popover.popdown();
+        self.translate_popover.popdown();
+        self.downloads_popover.popdown();
+        if let Some(h) = self.history_popover.borrow().as_ref() {
+            h.popdown();
+        }
+        if let Some(m) = self.app_menu.borrow().as_ref() {
+            m.popover.popdown();
+        }
+        self.omnibox_popup.close();
+        if let Some(p) = self.header.security_button.popover() {
+            p.popdown();
+        }
+        if let Some(p) = self.header.translate_button.popover() {
+            p.popdown();
+        }
+        if let Some(p) = self.header.burger_button.popover() {
+            p.popdown();
+        }
+        if let Some(p) = self.header.downloads_button.popover() {
+            p.popdown();
+        }
+
+        fn dismiss_child_popovers(root: &gtk4::Widget) {
+            let mut child = root.first_child();
+            while let Some(w) = child {
+                if let Ok(pop) = w.clone().downcast::<gtk4::Popover>() {
+                    pop.popdown();
+                }
+                dismiss_child_popovers(&w);
+                child = w.next_sibling();
+            }
+        }
+
+        for tab in self.tabs.borrow().iter() {
+            if let Some(view) = tab.view() {
+                dismiss_child_popovers(view.upcast_ref());
+            }
+        }
+        if let Some(ref view) = *self.split_web_view.borrow() {
+            dismiss_child_popovers(view.upcast_ref());
+        }
+    }
+
+
+    pub(crate) fn open_settings_page(self: &Rc<Self>) {
+        for tab in self.tabs.borrow().iter() {
+            let logical = tab.logical_url();
+            if logical == SETTINGS_URL {
+                self.tab_view().set_selected_page(&tab.page);
+                return;
+            }
+        }
+        self.open_tab(SETTINGS_URL, None, true);
+    }
+
+    pub(crate) fn dispatch_payload(
+        view: &webkit6::WebView,
+        function: &str,
+        payload: serde_json::Value,
+    ) {
+        let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+        let logical = crate::browser::BrowserEngine::logical_url(&uri);
+        if !uri.starts_with("take://") && !logical.starts_with("take://") {
+            log::warn!("{function}: view navigated away from an internal page, payload dropped");
+            return;
+        }
+        let script = format!("window.{function} && window.{function}({payload});");
+        let name = function.to_owned();
+        view.evaluate_javascript(
+            &script,
+            None,
+            None,
+            None::<&gio::Cancellable>,
+            move |result| {
+                if let Err(err) = result {
+                    log::warn!("{name} failed: {err}");
+                }
+            },
+        );
+    }
+
+    /// Builds the payload on the DB thread (or inline when there is no background
+    /// writer, e.g. the in-memory test-suite store) and injects it into `view`.
+    pub(crate) fn push_page_data(
+        &self,
+        view: &webkit6::WebView,
+        function: &'static str,
+        build: fn(&BrowserDatabase) -> serde_json::Value,
+    ) {
+        if self.async_db.is_enabled() {
+            let view = view.clone();
+            self.async_db.query(build, move |payload| {
+                Self::dispatch_payload(&view, function, payload)
+            });
+        } else {
+            Self::dispatch_payload(view, function, build(&self.db));
+        }
+    }
+
+    pub(crate) fn push_start_page_data(&self, view: &webkit6::WebView) {
+        self.push_page_data(view, "updateStartPageData", page_data::start_page_payload);
+    }
+
+    pub(crate) fn push_trackers_page_data(&self, view: &webkit6::WebView) {
+        self.push_page_data(
+            view,
+            "updateTrackersPageData",
+            page_data::trackers_page_payload,
+        );
+    }
+
+    pub(crate) fn push_settings_page_data(&self, view: &webkit6::WebView) {
+        let update_info = self.latest_update.borrow().clone();
+        let enrich = move |payload: &mut serde_json::Value| {
+            if let Some(map) = payload.as_object_mut() {
+                if let Some(ref info) = update_info {
+                    map.insert(
+                        "update_available".to_string(),
+                        serde_json::Value::Bool(info.is_newer),
+                    );
+                    map.insert(
+                        "latest_version".to_string(),
+                        serde_json::Value::String(info.tag_name.clone()),
+                    );
+                    map.insert(
+                        "release_url".to_string(),
+                        serde_json::Value::String(info.release_url.clone()),
+                    );
+                }
+            }
+        };
+        if self.async_db.is_enabled() {
+            let view = view.clone();
+            self.async_db
+                .query(page_data::settings_page_payload, move |mut payload| {
+                    enrich(&mut payload);
+                    Self::dispatch_payload(&view, "updateSettingsPageData", payload);
+                });
+        } else {
+            let mut payload = page_data::settings_page_payload(&self.db);
+            enrich(&mut payload);
+            Self::dispatch_payload(view, "updateSettingsPageData", payload);
+        }
+    }
+
+    pub(crate) fn record_history_visit(&self, title: &str, url: &str) {
+        if self.is_private_mode.get() {
+            return;
+        }
+        if self.async_db.is_enabled() {
+            self.async_db.record_history_visit(title, url);
+        } else if let Err(err) = self.db.record_history_visit(title, url) {
+            log::warn!("Failed to record history visit: {err}");
+        }
+    }
+
+    pub(crate) fn schedule_sync_chrome(self: &Rc<Self>) {
+        if self.sync_chrome_pending.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = weak.upgrade() {
+                this.sync_chrome_pending.set(false);
+                this.sync_chrome();
+            }
+        });
+    }
+
+    pub(crate) fn persist_domain_zoom(&self, domain: &str, zoom: f64) {
+        let domain_lower = domain.trim().to_ascii_lowercase();
+        if domain_lower.is_empty() {
+            return;
+        }
+        self.domain_zooms
+            .borrow_mut()
+            .insert(domain_lower.clone(), zoom);
+        if self.async_db.is_enabled() {
+            self.async_db.set_domain_zoom(&domain_lower, zoom);
+        } else if let Err(err) = self.db.set_domain_zoom(&domain_lower, zoom) {
+            log::warn!("Failed to persist domain zoom for {domain_lower}: {err}");
+        }
+    }
+
+    pub(crate) fn invalidate_tab_group_cache(&self) {
+        match self.db.get_tab_group_counts() {
+            Ok(counts) => *self.cached_group_counts.borrow_mut() = counts,
+            Err(err) => log::warn!("cannot load tab groups: {err}"),
+        }
+    }
+
+    pub(crate) fn has_auto_translate_enabled(&self) -> bool {
+        self.auto_translate_enabled.get() || !self.auto_translate_languages.borrow().is_empty()
+    }
+
+    pub(crate) fn auto_translate_target_for(&self, source_lang: &str) -> Option<String> {
+        let global_target = self.auto_translate_target.borrow();
+        if self.auto_translate_enabled.get() && source_lang != global_target.as_str() {
+            return Some(global_target.clone());
+        }
+        let langs = self.auto_translate_languages.borrow();
+        if let Some(target) = langs.get(source_lang) {
+            if source_lang != target {
+                return Some(target.clone());
+            }
+        }
+        if let Some(target) = langs.get("auto") {
+            if source_lang != target {
+                return Some(target.clone());
+            }
+        }
+        None
+    }
+
+    pub(crate) fn refresh_shield_popover(&self) {
+        if !self.shield_popover.popover().is_visible() {
+            return;
+        }
+        let (url, adblock_active, fingerprint_active, tracker_list) =
+            if let Some(tab) = self.current_tab() {
+                let u = tab.logical_url();
+                let (disable_adblock, disable_fp) = self
+                    .engine
+                    .borrow()
+                    .site_exception_flags(&u, tab.is_private);
+                (
+                    u,
+                    !disable_adblock,
+                    !disable_fp,
+                    tab.blocked_trackers.borrow().clone(),
+                )
+            } else {
+                (String::new(), true, true, Vec::new())
+            };
+        let tracker_count = tracker_list.len();
+        self.shield_popover.update_granular_state(
+            &url,
+            adblock_active,
+            fingerprint_active,
+            tracker_count,
+            &tracker_list,
+        );
+    }
+
+    pub(crate) fn record_tracker_blocked(&self, domain: &str, rule: &str, is_private: bool) {
+        if self.is_private_mode.get() == is_private {
+            if let Some(tab) = self.current_tab() {
+                let mut list = tab.blocked_trackers.borrow_mut();
+                if !list.contains(&domain.to_string()) {
+                    list.push(domain.to_string());
+                }
+            }
+            if self.shield_popover.popover().is_visible() {
+                self.refresh_shield_popover();
+            }
+        }
+        if is_private || self.is_private_mode.get() {
+            return;
+        }
+        if self.async_db.is_enabled() {
+            self.async_db.record_tracker_blocked(domain, rule);
+        } else if let Err(err) = self.db.record_tracker_blocked(domain, rule) {
+            log::warn!("Failed to record blocked tracker {domain}: {err}");
+        }
+    }
+
+    pub(crate) fn record_fingerprint_defended(&self, vector: &str, count: u64, is_private: bool) {
+        if is_private || self.is_private_mode.get() {
+            return;
+        }
+        if self.async_db.is_enabled() {
+            self.async_db.record_fingerprint_defended(vector, count);
+        } else if let Err(err) = self.db.record_fingerprint_defended_n(vector, count) {
+            log::warn!("Failed to record fingerprint defense {vector}: {err}");
+        }
+    }
+
+    pub(crate) fn clear_tracker_stats(&self) {
+        if self.async_db.is_enabled() {
+            self.async_db.clear_tracker_stats();
+        } else if let Err(err) = self.db.clear_tracker_stats() {
+            log::warn!("Failed to clear tracker stats: {err}");
+        }
+    }
+
+    /// Pushes fresh numbers into every open start/privacy page right now.
+    pub(crate) fn refresh_privacy_pages(&self) {
+        for tab in self.tabs.borrow().iter() {
+            let logical = tab.logical_url();
+            if let Some(view) = tab.view() {
+                if logical == START_URL {
+                    self.push_start_page_data(&view);
+                } else if logical == TRACKERS_URL || logical == PRIVACY_URL {
+                    self.push_trackers_page_data(&view);
+                }
+            }
+        }
+    }
+
+    /// Called for every blocked request; coalesces the page refreshes so a page with
+    /// hundreds of trackers triggers one update instead of hundreds.
+    pub(crate) fn privacy_stats_changed(self: &Rc<Self>) {
+        if self.stats_refresh_pending.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(std::time::Duration::from_millis(2000), move || {
+            if let Some(this) = weak.upgrade() {
+                this.stats_refresh_pending.set(false);
+                this.refresh_privacy_pages();
+            }
+        });
+    }
+
+
+    pub(crate) fn maybe_trigger_auto_translate(
+        self: &Rc<Self>,
+        tab: &Rc<BrowserTab>,
+        detected_lang: &str,
+        url: &str,
+    ) {
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return;
+        }
+
+        if let Some(ref last_url) = *tab.auto_translated_for_uri.borrow() {
+            if last_url == url {
+                return;
+            }
+        }
+
+        if let Some(target_lang) = self.auto_translate_target_for(detected_lang) {
+            if detected_lang != target_lang {
+                *tab.auto_translated_for_uri.borrow_mut() = Some(url.to_string());
+                log::info!(
+                    "Auto-translating tab #{} from {} to {} for {}",
+                    tab.id,
+                    detected_lang,
+                    target_lang,
+                    url
+                );
+                self.start_bergamot_translation_flow_for_tab(
+                    Some(Rc::clone(tab)),
+                    detected_lang,
+                    &target_lang,
+                    "page",
+                    "auto_page",
+                );
+            }
+        }
+    }
+
+    pub(crate) fn trigger_auto_translate_if_needed(
+        self: &Rc<Self>,
+        tab: &Rc<BrowserTab>,
+        url: &str,
+    ) {
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return;
+        }
+
+        if !self.has_auto_translate_enabled() {
+            return;
+        }
+
+        if let Some(ref last_url) = *tab.auto_translated_for_uri.borrow() {
+            if last_url == url {
+                return;
+            }
+        }
+
+        let target_lang = self.auto_translate_target.borrow().clone();
+
+        let detected = tab.detected_lang.borrow().clone();
+
+        if let Some(detected) = detected {
+            if detected != target_lang {
+                *tab.auto_translated_for_uri.borrow_mut() = Some(url.to_string());
+                log::info!(
+                    "Triggering auto-translate for tab #{} ({detected} -> {target_lang}) on {url}",
+                    tab.id
+                );
+                self.start_bergamot_translation_flow_for_tab(
+                    Some(Rc::clone(tab)),
+                    &detected,
+                    &target_lang,
+                    "page",
+                    "auto_page",
+                );
+            }
+        }
+    }
+
+    pub(crate) fn toggle_reader_mode(self: &Rc<Self>) {
+        let Some(tab) = self.current_tab() else {
+            return;
+        };
+        let url = tab.logical_url();
+        if url.starts_with("take://") {
+            self.toast(crate::i18n::tr("reader_mode_not_available"));
+            return;
+        }
+
+        if let Some(view) = tab.view() {
+            let script = format!(
+                "if (!window.__TakeReaderMode) {{ {} }} if (window.__TakeReaderMode) {{ window.__TakeReaderMode.toggle(); }}",
+                crate::browser::reader::READER_MODE_SCRIPT
+            );
+            view.evaluate_javascript(
+                &script,
+                Some(crate::browser::engine::IPC_WORLD),
+                None,
+                None::<&gio::Cancellable>,
+                |_| {},
+            );
+        }
+    }
+
+    pub(crate) fn on_reader_mode_changed(&self, active: bool, source_url: &str) {
+        let Some(tab) = self.current_tab() else {
+            return;
+        };
+        let matches_active_tab = !source_url.is_empty()
+            && (tab
+                .view()
+                .and_then(|v| v.uri())
+                .is_some_and(|u| u.as_str() == source_url)
+                || tab.logical_url() == source_url);
+        if !matches_active_tab {
+            log::debug!("Ignored takeReaderMode IPC from inactive tab: {source_url}");
+            return;
+        }
+        self.is_reader_active.set(active);
+        if active {
+            self.header.reader_button.add_css_class("suggested-action");
+            self.header.reader_button.add_css_class("active");
+        } else {
+            self.header
+                .reader_button
+                .remove_css_class("suggested-action");
+            self.header.reader_button.remove_css_class("active");
+        }
+    }
+
+
+    pub(crate) fn dispatch_media_command(
+        self: &Rc<Self>,
+        cmd: crate::browser::mpris::MediaCommand,
+    ) {
+        use crate::browser::mpris::MediaCommand;
+        match cmd {
+            MediaCommand::Raise => {
+                self.window.present();
+            }
+            MediaCommand::Quit => {
+                self.window.close();
+            }
+            MediaCommand::PlayPause => {
+                if let Some(tab) = self.current_tab() {
+                    if let Some(view) = tab.view() {
+                        let js = "if (window.__take_media_toggle__) { window.__take_media_toggle__(); } else { \
+                            const m = Array.from(document.querySelectorAll('video, audio')); \
+                            if (m.length > 0) { \
+                                const anyPlaying = m.some(el => !el.paused && !el.ended); \
+                                m.forEach(el => anyPlaying ? el.pause() : el.play()); \
+                            } \
+                        }";
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
+                }
+            }
+            MediaCommand::Play => {
+                if let Some(tab) = self.current_tab() {
+                    if let Some(view) = tab.view() {
+                        let js =
+                            "document.querySelectorAll('video, audio').forEach(el => el.play());";
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
+                }
+            }
+            MediaCommand::Pause => {
+                if let Some(tab) = self.current_tab() {
+                    if let Some(view) = tab.view() {
+                        let js =
+                            "document.querySelectorAll('video, audio').forEach(el => el.pause());";
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
+                }
+            }
+            MediaCommand::Stop => {
+                if let Some(tab) = self.current_tab() {
+                    if let Some(view) = tab.view() {
+                        let js = "document.querySelectorAll('video, audio').forEach(el => { el.pause(); el.currentTime = 0; });";
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
+                }
+            }
+            MediaCommand::Next => {
+                if let Some(tab) = self.current_tab() {
+                    if let Some(view) = tab.view() {
+                        let js = "document.querySelector('.ytp-next-button, [aria-label*=\"Next\"], [aria-label*=\"Следующ\"], button[title*=\"Next\"]')?.click();";
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
+                }
+            }
+            MediaCommand::Previous => {
+                if let Some(tab) = self.current_tab() {
+                    if let Some(view) = tab.view() {
+                        let js = "document.querySelector('.ytp-prev-button, [aria-label*=\"Previous\"], [aria-label*=\"Предыдущ\"], button[title*=\"Previous\"]')?.click();";
+                        view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
+                    }
+                }
+            }
+        }
+    }
+}
