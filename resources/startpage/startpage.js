@@ -682,10 +682,10 @@ window.updateStartPageData = function(data) {
         if (countEl) countEl.textContent = total;
         if (textEl) {
             if (total > 0) {
-                const tmpl = tr('startpage.privacy_blocked_some', 'Take Web prevented surveillance ({count} network trackers in 7 days). Shields active.');
+                const tmpl = tr('startpage.privacy_blocked_some', 'Take Web prevented surveillance ({count} network trackers in 7 days).');
                 textEl.textContent = tmpl.replace('{count}', total);
             } else {
-                textEl.textContent = tr('startpage.privacy_blocked_none', 'No trackers blocked yet. All shields are active.');
+                textEl.textContent = tr('startpage.privacy_blocked_none', 'No trackers blocked yet.');
             }
         }
     }
