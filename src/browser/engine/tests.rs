@@ -1,0 +1,369 @@
+use super::*;
+
+#[test]
+fn test_url_resolution() {
+    assert_eq!(BrowserEngine::resolve_url(""), "take://start");
+    assert_eq!(
+        BrowserEngine::resolve_url("take://settings"),
+        "take://settings"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url("take://trackers"),
+        "take://trackers"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url("take://privacy"),
+        "take://trackers"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url("https://example.com"),
+        "https://example.com"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url("http://example.com"),
+        "https://example.com"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url("http://localhost:3000"),
+        "http://localhost:3000"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url("example.com"),
+        "https://example.com"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url(
+            "https://example.com/search?q=rust&utm_source=twitter&utm_medium=social"
+        ),
+        "https://example.com/search?q=rust"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url("example.com/item?id=42&fbclid=IwAR123&yclid=987"),
+        "https://example.com/item?id=42"
+    );
+    assert_eq!(BrowserEngine::resolve_url("about:blank"), "about:blank");
+    assert_eq!(BrowserEngine::resolve_url("about:///blank"), "about:blank");
+    assert_eq!(BrowserEngine::resolve_url("about://blank"), "about:blank");
+    assert_eq!(BrowserEngine::resolve_url("about://blank/"), "about:blank");
+    assert_eq!(
+        BrowserEngine::resolve_url("about:config"),
+        "take://settings"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url("about:settings"),
+        "take://settings"
+    );
+    assert_eq!(BrowserEngine::resolve_url("about:start"), "take://start");
+    assert_eq!(BrowserEngine::resolve_url("about:gpu"), "about:gpu");
+    assert_eq!(
+        BrowserEngine::resolve_url("arch linux rust"),
+        "https://duckduckgo.com/?q=arch+linux+rust&kl=us-en"
+    );
+}
+
+#[test]
+fn test_url_resolution_with_various_engines() {
+    assert_eq!(
+        BrowserEngine::resolve_url_with_engine("arch linux", "startpage"),
+        "https://www.startpage.com/do/dsearch?q=arch+linux&cat=web&language=english"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url_with_engine("arch linux", "google"),
+        "https://www.google.com/search?q=arch+linux&hl=en"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url_with_engine("arch linux", "yandex"),
+        "https://yandex.ru/search/?text=arch+linux"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url_with_engine("arch linux", "bing"),
+        "https://www.bing.com/search?q=arch+linux&setlang=en"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url_with_engine("arch linux", "brave"),
+        "https://search.brave.com/search?q=arch+linux"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url_with_engine("arch linux", "ecosia"),
+        "https://www.ecosia.org/search?q=arch+linux"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url_with_engine("arch linux", "qwant"),
+        "https://www.qwant.com/?q=arch+linux"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url_with_engine("arch linux", "duckduckgo"),
+        "https://duckduckgo.com/?q=arch+linux&kl=us-en"
+    );
+    assert_eq!(
+        BrowserEngine::resolve_url_with_engine("arch linux", "https://searx.be/search?q=%s"),
+        "https://searx.be/search?q=arch+linux"
+    );
+}
+
+#[test]
+fn test_logical_url_maps_take_scheme_and_never_spoofs_from_files() {
+    assert_eq!(BrowserEngine::logical_url("take://start/"), "take://start");
+    assert_eq!(
+        BrowserEngine::logical_url("take://settings/#about"),
+        "take://settings"
+    );
+    assert_eq!(
+        BrowserEngine::logical_url("take://privacy/"),
+        "take://trackers"
+    );
+    assert_eq!(
+        BrowserEngine::logical_url("take://test-suite/"),
+        "take://test-suite"
+    );
+    assert_eq!(BrowserEngine::logical_url("about:///blank"), "about:blank");
+    assert_eq!(BrowserEngine::logical_url("about://blank/"), "about:blank");
+    assert_eq!(
+        BrowserEngine::logical_url("https://example.com/"),
+        "https://example.com/"
+    );
+    // A local file must never be displayed as an internal page.
+    assert_eq!(
+        BrowserEngine::logical_url("file:///tmp/settings/index.html"),
+        "file:///tmp/settings/index.html"
+    );
+}
+
+#[test]
+fn test_is_internal_uri_and_settings_isolation() {
+    assert!(BrowserEngine::is_internal_uri("take://start"));
+    assert!(BrowserEngine::is_internal_uri("take://start/"));
+    assert!(BrowserEngine::is_internal_uri("take://settings"));
+    assert!(BrowserEngine::is_internal_uri("take://settings/#about"));
+    assert!(BrowserEngine::is_internal_uri("take://trackers"));
+    assert!(BrowserEngine::is_internal_uri("about:blank"));
+
+    assert!(!BrowserEngine::is_internal_uri("https://example.com"));
+    assert!(!BrowserEngine::is_internal_uri("http://localhost:3000"));
+    assert!(!BrowserEngine::is_internal_uri(
+        "https://google.com/search?q=test"
+    ));
+}
+
+#[test]
+fn test_ipc_token_and_filter_helpers() {
+    let token = glib::uuid_string_random().to_string();
+    assert_eq!(token.len(), 36);
+    assert_eq!(token.matches('-').count(), 4);
+
+    let secret = crate::privacy::anti_fingerprint::generate_session_secret();
+    assert!(!secret.is_empty());
+
+    let fc_path = ensure_isolated_fontconfig_file().expect("fontconfig file generated");
+    let fc_xml = std::fs::read_to_string(&fc_path).expect("read generated fontconfig");
+    assert!(fc_xml.contains("<glob>*/.fonts*</glob>"));
+    assert!(!fc_xml.contains("<glob>*/urw-base35*</glob>"));
+    assert!(fc_xml.contains("<glob>*/applefonts*</glob>"));
+
+    assert_eq!(
+        BrowserEngine::content_filter_signature(b"abc"),
+        BrowserEngine::content_filter_signature(b"abc")
+    );
+    assert_ne!(
+        BrowserEngine::content_filter_signature(b"abc"),
+        BrowserEngine::content_filter_signature(b"abd")
+    );
+    let norm = BrowserEngine::normalized_adblock_domains(&[
+        "https://www.Example.COM/foo".to_string(),
+        "example.com".to_string(),
+        "alpha.org".to_string(),
+    ]);
+    assert_eq!(
+        norm,
+        vec!["alpha.org".to_string(), "example.com".to_string()]
+    );
+    assert_eq!(
+        BrowserEngine::content_filter_signature_with_exceptions(b"abc", &[]),
+        BrowserEngine::content_filter_signature(b"abc")
+    );
+    assert_ne!(
+        BrowserEngine::content_filter_signature_with_exceptions(b"abc", &norm),
+        BrowserEngine::content_filter_signature(b"abc")
+    );
+    assert_eq!(
+        BrowserEngine::content_filter_signature_with_exceptions(b"abc", &norm),
+        BrowserEngine::content_filter_signature_with_exceptions(
+            b"abc",
+            &BrowserEngine::normalized_adblock_domains(&[
+                "alpha.org".to_string(),
+                "example.com".to_string()
+            ])
+        )
+    );
+
+    let work_defaults = StartupPrivacyConfig::default_for_profile(BrowserProfile::Work);
+    assert!(!work_defaults.anti_fp_enabled);
+    let hardened_defaults = StartupPrivacyConfig::default_for_profile(BrowserProfile::Hardened);
+    assert!(hardened_defaults.anti_fp_enabled);
+
+    let (fp_disabled, adblock_disabled) = BrowserEngine::partition_privacy_exceptions(&[
+        crate::storage::models::SitePrivacyException {
+            domain: "https://www.Example.COM/path".to_string(),
+            disable_adblock: true,
+            disable_fingerprint: true,
+            created_at: 0,
+        },
+        crate::storage::models::SitePrivacyException {
+            domain: "ads-only.org".to_string(),
+            disable_adblock: true,
+            disable_fingerprint: false,
+            created_at: 0,
+        },
+    ]);
+    assert_eq!(fp_disabled, vec!["example.com".to_string()]);
+    assert_eq!(
+        adblock_disabled,
+        vec!["example.com".to_string(), "ads-only.org".to_string()]
+    );
+}
+
+#[test]
+fn test_engine_webkit_profiles_and_sessions() {
+    use gtk4::prelude::DisplayExt;
+
+    if gtk4::init().is_err() {
+        eprintln!(
+            "Skipping test_engine_webkit_profiles_and_sessions: no GDK display available"
+        );
+        return;
+    }
+    let Some(display) = gtk4::gdk::Display::default() else {
+        eprintln!(
+            "Skipping test_engine_webkit_profiles_and_sessions: missing default GDK display"
+        );
+        return;
+    };
+    if let Err(err) = display.prepare_gl() {
+        eprintln!(
+            "Skipping test_engine_webkit_profiles_and_sessions: GDK GL unavailable ({err})"
+        );
+        return;
+    }
+
+    let work_engine = BrowserEngine::new(BrowserProfile::Work, true);
+    assert_eq!(work_engine.ipc_token().len(), 36);
+    assert_eq!(work_engine.action_token().len(), 36);
+    assert_ne!(work_engine.ipc_token(), work_engine.action_token());
+    assert!(work_engine.is_fingerprint_disabled_for_url("https://accounts.google.com/"));
+    assert_eq!(
+        work_engine.settings_for_uri("https://accounts.google.com/"),
+        &work_engine.compat_settings
+    );
+
+    let hardened = BrowserEngine::new(BrowserProfile::Hardened, true);
+    assert!(!hardened.is_fingerprint_disabled_for_url("https://accounts.google.com/"));
+    assert_eq!(
+        hardened.settings_for_uri("https://accounts.google.com/"),
+        &hardened.web_settings
+    );
+    assert_eq!(
+        hardened.settings_for_uri("take://settings"),
+        &hardened.internal_settings
+    );
+
+    let ex = crate::storage::models::SitePrivacyException {
+        domain: "accounts.google.com".to_string(),
+        disable_adblock: false,
+        disable_fingerprint: true,
+        created_at: 0,
+    };
+    hardened.sync_site_privacy_exceptions(&[ex], None::<fn()>);
+    assert!(hardened.is_fingerprint_disabled_for_url("https://accounts.google.com/o/oauth2"));
+    assert_eq!(
+        hardened.settings_for_uri("https://accounts.google.com/o/oauth2"),
+        &hardened.compat_settings
+    );
+    assert_eq!(
+        hardened.compat_settings.user_agent().as_deref(),
+        Settings::new().user_agent().as_deref()
+    );
+    assert_eq!(
+        hardened.web_settings.user_agent().as_deref(),
+        Some(crate::browser::network::HARDENED_USER_AGENT)
+    );
+
+    // Verify runtime privacy setting propagation to lazy and active ephemeral sessions,
+    // plus private-mode-only fingerprint exceptions (keeps WebKit NetworkSession allocations on one thread).
+    let engine = BrowserEngine::new(BrowserProfile::Hardened, true);
+    assert!(!engine.is_standardize_language_enabled());
+    engine.set_standardize_language(true);
+    assert!(engine.is_standardize_language_enabled());
+    engine.set_standardize_language(false);
+    assert!(!engine.is_standardize_language_enabled());
+    assert!(!engine.is_strict_fingerprint_enabled());
+    engine.set_anti_fingerprint(true);
+    engine.set_strict_fingerprint(true);
+    assert!(engine.is_strict_fingerprint_enabled());
+    assert_eq!(
+        engine.web_settings.user_agent().as_deref(),
+        Some(crate::browser::network::HARDENED_USER_AGENT)
+    );
+    assert_eq!(
+        engine.compat_settings.user_agent().as_deref(),
+        Settings::new().user_agent().as_deref()
+    );
+    engine.set_strict_fingerprint(false);
+    assert!(!engine.is_strict_fingerprint_enabled());
+    assert_eq!(
+        engine.web_settings.user_agent().as_deref(),
+        Some(crate::browser::network::HARDENED_USER_AGENT)
+    );
+
+    engine.set_https_only(false);
+    engine.set_itp_enabled(false);
+    engine.set_cookie_policy("never");
+    assert!(!engine.is_https_only());
+
+    let eph = engine.get_or_create_ephemeral_network();
+    assert!(!eph.is_https_only());
+    assert!(!eph.session().is_itp_enabled());
+
+    engine.set_https_only(true);
+    engine.set_itp_enabled(true);
+    assert!(engine.is_https_only());
+    assert!(eph.is_https_only());
+    assert!(eph.session().is_itp_enabled());
+
+    engine.add_private_fp_exception("facebook.com");
+    assert!(!engine.is_fingerprint_disabled_for_url("https://www.facebook.com/"));
+    assert!(
+        engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true)
+    );
+    assert_eq!(
+        engine.settings_for_uri_with_privacy("https://www.facebook.com/", true),
+        &engine.compat_settings
+    );
+
+    engine.wipe_ephemeral_network();
+    assert!(
+        !engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true)
+    );
+
+    let startup_cfg = StartupPrivacyConfig {
+        adblock_enabled: false,
+        anti_fp_enabled: true,
+        strict_fp_enabled: true,
+        standardize_language_enabled: true,
+        itp_enabled: false,
+        https_only_enabled: false,
+        cookie_policy: "never".to_string(),
+        exceptions: vec![crate::storage::models::SitePrivacyException {
+            domain: "example.com".to_string(),
+            disable_adblock: true,
+            disable_fingerprint: true,
+            created_at: 0,
+        }],
+    };
+    let batched =
+        BrowserEngine::with_startup_privacy(BrowserProfile::Hardened, true, startup_cfg);
+    assert!(batched.is_strict_fingerprint_enabled());
+    assert!(batched.is_standardize_language_enabled());
+    assert!(!batched.is_https_only());
+    assert!(batched.is_adblock_disabled_for_url("https://sub.example.com/"));
+    assert!(batched.is_fingerprint_disabled_for_url("https://sub.example.com/"));
+}
