@@ -145,8 +145,8 @@ impl UrlCleaner {
             return (trimmed.to_string(), 0);
         }
 
-        // Fast path: if there is no query delimiter '?', no query params exist
-        if !trimmed.contains('?') {
+        // Fast path: if there is no query delimiter '?' and no fragment '#', no tracking params can exist
+        if !trimmed.contains('?') && !trimmed.contains('#') {
             return (trimmed.to_string(), 0);
         }
 
@@ -159,44 +159,107 @@ impl UrlCleaner {
             Err(_) => return (trimmed.to_string(), 0),
         };
 
-        let Some(raw_query) = parsed.query().map(str::to_string) else {
-            return (trimmed.to_string(), 0);
-        };
-        if raw_query.is_empty() {
-            return (trimmed.to_string(), 0);
-        }
+        let mut total_removed = 0;
 
-        let mut kept_raw_parts: Vec<&str> = Vec::new();
-        let mut removed_count = 0;
-
-        for raw_pair in raw_query.split('&') {
-            if raw_pair.is_empty() {
-                continue;
+        // 1. Clean standard query (?key=value&...)
+        if let Some(raw_query) = parsed.query().map(str::to_string) {
+            if !raw_query.is_empty() {
+                let mut kept_raw_parts: Vec<&str> = Vec::new();
+                let initial_count = raw_query.split('&').filter(|s| !s.is_empty()).count();
+                for raw_pair in raw_query.split('&') {
+                    if raw_pair.is_empty() {
+                        continue;
+                    }
+                    let raw_key = raw_pair.split_once('=').map(|(k, _)| k).unwrap_or(raw_pair);
+                    let decoded_key = url::form_urlencoded::parse(raw_key.as_bytes())
+                        .next()
+                        .map(|(k, _)| k.into_owned())
+                        .unwrap_or_else(|| raw_key.to_string());
+                    if is_tracking_param(&decoded_key) {
+                        total_removed += 1;
+                    } else {
+                        kept_raw_parts.push(raw_pair);
+                    }
+                }
+                if kept_raw_parts.is_empty() {
+                    parsed.set_query(None);
+                } else if kept_raw_parts.len() < initial_count {
+                    let joined = kept_raw_parts.join("&");
+                    parsed.set_query(Some(&joined));
+                }
             }
-            let raw_key = raw_pair.split_once('=').map(|(k, _)| k).unwrap_or(raw_pair);
-            let decoded_key = url::form_urlencoded::parse(raw_key.as_bytes())
-                .next()
-                .map(|(k, _)| k.into_owned())
-                .unwrap_or_else(|| raw_key.to_string());
-            if is_tracking_param(&decoded_key) {
-                removed_count += 1;
-            } else {
-                kept_raw_parts.push(raw_pair);
+        }
+
+        // 2. Clean hash fragment query (#key=value&... or #/path?key=value&...)
+        if let Some(raw_frag) = parsed.fragment().map(str::to_string) {
+            if !raw_frag.is_empty() {
+                if let Some((path_part, query_part)) = raw_frag.split_once('?') {
+                    let mut kept_frag_parts: Vec<&str> = Vec::new();
+                    let mut frag_removed = 0;
+                    for raw_pair in query_part.split('&') {
+                        if raw_pair.is_empty() {
+                            continue;
+                        }
+                        let raw_key = raw_pair.split_once('=').map(|(k, _)| k).unwrap_or(raw_pair);
+                        let decoded_key = url::form_urlencoded::parse(raw_key.as_bytes())
+                            .next()
+                            .map(|(k, _)| k.into_owned())
+                            .unwrap_or_else(|| raw_key.to_string());
+                        if is_tracking_param(&decoded_key) {
+                            frag_removed += 1;
+                        } else {
+                            kept_frag_parts.push(raw_pair);
+                        }
+                    }
+                    if frag_removed > 0 {
+                        total_removed += frag_removed;
+                        if kept_frag_parts.is_empty() {
+                            if path_part.is_empty() {
+                                parsed.set_fragment(None);
+                            } else {
+                                parsed.set_fragment(Some(path_part));
+                            }
+                        } else {
+                            let new_frag = format!("{}?{}", path_part, kept_frag_parts.join("&"));
+                            parsed.set_fragment(Some(&new_frag));
+                        }
+                    }
+                } else if raw_frag.contains('=') || is_tracking_param(&raw_frag) {
+                    let mut kept_frag_parts: Vec<&str> = Vec::new();
+                    let mut frag_removed = 0;
+                    for raw_pair in raw_frag.split('&') {
+                        if raw_pair.is_empty() {
+                            continue;
+                        }
+                        let raw_key = raw_pair.split_once('=').map(|(k, _)| k).unwrap_or(raw_pair);
+                        let decoded_key = url::form_urlencoded::parse(raw_key.as_bytes())
+                            .next()
+                            .map(|(k, _)| k.into_owned())
+                            .unwrap_or_else(|| raw_key.to_string());
+                        if is_tracking_param(&decoded_key) {
+                            frag_removed += 1;
+                        } else {
+                            kept_frag_parts.push(raw_pair);
+                        }
+                    }
+                    if frag_removed > 0 {
+                        total_removed += frag_removed;
+                        if kept_frag_parts.is_empty() {
+                            parsed.set_fragment(None);
+                        } else {
+                            let joined = kept_frag_parts.join("&");
+                            parsed.set_fragment(Some(&joined));
+                        }
+                    }
+                }
             }
         }
 
-        if removed_count == 0 {
+        if total_removed == 0 {
             return (trimmed.to_string(), 0);
         }
 
-        if kept_raw_parts.is_empty() {
-            parsed.set_query(None);
-        } else {
-            let joined = kept_raw_parts.join("&");
-            parsed.set_query(Some(&joined));
-        }
-
-        (parsed.to_string(), removed_count)
+        (parsed.to_string(), total_removed)
     }
 
     /// Convenience helper that returns the cleaned string directly.
@@ -293,5 +356,62 @@ mod tests {
 
         let generic_oauth = "https://www.reddit.com/oauth/authorize?client_id=abc&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&si=keep";
         assert_eq!(UrlCleaner::clean_url(generic_oauth), None);
+    }
+
+    #[test]
+    fn test_adversarial_and_edge_case_query_patterns() {
+        // 1. Percent-encoded parameter keys (%75%74%6d%5f%73%6f%75%72%63%65 = utm_source)
+        let encoded_utm = "https://example.com/page?%75%74%6d%5f%73%6f%75%72%63%65=ad&real=1";
+        assert_eq!(
+            UrlCleaner::clean_url(encoded_utm).as_deref(),
+            Some("https://example.com/page?real=1")
+        );
+
+        // 2. Standalone flag tracker without '=' (e.g. ?fbclid)
+        let flag_tracker = "https://example.com/page?fbclid&valid=true";
+        assert_eq!(
+            UrlCleaner::clean_url(flag_tracker).as_deref(),
+            Some("https://example.com/page?valid=true")
+        );
+
+        // 3. Empty tracker parameter value (e.g. ?gclid=)
+        let empty_val_tracker = "https://example.com/page?gclid=&item=notebook";
+        assert_eq!(
+            UrlCleaner::clean_url(empty_val_tracker).as_deref(),
+            Some("https://example.com/page?item=notebook")
+        );
+
+        // 4. Nested question marks inside parameter values
+        let nested_q = "https://example.com/search?query=what%3F&utm_campaign=winter";
+        assert_eq!(
+            UrlCleaner::clean_url(nested_q).as_deref(),
+            Some("https://example.com/search?query=what%3F")
+        );
+
+        // 5. Multiple consecutive ampersands with trailing tracker
+        let messy = "https://example.com/page?&&utm_source=test&&key=value&&";
+        assert_eq!(
+            UrlCleaner::clean_url(messy).as_deref(),
+            Some("https://example.com/page?key=value")
+        );
+
+        // 6. Fragment tracking parameters (e.g. #fbclid=... and #/dashboard?utm_source=...)
+        let frag_fb = "https://example.com/item#fbclid=123456";
+        assert_eq!(
+            UrlCleaner::clean_url(frag_fb).as_deref(),
+            Some("https://example.com/item")
+        );
+
+        let spa_frag = "https://example.com/app/#/dashboard?utm_source=twitter&fbclid=abc&tab=main";
+        assert_eq!(
+            UrlCleaner::clean_url(spa_frag).as_deref(),
+            Some("https://example.com/app/#/dashboard?tab=main")
+        );
+
+        let spa_frag_clean = "https://example.com/app/#/dashboard?utm_source=twitter&fbclid=abc";
+        assert_eq!(
+            UrlCleaner::clean_url(spa_frag_clean).as_deref(),
+            Some("https://example.com/app/#/dashboard")
+        );
     }
 }

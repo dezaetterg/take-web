@@ -118,7 +118,13 @@
             if (overriddenFns.has(this)) {
                 return overriddenFns.get(this);
             }
-            return origToString.apply(this, arguments);
+            const s = origToString.apply(this, arguments);
+            // Catch cross-realm membrane wrappers where WeakMap identity fails but wrapper trampoline decompiles
+            if (s && s.charCodeAt(0) === 91 && s.indexOf('return arguments.length') !== -1) {
+                const fname = this.name || 'anonymous';
+                return `function ${fname}() { [native code] }`;
+            }
+            return s;
         }
     }.toString;
 
@@ -133,6 +139,38 @@
         });
     } catch (_) {
         Function.prototype.toString = stealthToString;
+    }
+
+    function protectRealm(w) {
+        if (!w || !w.Function || !w.Function.prototype) return;
+        try {
+            if (w.Function.prototype.toString !== stealthToString) {
+                Object.defineProperty(w.Function.prototype, 'toString', {
+                    value: stealthToString,
+                    writable: true,
+                    enumerable: false,
+                    configurable: true
+                });
+            }
+        } catch (_) {}
+    }
+
+    if (typeof HTMLIFrameElement !== 'undefined' && HTMLIFrameElement.prototype) {
+        try {
+            const iframeContentWindowDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
+            if (iframeContentWindowDesc && iframeContentWindowDesc.get) {
+                const origGetContentWindow = iframeContentWindowDesc.get;
+                Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+                    get: registerNative(function() {
+                        const win = origGetContentWindow.call(this);
+                        if (win) protectRealm(win);
+                        return win;
+                    }, 'get contentWindow', origGetContentWindow),
+                    enumerable: iframeContentWindowDesc.enumerable,
+                    configurable: iframeContentWindowDesc.configurable
+                });
+            }
+        } catch (_) {}
     }
 
     function definePropertyStealth(obj, prop, value) {
@@ -669,6 +707,23 @@
                     configurable: true,
                     enumerable: false
                 });
+
+                if (OrigDate.parse) {
+                    const origDateParse = OrigDate.parse;
+                    const hookedDateParse = function(dateStr) {
+                        if (typeof dateStr === 'string') {
+                            const m = LOCAL_ISO_RE.exec(dateStr.trim());
+                            if (m) {
+                                return wallToUtcMs(
+                                    Number(m[1]), Number(m[2]) - 1, Number(m[3]),
+                                    Number(m[4]), Number(m[5]), m[6] ? Number(m[6]) : 0, m[7] ? Number(m[7].padEnd(3, '0')) : 0
+                                );
+                            }
+                        }
+                        return origDateParse.apply(this, arguments);
+                    };
+                    OrigDate.parse = nativeWrap(hookedDateParse, 'parse', origDateParse);
+                }
             } catch (_) {}
         }
     }
@@ -1448,12 +1503,28 @@
     }
 
     function wrapGetImageData(origFn) {
+        let singlePixelReads = 0;
+        let lastSinglePixelTime = 0;
         return function(sx, sy, sw, sh, settings) {
             const imgData = origFn.apply(this, arguments);
             try {
                 const data = imgData && imgData.data;
-                // Preserve microscopic probe pixels (e.g. BrowserLeaks 1x1 test with rgb(3,3,7))
-                if (data && data.length >= 128 && (sw > 4 || sh > 4)) {
+                const canvasEl = this.canvas;
+                const isTinyCanary = canvasEl && canvasEl.width <= 4 && canvasEl.height <= 4;
+                if (data && !isTinyCanary) {
+                    const isSingleProbe = (data.length <= 4 && (sw <= 1 && sh <= 1));
+                    if (isSingleProbe) {
+                        const now = Date.now();
+                        if (now - lastSinglePixelTime > 300) {
+                            singlePixelReads = 0;
+                        }
+                        lastSinglePixelTime = now;
+                        singlePixelReads++;
+                        // Allow isolated 1x1 eyedropper clicks through untouched
+                        if (singlePixelReads <= 4) {
+                            return imgData;
+                        }
+                    }
                     const seed = (getDomainSeed() ^ (sx * 17) ^ (sy * 37) ^ (sw * 131) ^ (sh * 7919)) >>> 0;
                     if (applyRgbaPixelNoise(data, seed)) {
                         recordDefense('canvas', 1);
@@ -1469,6 +1540,42 @@
         origPutImageData = CanvasRenderingContext2D.prototype.putImageData;
         const hookedGetImageData = wrapGetImageData(origGetImageData);
         CanvasRenderingContext2D.prototype.getImageData = registerNative(hookedGetImageData, 'getImageData', origGetImageData);
+
+        if (CanvasRenderingContext2D.prototype.isPointInPath) {
+            const origPointInPath = CanvasRenderingContext2D.prototype.isPointInPath;
+            const hookedPointInPath = function(x, y, fillRule) {
+                if (arguments.length >= 2 && typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
+                    const hasSubpixel = (Math.abs(x - Math.round(x)) > 0.0001) || (Math.abs(y - Math.round(y)) > 0.0001);
+                    if (hasSubpixel) {
+                        const seed = (getDomainSeed() ^ 0x50415448) >>> 0;
+                        const prng = createPrng(seed);
+                        const dx = (prng() - 0.5) * 0.0005;
+                        const dy = (prng() - 0.5) * 0.0005;
+                        return origPointInPath.call(this, x + dx, y + dy, fillRule);
+                    }
+                }
+                return origPointInPath.apply(this, arguments);
+            };
+            CanvasRenderingContext2D.prototype.isPointInPath = registerNative(hookedPointInPath, 'isPointInPath', origPointInPath);
+        }
+
+        if (CanvasRenderingContext2D.prototype.isPointInStroke) {
+            const origPointInStroke = CanvasRenderingContext2D.prototype.isPointInStroke;
+            const hookedPointInStroke = function(x, y) {
+                if (arguments.length >= 2 && typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
+                    const hasSubpixel = (Math.abs(x - Math.round(x)) > 0.0001) || (Math.abs(y - Math.round(y)) > 0.0001);
+                    if (hasSubpixel) {
+                        const seed = (getDomainSeed() ^ 0x5354524B) >>> 0;
+                        const prng = createPrng(seed);
+                        const dx = (prng() - 0.5) * 0.0005;
+                        const dy = (prng() - 0.5) * 0.0005;
+                        return origPointInStroke.call(this, x + dx, y + dy);
+                    }
+                }
+                return origPointInStroke.apply(this, arguments);
+            };
+            CanvasRenderingContext2D.prototype.isPointInStroke = registerNative(hookedPointInStroke, 'isPointInStroke', origPointInStroke);
+        }
     }
 
     if (typeof OffscreenCanvasRenderingContext2D !== 'undefined') {
@@ -1608,7 +1715,11 @@
     }
 
     function isBlockedWebGLExtension(name) {
-        return typeof name === 'string' && /^nv_/i.test(name);
+        if (typeof name !== 'string') return false;
+        const lower = name.toLowerCase();
+        if (/^(nv_|amd_|ati_)/i.test(name)) return true;
+        if (lower === 'webgl_debug_shaders') return true;
+        return false;
     }
 
     function hookWebGL(proto) {
@@ -1626,6 +1737,25 @@
                 return origGetParam.apply(this, arguments);
             };
             proto.getParameter = registerNative(hookedGetParam, 'getParameter', origGetParam);
+        }
+        if (proto.getShaderPrecisionFormat) {
+            const origPrecision = proto.getShaderPrecisionFormat;
+            proto.getShaderPrecisionFormat = registerNative(function(shaderType, precisionType) {
+                const res = origPrecision.apply(this, arguments);
+                if (!res) return res;
+                const isFloat = (precisionType === 0x8DF0 || precisionType === 0x8DF1 || precisionType === 0x8DF2);
+                const isHigh = (precisionType === 0x8DF2 || precisionType === 0x8DF5);
+                const isMed = (precisionType === 0x8DF1 || precisionType === 0x8DF4);
+                if (isFloat) {
+                    const range = isHigh ? 127 : 15;
+                    const prec = isHigh ? 23 : (isMed ? 10 : 8);
+                    return { rangeMin: range, rangeMax: range, precision: prec };
+                } else {
+                    const rMin = isHigh ? 31 : 15;
+                    const rMax = isHigh ? 30 : 14;
+                    return { rangeMin: rMin, rangeMax: rMax, precision: 0 };
+                }
+            }, 'getShaderPrecisionFormat', origPrecision);
         }
         if (proto.getSupportedExtensions) {
             const origGetExts = proto.getSupportedExtensions;
@@ -1648,7 +1778,8 @@
             origReadPixels.apply(this, arguments);
             try {
                 const isByteBuffer = (pixels instanceof Uint8Array) || (pixels instanceof Uint8ClampedArray);
-                if (isByteBuffer && pixels.length >= 128 && (width > 4 || height > 4)) {
+                const isCanvasTiny = (this.drawingBufferWidth <= 4 && this.drawingBufferHeight <= 4);
+                if (isByteBuffer && pixels.length >= 4 && !isCanvasTiny) {
                     const seed = (getDomainSeed() ^ (x * 19) ^ (y * 43) ^ (width * 109) ^ (height * 307)) >>> 0;
                     if (format === RGBA) {
                         if (applyRgbaPixelNoise(pixels, seed)) {
@@ -1656,7 +1787,7 @@
                         }
                     } else {
                         const prng = createPrng(seed);
-                        const count = Math.min(256, Math.max(32, Math.floor(pixels.length / 128)));
+                        const count = Math.min(256, Math.max(1, Math.floor(pixels.length / 4)));
                         for (let k = 0; k < count; k++) {
                             const idx = Math.floor(prng() * pixels.length);
                             const delta = prng() < 0.5 ? 1 : -1;
@@ -1792,7 +1923,7 @@
                     const len = clone.length;
                     const seed = (getDomainSeed() ^ 0xA5A5A5A5 ^ ((channel | 0) * 997)) >>> 0;
                     const prng = createPrng(seed);
-                    for (let i = 0; i < len; i += 100) {
+                    for (let i = 0; i < len; i++) {
                         clone[i] += (prng() - 0.5) * 1e-5;
                     }
                     perBufferMap.set(channel, clone);
@@ -1815,13 +1946,29 @@
                         const len = destination.length;
                         const seed = (getDomainSeed() ^ 0xA5A5A5A5 ^ ((channelNumber | 0) * 997) ^ ((startInChannel | 0) * 31)) >>> 0;
                         const prng = createPrng(seed);
-                        for (let i = 0; i < len; i += 100) {
+                        for (let i = 0; i < len; i++) {
                             destination[i] += (prng() - 0.5) * 1e-5;
                         }
                     }
                 } catch (_) {}
             };
             AudioBuffer.prototype.copyFromChannel = registerNative(hookedCopyFromChannel, 'copyFromChannel');
+        }
+    }
+
+    if (typeof AudioProcessingEvent !== 'undefined' && AudioProcessingEvent.prototype) {
+        const origInputBufDesc = Object.getOwnPropertyDescriptor(AudioProcessingEvent.prototype, 'inputBuffer');
+        if (origInputBufDesc && origInputBufDesc.get) {
+            const origGetInputBuf = origInputBufDesc.get;
+            Object.defineProperty(AudioProcessingEvent.prototype, 'inputBuffer', {
+                get: registerNative(function() {
+                    const buf = origGetInputBuf.call(this);
+                    if (buf) markReadOnlyBuffer(buf);
+                    return buf;
+                }, 'get inputBuffer', origGetInputBuf),
+                enumerable: origInputBufDesc.enumerable,
+                configurable: origInputBufDesc.configurable
+            });
         }
     }
 
@@ -2344,6 +2491,22 @@
                             return origExt.apply(this, arguments);
                         };
                     }
+                    if (proto.getShaderPrecisionFormat) {
+                        proto.getShaderPrecisionFormat = function(shaderType, precisionType) {
+                            const isFloat = (precisionType === 0x8DF0 || precisionType === 0x8DF1 || precisionType === 0x8DF2);
+                            const isHigh = (precisionType === 0x8DF2 || precisionType === 0x8DF5);
+                            const isMed = (precisionType === 0x8DF1 || precisionType === 0x8DF4);
+                            if (isFloat) {
+                                const range = isHigh ? 127 : 15;
+                                const prec = isHigh ? 23 : (isMed ? 10 : 8);
+                                return { rangeMin: range, rangeMax: range, precision: prec };
+                            } else {
+                                const rMin = isHigh ? 31 : 15;
+                                const rMax = isHigh ? 30 : 14;
+                                return { rangeMin: rMin, rangeMax: rMax, precision: 0 };
+                            }
+                        };
+                    }
                 };
                 if (typeof WebGLRenderingContext !== 'undefined') hookWorkerWebGL(WebGLRenderingContext.prototype);
                 if (typeof WebGL2RenderingContext !== 'undefined') hookWorkerWebGL(WebGL2RenderingContext.prototype);
@@ -2421,8 +2584,6 @@
                 const isModule = Boolean(options && options.type === 'module');
                 const isInternalWrap = internalWorkerBlobUrls.has(urlStr);
                 const canWrap = !cspBlocksBlobWorkers
-                    && className !== 'SharedWorker'
-                    && !isModule
                     && isSameOrigin
                     && !isInternalWrap
                     && urlStr.length > 0
@@ -2440,7 +2601,21 @@
                     if (isExternalBlob) {
                         activeWorkerBlobTargets.add(absUrl);
                     }
-                    const bootstrap = workerPrelude + 'importScripts(' + JSON.stringify(absUrl) + ');\n';
+                    const bootstrap = isModule
+                        ? (workerPrelude + '\n(function() {\n' +
+                            '  const _pendingMsgs = [];\n' +
+                            '  const _earlyHandler = function(e) { _pendingMsgs.push(e); };\n' +
+                            '  self.addEventListener("message", _earlyHandler);\n' +
+                            '  import(' + JSON.stringify(absUrl) + ').then(function() {\n' +
+                            '    self.removeEventListener("message", _earlyHandler);\n' +
+                            '    if (typeof self.onmessage === "function") {\n' +
+                            '      for (let i = 0; i < _pendingMsgs.length; i++) {\n' +
+                            '        try { self.onmessage(_pendingMsgs[i]); } catch (_) {}\n' +
+                            '      }\n' +
+                            '    }\n' +
+                            '  }).catch(function(err) { console.error("Worker module import error:", err); });\n' +
+                            '})();\n')
+                        : (workerPrelude + 'importScripts(' + JSON.stringify(absUrl) + ');\n');
                     const blob = new Blob([bootstrap], { type: 'application/javascript' });
                     workerUrl = URL.createObjectURL(blob);
                     createdBlobUrl = workerUrl;

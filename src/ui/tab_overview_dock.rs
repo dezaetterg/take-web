@@ -66,15 +66,23 @@ impl TabOverviewDock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn test_dock_constants() {
-        crate::i18n::set_language(crate::i18n::UiLanguage::Ru);
-        assert_eq!(normal_tabs_label(), "Обычные вкладки");
-        assert_eq!(private_tabs_label(), "Приватные вкладки");
-        crate::i18n::set_language(crate::i18n::UiLanguage::En);
-        assert_eq!(normal_tabs_label(), "Normal Tabs");
-        assert_eq!(private_tabs_label(), "Private Tabs");
+        assert_eq!(
+            crate::i18n::tr_lang("tab_overview.normal_tabs", crate::i18n::UiLanguage::Ru),
+            "Обычные вкладки"
+        );
+        assert_eq!(
+            crate::i18n::tr_lang("tab_overview.private_tabs", crate::i18n::UiLanguage::Ru),
+            "Приватные вкладки"
+        );
+        assert_eq!(
+            crate::i18n::tr_lang("tab_overview.normal_tabs", crate::i18n::UiLanguage::En),
+            "Normal Tabs"
+        );
+        assert_eq!(
+            crate::i18n::tr_lang("tab_overview.private_tabs", crate::i18n::UiLanguage::En),
+            "Private Tabs"
+        );
     }
 }

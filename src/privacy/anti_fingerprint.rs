@@ -365,4 +365,29 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("sanitizeRectTarget"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("owner instanceof Range"));
     }
+
+    #[test]
+    fn test_adversarial_remediation_phases_1_2_3() {
+        // Phase 1: JSC Leaks (Date.parse, module workers, continuous audio micro-noise)
+        assert!(ANTI_FINGERPRINT_SCRIPT
+            .contains("OrigDate.parse = nativeWrap(hookedDateParse, 'parse'"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("nyOffsetMinutes"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("JSON.stringify(absUrl)"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("_pendingMsgs"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("AudioProcessingEvent.prototype"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("'get inputBuffer'"));
+
+        // Phase 2: Canvas & WebGL Bypasses
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("isPointInPath"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("isPointInStroke"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("getShaderPrecisionFormat"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("webgl_debug_shaders"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("singlePixelReads"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("isTinyCanary"));
+
+        // Phase 3: Cross-realm stealth
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("protectRealm"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("HTMLIFrameElement.prototype"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("iframeContentWindowDesc.get"));
+    }
 }
