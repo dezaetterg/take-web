@@ -1,0 +1,485 @@
+use super::*;
+use super::schema::DEFAULT_FAVORITES;
+use crate::storage::models::OmniboxItemType;
+use rusqlite::Result;
+
+#[test]
+fn domain_zoom_persistence_lifecycle() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    assert_eq!(db.get_domain_zoom("example.com")?, None);
+
+    db.set_domain_zoom("example.com", 1.25)?;
+    assert_eq!(db.get_domain_zoom("example.com")?, Some(1.25));
+
+    // Case-insensitivity check
+    assert_eq!(db.get_domain_zoom("EXAMPLE.COM")?, Some(1.25));
+
+    // Update zoom
+    db.set_domain_zoom("example.com", 1.50)?;
+    assert_eq!(db.get_domain_zoom("example.com")?, Some(1.50));
+
+    // Different domain
+    db.set_domain_zoom("rust-lang.org", 0.9)?;
+    assert_eq!(db.get_domain_zoom("rust-lang.org")?, Some(0.9));
+    assert_eq!(db.get_domain_zoom("example.com")?, Some(1.50));
+    let all_zooms = db.get_all_domain_zooms()?;
+    assert_eq!(all_zooms.get("example.com"), Some(&1.50));
+    assert_eq!(all_zooms.get("rust-lang.org"), Some(&0.9));
+
+    db.clear_domain_zoom()?;
+    assert_eq!(db.get_domain_zoom("example.com")?, None);
+    assert_eq!(db.get_domain_zoom("rust-lang.org")?, None);
+    Ok(())
+}
+
+#[test]
+fn app_settings_storage_and_update() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    assert_eq!(db.get_setting("theme")?, None);
+
+    db.set_setting("theme", "light")?;
+    assert_eq!(db.get_setting("theme")?, Some("light".to_string()));
+
+    db.set_setting("theme", "dark")?;
+    assert_eq!(db.get_setting("theme")?, Some("dark".to_string()));
+    Ok(())
+}
+
+#[test]
+fn history_visits_are_merged_by_url() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    db.record_history_visit("Example Site", "https://example.com")?;
+    db.record_history_visit("Example Site 2", "https://example.com")?;
+
+    let history = db.get_recent_history(10)?;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].visit_count, 2);
+    assert_eq!(history[0].title, "Example Site 2");
+    Ok(())
+}
+
+#[test]
+fn tracker_summary_counts_domains() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    db.record_tracker_blocked("google-analytics.com", "EasyPrivacy")?;
+    db.record_tracker_blocked("facebook.net", "EasyPrivacy")?;
+    db.record_tracker_blocked("facebook.net", "EasyPrivacy")?;
+
+    let privacy = db.get_privacy_summary(7)?;
+    assert_eq!(privacy.total_trackers_blocked, 3);
+    assert_eq!(privacy.unique_trackers_count, 2);
+    assert_eq!(privacy.top_blocked_domains[0].0, "facebook.net");
+
+    let all_stats = db.get_all_tracker_stats()?;
+    assert_eq!(all_stats.len(), 2);
+
+    db.clear_tracker_stats()?;
+    assert!(db.get_all_tracker_stats()?.is_empty());
+    assert_eq!(db.get_privacy_summary(7)?.total_trackers_blocked, 0);
+    Ok(())
+}
+
+#[test]
+fn fingerprint_stats_lifecycle() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    db.seed_defaults_once()?;
+    // Verify default seeding does NOT insert fake trackers or fake fingerprint data
+    assert!(db.get_all_tracker_stats()?.is_empty());
+    assert!(db.get_fingerprint_stats()?.is_empty());
+
+    db.record_fingerprint_defended("canvas")?;
+    db.record_fingerprint_defended_n("canvas", 4)?;
+    db.record_fingerprint_defended_n("webgl", 3)?;
+
+    let stats = db.get_fingerprint_stats()?;
+    assert_eq!(stats.len(), 2);
+    let canvas = stats.iter().find(|s| s.vector == "canvas").unwrap();
+    assert_eq!(canvas.defended_count, 5);
+    let webgl = stats.iter().find(|s| s.vector == "webgl").unwrap();
+    assert_eq!(webgl.defended_count, 3);
+
+    db.clear_tracker_stats()?;
+    assert!(db.get_fingerprint_stats()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn bookmarks_crud_and_folder_filter() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    let apple = db.add_bookmark("Apple", "https://apple.com", Some(FAVORITES_FOLDER))?;
+    db.add_bookmark("Rust", "https://rust-lang.org", None)?;
+
+    assert_eq!(db.get_bookmarks(None)?.len(), 2);
+    let favorites = db.get_bookmarks(Some(FAVORITES_FOLDER))?;
+    assert_eq!(favorites.len(), 1);
+    assert_eq!(favorites[0].id, apple);
+
+    // Legacy Russian folder name queries map to favorites
+    let legacy = db.get_bookmarks(Some(LEGACY_FAVORITES_FOLDER))?;
+    assert_eq!(legacy.len(), 1);
+    assert_eq!(legacy[0].id, apple);
+
+    let same = db.add_bookmark(
+        "Apple Inc.",
+        "https://apple.com",
+        Some(LEGACY_FAVORITES_FOLDER),
+    )?;
+    assert_eq!(same, apple);
+    assert_eq!(db.get_bookmarks(None)?.len(), 2);
+
+    assert!(db.is_bookmarked("https://apple.com")?);
+    db.delete_bookmark(apple)?;
+    assert!(!db.is_bookmarked("https://apple.com")?);
+    db.delete_bookmark_by_url("https://rust-lang.org")?;
+    assert!(db.get_bookmarks(None)?.is_empty());
+
+    // Validate scheme allowlist: javascript:, data:, file: must be rejected
+    assert!(db
+        .add_bookmark("Evil", "javascript:alert(1)", None)
+        .is_err());
+    assert!(db
+        .add_bookmark("Data", "data:text/html,test", None)
+        .is_err());
+    assert!(db.add_bookmark("File", "file:///etc/passwd", None).is_err());
+
+    // Test delete_favorite_bookmark isolation
+    let regular = db.add_bookmark("General", "https://general.org", None)?;
+    let fav = db.add_bookmark("Fav", "https://favorite.org", Some(FAVORITES_FOLDER))?;
+    let urls = db.get_all_bookmark_urls()?;
+    assert!(urls.contains("https://general.org"));
+    assert!(urls.contains("https://favorite.org"));
+    assert_eq!(db.delete_favorite_bookmark(regular)?, 0);
+    assert!(db.is_bookmarked("https://general.org")?);
+    assert_eq!(db.delete_favorite_bookmark(fav)?, 1);
+    assert!(!db.is_bookmarked("https://favorite.org")?);
+
+    Ok(())
+}
+
+#[test]
+fn reading_list_unread_filter_and_cleanup() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    let first = db.add_reading_item("A", "https://a.test/post", "a.test", Some("preview"))?;
+    db.add_reading_item("B", "https://b.test/post", "b.test", None)?;
+    assert_eq!(db.get_reading_list(false)?.len(), 2);
+
+    db.mark_reading_item_read(first, true)?;
+    let unread = db.get_reading_list(true)?;
+    assert_eq!(unread.len(), 1);
+    assert_eq!(unread[0].domain, "b.test");
+
+    db.mark_reading_item_read(first, false)?;
+    assert_eq!(db.get_reading_list(true)?.len(), 2);
+
+    let removed_path = db.delete_reading_item(first)?;
+    assert_eq!(removed_path, None);
+    assert_eq!(db.get_reading_list(false)?.len(), 1);
+
+    let remaining = &db.get_reading_list(false)?[0];
+    db.set_reading_item_offline_path(remaining.id, Some("/tmp/offline.mht"))?;
+    let with_offline = &db.get_reading_list(false)?[0];
+    assert_eq!(
+        with_offline.offline_path.as_deref(),
+        Some("/tmp/offline.mht")
+    );
+
+    let deleted = db.delete_reading_item(remaining.id)?;
+    assert_eq!(deleted.as_deref(), Some("/tmp/offline.mht"));
+    assert_eq!(db.get_reading_list(false)?.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn tab_groups_store_ordered_tabs_and_cascade_on_delete() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    db.create_tab_group("work", "Работа", None, Some("blue"))?;
+    db.create_tab_group("home", "Личное", Some("go-home-symbolic"), None)?;
+
+    let tabs = vec![
+        ("Docs".to_string(), "https://docs.rs".to_string(), true),
+        ("Crates".to_string(), "https://crates.io".to_string(), false),
+    ];
+    db.save_group_tabs("work", &tabs)?;
+
+    let stored = db.get_group_tabs("work")?;
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored[0].url, "https://docs.rs");
+    assert!(stored[0].is_pinned);
+    assert_eq!(stored[1].position, 1);
+
+    db.save_group_tabs("work", &tabs[1..])?;
+    assert_eq!(db.get_group_tabs("work")?.len(), 1);
+    let counts = db.get_tab_group_counts()?;
+    assert_eq!(
+        counts,
+        vec![
+            ("work".to_string(), "Работа".to_string(), 1),
+            ("home".to_string(), "Личное".to_string(), 0),
+        ]
+    );
+
+    let new_tab_id = db.add_tab_to_group("work", "GitHub", "https://github.com", false)?;
+    let updated = db.get_group_tabs("work")?;
+    assert_eq!(updated.len(), 2);
+    assert_eq!(updated[1].title, "GitHub");
+    assert_eq!(updated[1].url, "https://github.com");
+
+    db.delete_tab_from_group(new_tab_id)?;
+    assert_eq!(db.get_group_tabs("work")?.len(), 1);
+
+    db.rename_tab_group("work", "Проекты")?;
+    let groups = db.get_tab_groups()?;
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].name, "Проекты");
+
+    db.delete_tab_group("work")?;
+    assert!(db.get_group_tabs("work")?.is_empty());
+    assert_eq!(db.get_tab_groups()?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn default_favorites_are_seeded_only_once() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    db.seed_defaults_once()?;
+    let favorites = db.get_bookmarks(Some(FAVORITES_FOLDER))?;
+    assert_eq!(favorites.len(), DEFAULT_FAVORITES.len());
+
+    for bookmark in favorites {
+        db.delete_bookmark(bookmark.id)?;
+    }
+    db.seed_defaults_once()?;
+    assert!(db.get_bookmarks(Some(FAVORITES_FOLDER))?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn omnibox_fts_search_finds_bookmarks_and_history() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    db.add_bookmark(
+        "Rust Programming Language",
+        "https://www.rust-lang.org",
+        None,
+    )?;
+    db.add_bookmark(
+        "GitHub Repository",
+        "https://github.com/rust-lang/rust",
+        None,
+    )?;
+    db.record_history_visit("Arch Linux Documentation", "https://wiki.archlinux.org")?;
+    db.record_history_visit("Hacker News", "https://news.ycombinator.com")?;
+
+    // 1. Search for "rust" should find both bookmark entries
+    let results = db.search_omnibox("rust", 10)?;
+    assert_eq!(results.len(), 2);
+    assert!(results
+        .iter()
+        .all(|r| r.item_type == OmniboxItemType::Bookmark));
+
+    // 2. Search for "arch" should find history entry
+    let results = db.search_omnibox("arch", 10)?;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].title, "Arch Linux Documentation");
+    assert_eq!(results[0].item_type, OmniboxItemType::History);
+
+    // 3. Search for "ycombinator" should find by partial URL
+    let results = db.search_omnibox("ycombinator", 10)?;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].title, "Hacker News");
+
+    // 4. Empty query returns recent items
+    let all = db.search_omnibox("", 10)?;
+    assert_eq!(all.len(), 4);
+
+    Ok(())
+}
+
+#[test]
+fn omnibox_fts_sanitization_and_deduplication() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    // Same URL in both history and bookmark: bookmark should be prioritized
+    db.record_history_visit("Old History Title", "https://example.com/item")?;
+    db.add_bookmark("Starred Item Title", "https://example.com/item", None)?;
+
+    let results = db.search_omnibox("item", 10)?;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].title, "Starred Item Title");
+    assert_eq!(results[0].item_type, OmniboxItemType::Bookmark);
+
+    // Special characters should not crash FTS5
+    let safe = db.search_omnibox("item: \"*() AND OR NOT", 10)?;
+    assert_eq!(safe.len(), 1);
+
+    Ok(())
+}
+
+#[test]
+fn history_clear_and_search() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    db.record_history_visit("First Page", "https://first.org")?;
+    db.record_history_visit("Second Page", "https://second.org")?;
+    db.record_history_visit("Third Page", "https://third.org")?;
+
+    let recent = db.get_recent_history(10)?;
+    assert_eq!(recent.len(), 3);
+
+    let search_res = db.search_history("second", 10)?;
+    assert_eq!(search_res.len(), 1);
+    assert_eq!(search_res[0].url, "https://second.org");
+
+    db.clear_history()?;
+    let after_clear = db.get_recent_history(10)?;
+    assert!(after_clear.is_empty());
+
+    let fts_after_clear = db.search_omnibox("first", 10)?;
+    assert!(fts_after_clear.is_empty());
+
+    Ok(())
+}
+
+#[test]
+fn site_permissions_lifecycle() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    let origin = "https://example.com";
+    let perm = "camera";
+
+    // 1. Initial state is None
+    assert_eq!(db.get_site_permission(origin, perm)?, None);
+
+    // 2. Set to allow
+    db.set_site_permission(origin, perm, "allow")?;
+    assert_eq!(
+        db.get_site_permission(origin, perm)?,
+        Some("allow".to_string())
+    );
+
+    // 3. Update to deny
+    db.set_site_permission(origin, perm, "deny")?;
+    assert_eq!(
+        db.get_site_permission(origin, perm)?,
+        Some("deny".to_string())
+    );
+
+    // 4. Add another permission
+    db.set_site_permission(origin, "microphone", "allow")?;
+    let all = db.get_all_site_permissions()?;
+    assert_eq!(all.len(), 2);
+
+    // 5. Delete specific permission
+    db.delete_site_permission(origin, perm)?;
+    assert_eq!(db.get_site_permission(origin, perm)?, None);
+    assert_eq!(
+        db.get_site_permission(origin, "microphone")?,
+        Some("allow".to_string())
+    );
+
+    // 6. Clear all permissions
+    db.clear_site_permissions()?;
+    assert!(db.get_all_site_permissions()?.is_empty());
+
+    Ok(())
+}
+
+#[test]
+fn protection_exceptions_lifecycle() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    let domain = "deepseek.com";
+
+    assert!(!db.is_protection_exception(domain)?);
+
+    db.set_protection_exception(domain, true)?;
+    assert!(db.is_protection_exception(domain)?);
+
+    db.set_protection_exception(domain, false)?;
+    assert!(!db.is_protection_exception(domain)?);
+
+    // Granular per-site exception flags and subdomain matching
+    db.set_site_privacy_exception("https://www.reddit.com/login", true, false)?;
+    let exc = db
+        .get_site_privacy_exception("old.reddit.com")?
+        .expect("should match subdomain");
+    assert_eq!(exc.domain, "reddit.com");
+    assert!(exc.disable_adblock);
+    assert!(!exc.disable_fingerprint);
+
+    db.set_site_privacy_exception("reddit.com", false, true)?;
+    let exc2 = db
+        .get_site_privacy_exception("reddit.com")?
+        .expect("should update");
+    assert!(!exc2.disable_adblock);
+    assert!(exc2.disable_fingerprint);
+
+    db.set_site_privacy_exception("reddit.com", false, false)?;
+    assert!(db.get_site_privacy_exception("reddit.com")?.is_none());
+
+    // M6: Bare TLDs and invalid domains without dot must be rejected
+    assert!(!BrowserDatabase::is_valid_exception_domain("com"));
+    assert!(!BrowserDatabase::is_valid_exception_domain("org"));
+    assert!(!BrowserDatabase::is_valid_exception_domain("co.uk"));
+    assert!(!BrowserDatabase::is_valid_exception_domain("localhost"));
+    assert!(BrowserDatabase::is_valid_exception_domain("example.com"));
+    assert!(BrowserDatabase::is_valid_exception_domain(
+        "sub.example.co.uk"
+    ));
+
+    db.set_site_privacy_exception("com", true, true)?;
+    assert!(db.get_site_privacy_exception("com")?.is_none());
+    assert!(db.get_site_privacy_exception("google.com")?.is_none());
+
+    Ok(())
+}
+
+#[test]
+fn auto_translate_languages_lifecycle() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+    assert!(db.get_auto_translate_languages()?.is_empty());
+    assert_eq!(db.is_auto_translate_enabled("en"), None);
+
+    db.set_auto_translate_language("en", Some("ru"))?;
+    assert_eq!(db.is_auto_translate_enabled("en"), Some("ru".to_string()));
+    assert_eq!(db.is_auto_translate_enabled("de"), None);
+
+    db.set_auto_translate_language("de", Some("ru"))?;
+    let all = db.get_auto_translate_languages()?;
+    assert_eq!(all.len(), 2);
+    assert_eq!(all.get("en").map(String::as_str), Some("ru"));
+    assert_eq!(all.get("de").map(String::as_str), Some("ru"));
+
+    db.set_auto_translate_language("en", None)?;
+    assert_eq!(db.is_auto_translate_enabled("en"), None);
+    assert_eq!(db.is_auto_translate_enabled("de"), Some("ru".to_string()));
+
+    // Test global enable
+    db.set_auto_translate_language("de", None)?;
+    assert!(!db.is_any_auto_translate_enabled());
+
+    db.set_setting("translate_auto_enabled", "true")?;
+    assert!(db.is_any_auto_translate_enabled());
+    assert_eq!(db.is_auto_translate_enabled("en"), Some("ru".to_string()));
+    assert_eq!(db.is_auto_translate_enabled("fr"), Some("ru".to_string()));
+    assert_eq!(db.is_auto_translate_enabled("ru"), None);
+
+    Ok(())
+}
+
+#[test]
+fn read_setting_readonly_works_without_schema_init() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("takeweb_db_test_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp test dir");
+    let db_path = dir.join("readonly_check.db");
+    {
+        let db = BrowserDatabase::open(&db_path)?;
+        db.set_setting("ui_language", "ru")?;
+    }
+    assert_eq!(
+        BrowserDatabase::read_setting_readonly(&db_path, "ui_language")?,
+        Some("ru".to_string())
+    );
+    assert_eq!(
+        BrowserDatabase::read_setting_readonly(&db_path, "missing_key")?,
+        None
+    );
+    assert!(BrowserDatabase::read_setting_readonly(dir.join("nope.db"), "k").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
