@@ -208,13 +208,10 @@ check_and_resolve_dependencies() {
         MISSING_REQUIRED+=("sqlite3")
     fi
 
-    # 7. OpenSSL
+    # 7. OpenSSL (optional / runtime check)
     if pkg-config --exists openssl 2>/dev/null; then
         SSL_VER="$(pkg-config --modversion openssl 2>/dev/null || echo '3.x')"
         info "OpenSSL headers (${SSL_VER}) found."
-    else
-        warn "OpenSSL development headers not found."
-        MISSING_REQUIRED+=("openssl")
     fi
 
     if [ ${#MISSING_REQUIRED[@]} -gt 0 ]; then
@@ -402,8 +399,8 @@ perform_installation() {
 
     # 5. Desktop entry
     if [ -f "$SCRIPT_DIR/takeweb.desktop" ]; then
-        cp -f "$SCRIPT_DIR/takeweb.desktop" "$DESKTOP_DIR/takeweb.desktop"
-        cp -f "$SCRIPT_DIR/takeweb.desktop" "$DESKTOP_DIR/io.github.dezaetterg.TakeWeb.desktop"
+        sed "s|^Exec=takeweb|Exec=$INSTALL_DIR/takeweb|g" "$SCRIPT_DIR/takeweb.desktop" > "$DESKTOP_DIR/takeweb.desktop"
+        cp -f "$DESKTOP_DIR/takeweb.desktop" "$DESKTOP_DIR/io.github.dezaetterg.TakeWeb.desktop"
         info "Desktop application shortcut registered."
     fi
 
@@ -412,11 +409,16 @@ perform_installation() {
         USER_DESKTOP="$HOME/Desktop"
     fi
 
-    if [ -d "$USER_DESKTOP" ] && [ -f "$SCRIPT_DIR/takeweb.desktop" ]; then
-        cp -f "$SCRIPT_DIR/takeweb.desktop" "$USER_DESKTOP/takeweb.desktop"
+    if [ -d "$USER_DESKTOP" ] && [ -f "$DESKTOP_DIR/takeweb.desktop" ]; then
+        cp -f "$DESKTOP_DIR/takeweb.desktop" "$USER_DESKTOP/takeweb.desktop"
         chmod +x "$USER_DESKTOP/takeweb.desktop"
         if command -v gio > /dev/null 2>&1; then
             gio set "$USER_DESKTOP/takeweb.desktop" metadata::trusted true 2>/dev/null || true
+        fi
+        if command -v gnome-extensions > /dev/null 2>&1; then
+            if gnome-extensions list 2>/dev/null | grep -q "^ding@"; then
+                gnome-extensions enable ding@rastersoft.com 2>/dev/null || true
+            fi
         fi
         info "Desktop shortcut placed on $USER_DESKTOP"
     fi
