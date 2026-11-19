@@ -365,6 +365,7 @@ impl Inner {
             tab.page.set_icon(Some(tex));
         } else {
             tab.page.set_icon(Some(&gtk4::gio::ThemedIcon::from_names(&[
+                "weather-clear-night-symbolic",
                 "weather-few-clouds-symbolic",
                 "cloud-symbolic",
                 "web-browser-symbolic",
@@ -372,7 +373,7 @@ impl Inner {
         }
         tab.page
             .set_indicator_icon(Some(&gtk4::gio::ThemedIcon::new(
-                "weather-few-clouds-symbolic",
+                "weather-clear-night-symbolic",
             )));
         tab.page
             .set_indicator_tooltip(crate::i18n::tr("tab.sleeping_tab"));

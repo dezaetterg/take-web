@@ -266,19 +266,19 @@ body.has-wallpaper .search-bar {
     border: none;
     outline: none;
     cursor: pointer;
-    padding: 6px;
-    border-radius: 50%;
+    padding: 6px 4px;
+    border-radius: 8px;
     color: var(--text-secondary);
-    transition: background 0.15s ease, color 0.15s ease;
+    transition: color 0.15s ease;
 }
 
 .search-engine-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: transparent;
     color: var(--text-primary);
 }
 
 :root[data-theme="light"] .search-engine-btn:hover {
-    background: rgba(0, 0, 0, 0.06);
+    background: transparent;
     color: var(--text-primary);
 }
 

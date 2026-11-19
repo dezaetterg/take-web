@@ -201,12 +201,13 @@ impl BrowserTab {
             page.set_icon(Some(tex));
         } else {
             page.set_icon(Some(&ThemedIcon::from_names(&[
+                "weather-clear-night-symbolic",
                 "weather-few-clouds-symbolic",
                 "cloud-symbolic",
                 "web-browser-symbolic",
             ])));
         }
-        page.set_indicator_icon(Some(&ThemedIcon::new("weather-few-clouds-symbolic")));
+        page.set_indicator_icon(Some(&ThemedIcon::new("weather-clear-night-symbolic")));
         page.set_indicator_tooltip(crate::i18n::tr("tab.sleeping_tab"));
         page.set_indicator_activatable(false);
         let sleeping_suffix = crate::i18n::tr("tab.sleeping_tab");

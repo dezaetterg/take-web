@@ -64,7 +64,7 @@ impl Inner {
     pub(crate) fn leave_fullscreen(&self) {
         self.window.unfullscreen();
         self.header.container.set_visible(true);
-        self.tab_bar.set_visible(true);
+        self.tab_bar.set_visible(!self.is_app_mode.get());
         self.toolbar_view.set_reveal_top_bars(true);
         set_sidebar_visible(&self.split_view, self.fullscreen_prev_sidebar.get());
     }

@@ -46,7 +46,7 @@ impl BrowserHeaderBar {
         let sidebar_toggle = ToggleButton::builder()
             .icon_name("sidebar-show-symbolic")
             .tooltip_text(crate::i18n::tr("header.sidebar_toggle"))
-            .css_classes(["take-nav-button"])
+            .css_classes(["flat", "take-nav-button"])
             .active(true)
             .build();
         container.pack_start(&sidebar_toggle);
@@ -71,7 +71,7 @@ impl BrowserHeaderBar {
             .icon_name("system-search-symbolic")
             .always_show_arrow(false)
             .tooltip_text(crate::i18n::tr("header.shield_tooltip"))
-            .css_classes(["take-security-button"])
+            .css_classes(["flat", "take-security-button"])
             .build();
 
         let address_entry = Entry::builder()
@@ -83,26 +83,26 @@ impl BrowserHeaderBar {
         let reader_button = Button::builder()
             .icon_name("open-book-symbolic")
             .tooltip_text(crate::i18n::tr("reader_mode_tooltip"))
-            .css_classes(["take-capsule-button", "take-reader-button"])
+            .css_classes(["flat", "take-capsule-button", "take-reader-button"])
             .build();
 
         let translate_button = MenuButton::builder()
             .icon_name("preferences-desktop-locale-symbolic")
             .always_show_arrow(false)
             .tooltip_text(crate::i18n::tr("translate_page_tooltip"))
-            .css_classes(["take-capsule-button"])
+            .css_classes(["flat", "take-capsule-button"])
             .build();
 
         let bookmark_button = Button::builder()
             .icon_name("non-starred-symbolic")
             .tooltip_text(crate::i18n::tr("header.bookmark_tooltip"))
-            .css_classes(["take-capsule-button"])
+            .css_classes(["flat", "take-capsule-button"])
             .build();
 
         let reading_list_button = Button::builder()
             .icon_name("bookmark-new-symbolic")
             .tooltip_text(crate::i18n::tr("header.reading_list_tooltip"))
-            .css_classes(["take-capsule-button"])
+            .css_classes(["flat", "take-capsule-button"])
             .build();
 
         let address_capsule = GtkBox::new(Orientation::Horizontal, 4);
@@ -137,14 +137,14 @@ impl BrowserHeaderBar {
         let burger_button = MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .tooltip_text(crate::i18n::tr("header.menu_tooltip"))
-            .css_classes(["take-nav-button", "take-burger-button"])
+            .css_classes(["flat", "take-nav-button", "take-burger-button"])
             .build();
         container.pack_end(&burger_button);
 
         let downloads_button = MenuButton::builder()
             .icon_name("folder-download-symbolic")
             .tooltip_text(crate::i18n::tr("header.downloads_tooltip"))
-            .css_classes(["take-nav-button", "take-downloads-button"])
+            .css_classes(["flat", "take-nav-button", "take-downloads-button"])
             .visible(false)
             .build();
         container.pack_end(&downloads_button);
@@ -152,14 +152,14 @@ impl BrowserHeaderBar {
         let tab_overview_button = Button::builder()
             .icon_name("view-grid-symbolic")
             .tooltip_text(crate::i18n::tr("header.tabs_overview_tooltip"))
-            .css_classes(["take-nav-button", "take-tab-overview-button"])
+            .css_classes(["flat", "take-nav-button", "take-tab-overview-button"])
             .build();
         container.pack_end(&tab_overview_button);
 
         let new_tab_button = Button::builder()
             .icon_name("tab-new-symbolic")
             .tooltip_text(crate::i18n::tr("header.new_tab_tooltip"))
-            .css_classes(["take-nav-button", "take-new-tab-button"])
+            .css_classes(["flat", "take-nav-button", "take-new-tab-button"])
             .build();
 
         let progress_bar = ProgressBar::new();
@@ -201,7 +201,7 @@ impl BrowserHeaderBar {
         Button::builder()
             .icon_name(icon)
             .tooltip_text(tooltip)
-            .css_classes(["take-nav-button"])
+            .css_classes(["flat", "take-nav-button"])
             .build()
     }
 

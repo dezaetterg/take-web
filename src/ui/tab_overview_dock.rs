@@ -1,5 +1,5 @@
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Button, Orientation};
+use gtk4::{Box as GtkBox, Button, Image, Label, Orientation};
 
 pub fn normal_tabs_label() -> &'static str {
     crate::i18n::tr("tab_overview.normal_tabs")
@@ -15,28 +15,53 @@ pub struct TabOverviewDock {
     pub private_tabs_button: Button,
 }
 
+impl Default for TabOverviewDock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TabOverviewDock {
     pub fn new() -> Self {
-        let container = GtkBox::new(Orientation::Horizontal, 4);
+        let container = GtkBox::new(Orientation::Horizontal, 0);
+        container.add_css_class("linked");
         container.add_css_class("take-overview-dock");
         container.set_halign(gtk4::Align::Center);
         container.set_valign(gtk4::Align::End);
         container.set_margin_bottom(24);
         container.set_visible(false);
 
-        let normal_tabs_button = Button::builder()
-            .icon_name("web-browser-symbolic")
-            .label(normal_tabs_label())
-            .css_classes(["take-dock-btn", "take-dock-normal", "take-dock-active"])
-            .tooltip_text(crate::i18n::tr("tab_overview.switch_to_normal"))
-            .build();
+        let make_dock_button =
+            |icon: &str, label_text: &str, extra_classes: &[&str], tooltip: &str| {
+                let hbox = GtkBox::new(Orientation::Horizontal, 6);
+                hbox.set_halign(gtk4::Align::Center);
+                let image = Image::from_icon_name(icon);
+                let label = Label::new(Some(label_text));
+                hbox.append(&image);
+                hbox.append(&label);
 
-        let private_tabs_button = Button::builder()
-            .icon_name("view-conceal-symbolic")
-            .label(private_tabs_label())
-            .css_classes(["take-dock-btn", "take-dock-private"])
-            .tooltip_text(crate::i18n::tr("tab_overview.switch_to_private"))
-            .build();
+                let button = Button::builder().child(&hbox).tooltip_text(tooltip).build();
+                button.add_css_class("flat");
+                button.add_css_class("take-dock-btn");
+                for cls in extra_classes {
+                    button.add_css_class(cls);
+                }
+                button
+            };
+
+        let normal_tabs_button = make_dock_button(
+            "web-browser-symbolic",
+            normal_tabs_label(),
+            &["take-dock-normal", "take-dock-active"],
+            crate::i18n::tr("tab_overview.switch_to_normal"),
+        );
+
+        let private_tabs_button = make_dock_button(
+            "view-conceal-symbolic",
+            private_tabs_label(),
+            &["take-dock-private"],
+            crate::i18n::tr("tab_overview.switch_to_private"),
+        );
 
         container.append(&normal_tabs_button);
         container.append(&private_tabs_button);

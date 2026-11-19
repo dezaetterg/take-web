@@ -93,22 +93,16 @@ pub fn ensure_icon_theme_extracted() -> PathBuf {
     let takeweb_theme = user_icons.join("TakeWeb");
     let actions_dir = takeweb_theme.join("scalable/actions");
 
-    // If already fully populated with 64 icons and index.theme, return early
-    if actions_dir.exists() {
-        if let Ok(entries) = fs::read_dir(&actions_dir) {
-            let count = entries.filter_map(|e| e.ok()).count();
-            if count >= EMBEDDED_ICONS.len() && takeweb_theme.join("index.theme").exists() {
-                return user_icons;
-            }
-        }
-    }
-
     let _ = fs::create_dir_all(&actions_dir);
     let _ = fs::write(takeweb_theme.join("index.theme"), TAKEWEB_INDEX_THEME);
 
     for (name, content) in EMBEDDED_ICONS {
         let target = actions_dir.join(name);
-        if !target.exists() {
+        let needs_write = match fs::read_to_string(&target) {
+            Ok(existing) => existing != *content,
+            Err(_) => true,
+        };
+        if needs_write {
             let _ = fs::write(target, content);
         }
     }

@@ -267,6 +267,7 @@ impl BrowserWindow {
         let tab_bar = adw::TabBar::new();
         tab_bar.set_view(Some(&normal_tab_view));
         tab_bar.set_autohide(false);
+        tab_bar.set_expand_tabs(true);
         tab_bar.set_end_action_widget(Some(&header.new_tab_button));
         tab_bar.add_css_class("take-tab-bar");
 
