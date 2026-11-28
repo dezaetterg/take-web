@@ -301,6 +301,7 @@ impl Inner {
             self.refresh_shield_popover();
         }
         self.update_compat_banner();
+        self.sync_letterboxing_for_all_tabs();
     }
 
     pub(super) fn update_security_popover(&self, url: &str) {

@@ -163,7 +163,6 @@ impl BrowserEngine {
         log::info!("Strict anti-fingerprinting mode set to: {enabled}");
     }
 
-    #[cfg(test)]
     pub fn is_strict_fingerprint_enabled(&self) -> bool {
         self.strict_fp_enabled.get()
     }

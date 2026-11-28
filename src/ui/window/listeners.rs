@@ -1263,6 +1263,36 @@ pub(super) fn setup_window_listeners(
                 this.notify_active_webview_resized();
             }
         });
+
+        let weak_w = Rc::downgrade(inner);
+        inner.window.connect_default_width_notify(move |_| {
+            let w = weak_w.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(this) = w.upgrade() {
+                    this.sync_letterboxing_for_all_tabs();
+                }
+            });
+        });
+
+        let weak_h = Rc::downgrade(inner);
+        inner.window.connect_default_height_notify(move |_| {
+            let w = weak_h.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(this) = w.upgrade() {
+                    this.sync_letterboxing_for_all_tabs();
+                }
+            });
+        });
+
+        let weak_sb = Rc::downgrade(inner);
+        inner.split_view.connect_show_sidebar_notify(move |_| {
+            let w = weak_sb.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(this) = w.upgrade() {
+                    this.sync_letterboxing_for_all_tabs();
+                }
+            });
+        });
     }
 }
 

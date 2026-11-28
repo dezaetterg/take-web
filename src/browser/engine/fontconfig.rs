@@ -49,15 +49,6 @@ const ISOLATED_FONTCONFIG_XML: &str = r#"<?xml version="1.0"?>
     <edit name="family" mode="prepend" binding="strong"><string>Noto Color Emoji</string></edit>
   </match>
   <alias><family>system-ui</family><prefer><family>Liberation Sans</family><family>DejaVu Sans</family></prefer></alias>
-  <alias><family>Arial</family><prefer><family>Liberation Sans</family></prefer></alias>
-  <alias><family>Helvetica</family><prefer><family>Liberation Sans</family></prefer></alias>
-  <alias><family>Helvetica Neue</family><prefer><family>Liberation Sans</family></prefer></alias>
-  <alias><family>Times New Roman</family><prefer><family>Liberation Serif</family></prefer></alias>
-  <alias><family>Times</family><prefer><family>Liberation Serif</family></prefer></alias>
-  <alias><family>Courier New</family><prefer><family>Liberation Mono</family></prefer></alias>
-  <alias><family>Courier</family><prefer><family>Liberation Mono</family></prefer></alias>
-  <alias><family>Georgia</family><prefer><family>Liberation Serif</family></prefer></alias>
-  <alias><family>Verdana</family><prefer><family>DejaVu Sans</family></prefer></alias>
 </fontconfig>
 "#;
 

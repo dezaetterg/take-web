@@ -94,6 +94,25 @@ impl Inner {
                 eng.apply_settings_for_uri(&view, &logical);
             }
         }
+        drop(eng);
+        self.sync_letterboxing_for_all_tabs();
+    }
+
+    pub(crate) fn sync_letterboxing_for_all_tabs(&self) {
+        let eng = self.engine.borrow();
+        let strict = eng.is_strict_fingerprint_enabled();
+        let paned_w = self.view_paned.width();
+        let paned_h = self.view_paned.height();
+        for tab in self.tabs.borrow().iter() {
+            let cw = tab.container.width();
+            let ch = tab.container.height();
+            let avail_w = if cw > 0 { cw } else { paned_w };
+            let avail_h = if ch > 0 { ch } else { paned_h };
+            let logical = tab.logical_url();
+            let fp_disabled =
+                eng.is_fingerprint_disabled_for_url_with_privacy(&logical, tab.is_private);
+            tab.apply_letterboxing(strict && !fp_disabled, avail_w, avail_h);
+        }
     }
 
     pub(crate) fn on_setting_changed(self: &Rc<Self>, key: &str, value: &str) {

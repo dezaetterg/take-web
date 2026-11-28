@@ -184,8 +184,17 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("measureText"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("bookman old style"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("bitstream vera sans mono"));
-        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("'adwaita sans'"));
-        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("'cantarell'"));
+        let (_, allowed_sec) = ANTI_FINGERPRINT_SCRIPT
+            .split_once("const ALLOWED_LINUX_FONTS = new Set([")
+            .expect("ALLOWED_LINUX_FONTS present");
+        let (allowed_linux, _) = allowed_sec
+            .split_once("]);")
+            .expect("ALLOWED_LINUX_FONTS end");
+        assert!(!allowed_linux.contains("'adwaita sans'"));
+        assert!(!allowed_linux.contains("'cantarell'"));
+        assert!(!allowed_linux.contains("'helvetica neue'"));
+        assert!(!allowed_linux.contains("'georgia'"));
+        assert!(!allowed_linux.contains("'verdana'"));
         // Heuristic Guessing that caused /fonts false-positive inflation must remain removed
         assert!(!ANTI_FINGERPRINT_SCRIPT.contains("lower.includes('mono')"));
     }
@@ -269,8 +278,7 @@ mod tests {
 
     #[test]
     fn test_hardware_concurrency_fixed_without_device_memory() {
-        assert!(ANTI_FINGERPRINT_SCRIPT
-            .contains("const HW_CORE_POOL = [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32];"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("const HW_CORE_POOL = [4, 6, 8, 12, 16];"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains(
             "const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getDomainSeed() % HW_CORE_POOL.length];"
         ));
@@ -350,6 +358,7 @@ mod tests {
         assert!(worker_prelude.contains("isBlockedWebGLExtension"));
         assert!(worker_prelude.contains("__takeWorkerInit"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("decodeDataWorkerUrl"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("ServiceWorkerContainer"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("internalWorkerBlobUrls"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("revokeObjectURL"));
         assert!(!worker_prelude.contains("d[p + 3] = 1"));

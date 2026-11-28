@@ -263,7 +263,7 @@
     const TARGET_APP_VERSION = "5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15";
     const TARGET_PLATFORM = 'Linux x86_64';
     const TARGET_VENDOR = 'Apple Computer, Inc.';
-    const HW_CORE_POOL = [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32];
+    const HW_CORE_POOL = [4, 6, 8, 12, 16];
     const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getDomainSeed() % HW_CORE_POOL.length];
 
     if (typeof Navigator !== 'undefined') {
@@ -1128,8 +1128,8 @@
         'liberation sans', 'liberation serif', 'liberation mono',
         'dejavu sans', 'dejavu serif', 'dejavu sans mono',
         'noto color emoji',
-        'arial', 'helvetica', 'helvetica neue', 'times', 'times new roman',
-        'courier', 'courier new', 'georgia', 'verdana',
+        'arial', 'helvetica', 'times', 'times new roman',
+        'courier', 'courier new',
         'sans-serif', 'serif', 'monospace', 'system-ui',
         'ui-sans-serif', 'ui-serif', 'ui-monospace', 'ui-rounded', 'emoji', 'math', 'fangsong'
     ]);
@@ -3154,5 +3154,17 @@
                 if (WrappedShared) window.SharedWorker = WrappedShared;
             }
         } catch (_) {}
+
+        if (STRICT_FP_MODE && typeof ServiceWorkerContainer !== 'undefined' &&
+            ServiceWorkerContainer.prototype && ServiceWorkerContainer.prototype.register) {
+            try {
+                const origSwRegister = ServiceWorkerContainer.prototype.register;
+                ServiceWorkerContainer.prototype.register = registerNative(function() {
+                    return Promise.reject(
+                        new DOMException('ServiceWorker registration is disabled in Strict privacy mode.', 'SecurityError')
+                    );
+                }, 'register', origSwRegister);
+            } catch (_) {}
+        }
     })();
 })();

@@ -83,6 +83,10 @@ toastoverlay {
     background-color: #14171d;
 }
 
+.take-letterbox-container {
+    background-color: #14171d;
+}
+
 /* Unified top bar: header and tab strip read as one surface. */
 headerbar.take-headerbar {
     background-color: #1a1d24;

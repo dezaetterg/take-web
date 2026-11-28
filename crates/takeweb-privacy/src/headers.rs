@@ -4,7 +4,7 @@ use url::Url;
 
 pub const HARDENED_ACCEPT_HEADER: &str =
     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
-pub const HARDENED_ACCEPT_ENCODING: &str = "gzip, deflate, br";
+pub const HARDENED_ACCEPT_ENCODING: &str = "gzip, deflate, br, zstd";
 
 pub const CLIENT_HINTS_HEADERS: &[&str] = &[
     "Sec-CH-UA",

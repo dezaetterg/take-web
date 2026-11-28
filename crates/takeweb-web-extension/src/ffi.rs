@@ -1,6 +1,6 @@
 #![allow(non_camel_case_types, dead_code)]
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{c_char, c_int, c_void};
 
 #[repr(C)]
 pub struct WebKitWebProcessExtension {
@@ -87,4 +87,7 @@ extern "C" {
 
     pub fn g_object_ref_sink(object: gpointer) -> gpointer;
     pub fn g_object_unref(object: gpointer);
+
+    pub fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
+    pub fn tzset();
 }

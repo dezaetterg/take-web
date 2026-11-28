@@ -746,6 +746,46 @@ impl BrowserTab {
         req
     }
 
+    pub fn compute_letterbox_margins(avail_w: i32, avail_h: i32) -> (i32, i32, i32, i32) {
+        if avail_w < 400 || avail_h < 300 {
+            return (0, 0, 0, 0);
+        }
+        let target_w = (avail_w / 200) * 200;
+        let target_h = (avail_h / 100) * 100;
+        let dx = (avail_w - target_w).max(0);
+        let dy = (avail_h - target_h).max(0);
+        (dx / 2, dx - dx / 2, dy / 2, dy - dy / 2)
+    }
+
+    pub fn apply_letterboxing(&self, enabled: bool, avail_w: i32, avail_h: i32) {
+        let is_internal = BrowserEngine::is_internal_uri(&self.logical_url());
+        let active = enabled && !is_internal;
+        let (ms, me, mt, mb) = if active {
+            Self::compute_letterbox_margins(avail_w, avail_h)
+        } else {
+            (0, 0, 0, 0)
+        };
+        if let Some(ref view) = *self.web_view.borrow() {
+            if view.margin_start() != ms {
+                view.set_margin_start(ms);
+            }
+            if view.margin_end() != me {
+                view.set_margin_end(me);
+            }
+            if view.margin_top() != mt {
+                view.set_margin_top(mt);
+            }
+            if view.margin_bottom() != mb {
+                view.set_margin_bottom(mb);
+            }
+        }
+        if active && (ms > 0 || me > 0 || mt > 0 || mb > 0) {
+            self.container.add_css_class("take-letterbox-container");
+        } else {
+            self.container.remove_css_class("take-letterbox-container");
+        }
+    }
+
     pub fn load_url(&self, target_url: &str) {
         *self.requested_url.borrow_mut() = target_url.to_string();
 
@@ -868,5 +908,25 @@ mod tests {
             2,
             [(1, g1, false), (3, g2, true)],
         ));
+    }
+
+    #[test]
+    fn test_compute_letterbox_margins() {
+        assert_eq!(
+            BrowserTab::compute_letterbox_margins(1280, 768),
+            (40, 40, 34, 34)
+        );
+        assert_eq!(
+            BrowserTab::compute_letterbox_margins(1366, 692),
+            (83, 83, 46, 46)
+        );
+        assert_eq!(
+            BrowserTab::compute_letterbox_margins(1200, 800),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(
+            BrowserTab::compute_letterbox_margins(320, 240),
+            (0, 0, 0, 0)
+        );
     }
 }

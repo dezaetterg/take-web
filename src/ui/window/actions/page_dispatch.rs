@@ -30,6 +30,7 @@ impl Inner {
     }
 
     pub(crate) fn notify_active_webview_resized(&self) {
+        self.sync_letterboxing_for_all_tabs();
         if let Some(tab) = self.current_tab() {
             if let Some(view) = tab.view() {
                 view.queue_draw();

@@ -64,6 +64,29 @@ fn reload_engine_if_needed(st: &mut ExtensionState) {
     }
 }
 
+unsafe fn apply_process_timezone_and_locale(cfg: &ExtensionConfig) {
+    if !cfg.anti_fp_enabled {
+        return;
+    }
+    let is_ru = !cfg.standardize_language
+        && cfg
+            .accept_language
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("ru");
+    let tz = if is_ru {
+        c"Europe/Moscow"
+    } else {
+        c"America/New_York"
+    };
+    ffi::setenv(c"TZ".as_ptr(), tz.as_ptr(), 1);
+    ffi::tzset();
+    if cfg.standardize_language {
+        ffi::setenv(c"LC_ALL".as_ptr(), c"en_US.UTF-8".as_ptr(), 1);
+        ffi::setenv(c"LANG".as_ptr(), c"en_US.UTF-8".as_ptr(), 1);
+    }
+}
+
 unsafe fn cstr_to_string(ptr: *const c_char) -> Option<String> {
     if ptr.is_null() {
         return None;
@@ -381,6 +404,7 @@ unsafe extern "C" fn on_user_message_received(
     let variant: glib::Variant = from_glib_none(params);
     if let Some(json) = variant.str() {
         if let Ok(new_cfg) = serde_json::from_str::<ExtensionConfig>(json) {
+            apply_process_timezone_and_locale(&new_cfg);
             if let Ok(mut guard) = state().lock() {
                 guard.config = new_cfg;
                 reload_engine_if_needed(&mut guard);
@@ -409,10 +433,12 @@ pub unsafe extern "C" fn webkit_web_process_extension_initialize_with_user_data(
             let variant: glib::Variant = from_glib_none(user_data);
             if let Some(json) = variant.str() {
                 if let Ok(cfg) = serde_json::from_str::<ExtensionConfig>(json) {
+                    apply_process_timezone_and_locale(&cfg);
                     guard.config = cfg;
                 }
             }
         }
+        apply_process_timezone_and_locale(&guard.config);
         reload_engine_if_needed(&mut guard);
     }
 

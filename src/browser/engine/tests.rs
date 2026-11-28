@@ -169,6 +169,8 @@ fn test_ipc_token_and_filter_helpers() {
     assert!(fc_xml.contains("Liberation Sans"));
     assert!(fc_xml.contains("Noto Color Emoji"));
     assert!(!fc_xml.contains("/etc/fonts/conf.d"));
+    assert!(!fc_xml.contains("Helvetica Neue"));
+    assert!(!fc_xml.contains("Georgia"));
     assert!(!fc_xml.contains("<glob>*/urw-base35*</glob>"));
 
     assert_eq!(
