@@ -178,21 +178,11 @@ impl BrowserDatabase {
             [],
         );
 
-        // Ensure essential OAuth login providers always exist (anti-fingerprinting disabled for WebAuthn/OAuth, adblock active)
-        let _ = self.conn.execute(
-            "INSERT OR IGNORE INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint) VALUES ('accounts.google.com', strftime('%s', 'now'), 0, 1);",
-            [],
-        );
-        let _ = self.conn.execute(
-            "INSERT OR IGNORE INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint) VALUES ('appleid.apple.com', strftime('%s', 'now'), 0, 1);",
-            [],
-        );
-
         Ok(())
     }
 
-    /// Fills the favorites folder on the very first launch only.
-    /// `user_version` keeps the seed from reappearing after the user removes the defaults.
+    /// Fills the favorites folder and default OAuth site exceptions once per database.
+    /// `user_version` keeps defaults from reappearing after the user deletes them.
     pub fn seed_defaults_once(&self) -> Result<()> {
         let version: i64 = self
             .conn
@@ -201,7 +191,6 @@ impl BrowserDatabase {
             for (title, url) in DEFAULT_FAVORITES {
                 self.add_bookmark(title, url, Some(FAVORITES_FOLDER))?;
             }
-            // Seed essential OAuth login providers (anti-fingerprinting disabled for WebAuthn/reCAPTCHA, adblock active)
             let _ = self.conn.execute(
                 "INSERT OR IGNORE INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint) VALUES ('accounts.google.com', strftime('%s', 'now'), 0, 1);",
                 [],
@@ -210,7 +199,18 @@ impl BrowserDatabase {
                 "INSERT OR IGNORE INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint) VALUES ('appleid.apple.com', strftime('%s', 'now'), 0, 1);",
                 [],
             );
-            self.conn.execute_batch("PRAGMA user_version = 1;")?;
+            self.conn.execute_batch("PRAGMA user_version = 2;")?;
+        } else if version == 1 {
+            // One-time upgrade for v1 databases; subsequent launches will not re-insert deleted entries.
+            let _ = self.conn.execute(
+                "INSERT OR IGNORE INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint) VALUES ('accounts.google.com', strftime('%s', 'now'), 0, 1);",
+                [],
+            );
+            let _ = self.conn.execute(
+                "INSERT OR IGNORE INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint) VALUES ('appleid.apple.com', strftime('%s', 'now'), 0, 1);",
+                [],
+            );
+            self.conn.execute_batch("PRAGMA user_version = 2;")?;
         }
 
         Ok(())

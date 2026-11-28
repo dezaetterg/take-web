@@ -170,6 +170,19 @@
                     configurable: iframeContentWindowDesc.configurable
                 });
             }
+            const iframeContentDocumentDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentDocument');
+            if (iframeContentDocumentDesc && iframeContentDocumentDesc.get) {
+                const origGetContentDocument = iframeContentDocumentDesc.get;
+                Object.defineProperty(HTMLIFrameElement.prototype, 'contentDocument', {
+                    get: registerNative(function() {
+                        const doc = origGetContentDocument.call(this);
+                        if (doc && doc.defaultView) protectRealm(doc.defaultView);
+                        return doc;
+                    }, 'get contentDocument', origGetContentDocument),
+                    enumerable: iframeContentDocumentDesc.enumerable,
+                    configurable: iframeContentDocumentDesc.configurable
+                });
+            }
         } catch (_) {}
     }
 
@@ -231,12 +244,26 @@
         };
     }
 
+    function getSessionSeed() {
+        let hash = 2166136261;
+        for (let i = 0; i < SESSION_SALT.length; i++) {
+            hash ^= SESSION_SALT.charCodeAt(i);
+            hash = Math.imul(hash, 16777619);
+        }
+        hash ^= hash >>> 16;
+        hash = Math.imul(hash, 0x85ebca6b);
+        hash ^= hash >>> 13;
+        hash = Math.imul(hash, 0xc2b2ae35);
+        hash ^= hash >>> 16;
+        return hash >>> 0;
+    }
+
     // --- 1. User-Agent & Platform Spoofing (Standardized native Linux WebKitGTK UA across Balanced & Strict) ---
     const TARGET_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15";
     const TARGET_APP_VERSION = "5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15";
     const TARGET_PLATFORM = 'Linux x86_64';
     const HW_CORE_POOL = [2, 4, 8, 16];
-    const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getDomainSeed() % HW_CORE_POOL.length];
+    const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getSessionSeed() % HW_CORE_POOL.length];
 
     if (typeof Navigator !== 'undefined') {
         definePropertyStealth(Navigator.prototype, 'userAgent', TARGET_UA);
@@ -287,58 +314,62 @@
                     }
                 }
 
-                const rng = createPrng((getDomainSeed() ^ 0x504C5547) >>> 0);
-                const hex6 = Math.floor(rng() * 0x1000000).toString(16).padStart(6, '0');
-                const hex4 = Math.floor(rng() * 0x10000).toString(16).padStart(4, '0');
-
-                const synthMime = (typeof MimeType !== 'undefined' && MimeType.prototype)
-                    ? Object.create(MimeType.prototype)
-                    : {};
-                const synthPlugin = (typeof Plugin !== 'undefined' && Plugin.prototype)
-                    ? Object.create(Plugin.prototype)
-                    : {};
-
-                const synthPluginName = 'WebKit PDF Helper ' + hex6;
-                const synthMimeType = 'application/x-pdf-' + hex4;
-
-                Object.defineProperties(synthMime, {
-                    type: { value: synthMimeType, enumerable: true, configurable: true },
-                    suffixes: { value: 'pdf', enumerable: true, configurable: true },
-                    description: { value: 'Portable Document Format', enumerable: true, configurable: true },
-                    enabledPlugin: { value: synthPlugin, enumerable: true, configurable: true }
-                });
-
-                Object.defineProperties(synthPlugin, {
-                    0: { value: synthMime, enumerable: true, configurable: true },
-                    length: { value: 1, enumerable: false, configurable: true },
-                    name: { value: synthPluginName, enumerable: true, configurable: true },
-                    filename: { value: 'internal-pdf-helper-' + hex6, enumerable: true, configurable: true },
-                    description: { value: 'Portable Document Helper', enumerable: true, configurable: true },
-                    item: {
-                        value: registerNative(function(idx) { return idx === 0 ? synthMime : null; }, 'item'),
-                        enumerable: false,
-                        configurable: true
-                    },
-                    namedItem: {
-                        value: registerNative(function(name) { return name === synthMimeType ? synthMime : null; }, 'namedItem'),
-                        enumerable: false,
-                        configurable: true
+                // Expose only standard W3C HTML spec PDF viewer plugins without any unique self-doxing hex suffix
+                if (entries.length === 0) {
+                    const standardNames = [
+                        'PDF Viewer',
+                        'Chrome PDF Viewer',
+                        'Chromium PDF Viewer',
+                        'Microsoft Edge PDF Viewer',
+                        'WebKit built-in PDF'
+                    ];
+                    for (let k = 0; k < standardNames.length; k++) {
+                        const pName = standardNames[k];
+                        const synthMime = (typeof MimeType !== 'undefined' && MimeType.prototype)
+                            ? Object.create(MimeType.prototype)
+                            : {};
+                        const synthPlugin = (typeof Plugin !== 'undefined' && Plugin.prototype)
+                            ? Object.create(Plugin.prototype)
+                            : {};
+                        const synthMimeType = 'application/pdf';
+                        Object.defineProperties(synthMime, {
+                            type: { value: synthMimeType, enumerable: true, configurable: true },
+                            suffixes: { value: 'pdf', enumerable: true, configurable: true },
+                            description: { value: 'Portable Document Format', enumerable: true, configurable: true },
+                            enabledPlugin: { value: synthPlugin, enumerable: true, configurable: true }
+                        });
+                        Object.defineProperties(synthPlugin, {
+                            0: { value: synthMime, enumerable: true, configurable: true },
+                            length: { value: 1, enumerable: false, configurable: true },
+                            name: { value: pName, enumerable: true, configurable: true },
+                            filename: { value: 'internal-pdf-viewer', enumerable: true, configurable: true },
+                            description: { value: 'Portable Document Format', enumerable: true, configurable: true },
+                            item: {
+                                value: registerNative(function(idx) { return idx === 0 ? synthMime : null; }, 'item'),
+                                enumerable: false,
+                                configurable: true
+                            },
+                            namedItem: {
+                                value: registerNative(function(name) { return name === synthMimeType ? synthMime : null; }, 'namedItem'),
+                                enumerable: false,
+                                configurable: true
+                            }
+                        });
+                        Object.defineProperty(synthPlugin, synthMimeType, {
+                            value: synthMime,
+                            enumerable: false,
+                            configurable: true
+                        });
+                        if (typeof Symbol !== 'undefined' && Symbol.iterator) {
+                            Object.defineProperty(synthPlugin, Symbol.iterator, {
+                                value: function*() { yield synthMime; },
+                                enumerable: false,
+                                configurable: true
+                            });
+                        }
+                        entries.push(synthPlugin);
                     }
-                });
-                Object.defineProperty(synthPlugin, synthMimeType, {
-                    value: synthMime,
-                    enumerable: false,
-                    configurable: true
-                });
-                if (typeof Symbol !== 'undefined' && Symbol.iterator) {
-                    Object.defineProperty(synthPlugin, Symbol.iterator, {
-                        value: function*() { yield synthMime; },
-                        enumerable: false,
-                        configurable: true
-                    });
                 }
-
-                entries.push(synthPlugin);
 
                 const farbled = (typeof PluginArray !== 'undefined' && PluginArray.prototype)
                     ? Object.create(PluginArray.prototype)
@@ -457,7 +488,7 @@
         document.createEvent = registerNative(hookedCreateEvent, 'createEvent');
     }
 
-    // --- 3. Time Zone & Date Masking ("America/New_York", EST/EDT) ---
+    // --- 3. Time Zone & Date Masking ("America/New_York", EST/EDT when locale is English) ---
     const SAFE_DEFAULT_LOCALE = (() => {
         try {
             const rawLang = (typeof window !== 'undefined' && window.__TAKE_LANG__) || '/*__TAKE_NAV_LANG__*/';
@@ -466,6 +497,7 @@
             return 'en-US';
         }
     })();
+    const SHOULD_SPOOF_TIMEZONE = SAFE_DEFAULT_LOCALE.toLowerCase().startsWith('en');
 
     function nyOffsetMinutes(dateOrMs) {
         const t = typeof dateOrMs === 'number' ? dateOrMs : (dateOrMs && dateOrMs.getTime ? dateOrMs.getTime() : NaN);
@@ -728,7 +760,9 @@
         }
     }
 
-    installDateAndIntlSpoof(typeof globalThis !== 'undefined' ? globalThis : window, 'America/New_York', SAFE_DEFAULT_LOCALE, registerNative, registerNativeCtor);
+    if (SHOULD_SPOOF_TIMEZONE) {
+        installDateAndIntlSpoof(typeof globalThis !== 'undefined' ? globalThis : window, 'America/New_York', SAFE_DEFAULT_LOCALE, registerNative, registerNativeCtor);
+    }
 
     // --- 4. Screen Size & Display Geometry (Standard 1920x1080 @ 24-bit) ---
     if (typeof Screen !== 'undefined') {
@@ -1658,17 +1692,25 @@
 
         const origToBlob = HTMLCanvasElement.prototype.toBlob;
         const hookedToBlob = function(callback, type) {
-            if (typeof callback === 'function' && type && typeof type === 'string' && type.toLowerCase() === 'image/webp') {
-                try {
-                    const raw = atob('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==');
-                    const bytes = new Uint8Array(raw.length);
-                    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-                    const blob = new Blob([bytes], { type: 'image/webp' });
-                    callback(blob);
-                    return;
-                } catch (_) {}
-            }
             const target = (this.width > 4 && this.height > 4 && createPerturbedCanvasClone(this)) || this;
+            if (typeof callback === 'function' && type && typeof type === 'string' && type.toLowerCase() === 'image/webp' && this.width <= 2 && this.height <= 2) {
+                const args = Array.prototype.slice.call(arguments);
+                args[0] = function(blob) {
+                    if (blob && blob.type === 'image/webp') {
+                        callback(blob);
+                        return;
+                    }
+                    try {
+                        const raw = atob('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==');
+                        const bytes = new Uint8Array(raw.length);
+                        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+                        callback(new Blob([bytes], { type: 'image/webp' }));
+                        return;
+                    } catch (_) {}
+                    callback(blob);
+                };
+                return origToBlob.apply(target, args);
+            }
             return origToBlob.apply(target, arguments);
         };
         HTMLCanvasElement.prototype.toBlob = registerNative(hookedToBlob, 'toBlob', origToBlob);
@@ -1746,15 +1788,17 @@
                 const isFloat = (precisionType === 0x8DF0 || precisionType === 0x8DF1 || precisionType === 0x8DF2);
                 const isHigh = (precisionType === 0x8DF2 || precisionType === 0x8DF5);
                 const isMed = (precisionType === 0x8DF1 || precisionType === 0x8DF4);
-                if (isFloat) {
-                    const range = isHigh ? 127 : 15;
-                    const prec = isHigh ? 23 : (isMed ? 10 : 8);
-                    return { rangeMin: range, rangeMax: range, precision: prec };
-                } else {
-                    const rMin = isHigh ? 31 : 15;
-                    const rMax = isHigh ? 30 : 14;
-                    return { rangeMin: rMin, rangeMax: rMax, precision: 0 };
-                }
+                const rMin = isFloat ? (isHigh ? 127 : 15) : (isHigh ? 31 : 15);
+                const rMax = isFloat ? (isHigh ? 127 : 15) : (isHigh ? 30 : 14);
+                const prec = isFloat ? (isHigh ? 23 : (isMed ? 10 : 8)) : 0;
+                const protoObj = Object.getPrototypeOf(res);
+                const wrapped = protoObj ? Object.create(protoObj) : {};
+                Object.defineProperties(wrapped, {
+                    rangeMin: { value: rMin, enumerable: true, configurable: true },
+                    rangeMax: { value: rMax, enumerable: true, configurable: true },
+                    precision: { value: prec, enumerable: true, configurable: true }
+                });
+                return wrapped;
             }, 'getShaderPrecisionFormat', origPrecision);
         }
         if (proto.getSupportedExtensions) {
@@ -2058,34 +2102,54 @@
     }
 
     // --- 11. MediaDevices Enumeration Protection ---
-    // Prevents fingerprinting via hardware microphones, webcams, and persistent device IDs.
+    // Prevents fingerprinting via hardware microphones, webcams, and persistent device IDs
+    // before permission is granted, while preserving real MediaDeviceInfo prototype and post-permission devices.
     if (typeof MediaDevices !== 'undefined' && MediaDevices.prototype.enumerateDevices) {
-        const hookedEnumerateDevices = function() {
-            return Promise.resolve([
-                {
-                    deviceId: "default",
-                    kind: "audioinput",
-                    label: "",
-                    groupId: "group-default",
-                    toJSON: function() { return { deviceId: this.deviceId, kind: this.kind, label: this.label, groupId: this.groupId }; }
-                },
-                {
-                    deviceId: "default",
-                    kind: "videoinput",
-                    label: "",
-                    groupId: "group-default",
-                    toJSON: function() { return { deviceId: this.deviceId, kind: this.kind, label: this.label, groupId: this.groupId }; }
-                },
-                {
-                    deviceId: "default",
-                    kind: "audiooutput",
-                    label: "",
-                    groupId: "group-default",
-                    toJSON: function() { return { deviceId: this.deviceId, kind: this.kind, label: this.label, groupId: this.groupId }; }
+        const origEnumerateDevices = MediaDevices.prototype.enumerateDevices;
+        const makeSyntheticMediaDevice = function(kind) {
+            const proto = (typeof MediaDeviceInfo !== 'undefined' && MediaDeviceInfo.prototype)
+                ? MediaDeviceInfo.prototype
+                : Object.prototype;
+            const obj = Object.create(proto);
+            Object.defineProperties(obj, {
+                deviceId: { value: "default", enumerable: true, configurable: true },
+                kind: { value: kind, enumerable: true, configurable: true },
+                label: { value: "", enumerable: true, configurable: true },
+                groupId: { value: "group-default", enumerable: true, configurable: true },
+                toJSON: {
+                    value: registerNative(function() {
+                        return { deviceId: this.deviceId, kind: this.kind, label: this.label, groupId: this.groupId };
+                    }, 'toJSON'),
+                    enumerable: false,
+                    configurable: true
                 }
-            ]);
+            });
+            return obj;
         };
-        MediaDevices.prototype.enumerateDevices = registerNative(hookedEnumerateDevices, 'enumerateDevices');
+        const hookedEnumerateDevices = function() {
+            const fallback = function() {
+                return [
+                    makeSyntheticMediaDevice("audioinput"),
+                    makeSyntheticMediaDevice("videoinput"),
+                    makeSyntheticMediaDevice("audiooutput")
+                ];
+            };
+            try {
+                const p = origEnumerateDevices.apply(this, arguments);
+                if (p && typeof p.then === 'function') {
+                    return p.then(function(devices) {
+                        if (Array.isArray(devices) && devices.some(function(d) { return d && typeof d.label === 'string' && d.label.length > 0; })) {
+                            return devices;
+                        }
+                        return fallback();
+                    }, function() {
+                        return fallback();
+                    });
+                }
+            } catch (_) {}
+            return Promise.resolve(fallback());
+        };
+        MediaDevices.prototype.enumerateDevices = registerNative(hookedEnumerateDevices, 'enumerateDevices', origEnumerateDevices);
     }
 
     // --- 12. WebRTC Local IP & Host ICE Candidate Masking ---
@@ -2323,31 +2387,58 @@
     }
 
     // --- 15. Real-Time Tracker Detection & Reporting ---
-    const KNOWN_TRACKERS = [
+    const KNOWN_TRACKER_DOMAINS = [
         'google-analytics.com', 'googletagmanager.com', 'doubleclick.net',
-        'googleadservices.com', 'googlesyndication.com', 'facebook.net',
-        'connect.facebook.net', 'pixel.facebook.com', 'mc.yandex.ru',
-        'an.yandex.ru', 'hotjar.com', 'clarity.ms', 'criteo.com', 'criteo.net',
-        'scorecardresearch.com', 'adnxs.com', 'appnexus.com', 'taboola.com',
-        'outbrain.com', 'amazon-adsystem.com', 'adroll.com', 'quantserve.com',
-        'segment.io', 'segment.com', 'mixpanel.com', 'amplitude.com',
-        'gen_204', 'client_204', 'play.google.com/log', 'ogads-pa.clients6.google.com',
-        'bat.bing.com', 'analytics.twitter.com', 'sentry.io'
+        'googleadservices.com', 'googlesyndication.com', 'googletagservices.com',
+        '2mdn.net', 'admob.com', 'ogads-pa.clients6.google.com',
+        'facebook.net', 'connect.facebook.net', 'pixel.facebook.com',
+        'mc.yandex.ru', 'mc.yandex.com', 'an.yandex.ru', 'awaps.yandex.net',
+        'hotjar.com', 'hotjar.io', 'fullstory.com', 'logrocket.io', 'logrocket.com',
+        'mouseflow.com', 'crazyegg.com', 'smartlook.com', 'clarity.ms',
+        'criteo.com', 'criteo.net', 'scorecardresearch.com', 'comscore.com',
+        'adnxs.com', 'appnexus.com', 'rubiconproject.com', 'pubmatic.com',
+        'openx.net', 'casalemedia.com', 'smartadserver.com', 'adform.net',
+        'teads.tv', '3lift.com', 'sharethrough.com', 'taboola.com', 'outbrain.com',
+        'amazon-adsystem.com', 'adroll.com', 'quantserve.com',
+        'segment.io', 'segment.com', 'mixpanel.com', 'amplitude.com', 'posthog.com',
+        'heapanalytics.com', 'braze.com', 'appsflyer.com', 'adjust.com', 'branch.io',
+        'chartbeat.com', 'chartbeat.net', 'parsely.com', 'optimizely.com', 'abtasty.com',
+        'bat.bing.com', 'analytics.twitter.com', 'ads-twitter.com',
+        'top-fwz1.mail.ru', 'analytics.tiktok.com',
+        'newrelic.com', 'nr-data.net', 'bugsnag.com', 'browser-intake-datadoghq.com', 'sentry.io'
     ];
+
+    function matchesTrackerDomain(host, domain) {
+        return host === domain || (host.length > domain.length && host.endsWith('.' + domain));
+    }
 
     function checkAndReportTracker(rawUrl, source) {
         if (!rawUrl || typeof rawUrl !== 'string') return false;
         if (isCurrentDomainExcepted(ADBLOCK_DISABLED_DOMAINS)) return false;
-        const lower = rawUrl.toLowerCase();
-        for (const t of KNOWN_TRACKERS) {
-            if (lower.includes(t)) {
-                sendInternalIpc('trackerBlocked', {
-                    url: rawUrl,
-                    rule: source || 'Content Filter'
-                });
+        try {
+            const base = (typeof window !== 'undefined' && window.location && window.location.href) || 'https://localhost/';
+            const parsed = new URL(rawUrl, base);
+            const host = (parsed.hostname || '').toLowerCase();
+            const path = (parsed.pathname || '').toLowerCase();
+            if ((/(^|\.)google\.[a-z.]+$/i.test(host) || rawUrl.charCodeAt(0) === 47) &&
+                (path.includes('/gen_204') || path.includes('/client_204'))) {
+                sendInternalIpc('trackerBlocked', { url: rawUrl, rule: source || 'Telemetry Intercept' });
                 return true;
             }
-        }
+            if (/^play\.google\./i.test(host) && path.includes('/log')) {
+                sendInternalIpc('trackerBlocked', { url: rawUrl, rule: source || 'Telemetry Intercept' });
+                return true;
+            }
+            for (let i = 0; i < KNOWN_TRACKER_DOMAINS.length; i++) {
+                if (matchesTrackerDomain(host, KNOWN_TRACKER_DOMAINS[i])) {
+                    sendInternalIpc('trackerBlocked', {
+                        url: rawUrl,
+                        rule: source || 'Content Filter'
+                    });
+                    return true;
+                }
+            }
+        } catch (_) {}
         return false;
     }
 
@@ -2451,7 +2542,9 @@
                 ${nyOffsetMinutes.toString()}
                 ${nyWall.toString()}
                 ${installDateAndIntlSpoof.toString()}
-                installDateAndIntlSpoof(typeof self !== 'undefined' ? self : globalThis, 'America/New_York', ${JSON.stringify(SAFE_DEFAULT_LOCALE)}, null);
+                if (${SHOULD_SPOOF_TIMEZONE ? 'true' : 'false'}) {
+                    installDateAndIntlSpoof(typeof self !== 'undefined' ? self : globalThis, 'America/New_York', ${JSON.stringify(SAFE_DEFAULT_LOCALE)}, null);
+                }
 
                 if (typeof performance !== 'undefined' && performance.now) {
                     const origNow = performance.now.bind(performance);
@@ -2492,19 +2585,24 @@
                         };
                     }
                     if (proto.getShaderPrecisionFormat) {
+                        const origPrec = proto.getShaderPrecisionFormat;
                         proto.getShaderPrecisionFormat = function(shaderType, precisionType) {
+                            const res = origPrec.apply(this, arguments);
+                            if (!res) return res;
                             const isFloat = (precisionType === 0x8DF0 || precisionType === 0x8DF1 || precisionType === 0x8DF2);
                             const isHigh = (precisionType === 0x8DF2 || precisionType === 0x8DF5);
                             const isMed = (precisionType === 0x8DF1 || precisionType === 0x8DF4);
-                            if (isFloat) {
-                                const range = isHigh ? 127 : 15;
-                                const prec = isHigh ? 23 : (isMed ? 10 : 8);
-                                return { rangeMin: range, rangeMax: range, precision: prec };
-                            } else {
-                                const rMin = isHigh ? 31 : 15;
-                                const rMax = isHigh ? 30 : 14;
-                                return { rangeMin: rMin, rangeMax: rMax, precision: 0 };
-                            }
+                            const rMin = isFloat ? (isHigh ? 127 : 15) : (isHigh ? 31 : 15);
+                            const rMax = isFloat ? (isHigh ? 127 : 15) : (isHigh ? 30 : 14);
+                            const prec = isFloat ? (isHigh ? 23 : (isMed ? 10 : 8)) : 0;
+                            const protoObj = Object.getPrototypeOf(res);
+                            const wrapped = protoObj ? Object.create(protoObj) : {};
+                            Object.defineProperties(wrapped, {
+                                rangeMin: { value: rMin, enumerable: true, configurable: true },
+                                rangeMax: { value: rMax, enumerable: true, configurable: true },
+                                precision: { value: prec, enumerable: true, configurable: true }
+                            });
+                            return wrapped;
                         };
                     }
                 };

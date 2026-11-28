@@ -36,7 +36,7 @@
 ## 1. Блокировка трекинга и очистка ссылок
 
 ### Утечки IP через WebRTC
-При включённой защите (`anti_fingerprint.js` и настройки движка) ICE-кандидаты фильтруются так, чтобы локальные адреса (RFC 1918) и внешний IP не уходили через WebRTC, а `navigator.mediaDevices.enumerateDevices` возвращает обобщённые заглушки без моделей реальных устройств.
+При включённом anti-fingerprinting (`anti_fingerprint.js`) из SDP и ICE-кандидатов вырезаются локальные адреса (RFC 1918, `127.0.0.0/8`, link-local, unique-local IPv6) и `.local` mDNS-имена, а `navigator.mediaDevices.enumerateDevices` возвращает обобщённые заглушки до выдачи разрешения сайту. При этом внешний IP через STUN (`srflx`) при включённом WebRTC по-прежнему может определяться сервером — для полного отключения WebRTC включите защиту WebRTC в настройках (`webrtc_protection = true`) на уровне движка WebKit или используйте VPN.
 
 ### Cookie и изоляция хранилища
 - По умолчанию включён WebKit Intelligent Tracking Prevention (ITP) и политика `no_third_party`.
@@ -68,7 +68,7 @@
 - **WebGL:** стандартизация под `Intel` (`TARGET_WEBGL_VENDOR`) и `Mesa Intel(R) UHD Graphics 620 (KBL GT2)`, ограничение верхних лимитов параметров (`16384`), отключение ряда debug-расширений и шум в `readPixels`.
 - **AudioContext:** клонированное искажение аудиобуферов `AudioBuffer` и данных `AnalyserNode` с привязкой к сессии.
 - **Аппаратные поля:** `navigator.hardwareConcurrency` выбирается на сессию из пула `HW_CORE_POOL = [2, 4, 8, 16]`; свойство `Navigator.prototype.deviceMemory` удаляется (по поведению Safari/WebKit).
-- **Экран, тач и время:** экран приводится к `1920x1080`, `maxTouchPoints = 0`, `Date` и `Intl.DateTimeFormat` нормализуются к `America/New_York`.
+- **Экран, тач и время:** экран приводится к `1920x1080`, `maxTouchPoints = 0`, а `Date` и `Intl.DateTimeFormat` нормализуются к `America/New_York` при английской локали/стандартизации языка (чтобы таймзона не расходилась с `Accept-Language`).
 - **Скрытность обёрток и шрифты:** модифицированные функции отдают `[native code]` через `Function.prototype.toString`, а изолированный профиль `fontconfig` скрывает локальные пользовательские каталоги шрифтов (`.fonts`) от веб-процесса.
 
 ### Исключения совместимости для сайтов

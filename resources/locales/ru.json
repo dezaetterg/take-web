@@ -102,6 +102,10 @@
     "new_tab_tooltip": "Новая вкладка (Ctrl+T)",
     "tabs_overview_tooltip": "Обзор вкладок (Ctrl+Shift+O)",
     "edit_bookmark_tooltip": "Изменить закладку (Ctrl+D)",
+    "search_engine_picker_tooltip": "Выбрать поисковик для одного запроса",
+    "one_off_search_title": "Одноразовый поиск",
+    "one_off_search_subtitle": "Поиск для этого запроса через:",
+    "default_engine_badge": "По умолчанию",
     "stop_loading": "Остановить загрузку"
   },
   "tab": {

@@ -1,8 +1,8 @@
-use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Entry, Orientation};
 use libadwaita as adw;
 use libadwaita::prelude::*;
+use std::rc::Rc;
 use webkit6::prelude::*;
 use webkit6::SaveMode;
 
@@ -272,5 +272,4 @@ impl Inner {
             },
         );
     }
-
 }

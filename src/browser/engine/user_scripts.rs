@@ -47,7 +47,7 @@ impl BrowserEngine {
             UserContentInjectedFrames::TopFrame,
             UserScriptInjectionTime::End,
             IPC_WORLD,
-            &["http://*", "https://*"],
+            &["http://*/*", "https://*/*"],
             &[],
         );
         for ucm in self.all_ucms() {
@@ -82,8 +82,8 @@ impl BrowserEngine {
             UserContentInjectedFrames::AllFrames,
             UserScriptInjectionTime::Start,
             IPC_WORLD,
-            &["http://*", "https://*"],
             &[],
+            &["take://*/*", "file://*/*"],
         );
         for ucm in self.all_ucms() {
             ucm.add_script(&bridge_script);
@@ -287,11 +287,16 @@ impl BrowserEngine {
         *self.translator_host_callback.borrow_mut() = Some(callback);
     }
 
-    /// Registers the `takeReaderMode` IPC handler for Reader Mode status updates.
-    pub fn setup_reader_mode_listener<F: Fn(bool, &str) + 'static>(&self, callback: F) {
+    /// Registers the `takeReaderMode` IPC handler for Reader Mode status and preference updates.
+    pub fn setup_reader_mode_listener<
+        F: Fn(bool, &str, Option<&str>, Option<u32>, bool) + 'static,
+    >(
+        &self,
+        callback: F,
+    ) {
         let callback = Rc::new(callback);
         *self.reader_mode_callback.borrow_mut() = Some(callback.clone());
-        for ucm in self.all_ucms() {
+        for (ucm, is_private) in self.ucms_with_privacy() {
             ucm.register_script_message_handler("takeReaderMode", Some(IPC_WORLD));
             let cb = callback.clone();
             ucm.connect_script_message_received(Some("takeReaderMode"), move |_, val| {
@@ -300,7 +305,12 @@ impl BrowserEngine {
                 if let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) {
                     let active = obj.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
                     let url = obj.get("url").and_then(|v| v.as_str()).unwrap_or("");
-                    cb(active, url);
+                    let theme = obj.get("theme").and_then(|v| v.as_str());
+                    let font_size = obj
+                        .get("fontSize")
+                        .and_then(|v| v.as_u64())
+                        .and_then(|n| u32::try_from(n).ok());
+                    cb(active, url, theme, font_size, is_private);
                 }
             });
         }
@@ -332,14 +342,14 @@ impl BrowserEngine {
 
     /// Registers the `takeMedia` IPC handler for WebKit audio/video playback and mediaSession metadata.
     pub fn setup_media_listener<
-        F: Fn(&str, &str, &str, &str, Option<f64>, Option<bool>) + 'static,
+        F: Fn(&str, &str, &str, &str, Option<f64>, Option<bool>, bool) + 'static,
     >(
         &self,
         callback: F,
     ) {
         let callback = Rc::new(callback);
         *self.media_callback.borrow_mut() = Some(callback.clone());
-        for ucm in self.all_ucms() {
+        for (ucm, is_private) in self.ucms_with_privacy() {
             ucm.register_script_message_handler("takeMedia", Some(IPC_WORLD));
             let cb = callback.clone();
             ucm.connect_script_message_received(Some("takeMedia"), move |_, val| {
@@ -352,7 +362,7 @@ impl BrowserEngine {
                     let url = obj.get("url").and_then(|v| v.as_str()).unwrap_or("");
                     let position = obj.get("position").and_then(|v| v.as_f64());
                     let dirty = obj.get("dirty").and_then(|v| v.as_bool());
-                    cb(event, title, artist, url, position, dirty);
+                    cb(event, title, artist, url, position, dirty, is_private);
                 }
             });
         }

@@ -36,7 +36,7 @@ This document describes the privacy mechanisms implemented in `TakeWeb 0.1.2-bet
 ## 1. Blocked and Stripped Vectors
 
 ### WebRTC IP Leaks
-When WebRTC protection is active (`anti_fingerprint.js` / engine settings), ICE candidate gathering is filtered so local LAN addresses (RFC 1918) and public addresses are not leaked via peer connections, and `navigator.mediaDevices.enumerateDevices` returns generic fallback entries without hardware model labels.
+When anti-fingerprinting (`anti_fingerprint.js`) is active, ICE candidate gathering and SDP outputs strip private local LAN addresses (RFC 1918, `127.0.0.0/8`, link-local, unique-local IPv6) and `.local` mDNS hostnames, and `navigator.mediaDevices.enumerateDevices` returns generic fallback entries until mic/camera permission is granted. Note that public STUN reflexive candidates (`srflx`) can still expose your external WAN IP when WebRTC is left enabled — enable **WebRTC Protection** in Settings (`webrtc_protection = true`, which disables WebRTC at the WebKit engine level) or use a VPN if you need full WebRTC IP suppression.
 
 ### Cookies and Cross-Site Storage
 - WebKit Intelligent Tracking Prevention (ITP) is enabled by default.
@@ -70,7 +70,7 @@ TakeWeb exposes two anti-fingerprinting modes in Settings (`take://settings`), b
 - **WebGL:** standardized to `Intel` (`TARGET_WEBGL_VENDOR`) and `Mesa Intel(R) UHD Graphics 620 (KBL GT2)`, normalized parameter ceiling (`16384`), blocked sensitive debug extensions, and subtle `readPixels` noise.
 - **AudioContext:** per-session cloned buffer perturbation across `AudioBuffer` / `AnalyserNode` readouts.
 - **Hardware Concurrency & RAM:** `navigator.hardwareConcurrency` selects from `HW_CORE_POOL = [2, 4, 8, 16]` based on session seed; `Navigator.prototype.deviceMemory` is deleted (consistent with WebKit/Safari behavior).
-- **Display, Touch & Timezone:** screen normalized to `1920x1080`, touch points set to `0`, and `Date` / `Intl.DateTimeFormat` aligned to `America/New_York`.
+- **Display, Touch & Timezone:** screen normalized to `1920x1080`, touch points set to `0`, and `Date` / `Intl.DateTimeFormat` aligned to `America/New_York` whenever the exposed locale is English (matching `Accept-Language: en-US` and avoiding timezone/locale contradictions).
 - **Stealth Wrappers:** wrapped APIs preserve `[native code]` via `Function.prototype.toString` and construct behavior matching native builtins.
 - **System Fonts (`fontconfig`):** isolated fontconfig rules hide optional host user font directories outside standard system sets.
 

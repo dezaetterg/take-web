@@ -124,7 +124,6 @@ impl Inner {
         }
     }
 
-
     pub(crate) fn register_tab(self: &Rc<Self>, tab: &Rc<BrowserTab>) {
         if self.tabs.borrow().iter().any(|t| t.page == tab.page) {
             return;
@@ -144,7 +143,6 @@ impl Inner {
         });
         self.schedule_refresh();
     }
-
 
     pub(crate) fn handle_close_page(self: &Rc<Self>, page: &adw::TabPage) {
         let switching = self.switching_group.get();
@@ -522,7 +520,6 @@ impl Inner {
     }
 
     // ---- tab groups ------------------------------------------------------------
-
 
     pub(crate) fn popup_tab_menu(&self, page: &adw::TabPage, rect: &gtk4::gdk::Rectangle) {
         *self.context_page.borrow_mut() = Some(page.clone());

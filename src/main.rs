@@ -81,7 +81,7 @@ fn main() -> glib::ExitCode {
         }
     }
 
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
 
     // MUST run before GTK/WebKit init
     browser::performance::configure_graphics_environment();

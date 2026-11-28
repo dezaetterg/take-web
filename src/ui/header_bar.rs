@@ -70,9 +70,15 @@ impl BrowserHeaderBar {
         let security_button = MenuButton::builder()
             .icon_name("system-search-symbolic")
             .always_show_arrow(false)
-            .tooltip_text(crate::i18n::tr("header.shield_tooltip"))
-            .css_classes(["flat", "take-security-button"])
+            .tooltip_text(crate::i18n::tr("header.search_engine_picker_tooltip"))
+            .css_classes(["flat", "take-capsule-button", "take-security-button"])
             .build();
+        if let Some(child) = security_button.first_child() {
+            child.add_css_class("flat");
+            child.add_css_class("take-capsule-button");
+            child.add_css_class("take-security-inner");
+            child.add_css_class("take-security-button");
+        }
 
         let address_entry = Entry::builder()
             .placeholder_text(crate::i18n::tr("header.address_placeholder"))
@@ -92,6 +98,10 @@ impl BrowserHeaderBar {
             .tooltip_text(crate::i18n::tr("translate_page_tooltip"))
             .css_classes(["flat", "take-capsule-button"])
             .build();
+        if let Some(child) = translate_button.first_child() {
+            child.add_css_class("flat");
+            child.add_css_class("take-capsule-button");
+        }
 
         let bookmark_button = Button::builder()
             .icon_name("non-starred-symbolic")
@@ -267,13 +277,19 @@ impl BrowserHeaderBar {
         if url.starts_with("https://") {
             self.security_button
                 .set_icon_name("channel-secure-symbolic");
+            self.security_button
+                .set_tooltip_text(Some(crate::i18n::tr("header.shield_tooltip")));
         } else if url.starts_with("http://") {
             self.security_button
                 .set_icon_name("channel-insecure-symbolic");
             self.security_button.add_css_class("insecure");
+            self.security_button
+                .set_tooltip_text(Some(crate::i18n::tr("header.shield_tooltip")));
         } else {
             self.security_button.set_icon_name("system-search-symbolic");
             self.security_button.add_css_class("neutral");
+            self.security_button
+                .set_tooltip_text(Some(crate::i18n::tr("header.search_engine_picker_tooltip")));
         }
     }
 

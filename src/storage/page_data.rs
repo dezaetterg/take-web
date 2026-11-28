@@ -86,29 +86,6 @@ pub fn trackers_page_payload(db: &BrowserDatabase) -> Value {
         })
         .collect();
 
-    let privacy_config = db
-        .get_setting("privacy_config")
-        .unwrap_or(None)
-        .unwrap_or_else(|| {
-            json!({
-                "level": 3,
-                "mode": "simple",
-                "custom_toggles": {
-                    "ad_blocking": true,
-                    "canvas_noise": true,
-                    "webgl_masking": true,
-                    "audio_jitter": true,
-                    "font_shield": true,
-                    "url_cleaning": true,
-                    "touch_screen": true,
-                    "header_spoof": true,
-                    "webrtc_leak": true,
-                    "anti_timing": true
-                }
-            })
-            .to_string()
-        });
-
     let fp_stats = db.get_fingerprint_stats().unwrap_or_default();
     let total_fingerprint_defended: u64 = fp_stats.iter().map(|s| s.defended_count).sum();
     let mut fp_map = serde_json::Map::new();
@@ -122,7 +99,6 @@ pub fn trackers_page_payload(db: &BrowserDatabase) -> Value {
         "unique_trackers": all_stats.len(),
         "top_trackers": top_trackers,
         "all_stats": stats_list,
-        "privacy_config": privacy_config,
         "fingerprint_stats": Value::Object(fp_map),
         "fingerprint_total": total_fingerprint_defended,
     })

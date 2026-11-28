@@ -8,7 +8,7 @@ use super::BrowserEngine;
 #[derive(Clone)]
 pub(super) struct FilterTarget {
     pub(super) slot: Rc<RefCell<Option<UserContentFilter>>>,
-    pub(super) ucms: [UserContentManager; 4],
+    pub(super) ucms: Vec<UserContentManager>,
     pub(super) adblock_on: bool,
     pub(super) pending: Rc<std::cell::Cell<usize>>,
 }
@@ -165,14 +165,24 @@ impl BrowserEngine {
             .unwrap_or(false);
 
         let store = UserContentFilterStore::new(&filter_dir.to_string_lossy());
-        let target = FilterTarget {
-            slot: self.content_filter.clone(),
-            ucms: [
+        let has_private_adblock_override =
+            !self.private_adblock_disabled_domains.borrow().is_empty();
+        let target_ucms = if has_private_adblock_override {
+            vec![
+                self.work_user_content_manager.clone(),
+                self.hardened_user_content_manager.clone(),
+            ]
+        } else {
+            vec![
                 self.work_user_content_manager.clone(),
                 self.hardened_user_content_manager.clone(),
                 self.private_work_user_content_manager.clone(),
                 self.private_hardened_user_content_manager.clone(),
-            ],
+            ]
+        };
+        let target = FilterTarget {
+            slot: self.content_filter.clone(),
+            ucms: target_ucms,
             adblock_on: self.adblock_enabled.get(),
             pending: self.filter_saves_pending.clone(),
         };
@@ -281,11 +291,24 @@ impl BrowserEngine {
         })
     }
 
+    #[cfg(test)]
     pub fn is_adblock_disabled_for_url(&self, url_or_host: &str) -> bool {
+        self.is_adblock_disabled_for_url_with_privacy(url_or_host, false)
+    }
+
+    pub fn is_adblock_disabled_for_url_with_privacy(
+        &self,
+        url_or_host: &str,
+        is_private: bool,
+    ) -> bool {
         if !self.adblock_enabled.get() {
             return true;
         }
-        Self::host_matches_list(url_or_host, &self.adblock_disabled_domains.borrow())
+        if Self::host_matches_list(url_or_host, &self.adblock_disabled_domains.borrow()) {
+            return true;
+        }
+        is_private
+            && Self::host_matches_list(url_or_host, &self.private_adblock_disabled_domains.borrow())
     }
 
     /// Returns per-site `(disable_adblock, disable_fingerprint)` exception flags purely from
@@ -295,7 +318,12 @@ impl BrowserEngine {
             return (false, false);
         }
         let disable_adblock =
-            Self::host_matches_list(url_or_host, &self.adblock_disabled_domains.borrow());
+            Self::host_matches_list(url_or_host, &self.adblock_disabled_domains.borrow())
+                || (is_private
+                    && Self::host_matches_list(
+                        url_or_host,
+                        &self.private_adblock_disabled_domains.borrow(),
+                    ));
         let disable_fp = Self::host_matches_list(url_or_host, &self.fp_disabled_domains.borrow())
             || (is_private
                 && Self::host_matches_list(
@@ -339,5 +367,146 @@ impl BrowserEngine {
             }
         }
         self.rebuild_user_scripts();
+    }
+
+    /// Updates ephemeral (session-only) per-site Take Shield overrides for private browsing.
+    /// Never writes to SQLite; cleared automatically on `wipe_ephemeral_network`.
+    pub fn set_private_site_exception<F: FnOnce() + 'static>(
+        &self,
+        domain: &str,
+        disable_adblock: bool,
+        disable_fingerprint: bool,
+        on_done: Option<F>,
+    ) {
+        let norm = crate::storage::database::BrowserDatabase::normalize_exception_domain(domain);
+        if norm.is_empty()
+            || !crate::storage::database::BrowserDatabase::is_valid_exception_domain(&norm)
+        {
+            if let Some(done) = on_done {
+                done();
+            }
+            return;
+        }
+
+        {
+            let mut fp_list = self.private_fp_disabled_domains.borrow_mut();
+            if disable_fingerprint {
+                if !fp_list.contains(&norm) {
+                    fp_list.push(norm.clone());
+                }
+            } else {
+                fp_list.retain(|d| d != &norm);
+            }
+        }
+
+        {
+            let mut ab_list = self.private_adblock_disabled_domains.borrow_mut();
+            if disable_adblock {
+                if !ab_list.contains(&norm) {
+                    ab_list.push(norm);
+                }
+            } else {
+                ab_list.retain(|d| d != &norm);
+            }
+        }
+
+        self.rebuild_user_scripts();
+        self.rebuild_private_content_filter(on_done);
+    }
+
+    /// Compiles and attaches a private-session-only content filter in a temporary directory
+    /// so private site exceptions never leak to normal browsing or persist on disk.
+    pub fn rebuild_private_content_filter<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
+        if self.private_adblock_disabled_domains.borrow().is_empty() {
+            self.reset_private_content_filter();
+            if let Some(done) = on_done {
+                done();
+            }
+            return;
+        }
+
+        static EMBEDDED_DEFAULT_RULES: &str =
+            include_str!("../../../resources/filters/default_rules.json");
+
+        let mut merged = self.adblock_disabled_domains.borrow().clone();
+        for dom in self.private_adblock_disabled_domains.borrow().iter() {
+            if !merged.contains(dom) {
+                merged.push(dom.clone());
+            }
+        }
+        let exception_domains = Self::normalized_adblock_domains(&merged);
+
+        if let Some(prev) = self.private_filter_cancellable.borrow_mut().take() {
+            prev.cancel();
+        }
+        let cancellable = gio::Cancellable::new();
+        *self.private_filter_cancellable.borrow_mut() = Some(cancellable.clone());
+
+        let filter_dir =
+            std::env::temp_dir().join(format!("takeweb-private-filters-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&filter_dir);
+        let store = UserContentFilterStore::new(&filter_dir.to_string_lossy());
+        let rules_bytes =
+            Self::build_content_filter_bytes(EMBEDDED_DEFAULT_RULES, &exception_domains);
+
+        // Detach shared normal filter from private UCMs before attaching private filter
+        if let Some(shared) = self.content_filter.borrow().as_ref() {
+            self.private_work_user_content_manager.remove_filter(shared);
+            self.private_hardened_user_content_manager
+                .remove_filter(shared);
+        }
+
+        let target = FilterTarget {
+            slot: self.private_content_filter.clone(),
+            ucms: vec![
+                self.private_work_user_content_manager.clone(),
+                self.private_hardened_user_content_manager.clone(),
+            ],
+            adblock_on: self.adblock_enabled.get(),
+            pending: self.filter_saves_pending.clone(),
+        };
+
+        target.pending.set(target.pending.get() + 1);
+        store.save(
+            "take_private_filters",
+            &rules_bytes,
+            Some(&cancellable),
+            move |result| {
+                target.pending.set(target.pending.get().saturating_sub(1));
+                match result {
+                    Ok(filter) => {
+                        target.attach(filter);
+                    }
+                    Err(err) => {
+                        log::warn!("Could not compile private content blocker rules: {err}");
+                    }
+                }
+                if let Some(done) = on_done {
+                    done();
+                }
+            },
+        );
+    }
+
+    pub(super) fn reset_private_content_filter(&self) {
+        if let Some(prev) = self.private_filter_cancellable.borrow_mut().take() {
+            prev.cancel();
+        }
+        if let Some(old_priv) = self.private_content_filter.borrow_mut().take() {
+            self.private_work_user_content_manager
+                .remove_filter(&old_priv);
+            self.private_hardened_user_content_manager
+                .remove_filter(&old_priv);
+        }
+        if self.adblock_enabled.get() {
+            if let Some(shared) = self.content_filter.borrow().as_ref() {
+                self.private_work_user_content_manager.add_filter(shared);
+                self.private_hardened_user_content_manager
+                    .add_filter(shared);
+            }
+        }
+        let filter_dir =
+            std::env::temp_dir().join(format!("takeweb-private-filters-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&filter_dir);
     }
 }

@@ -102,6 +102,10 @@
     "new_tab_tooltip": "New Tab (Ctrl+T)",
     "tabs_overview_tooltip": "Tab Overview (Ctrl+Shift+O)",
     "edit_bookmark_tooltip": "Edit Bookmark (Ctrl+D)",
+    "search_engine_picker_tooltip": "Choose search engine for one-off query",
+    "one_off_search_title": "One-off Search",
+    "one_off_search_subtitle": "Search with for this query:",
+    "default_engine_badge": "Default",
     "stop_loading": "Stop Loading"
   },
   "tab": {

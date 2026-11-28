@@ -29,6 +29,7 @@ use super::header_bar::BrowserHeaderBar;
 use super::history_popover::HistoryPopover;
 use super::omnibox_popup::OmniboxPopup;
 use super::permission_bar::PermissionBar;
+use super::search_engine_popover::SearchEnginePopover;
 use super::shield_popover::ShieldPopover;
 use super::sidebar::BrowserSidebar;
 use super::tab::BrowserTab;
@@ -148,6 +149,8 @@ pub(crate) struct Inner {
     pub(super) download_manager: Rc<DownloadManager>,
     pub(super) downloads_popover: Rc<DownloadsPopover>,
     pub(super) shield_popover: Rc<ShieldPopover>,
+    pub(super) search_engine_popover: Rc<SearchEnginePopover>,
+    pub(super) one_off_search_engine: RefCell<Option<String>>,
     pub(super) translate_popover: Rc<TranslatePopover>,
     pub(super) translate_download_cancellable: RefCell<Option<gio::Cancellable>>,
     pub(super) translator_view: RefCell<Option<webkit6::WebView>>,
@@ -210,8 +213,9 @@ thread_local! {
 }
 
 impl BrowserWindow {
+    #[cfg(test)]
     pub fn is_dangerous_system_dir(p: &std::path::Path) -> bool {
-        Inner::is_dangerous_system_dir(p)
+        DownloadManager::is_dangerous_system_dir(p)
     }
 
     pub fn new(
@@ -434,9 +438,13 @@ impl BrowserWindow {
         let omnibox_popup = OmniboxPopup::new(&header.address_capsule);
 
         let shield_popover = ShieldPopover::new();
+        let search_engine_popover = SearchEnginePopover::new();
         header
             .security_button
-            .set_popover(Some(shield_popover.popover()));
+            .set_popover(Some(search_engine_popover.popover()));
+        header
+            .security_button
+            .set_tooltip_text(Some(crate::i18n::tr("header.search_engine_picker_tooltip")));
 
         let translate_popover = TranslatePopover::new();
         header
@@ -590,6 +598,8 @@ impl BrowserWindow {
             download_manager,
             downloads_popover,
             shield_popover: Rc::clone(&shield_popover),
+            search_engine_popover: Rc::clone(&search_engine_popover),
+            one_off_search_engine: RefCell::new(None),
             translate_popover: Rc::clone(&translate_popover),
             translate_download_cancellable: RefCell::new(None),
             translator_view: RefCell::new(None),
@@ -816,14 +826,8 @@ impl BrowserWindow {
             });
         }
 
-        if !is_test_suite {
-            let weak_update = Rc::downgrade(&inner);
-            glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
-                if let Some(this) = weak_update.upgrade() {
-                    this.check_for_updates(false);
-                }
-            });
-        }
+        // Update checks are strictly manual (Settings -> Check for updates) so TakeWeb
+        // never initiates background network connections on startup.
 
         Self { inner }
     }
@@ -910,7 +914,11 @@ impl BrowserWindow {
 
 impl Inner {
     pub(crate) fn apply_gtk_theme_mode(&self, mode: &str) {
-        let normalized = if mode == "system" { "system" } else { "takeweb" };
+        let normalized = if mode == "system" {
+            "system"
+        } else {
+            "takeweb"
+        };
         BrowserWindow::apply_gtk_theme_mode_static(normalized);
         *self.gtk_theme_mode.borrow_mut() = normalized.to_string();
         if normalized == "system" {
@@ -1081,31 +1089,6 @@ impl Inner {
             }
         }
     }
-
-    pub(crate) fn is_dangerous_system_dir(p: &std::path::Path) -> bool {
-        let dangerous_roots = [
-            "/",
-            "/bin",
-            "/sbin",
-            "/usr",
-            "/usr/bin",
-            "/usr/sbin",
-            "/etc",
-            "/root",
-            "/proc",
-            "/sys",
-            "/dev",
-            "/boot",
-            "/lib",
-            "/lib64",
-            "/var/run",
-            "/run",
-        ];
-        let path_str = p.to_string_lossy();
-        dangerous_roots
-            .iter()
-            .any(|&r| path_str == r || path_str == format!("{r}/"))
-    }
 }
 
 #[cfg(test)]
@@ -1134,6 +1117,15 @@ mod tests {
         ));
         assert!(BrowserWindow::is_dangerous_system_dir(
             std::path::Path::new("/var/run")
+        ));
+        assert!(BrowserWindow::is_dangerous_system_dir(
+            std::path::Path::new("/etc/cron.d")
+        ));
+        assert!(BrowserWindow::is_dangerous_system_dir(
+            std::path::Path::new("/usr/local/bin")
+        ));
+        assert!(BrowserWindow::is_dangerous_system_dir(
+            std::path::Path::new("/home/user/../../etc")
         ));
 
         assert!(!BrowserWindow::is_dangerous_system_dir(

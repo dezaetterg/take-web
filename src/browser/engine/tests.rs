@@ -92,6 +92,14 @@ fn test_url_resolution_with_various_engines() {
         "https://www.qwant.com/?q=arch+linux"
     );
     assert_eq!(
+        BrowserEngine::resolve_url_with_engine("arch linux", "perplexity"),
+        "https://www.perplexity.ai/search?q=arch+linux"
+    );
+    assert!(
+        BrowserEngine::resolve_url_with_engine("arch linux", "wikipedia")
+            .contains("wikipedia.org/wiki/Special:Search?search=arch+linux")
+    );
+    assert_eq!(
         BrowserEngine::resolve_url_with_engine("arch linux", "duckduckgo"),
         "https://duckduckgo.com/?q=arch+linux&kl=us-en"
     );
@@ -227,21 +235,15 @@ fn test_engine_webkit_profiles_and_sessions() {
     use gtk4::prelude::DisplayExt;
 
     if gtk4::init().is_err() {
-        eprintln!(
-            "Skipping test_engine_webkit_profiles_and_sessions: no GDK display available"
-        );
+        eprintln!("Skipping test_engine_webkit_profiles_and_sessions: no GDK display available");
         return;
     }
     let Some(display) = gtk4::gdk::Display::default() else {
-        eprintln!(
-            "Skipping test_engine_webkit_profiles_and_sessions: missing default GDK display"
-        );
+        eprintln!("Skipping test_engine_webkit_profiles_and_sessions: missing default GDK display");
         return;
     };
     if let Err(err) = display.prepare_gl() {
-        eprintln!(
-            "Skipping test_engine_webkit_profiles_and_sessions: GDK GL unavailable ({err})"
-        );
+        eprintln!("Skipping test_engine_webkit_profiles_and_sessions: GDK GL unavailable ({err})");
         return;
     }
 
@@ -339,18 +341,14 @@ fn test_engine_webkit_profiles_and_sessions() {
 
     engine.add_private_fp_exception("facebook.com");
     assert!(!engine.is_fingerprint_disabled_for_url("https://www.facebook.com/"));
-    assert!(
-        engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true)
-    );
+    assert!(engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true));
     assert_eq!(
         engine.settings_for_uri_with_privacy("https://www.facebook.com/", true),
         &engine.compat_settings
     );
 
     engine.wipe_ephemeral_network();
-    assert!(
-        !engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true)
-    );
+    assert!(!engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true));
 
     let startup_cfg = StartupPrivacyConfig {
         adblock_enabled: false,
@@ -367,8 +365,7 @@ fn test_engine_webkit_profiles_and_sessions() {
             created_at: 0,
         }],
     };
-    let batched =
-        BrowserEngine::with_startup_privacy(BrowserProfile::Hardened, true, startup_cfg);
+    let batched = BrowserEngine::with_startup_privacy(BrowserProfile::Hardened, true, startup_cfg);
     assert!(batched.is_strict_fingerprint_enabled());
     assert!(batched.is_standardize_language_enabled());
     assert!(!batched.is_https_only());

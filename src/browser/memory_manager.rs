@@ -496,7 +496,7 @@ impl MemoryManager {
     fn hibernate_tab_internal(
         id: u64,
         view: &WebView,
-        uri_str: &str,
+        _uri_str: &str,
         discard_cb: &RefCell<Option<DiscardTabCallback>>,
     ) -> bool {
         let cb = discard_cb.borrow().clone();
@@ -509,9 +509,7 @@ impl MemoryManager {
         };
         if ok {
             crate::browser::performance::trim_process_memory();
-            log::info!(
-                "MemoryManager: Tab id={id} ({uri_str}) -> Deep Hibernation (Tab Discarded)"
-            );
+            log::debug!("MemoryManager: Tab id={id} -> Deep Hibernation (Tab Discarded)");
         }
         ok
     }
@@ -527,8 +525,10 @@ impl MemoryManager {
         }
 
         match prev_state {
-            TabSuspensionState::ParkedInPageCache { saved_url } => {
-                log::info!("MemoryManager: Instantly resuming tab id={id} from sleep ({saved_url}) without reload");
+            TabSuspensionState::ParkedInPageCache { .. } => {
+                log::debug!(
+                    "MemoryManager: Instantly resuming tab id={id} from sleep without reload"
+                );
                 let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(e.dataset.__mem_paused==='1'){delete e.dataset.__mem_paused;e.play().catch(()=>{});}});window.dispatchEvent(new Event('resize'));}catch(e){}";
                 view.evaluate_javascript(
                     script,
@@ -543,9 +543,7 @@ impl MemoryManager {
                 scroll_x,
                 scroll_y,
             } => {
-                log::info!(
-                    "MemoryManager: Restoring hibernated tab id={id} -> reloading {saved_url}"
-                );
+                log::debug!("MemoryManager: Restoring hibernated tab id={id}");
                 view.load_uri(&saved_url);
                 if scroll_x > 0 || scroll_y > 0 {
                     let js = format!("window.scrollTo({scroll_x}, {scroll_y});");
@@ -578,7 +576,7 @@ impl MemoryManager {
                     None::<&gtk4::gio::Cancellable>,
                     |_| {},
                 );
-                log::info!("MemoryManager: Tab id={id} resumed from Light Suspend");
+                log::debug!("MemoryManager: Tab id={id} resumed from Light Suspend");
             }
             TabSuspensionState::Active => {}
         }

@@ -191,7 +191,7 @@ impl BrowserTab {
         page.set_title(&title);
 
         let domain = crate::browser::favicon::FaviconManager::extract_domain(url);
-        let cached_fav = if !domain.is_empty() {
+        let cached_fav = if !is_private && !domain.is_empty() {
             crate::browser::favicon::FaviconManager::global().get_cached(&domain)
         } else {
             None
@@ -555,9 +555,11 @@ impl BrowserTab {
                         }
                     };
                     if should_retry {
-                        log::info!(
-                            "Auto-retrying transient load failure for '{failing_uri}': {error} ({domain}:{code})"
-                        );
+                        if !is_private {
+                            log::info!(
+                                "Auto-retrying transient load failure for '{failing_uri}': {error} ({domain}:{code})"
+                            );
+                        }
                         let view_retry = view.clone();
                         let uri_retry = failing_uri.to_string();
                         glib::timeout_add_local_once(
@@ -570,7 +572,11 @@ impl BrowserTab {
                     }
                 }
 
-                log::warn!("Load failed for '{failing_uri}': {error} ({domain}:{code})");
+                if is_private {
+                    log::warn!("Load failed in private tab: {error} ({domain}:{code})");
+                } else {
+                    log::warn!("Load failed for '{failing_uri}': {error} ({domain}:{code})");
+                }
                 page.set_loading(false);
                 let html = crate::browser::error_page::render_error_page(failing_uri, error);
                 err_pend_fail.set(true);

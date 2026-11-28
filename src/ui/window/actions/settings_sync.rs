@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use webkit6::prelude::*;
 
-use super::super::{set_sidebar_visible, BrowserWindow, Inner};
+use super::super::{set_sidebar_visible, Inner};
 
 impl Inner {
     pub(crate) fn sync_site_exceptions_to_engine<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
@@ -26,7 +26,11 @@ impl Inner {
     }
 
     pub(crate) fn on_setting_changed(self: &Rc<Self>, key: &str, value: &str) {
-        log::info!("Setting updated from WebKit: {key} = {value}");
+        if key == "download_dir" {
+            log::debug!("Setting updated from WebKit: download_dir");
+        } else {
+            log::debug!("Setting updated from WebKit: {key} = {value}");
+        }
 
         let is_known_key = matches!(
             key,
@@ -59,14 +63,29 @@ impl Inner {
                 | "default_search_engine"
                 | "startup_action"
                 | "privacy_level"
-                | "privacy_config"
                 | "ui_language"
                 | "delete_bergamot_model"
                 | "delete_all_bergamot_models"
                 | "set_site_privacy_exception"
         );
         if !is_known_key {
-            log::warn!("SECURITY ALERT: Rejected unknown setting key: {key}");
+            log::warn!("Rejected unknown setting key: {key}");
+            return;
+        }
+
+        if key == "download_dir" {
+            let path = std::path::PathBuf::from(value.trim());
+            if !crate::browser::DownloadManager::is_safe_download_dir(&path) {
+                log::warn!("Rejected invalid or dangerous download directory: {value}");
+                return;
+            }
+            if !self.download_manager.set_download_dir(Some(path)) {
+                return;
+            }
+            let _ = self.db.set_setting(key, value.trim());
+            if self.async_db.is_enabled() {
+                self.async_db.set_setting(key, value.trim());
+            }
             return;
         }
 
@@ -183,7 +202,11 @@ impl Inner {
                 self.apply_theme_setting_with_persist(value, false);
             }
             "gtk_theme_mode" => {
-                let mode = if value == "system" { "system" } else { "takeweb" };
+                let mode = if value == "system" {
+                    "system"
+                } else {
+                    "takeweb"
+                };
                 self.apply_gtk_theme_mode(mode);
                 self.refresh_settings_pages();
             }
@@ -215,16 +238,7 @@ impl Inner {
                 self.sidebar_default_visible.set(show);
                 set_sidebar_visible(&self.split_view, show);
             }
-            "download_dir" => {
-                let path = std::path::PathBuf::from(value);
-                if path.is_absolute() && !BrowserWindow::is_dangerous_system_dir(&path) {
-                    self.download_manager.set_download_dir(Some(path));
-                } else {
-                    log::warn!(
-                        "SECURITY ALERT: Rejected invalid or dangerous download directory: {value}"
-                    );
-                }
-            }
+            "download_dir" => {}
             "ask_download_location" => {
                 self.download_manager.set_ask_destination(value == "true");
             }

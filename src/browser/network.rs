@@ -182,18 +182,37 @@ impl NetworkManager {
     }
 
     /// Checks if a URL should be upgraded from `http://` to `https://`.
-    /// Localhost and loopback IPs are spared for developer testing.
+    /// Localhost, `.local`/`.lan`/`.internal` hosts, loopback, and private/link-local LAN IPs
+    /// are spared while lookalike domains such as `localhost.evil.com` are still upgraded.
     pub fn enforce_https_upgrade(url: &str) -> Option<String> {
         let trimmed = url.trim();
-        if let Some(rest) = trimmed.strip_prefix("http://") {
-            if !rest.starts_with("localhost")
-                && !rest.starts_with("127.0.0.1")
-                && !rest.starts_with("[::1]")
-            {
-                return Some(format!("https://{rest}"));
-            }
+        let rest = trimmed.strip_prefix("http://")?;
+        let parsed = url::Url::parse(trimmed).ok()?;
+        if parsed.scheme() != "http" {
+            return None;
         }
-        None
+        let is_local_or_lan = match parsed.host()? {
+            url::Host::Domain(domain) => {
+                let d = domain.trim_end_matches('.').to_ascii_lowercase();
+                d == "localhost"
+                    || d.ends_with(".localhost")
+                    || d.ends_with(".local")
+                    || d.ends_with(".lan")
+                    || d.ends_with(".internal")
+            }
+            url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+            url::Host::Ipv6(ip) => {
+                let seg0 = ip.segments()[0];
+                let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
+                let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+                ip.is_loopback() || is_unique_local || is_link_local
+            }
+        };
+        if is_local_or_lan {
+            None
+        } else {
+            Some(format!("https://{rest}"))
+        }
     }
 
     /// Calculates recursive directory size in bytes.
@@ -377,9 +396,22 @@ mod tests {
             NetworkManager::enforce_https_upgrade("http://apple.com/mac"),
             Some("https://apple.com/mac".to_string())
         );
-        // Spares localhost and loopbacks
+        // Must NOT exempt lookalike domains starting with "localhost"
+        assert_eq!(
+            NetworkManager::enforce_https_upgrade("http://localhost.evil.com/login"),
+            Some("https://localhost.evil.com/login".to_string())
+        );
+        // Spares localhost, .local, loopback, and private/link-local LAN IPs
         assert_eq!(
             NetworkManager::enforce_https_upgrade("http://localhost:3000"),
+            None
+        );
+        assert_eq!(
+            NetworkManager::enforce_https_upgrade("http://app.localhost:5173"),
+            None
+        );
+        assert_eq!(
+            NetworkManager::enforce_https_upgrade("http://printer.local/"),
             None
         );
         assert_eq!(
@@ -387,7 +419,27 @@ mod tests {
             None
         );
         assert_eq!(
+            NetworkManager::enforce_https_upgrade("http://127.0.0.2:8080"),
+            None
+        );
+        assert_eq!(
+            NetworkManager::enforce_https_upgrade("http://192.168.1.1/admin"),
+            None
+        );
+        assert_eq!(
+            NetworkManager::enforce_https_upgrade("http://10.0.0.5:8000/"),
+            None
+        );
+        assert_eq!(
+            NetworkManager::enforce_https_upgrade("http://172.16.0.1/"),
+            None
+        );
+        assert_eq!(
             NetworkManager::enforce_https_upgrade("http://[::1]:8080"),
+            None
+        );
+        assert_eq!(
+            NetworkManager::enforce_https_upgrade("http://[fe80::1]/"),
             None
         );
         // Already https or custom schemes

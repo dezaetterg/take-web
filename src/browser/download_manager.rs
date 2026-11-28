@@ -57,9 +57,57 @@ impl DownloadManager {
         *self.parent_window.borrow_mut() = win;
     }
 
-    /// Sets custom download directory from settings.
-    pub fn set_download_dir(&self, dir: Option<PathBuf>) {
-        *self.custom_download_dir.borrow_mut() = dir;
+    /// Returns true if `path` points to a sensitive system root or a directory inside one.
+    pub fn is_dangerous_system_dir(path: &Path) -> bool {
+        use std::path::Component;
+
+        let mut normalized = PathBuf::new();
+        for comp in path.components() {
+            match comp {
+                Component::RootDir => normalized.push("/"),
+                Component::Normal(seg) => normalized.push(seg),
+                Component::ParentDir => {
+                    normalized.pop();
+                }
+                Component::CurDir | Component::Prefix(_) => {}
+            }
+        }
+        if normalized == Path::new("/") {
+            return true;
+        }
+        let dangerous_prefixes = [
+            "/bin", "/sbin", "/usr", "/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/lib",
+            "/lib64", "/run", "/var/run",
+        ];
+        dangerous_prefixes
+            .iter()
+            .any(|prefix| normalized == Path::new(prefix) || normalized.starts_with(prefix))
+    }
+
+    /// Returns true if `path` is an absolute, non-system path safe for downloads.
+    pub fn is_safe_download_dir(path: &Path) -> bool {
+        path.is_absolute() && !Self::is_dangerous_system_dir(path)
+    }
+
+    /// Sets custom download directory from settings, rejecting relative or system paths.
+    pub fn set_download_dir(&self, dir: Option<PathBuf>) -> bool {
+        match dir {
+            Some(path) if Self::is_safe_download_dir(&path) => {
+                *self.custom_download_dir.borrow_mut() = Some(path);
+                true
+            }
+            Some(path) => {
+                log::warn!(
+                    "Rejected invalid or dangerous download directory: {}",
+                    path.display()
+                );
+                false
+            }
+            None => {
+                *self.custom_download_dir.borrow_mut() = None;
+                true
+            }
+        }
     }
 
     /// Sets whether to ask for destination location.

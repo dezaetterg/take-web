@@ -1,5 +1,5 @@
-use super::*;
 use super::schema::DEFAULT_FAVORITES;
+use super::*;
 use crate::storage::models::OmniboxItemType;
 use rusqlite::Result;
 
@@ -493,6 +493,36 @@ fn read_setting_readonly_works_without_schema_init() -> Result<()> {
         None
     );
     assert!(BrowserDatabase::read_setting_readonly(dir.join("nope.db"), "k").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn deleted_default_site_exceptions_do_not_resurrect_on_reopen() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("takeweb_db_exc_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp test dir");
+    let db_path = dir.join("exceptions_persist.db");
+    {
+        let db = BrowserDatabase::open(&db_path)?;
+        db.seed_defaults_once()?;
+        assert!(db
+            .get_site_privacy_exception("accounts.google.com")?
+            .is_some());
+        // User explicitly deletes the seeded OAuth exception
+        db.set_site_privacy_exception("accounts.google.com", false, false)?;
+        assert!(db
+            .get_site_privacy_exception("accounts.google.com")?
+            .is_none());
+    }
+    // Reopen database (runs init_schema + seed_defaults_once again)
+    {
+        let db = BrowserDatabase::open(&db_path)?;
+        db.seed_defaults_once()?;
+        assert!(db
+            .get_site_privacy_exception("accounts.google.com")?
+            .is_none());
+    }
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

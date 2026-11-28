@@ -1,6 +1,6 @@
-use rusqlite::{params, Result};
 #[cfg(test)]
 use rusqlite::OptionalExtension;
+use rusqlite::{params, Result};
 
 use super::super::models::Bookmark;
 use super::{is_favorites_folder, BrowserDatabase, FAVORITES_FOLDER, LEGACY_FAVORITES_FOLDER};

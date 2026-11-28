@@ -72,6 +72,7 @@ pub fn classify_tracker(url_str: &str) -> Option<(String, String)> {
                 "doubleclick.net",
                 "googleadservices.com",
                 "googlesyndication.com",
+                "googletagservices.com",
                 "2mdn.net",
                 "admob.com",
             ],
@@ -84,11 +85,32 @@ pub fn classify_tracker(url_str: &str) -> Option<(String, String)> {
             "Meta Pixel & Social",
         ),
         (
-            &["mc.yandex.ru", "an.yandex.ru", "awaps.yandex.net"],
+            &[
+                "mc.yandex.ru",
+                "mc.yandex.com",
+                "an.yandex.ru",
+                "awaps.yandex.net",
+            ],
             "mc.yandex.ru",
             "Yandex Metrika",
         ),
-        (&["hotjar.com"], "hotjar.com", "Hotjar Behavioral"),
+        (
+            &["hotjar.com", "hotjar.io"],
+            "hotjar.com",
+            "Hotjar Behavioral",
+        ),
+        (
+            &[
+                "fullstory.com",
+                "logrocket.io",
+                "logrocket.com",
+                "mouseflow.com",
+                "crazyegg.com",
+                "smartlook.com",
+            ],
+            "fullstory.com",
+            "Session Replay Telemetry",
+        ),
         (&["clarity.ms"], "clarity.ms", "Microsoft Clarity"),
         (
             &["criteo.com", "criteo.net"],
@@ -96,14 +118,26 @@ pub fn classify_tracker(url_str: &str) -> Option<(String, String)> {
             "Criteo Retargeting",
         ),
         (
-            &["scorecardresearch.com"],
+            &["scorecardresearch.com", "comscore.com"],
             "scorecardresearch.com",
             "ScorecardResearch",
         ),
         (
-            &["adnxs.com", "appnexus.com"],
+            &[
+                "adnxs.com",
+                "appnexus.com",
+                "rubiconproject.com",
+                "pubmatic.com",
+                "openx.net",
+                "casalemedia.com",
+                "smartadserver.com",
+                "adform.net",
+                "teads.tv",
+                "3lift.com",
+                "sharethrough.com",
+            ],
             "adnxs.com",
-            "AppNexus Ad Exchange",
+            "Programmatic Ad Exchange",
         ),
         (&["taboola.com"], "taboola.com", "Taboola Recommendations"),
         (
@@ -123,8 +157,25 @@ pub fn classify_tracker(url_str: &str) -> Option<(String, String)> {
             "segment.io",
             "Segment Telemetry",
         ),
-        (&["mixpanel.com"], "mixpanel.com", "Mixpanel Analytics"),
-        (&["amplitude.com"], "amplitude.com", "Amplitude Analytics"),
+        (
+            &[
+                "mixpanel.com",
+                "amplitude.com",
+                "posthog.com",
+                "heapanalytics.com",
+                "braze.com",
+                "appsflyer.com",
+                "adjust.com",
+                "branch.io",
+                "chartbeat.com",
+                "chartbeat.net",
+                "parsely.com",
+                "optimizely.com",
+                "abtasty.com",
+            ],
+            "mixpanel.com",
+            "Product & Attribution Telemetry",
+        ),
         (
             &["analytics.twitter.com", "ads-twitter.com"],
             "analytics.twitter.com",
@@ -134,26 +185,16 @@ pub fn classify_tracker(url_str: &str) -> Option<(String, String)> {
         (&["analytics.tiktok.com"], "tiktok.com", "TikTok Pixel"),
         (&["bat.bing.com"], "bing.com", "Microsoft Bing Ads"),
         (
-            &["newrelic.com", "nr-data.net"],
+            &[
+                "newrelic.com",
+                "nr-data.net",
+                "bugsnag.com",
+                "browser-intake-datadoghq.com",
+            ],
             "newrelic.com",
-            "New Relic Telemetry",
+            "New Relic & APM Telemetry",
         ),
         (&["sentry.io"], "sentry.io", "Sentry Telemetry"),
-        (
-            &["trackersimulator.org"],
-            "trackersimulator.org",
-            "EFF Tracking Ads Simulation",
-        ),
-        (
-            &["eviltracker.net"],
-            "eviltracker.net",
-            "EFF Invisible Tracker Simulation",
-        ),
-        (
-            &["do-not-tracker.org"],
-            "do-not-tracker.org",
-            "EFF DNT Test Simulation",
-        ),
     ];
 
     for (patterns, domain, rule) in trackers {
@@ -224,17 +265,17 @@ mod tests {
             ))
         );
         assert_eq!(
-            classify_tracker("https://trackersimulator.org/banner.js"),
+            classify_tracker("https://rs.fullstory.com/rec/bundle"),
             Some((
-                "trackersimulator.org".to_string(),
-                "EFF Tracking Ads Simulation".to_string()
+                "fullstory.com".to_string(),
+                "Session Replay Telemetry".to_string()
             ))
         );
         assert_eq!(
-            classify_tracker("https://eviltracker.net/pixel.gif"),
+            classify_tracker("https://ib.adnxs.com/ut/v3"),
             Some((
-                "eviltracker.net".to_string(),
-                "EFF Invisible Tracker Simulation".to_string()
+                "adnxs.com".to_string(),
+                "Programmatic Ad Exchange".to_string()
             ))
         );
         assert_eq!(classify_tracker("https://github.com/rust-lang/rust"), None);

@@ -56,10 +56,7 @@ pub fn parse_meminfo_total_mb(meminfo: &str) -> Option<u64> {
 
 /// Dynamic WebKit memory pressure plan based on physical RAM and memory pressure:
 /// Returns (limit_mb, conservative_threshold, strict_threshold, kill_threshold).
-pub fn calculate_memory_pressure_plan(
-    total_ram_mb: u64,
-    is_low_mem: bool,
-) -> (u32, f64, f64, f64) {
+pub fn calculate_memory_pressure_plan(total_ram_mb: u64, is_low_mem: bool) -> (u32, f64, f64, f64) {
     if total_ram_mb <= 4096 || is_low_mem {
         // Systems with <= 4GB RAM or low available RAM: cap at 256 MB, trim aggressively
         (256, 0.35, 0.55, 0.85)

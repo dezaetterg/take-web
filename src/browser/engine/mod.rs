@@ -12,10 +12,10 @@ use super::network::NetworkManager;
 use super::profile::BrowserProfile;
 use super::scheme_handler;
 
-pub mod fontconfig;
-pub mod url_resolver;
 pub(super) mod content_filter;
+pub mod fontconfig;
 pub(super) mod settings_bridge;
+pub mod url_resolver;
 pub(super) mod user_scripts;
 
 #[cfg(test)]
@@ -30,9 +30,9 @@ pub type TrackerCallback = Rc<dyn Fn(&str, &str, bool)>;
 pub type FingerprintCallback = Rc<dyn Fn(&str, u64, bool)>;
 pub type SettingsChangeCallback = Rc<dyn Fn(&str, &str)>;
 pub type TranslateIpcCallback = Rc<dyn Fn(&str)>;
-pub type ReaderModeCallback = Rc<dyn Fn(bool, &str)>;
+pub type ReaderModeCallback = Rc<dyn Fn(bool, &str, Option<&str>, Option<u32>, bool)>;
 pub type ActionCallback = Rc<dyn Fn(&str)>;
-pub type MediaIpcCallback = Rc<dyn Fn(&str, &str, &str, &str, Option<f64>, Option<bool>)>;
+pub type MediaIpcCallback = Rc<dyn Fn(&str, &str, &str, &str, Option<f64>, Option<bool>, bool)>;
 pub type EphemeralSessionCallback = Rc<dyn Fn(&webkit6::NetworkSession)>;
 
 /// Dedicated isolated world name for TakeWeb internal IPC, media listeners, and extensions.
@@ -81,6 +81,7 @@ pub struct BrowserEngine {
     pub(super) private_work_user_content_manager: UserContentManager,
     pub(super) private_hardened_user_content_manager: UserContentManager,
     pub(super) content_filter: Rc<RefCell<Option<UserContentFilter>>>,
+    pub(super) private_content_filter: Rc<RefCell<Option<UserContentFilter>>>,
     pub(super) tracker_callback: Rc<RefCell<Option<TrackerCallback>>>,
     pub(super) fingerprint_callback: Rc<RefCell<Option<FingerprintCallback>>>,
     pub(super) settings_callback: Rc<RefCell<Option<SettingsChangeCallback>>>,
@@ -94,7 +95,7 @@ pub struct BrowserEngine {
     pub(super) action_token: String,
     pub(super) session_secret: String,
     pub(super) test_mode: bool,
-    pub(super) adblock_enabled: std::cell::Cell<bool>,
+    pub(super) adblock_enabled: Rc<std::cell::Cell<bool>>,
     pub(super) anti_fp_enabled: Rc<std::cell::Cell<bool>>,
     pub(super) strict_fp_enabled: Rc<std::cell::Cell<bool>>,
     pub(super) standardize_language_enabled: Rc<std::cell::Cell<bool>>,
@@ -104,13 +105,18 @@ pub struct BrowserEngine {
     pub(super) fp_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) private_fp_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) adblock_disabled_domains: Rc<RefCell<Vec<String>>>,
+    pub(super) private_adblock_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) filter_cancellable: RefCell<Option<gio::Cancellable>>,
+    pub(super) private_filter_cancellable: RefCell<Option<gio::Cancellable>>,
     pub(super) filter_saves_pending: Rc<std::cell::Cell<usize>>,
 }
 
 impl Drop for BrowserEngine {
     fn drop(&mut self) {
         if let Some(cancellable) = self.filter_cancellable.borrow_mut().take() {
+            cancellable.cancel();
+        }
+        if let Some(cancellable) = self.private_filter_cancellable.borrow_mut().take() {
             cancellable.cancel();
         }
         // Drain any in-flight UserContentFilterStore::save GTasks so GLib invokes
@@ -162,9 +168,16 @@ impl BrowserEngine {
             "WebProcess memory pressure configured: limit={wp_limit_mb}MB, cons={wp_cons:.2}, strict={wp_strict:.2}, kill={wp_kill:.2}, poll=2s"
         );
 
-        // DocumentBrowser cache model provides optimal RAM economy while keeping Back/Forward PageCache.
-        // It prevents gigabytes of uncompressed raster textures from bloating auxiliary processes.
-        web_context.set_cache_model(CacheModel::DocumentBrowser);
+        // When Back/Forward PageCache is disabled (default), use DocumentViewer to keep WebKit's
+        // dead resource/decoded-data cache minimal (note: upstream WebKitGTK PSON still retains
+        // active cross-origin WebKitWebProcess instances per BrowsingContextGroup, as WebKitGTK
+        // 6.0 exposes no public API to evict them without unsafe internal symbols or process kills).
+        let initial_cache_model = if Self::page_cache_enabled_from_env() {
+            CacheModel::DocumentBrowser
+        } else {
+            CacheModel::DocumentViewer
+        };
+        web_context.set_cache_model(initial_cache_model);
 
         // Internal pages are served from memory over `take://`; no file:// access needed.
         scheme_handler::register(&web_context);
@@ -264,6 +277,7 @@ impl BrowserEngine {
         }
 
         let content_filter = Rc::new(RefCell::new(None));
+        let private_content_filter = Rc::new(RefCell::new(None));
         let (fp_disabled, adblock_disabled) =
             Self::partition_privacy_exceptions(&config.exceptions);
         let engine = Self {
@@ -279,6 +293,7 @@ impl BrowserEngine {
             private_work_user_content_manager,
             private_hardened_user_content_manager,
             content_filter,
+            private_content_filter,
             tracker_callback: Rc::new(RefCell::new(None)),
             fingerprint_callback: Rc::new(RefCell::new(None)),
             settings_callback: Rc::new(RefCell::new(None)),
@@ -292,7 +307,7 @@ impl BrowserEngine {
             action_token,
             session_secret,
             test_mode,
-            adblock_enabled: std::cell::Cell::new(config.adblock_enabled),
+            adblock_enabled: Rc::new(std::cell::Cell::new(config.adblock_enabled)),
             anti_fp_enabled: Rc::new(std::cell::Cell::new(config.anti_fp_enabled)),
             strict_fp_enabled: Rc::new(std::cell::Cell::new(config.strict_fp_enabled)),
             standardize_language_enabled: Rc::new(std::cell::Cell::new(
@@ -304,7 +319,9 @@ impl BrowserEngine {
             fp_disabled_domains: Rc::new(RefCell::new(fp_disabled)),
             private_fp_disabled_domains: Rc::new(RefCell::new(Vec::new())),
             adblock_disabled_domains: Rc::new(RefCell::new(adblock_disabled)),
+            private_adblock_disabled_domains: Rc::new(RefCell::new(Vec::new())),
             filter_cancellable: RefCell::new(None),
+            private_filter_cancellable: RefCell::new(None),
             filter_saves_pending: Rc::new(std::cell::Cell::new(0)),
         };
         engine.rebuild_user_scripts();
@@ -375,80 +392,18 @@ impl BrowserEngine {
             .unwrap_or(false)
     }
 
-    /// Sends a non-critical memory pressure notification through WebKitGTK's
-    /// `WTF::MemoryPressureHandler::releaseMemory(Critical::No, Synchronous::No)`
-    /// (falling back to `triggerMemoryPressureEvent(false)`) so WebKit evicts stale
-    /// cross-site processes from `WebProcessCache` without reloading open live tabs.
+    /// Safely triggers memory pressure relief, flushes `WebProcessCache` capacity via the
+    /// public `WebContext::set_cache_model` API, and trims process heap arenas.
+    ///
+    /// Avoids calling unexported private C++ WTF symbols via `dlsym`, which can
+    /// invalidate WebKitGTK's internal render tree / GTK snapshot state and cause SEGV.
     #[cfg(target_os = "linux")]
     pub fn trigger_webkit_memory_pressure_relief(&self) -> bool {
-        if !gtk4::glib::MainContext::default().is_owner() {
-            return false;
+        if !Self::page_cache_enabled_from_env() {
+            self.web_context.set_cache_model(CacheModel::DocumentViewer);
         }
-        use std::ffi::c_void;
-        use std::os::raw::{c_char, c_int};
-        use std::sync::OnceLock;
-
-        type SingletonFn = unsafe extern "C" fn() -> *mut c_void;
-        type ReleaseMemoryFn = unsafe extern "C" fn(*mut c_void, c_int, c_int);
-        type TriggerEventFn = unsafe extern "C" fn(*mut c_void, bool);
-
-        struct ResolvedSymbols {
-            singleton: SingletonFn,
-            release_memory: Option<ReleaseMemoryFn>,
-            trigger_event: Option<TriggerEventFn>,
-        }
-
-        static SYMBOLS: OnceLock<Option<ResolvedSymbols>> = OnceLock::new();
-        let Some(syms) = SYMBOLS
-            .get_or_init(|| unsafe {
-                extern "C" {
-                    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-                }
-                let singleton_ptr = dlsym(
-                    std::ptr::null_mut(),
-                    c"_ZN3WTF21MemoryPressureHandler9singletonEv".as_ptr(),
-                );
-                if singleton_ptr.is_null() {
-                    return None;
-                }
-                let rel_ptr = dlsym(
-                    std::ptr::null_mut(),
-                    c"_ZN3WTF21MemoryPressureHandler13releaseMemoryENS_8CriticalENS_11SynchronousE"
-                        .as_ptr(),
-                );
-                let trig_ptr = dlsym(
-                    std::ptr::null_mut(),
-                    c"_ZN3WTF21MemoryPressureHandler26triggerMemoryPressureEventEb".as_ptr(),
-                );
-                Some(ResolvedSymbols {
-                    singleton: std::mem::transmute::<*mut c_void, SingletonFn>(singleton_ptr),
-                    release_memory: (!rel_ptr.is_null())
-                        .then(|| std::mem::transmute::<*mut c_void, ReleaseMemoryFn>(rel_ptr)),
-                    trigger_event: (!trig_ptr.is_null())
-                        .then(|| std::mem::transmute::<*mut c_void, TriggerEventFn>(trig_ptr)),
-                })
-            })
-            .as_ref()
-        else {
-            return false;
-        };
-
-        unsafe {
-            let handler = (syms.singleton)();
-            if handler.is_null() {
-                return false;
-            }
-            if let Some(release_memory) = syms.release_memory {
-                // Critical::No (0), Synchronous::No (0) bypasses triggerMemoryPressureEvent's hold-off timer.
-                release_memory(handler, 0, 0);
-                return true;
-            }
-            if let Some(trigger_event) = syms.trigger_event {
-                trigger_event(handler, false);
-                return true;
-            }
-            false
-        }
+        crate::browser::performance::trim_process_memory();
+        true
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -462,17 +417,19 @@ impl BrowserEngine {
             self.web_context.set_cache_model(CacheModel::DocumentViewer);
             self.web_settings.set_enable_page_cache(false);
             self.compat_settings.set_enable_page_cache(false);
-            if self.trigger_webkit_memory_pressure_relief() {
-                log::info!("engine: evicted WebProcessCache via MemoryPressureHandler");
-            }
+            let _ = self.trigger_webkit_memory_pressure_relief();
         } else {
             let page_cache = Self::page_cache_enabled_from_env();
-            self.web_context
-                .set_cache_model(CacheModel::DocumentBrowser);
+            let model = if page_cache {
+                CacheModel::DocumentBrowser
+            } else {
+                CacheModel::DocumentViewer
+            };
+            self.web_context.set_cache_model(model);
             self.web_settings.set_enable_page_cache(page_cache);
             self.compat_settings.set_enable_page_cache(page_cache);
         }
-        log::info!("engine: cache_model updated (low_mem={low_mem})");
+        log::debug!("engine: cache_model updated (low_mem={low_mem})");
     }
 
     /// Returns the session-scoped secret IPC token required for first-party IPC communications.
@@ -558,11 +515,26 @@ impl BrowserEngine {
             }
         }
         *self.ephemeral_network_manager.borrow_mut() = None;
-        let had_private_exceptions = !self.private_fp_disabled_domains.borrow().is_empty();
-        if had_private_exceptions {
+        let had_private_fp = !self.private_fp_disabled_domains.borrow().is_empty();
+        let had_private_adblock = !self.private_adblock_disabled_domains.borrow().is_empty();
+        if had_private_fp {
             self.private_fp_disabled_domains.borrow_mut().clear();
+        }
+        if had_private_adblock {
+            self.private_adblock_disabled_domains.borrow_mut().clear();
+            self.reset_private_content_filter();
+        }
+        if had_private_fp || had_private_adblock {
             self.rebuild_user_scripts();
         }
+    }
+
+    /// Returns the ephemeral `NetworkSession` if a private session is active.
+    pub fn ephemeral_session(&self) -> Option<webkit6::NetworkSession> {
+        self.ephemeral_network_manager
+            .borrow()
+            .as_ref()
+            .map(|nm| nm.session().clone())
     }
 
     pub fn create_web_view(&self) -> WebView {
@@ -632,17 +604,19 @@ impl BrowserEngine {
 
         // Network-level header sanitization for Hardened profile and WebKit Content Filter failure tracking
         let profile_ref = self.profile.clone();
+        let adblock_enabled_ref = self.adblock_enabled.clone();
         let anti_fp_ref = self.anti_fp_enabled.clone();
         let standardize_lang_ref = self.standardize_language_enabled.clone();
         let fp_disabled_ref = self.fp_disabled_domains.clone();
         let private_fp_disabled_ref = self.private_fp_disabled_domains.clone();
         let adblock_disabled_ref = self.adblock_disabled_domains.clone();
+        let private_adblock_disabled_ref = self.private_adblock_disabled_domains.clone();
         let tracker_cb_slot = self.tracker_callback.clone();
         view.connect_resource_load_started(move |view, resource, request| {
             let profile = *profile_ref.borrow();
             let want_fp = profile.enables_anti_fingerprinting() && anti_fp_ref.get();
             let want_lang_spoof = standardize_lang_ref.get();
-            let want_adblock = profile.enables_content_blocker();
+            let want_adblock = profile.enables_content_blocker() && adblock_enabled_ref.get();
             if !want_fp && !want_lang_spoof && !want_adblock {
                 return;
             }
@@ -682,15 +656,30 @@ impl BrowserEngine {
             if want_adblock && !req_uri.is_empty() {
                 let adblock_excepted = {
                     let list = adblock_disabled_ref.borrow();
-                    !list.is_empty() && Self::host_matches_list(host_to_check, &list)
+                    let matches_persistent =
+                        !list.is_empty() && Self::host_matches_list(host_to_check, &list);
+                    if matches_persistent {
+                        true
+                    } else if is_ephemeral {
+                        let priv_list = private_adblock_disabled_ref.borrow();
+                        !priv_list.is_empty() && Self::host_matches_list(host_to_check, &priv_list)
+                    } else {
+                        false
+                    }
                 };
                 if !adblock_excepted {
                     let uri_str = req_uri;
                     let cb_slot = tracker_cb_slot.clone();
+                    let adblock_flag = adblock_enabled_ref.clone();
                     resource.connect_failed(move |_res, error| {
+                        if !adblock_flag.get() {
+                            return;
+                        }
                         let err_msg = error.message();
                         let err_lower = err_msg.to_lowercase();
-                        if err_lower.contains("cancelled") || err_lower.contains("blocked") {
+                        // Only count actual WebKit content-blocker rejections — never user-cancelled
+                        // navigations (`cancelled` / g-io-error-quark:19).
+                        if err_lower.contains("blocked") {
                             if let Some((domain, rule)) =
                                 crate::privacy::tracker_stats::classify_tracker(&uri_str)
                             {
@@ -699,16 +688,8 @@ impl BrowserEngine {
                                 }
                             } else if let Ok(parsed) = url::Url::parse(&uri_str) {
                                 if let Some(host) = parsed.host_str() {
-                                    if host.contains("track")
-                                        || host.contains("analytics")
-                                        || host.contains("telemetry")
-                                        || host.contains("pixel")
-                                        || host.contains("adservice")
-                                        || host.contains("adsystem")
-                                    {
-                                        if let Some(cb) = cb_slot.borrow().as_ref() {
-                                            cb(host, "Content Filter", is_ephemeral);
-                                        }
+                                    if let Some(cb) = cb_slot.borrow().as_ref() {
+                                        cb(host, "Content Filter", is_ephemeral);
                                     }
                                 }
                             }

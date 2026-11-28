@@ -78,8 +78,7 @@ fn test_parse_meminfo_ratio() {
     let ratio = parse_meminfo_ratio(synthetic_ok).expect("valid ratio");
     assert!((ratio - 0.125).abs() < f64::EPSILON);
 
-    let synthetic_missing_available =
-        "MemTotal:        8000000 kB\nMemFree:          500000 kB\n";
+    let synthetic_missing_available = "MemTotal:        8000000 kB\nMemFree:          500000 kB\n";
     assert_eq!(parse_meminfo_ratio(synthetic_missing_available), None);
 
     let synthetic_zero_total = "MemTotal:              0 kB\nMemAvailable:    1000000 kB\n";

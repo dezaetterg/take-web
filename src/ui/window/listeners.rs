@@ -11,6 +11,49 @@ use libadwaita as adw;
 use std::rc::Rc;
 use webkit6::prelude::*;
 
+/// Exact host or subdomain-suffix match for WebKit `WebsiteData` domain cleanup.
+/// Prevents substring collisions such as clearing `x.com` wiping `netflix.com` or `firefox.com`.
+pub(crate) fn website_data_matches_domain(data_name: &str, target_domain: &str) -> bool {
+    let normalize = |s: &str| {
+        let trimmed = s
+            .trim()
+            .trim_start_matches('.')
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        let host = if let Ok(parsed) = url::Url::parse(&trimmed) {
+            parsed.host_str().unwrap_or(&trimmed).to_string()
+        } else {
+            trimmed
+                .split('/')
+                .next()
+                .unwrap_or(&trimmed)
+                .split(':')
+                .next()
+                .unwrap_or(&trimmed)
+                .to_string()
+        };
+        host.strip_prefix("www.").unwrap_or(&host).to_string()
+    };
+
+    let data = normalize(data_name);
+    let target = normalize(target_domain);
+    if data.is_empty() || target.is_empty() {
+        return false;
+    }
+
+    let suffix_match = |child: &str, parent: &str| {
+        child == parent
+            || (child.len() > parent.len()
+                && child.ends_with(parent)
+                && child.as_bytes()[child.len() - parent.len() - 1] == b'.')
+    };
+
+    // Match the exact target, subdomains of target (e.g. api.example.com when clearing example.com),
+    // or a parent cookie domain that explicitly scopes cookies to the target (e.g. example.com when
+    // clearing sub.example.com), while never matching bare TLDs or unrelated domains.
+    suffix_match(&data, &target) || (data.contains('.') && suffix_match(&target, &data))
+}
+
 pub(super) fn setup_window_listeners(
     inner: &Rc<Inner>,
     tab_bar: &adw::TabBar,
@@ -25,14 +68,6 @@ pub(super) fn setup_window_listeners(
                     let disable_fp = !fp_active;
                     let private = this.is_private_mode.get()
                         || this.current_tab().is_some_and(|t| t.is_private);
-                    if !private {
-                        if let Err(e) =
-                            this.db
-                                .set_site_privacy_exception(domain, disable_adblock, disable_fp)
-                        {
-                            log::warn!("failed to set site privacy exception: {e}");
-                        }
-                    }
                     let weak_reload = Rc::downgrade(&this);
                     let view_weak = this
                         .current_tab()
@@ -42,15 +77,10 @@ pub(super) fn setup_window_listeners(
                         .current_tab()
                         .map(|t| t.logical_url())
                         .unwrap_or_default();
-                    this.sync_site_exceptions_to_engine(Some(move || {
+                    let on_done = move || {
                         if let Some(inner_ref) = weak_reload.upgrade() {
-                            let eng = inner_ref.engine.borrow();
-                            for tab in inner_ref.tabs.borrow().iter() {
-                                let logical = tab.logical_url();
-                                if let Some(v) = tab.view() {
-                                    eng.apply_settings_for_uri(&v, &logical);
-                                }
-                            }
+                            inner_ref.reapply_tab_settings();
+                            inner_ref.refresh_shield_popover();
                         }
                         if let Some(vw) = view_weak {
                             if let Some(view) = vw.upgrade() {
@@ -66,8 +96,24 @@ pub(super) fn setup_window_listeners(
                                 }
                             }
                         }
-                    }));
-                    this.refresh_settings_pages();
+                    };
+                    if private {
+                        this.engine.borrow().set_private_site_exception(
+                            domain,
+                            disable_adblock,
+                            disable_fp,
+                            Some(on_done),
+                        );
+                    } else {
+                        if let Err(e) =
+                            this.db
+                                .set_site_privacy_exception(domain, disable_adblock, disable_fp)
+                        {
+                            log::warn!("failed to set site privacy exception: {e}");
+                        }
+                        this.sync_site_exceptions_to_engine(Some(on_done));
+                        this.refresh_settings_pages();
+                    }
                 }
             },
         );
@@ -78,6 +124,7 @@ pub(super) fn setup_window_listeners(
             if let Some(this) = weak_clear.upgrade() {
                 let domain_owned = domain.to_string();
                 if let Some(tab) = this.current_tab() {
+                    let is_private_tab = tab.is_private || this.is_private_mode.get();
                     let maybe_view = tab.view();
                     let js = "try { localStorage.clear(); sessionStorage.clear(); } catch(e){}";
                     if let Some(ref view) = maybe_view {
@@ -85,8 +132,12 @@ pub(super) fn setup_window_listeners(
                     }
 
                     let engine = this.engine.borrow();
-                    let session = engine.network_manager().session();
-                    if let Some(dm) = session.website_data_manager() {
+                    let session_opt = if is_private_tab {
+                        engine.ephemeral_session()
+                    } else {
+                        Some(engine.network_manager().session().clone())
+                    };
+                    if let Some(dm) = session_opt.and_then(|s| s.website_data_manager()) {
                         let view_opt = maybe_view.clone();
                         let dm_clone = dm.clone();
                         dm.fetch(
@@ -99,8 +150,10 @@ pub(super) fn setup_window_listeners(
                                         .filter(|d| {
                                             d.name()
                                                 .map(|n| {
-                                                    n.contains(&domain_owned)
-                                                        || domain_owned.contains(n.as_str())
+                                                    website_data_matches_domain(
+                                                        n.as_str(),
+                                                        &domain_owned,
+                                                    )
                                                 })
                                                 .unwrap_or(false)
                                         })
@@ -372,7 +425,11 @@ pub(super) fn setup_window_listeners(
                 if let Some(tab) = this.current_tab() {
                     tab.clear_crashed();
                     let logical = tab.logical_url();
-                    log::info!("Reloading crashed tab #{} ({logical})", tab.id);
+                    if !tab.is_private {
+                        log::info!("Reloading crashed tab #{} ({logical})", tab.id);
+                    } else {
+                        log::info!("Reloading crashed private tab #{}", tab.id);
+                    }
                     if let Some(view) = tab.view() {
                         this.engine.borrow().apply_settings_for_uri(&view, &logical);
                         if view
@@ -605,6 +662,16 @@ pub(super) fn setup_window_listeners(
         .burger_button
         .set_popover(Some(&app_menu.popover));
     *inner.app_menu.borrow_mut() = Some(app_menu);
+
+    // Initialize one-off search engine picker
+    {
+        let weak = Rc::downgrade(inner);
+        inner.search_engine_popover.set_on_select(move |engine| {
+            if let Some(this) = weak.upgrade() {
+                this.handle_one_off_engine_selected(engine);
+            }
+        });
+    }
 
     // Window-level key events (Escape for fullscreen, Alt/Super to dismiss open popovers on switch)
     let win_key_ctrl = EventControllerKey::new();
@@ -937,14 +1004,13 @@ pub(super) fn setup_window_listeners(
         });
 
     let weak_reader_ipc = Rc::downgrade(inner);
-    inner
-        .engine
-        .borrow()
-        .setup_reader_mode_listener(move |active, url| {
+    inner.engine.borrow().setup_reader_mode_listener(
+        move |active, url, theme, font_size, is_private| {
             if let Some(this) = weak_reader_ipc.upgrade() {
-                this.on_reader_mode_changed(active, url);
+                this.on_reader_mode_changed(active, url, theme, font_size, is_private);
             }
-        });
+        },
+    );
 
     let weak_action_ipc = Rc::downgrade(inner);
     inner
@@ -1024,7 +1090,7 @@ pub(super) fn setup_window_listeners(
 
     let weak_media_ipc = Rc::downgrade(inner);
     inner.engine.borrow().setup_media_listener(
-        move |event, title, artist, url, position, dirty| {
+        move |event, title, artist, url, position, dirty, is_private| {
             if let Some(this) = weak_media_ipc.upgrade() {
                 if event == "form_state" {
                     if let Some(is_dirty) = dirty {
@@ -1065,7 +1131,11 @@ pub(super) fn setup_window_listeners(
                         "pause" => mpris_server::PlaybackStatus::Paused,
                         _ => mpris_server::PlaybackStatus::Stopped,
                     };
-                    mpris.update_playback(status, title, artist, url);
+                    if is_private || this.is_private_mode.get() {
+                        mpris.update_playback(status, "Private Media", "", "");
+                    } else {
+                        mpris.update_playback(status, title, artist, url);
+                    }
                 }
             }
         },
@@ -1193,5 +1263,34 @@ pub(super) fn setup_window_listeners(
                 this.notify_active_webview_resized();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::website_data_matches_domain;
+
+    #[test]
+    fn website_data_domain_matching_avoids_substring_collateral() {
+        assert!(website_data_matches_domain("x.com", "x.com"));
+        assert!(website_data_matches_domain("api.x.com", "x.com"));
+        assert!(website_data_matches_domain("www.x.com", "x.com"));
+        assert!(website_data_matches_domain(".x.com", "x.com"));
+        assert!(website_data_matches_domain(
+            "example.com",
+            "sub.example.com"
+        ));
+
+        // Must NEVER wipe unrelated domains sharing a substring!
+        assert!(!website_data_matches_domain("netflix.com", "x.com"));
+        assert!(!website_data_matches_domain("firefox.com", "x.com"));
+        assert!(!website_data_matches_domain("dropbox.com", "x.com"));
+        assert!(!website_data_matches_domain("yandex.com", "x.com"));
+        assert!(!website_data_matches_domain(
+            "notexample.com",
+            "example.com"
+        ));
+        assert!(!website_data_matches_domain("com", "example.com"));
+        assert!(!website_data_matches_domain("", "example.com"));
     }
 }

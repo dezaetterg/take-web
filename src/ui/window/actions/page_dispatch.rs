@@ -1,6 +1,6 @@
-use std::rc::Rc;
 use gtk4::prelude::*;
 use libadwaita as adw;
+use std::rc::Rc;
 use webkit6::prelude::*;
 use webkit6::PrintOperation;
 
@@ -49,7 +49,6 @@ impl Inner {
             }
         }
     }
-
 
     pub(crate) fn enter_fullscreen(&self) {
         self.fullscreen_prev_sidebar
@@ -149,6 +148,7 @@ impl Inner {
         }
         set_popover_theme(self.omnibox_popup.popover());
         set_popover_theme(self.shield_popover.popover());
+        set_popover_theme(self.search_engine_popover.popover());
         set_popover_theme(self.translate_popover.popover());
 
         let js = self.current_data_theme_js();
@@ -172,6 +172,7 @@ impl Inner {
 
     pub(crate) fn close_all_popovers(&self) {
         self.shield_popover.popdown();
+        self.search_engine_popover.popdown();
         self.translate_popover.popdown();
         self.downloads_popover.popdown();
         if let Some(h) = self.history_popover.borrow().as_ref() {
@@ -214,7 +215,6 @@ impl Inner {
             dismiss_child_popovers(view.upcast_ref());
         }
     }
-
 
     pub(crate) fn open_settings_page(self: &Rc<Self>) {
         for tab in self.tabs.borrow().iter() {
@@ -272,6 +272,17 @@ impl Inner {
     }
 
     pub(crate) fn push_start_page_data(&self, view: &webkit6::WebView) {
+        let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+        if uri == "take://start"
+            || uri.starts_with("take://start/")
+            || uri.starts_with("take://start?")
+        {
+            let token_js = format!(
+                "if (!window.__TAKE_ACTION_TOKEN__) Object.defineProperty(window, '__TAKE_ACTION_TOKEN__', {{ value: '{}', writable: false, configurable: false }});",
+                self.engine.action_token()
+            );
+            view.evaluate_javascript(&token_js, None, None, None::<&gio::Cancellable>, |_| {});
+        }
         self.push_page_data(view, "updateStartPageData", page_data::start_page_payload);
     }
 
@@ -284,6 +295,17 @@ impl Inner {
     }
 
     pub(crate) fn push_settings_page_data(&self, view: &webkit6::WebView) {
+        let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+        if uri == "take://settings"
+            || uri.starts_with("take://settings/")
+            || uri.starts_with("take://settings?")
+        {
+            let token_js = format!(
+                "if (!window.__TAKE_IPC_TOKEN__) Object.defineProperty(window, '__TAKE_IPC_TOKEN__', {{ value: '{}', writable: false, configurable: false }});",
+                self.engine.ipc_token()
+            );
+            view.evaluate_javascript(&token_js, None, None, None::<&gio::Cancellable>, |_| {});
+        }
         let update_info = self.latest_update.borrow().clone();
         let enrich = move |payload: &mut serde_json::Value| {
             if let Some(map) = payload.as_object_mut() {
@@ -486,7 +508,6 @@ impl Inner {
         });
     }
 
-
     pub(crate) fn maybe_trigger_auto_translate(
         self: &Rc<Self>,
         tab: &Rc<BrowserTab>,
@@ -575,10 +596,38 @@ impl Inner {
             return;
         }
 
+        let theme = self
+            .db
+            .get_setting("reader_theme")
+            .ok()
+            .flatten()
+            .filter(|t| matches!(t.as_str(), "auto" | "light" | "sepia" | "dark"))
+            .unwrap_or_else(|| "auto".to_string());
+        let font_size: u32 = self
+            .db
+            .get_setting("reader_font_size")
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<u32>().ok())
+            .map(|n| n.clamp(14, 26))
+            .unwrap_or(18);
+        let config_json = serde_json::json!({
+            "theme": theme,
+            "fontSize": font_size,
+            "strings": {
+                "exit": crate::i18n::tr("reader_mode.exit"),
+                "fontDown": crate::i18n::tr("reader_mode.font_smaller"),
+                "fontUp": crate::i18n::tr("reader_mode.font_larger"),
+                "theme": crate::i18n::tr("reader_mode.theme"),
+                "defaultTitle": crate::i18n::tr("reader_mode.menu"),
+            }
+        });
+
         if let Some(view) = tab.view() {
             let script = format!(
-                "if (!window.__TakeReaderMode) {{ {} }} if (window.__TakeReaderMode) {{ window.__TakeReaderMode.toggle(); }}",
-                crate::browser::reader::READER_MODE_SCRIPT
+                "if (!window.__TakeReaderMode) {{ {} }} if (window.__TakeReaderMode) {{ window.__TakeReaderMode.toggle({}); }}",
+                crate::browser::reader::READER_MODE_SCRIPT,
+                config_json
             );
             view.evaluate_javascript(
                 &script,
@@ -590,7 +639,32 @@ impl Inner {
         }
     }
 
-    pub(crate) fn on_reader_mode_changed(&self, active: bool, source_url: &str) {
+    pub(crate) fn on_reader_mode_changed(
+        &self,
+        active: bool,
+        source_url: &str,
+        theme: Option<&str>,
+        font_size: Option<u32>,
+        is_private: bool,
+    ) {
+        if !is_private && !self.is_private_mode.get() {
+            if let Some(t) = theme {
+                if matches!(t, "auto" | "light" | "sepia" | "dark") {
+                    let _ = self.db.set_setting("reader_theme", t);
+                    if self.async_db.is_enabled() {
+                        self.async_db.set_setting("reader_theme", t);
+                    }
+                }
+            }
+            if let Some(sz) = font_size {
+                let clamped = sz.clamp(14, 26).to_string();
+                let _ = self.db.set_setting("reader_font_size", &clamped);
+                if self.async_db.is_enabled() {
+                    self.async_db.set_setting("reader_font_size", &clamped);
+                }
+            }
+        }
+
         let Some(tab) = self.current_tab() else {
             return;
         };
@@ -601,7 +675,7 @@ impl Inner {
                 .is_some_and(|u| u.as_str() == source_url)
                 || tab.logical_url() == source_url);
         if !matches_active_tab {
-            log::debug!("Ignored takeReaderMode IPC from inactive tab: {source_url}");
+            log::debug!("Ignored takeReaderMode IPC from inactive tab");
             return;
         }
         self.is_reader_active.set(active);
@@ -615,7 +689,6 @@ impl Inner {
             self.header.reader_button.remove_css_class("active");
         }
     }
-
 
     pub(crate) fn dispatch_media_command(
         self: &Rc<Self>,

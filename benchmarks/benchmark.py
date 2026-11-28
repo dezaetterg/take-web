@@ -464,6 +464,108 @@ def run_sleep_hibernation_test(
     )
 
 
+def _count_web_processes(root_pid: int) -> int:
+    count = 0
+    for pid in _collect_descendants(root_pid):
+        try:
+            with open(f"/proc/{pid}/comm", "r", encoding="utf-8", errors="ignore") as f:
+                if f.read().strip().startswith("WebKitWebProces"):
+                    count += 1
+        except OSError:
+            continue
+    return count
+
+
+def run_cross_origin_cache_test(takeweb_bin: str, hops: int = 8) -> MemoryScenarioResult:
+    """Navigates a single tab across `hops` distinct loopback origins (127.0.0.1..N)
+    to verify WebKitGTK's WebProcessCache does not leak zombie child processes in RAM.
+    """
+    ports: List[int] = []
+    servers: List[socketserver.TCPServer] = []
+    threads: List[threading.Thread] = []
+
+    class HopHandler(http.server.BaseHTTPRequestHandler):
+        hop_idx: int = 0
+
+        def do_GET(self) -> None:
+            idx = self.hop_idx
+            next_script = ""
+            if idx + 1 < hops:
+                next_ip = f"127.0.0.{idx + 2}"
+                next_port = ports[idx + 1]
+                next_script = (
+                    f"setTimeout(() => {{ window.location.href = 'http://{next_ip}:{next_port}/hop/{idx + 2}'; }}, 650);"
+                )
+            body = (
+                f"<!doctype html><html><head><meta charset='utf-8'><title>Origin {idx + 1}</title></head>"
+                f"<body><h1>Cross-Origin Hop {idx + 1}/{hops}</h1>"
+                f"<script>"
+                f"window.__alloc = new Uint8Array(1024 * 1024);"
+                f"for (let i = 0; i < 1024; i++) window.__alloc[i * 1024] = i & 255;"
+                f"{next_script}"
+                f"</script></body></html>"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    for i in range(hops):
+        ip = f"127.0.0.{i + 1}"
+        handler_cls = type(f"HopHandler{i}", (HopHandler,), {"hop_idx": i})
+        srv = socketserver.TCPServer((ip, 0), handler_cls)
+        ports.append(srv.server_address[1])
+        servers.append(srv)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        threads.append(t)
+
+    tmp = Path(tempfile.mkdtemp(prefix="tw_bench_xorigin_"))
+    env = make_isolated_takeweb_env(tmp, "xorigin")
+    start_url = f"http://127.0.0.1:{ports[0]}/hop/1"
+    wait_secs = 2.0 + hops * 0.9 + 3.5
+    print(
+        f"  Running [TakeWeb Cross-Origin] 1 tab x {hops} origins ({wait_secs:.0f}s)...",
+        flush=True,
+    )
+    proc = subprocess.Popen(
+        [takeweb_bin, start_url],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    wp_count = 0
+    try:
+        time.sleep(wait_secs)
+        pss, rss, procs = measure_tree_memory(proc.pid)
+        wp_count = _count_web_processes(proc.pid)
+    finally:
+        terminate_process_group(proc)
+        shutil.rmtree(tmp, ignore_errors=True)
+        for srv in servers:
+            srv.shutdown()
+            srv.server_close()
+
+    extra = f"{wp_count} WebProc"
+    print(
+        f"    -> PSS: {pss:.1f} MiB | RSS: {rss:.1f} MiB | Procs: {procs} ({extra})",
+        flush=True,
+    )
+    return MemoryScenarioResult(
+        "TakeWeb",
+        f"1 Tab Cross-Origin ({hops} origins)",
+        pss,
+        rss,
+        procs,
+        extra=extra,
+    )
+
+
 def run_single_speed_probe(
     label: str, cmd_prefix: List[str], env: Dict[str, str], port: int, path: str = "/bench.html"
 ) -> Dict[str, Any]:
@@ -606,6 +708,7 @@ def main() -> int:
     parser.add_argument("--quick", action="store_true", help="Run fast subset of scenarios")
     parser.add_argument("--speed", action="store_true", help="Run Startup + JS/DOM/Font/Canvas speed suite")
     parser.add_argument("--sleep-test", action="store_true", help="Run idle background hibernation test")
+    parser.add_argument("--cross-origin-test", action="store_true", help="Run 8-hop cross-origin WebProcessCache test")
     parser.add_argument("--mem-only", action="store_true", help="Run only RAM scenarios")
     parser.add_argument("--offline", action="store_true", help="Serve local fixture URLs instead of live internet")
     parser.add_argument("--json", help="Optional path to write full JSON benchmark report")
@@ -614,8 +717,16 @@ def main() -> int:
     takeweb_bin = resolve_takeweb_binary(args.binary)
     chrome_bin = None if args.no_chrome else resolve_chrome_binary(args.chrome_bin)
 
-    run_speed = args.speed or (not args.mem_only and not args.sleep_test)
-    run_sleep = args.sleep_test or (not args.quick and not args.speed and not args.mem_only)
+    run_speed = args.speed or (not args.mem_only and not args.sleep_test and not args.cross_origin_test)
+    run_sleep = args.sleep_test or (
+        not args.quick and not args.speed and not args.mem_only and not args.cross_origin_test
+    )
+    run_cross_origin = args.cross_origin_test or (
+        not args.quick and not args.speed and not args.sleep_test
+    )
+    run_mem_matrix = not args.cross_origin_test and (
+        args.mem_only or not (args.speed or args.sleep_test)
+    )
 
     print(f"TakeWeb binary : {takeweb_bin}")
     print(f"Chrome binary  : {chrome_bin or 'not installed / skipped'}")
@@ -636,52 +747,56 @@ def main() -> int:
     speed_results: List[Dict[str, Any]] = []
 
     try:
-        scenarios: List[Tuple[str, List[str], float, bool, Optional[int]]] = [
-            ("Cold Start (about:blank)", ["about:blank"], 5.0, False, None),
-            ("1 Tab (Main Page)", [urls_10[1]], 8.0, False, None),
-        ]
-        if not args.quick:
-            scenarios.extend([
-                ("5 Tabs (1 Active, 4 Lazy)", urls_5, 9.0, False, None),
-                ("5 Tabs (Cycled, Default Limits)", urls_5, 21.0, True, None),
-                ("5 Tabs (Cycled, LRU Cap=4)", urls_5, 21.0, True, 4),
-            ])
-        scenarios.extend([
-            ("10 Tabs (1 Active, 9 Lazy)", urls_10, 10.0, False, None),
-            ("10 Tabs (Cycled, Default Limits)", urls_10, 26.0, True, None),
-            ("10 Tabs (Cycled, LRU Cap=4)", urls_10, 26.0, True, 4),
-        ])
-
-        for idx, (label, sc_urls, wait_s, cycle, cap) in enumerate(scenarios):
-            tmp = Path(tempfile.mkdtemp(prefix="tw_bench_mem_"))
-            env = make_isolated_takeweb_env(
-                tmp, f"m{idx}", cycle=cycle, cycle_ms=1200, max_live_tabs=cap
-            )
-            mem_results.append(
-                run_memory_scenario("TakeWeb", [takeweb_bin] + sc_urls, env, label, wait_s, tmp)
-            )
-
-        if chrome_bin:
-            chrome_scenarios = [
-                ("Cold Start (about:blank)", ["about:blank"], 5.0),
-                ("1 Tab (Main Page)", [urls_10[1]], 8.0),
-                ("10 Tabs (Loaded)", urls_10, 14.0),
+        if run_mem_matrix:
+            scenarios: List[Tuple[str, List[str], float, bool, Optional[int]]] = [
+                ("Cold Start (about:blank)", ["about:blank"], 5.0, False, None),
+                ("1 Tab (Main Page)", [urls_10[1]], 8.0, False, None),
             ]
             if not args.quick:
-                chrome_scenarios.insert(2, ("5 Tabs (Loaded)", urls_5, 11.0))
-            for label, sc_urls, wait_s in chrome_scenarios:
-                tmp_c = Path(tempfile.mkdtemp(prefix="tw_bench_chrome_"))
-                cmd = [
-                    chrome_bin,
-                    f"--user-data-dir={tmp_c}",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    "--disable-sync",
-                    "--password-store=basic",
-                ] + sc_urls
-                mem_results.append(
-                    run_memory_scenario("Google Chrome", cmd, os.environ.copy(), label, wait_s, tmp_c)
+                scenarios.extend([
+                    ("5 Tabs (1 Active, 4 Lazy)", urls_5, 9.0, False, None),
+                    ("5 Tabs (Cycled, Default Limits)", urls_5, 21.0, True, None),
+                    ("5 Tabs (Cycled, LRU Cap=4)", urls_5, 21.0, True, 4),
+                ])
+            scenarios.extend([
+                ("10 Tabs (1 Active, 9 Lazy)", urls_10, 10.0, False, None),
+                ("10 Tabs (Cycled, Default Limits)", urls_10, 26.0, True, None),
+                ("10 Tabs (Cycled, LRU Cap=4)", urls_10, 26.0, True, 4),
+            ])
+
+            for idx, (label, sc_urls, wait_s, cycle, cap) in enumerate(scenarios):
+                tmp = Path(tempfile.mkdtemp(prefix="tw_bench_mem_"))
+                env = make_isolated_takeweb_env(
+                    tmp, f"m{idx}", cycle=cycle, cycle_ms=1200, max_live_tabs=cap
                 )
+                mem_results.append(
+                    run_memory_scenario("TakeWeb", [takeweb_bin] + sc_urls, env, label, wait_s, tmp)
+                )
+
+            if chrome_bin:
+                chrome_scenarios = [
+                    ("Cold Start (about:blank)", ["about:blank"], 5.0),
+                    ("1 Tab (Main Page)", [urls_10[1]], 8.0),
+                    ("10 Tabs (Loaded)", urls_10, 14.0),
+                ]
+                if not args.quick:
+                    chrome_scenarios.insert(2, ("5 Tabs (Loaded)", urls_5, 11.0))
+                for label, sc_urls, wait_s in chrome_scenarios:
+                    tmp_c = Path(tempfile.mkdtemp(prefix="tw_bench_chrome_"))
+                    cmd = [
+                        chrome_bin,
+                        f"--user-data-dir={tmp_c}",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                        "--disable-sync",
+                        "--password-store=basic",
+                    ] + sc_urls
+                    mem_results.append(
+                        run_memory_scenario("Google Chrome", cmd, os.environ.copy(), label, wait_s, tmp_c)
+                    )
+
+        if run_cross_origin:
+            mem_results.append(run_cross_origin_cache_test(takeweb_bin))
 
         if run_sleep:
             pre_res, post_res = run_sleep_hibernation_test(takeweb_bin, urls_10)

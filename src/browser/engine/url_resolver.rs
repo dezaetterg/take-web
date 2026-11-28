@@ -83,6 +83,17 @@ pub fn resolve_url_with_engine(input: &str, engine: &str) -> String {
         "brave" => format!("https://search.brave.com/search?q={}", encoded),
         "ecosia" => format!("https://www.ecosia.org/search?q={}", encoded),
         "qwant" => format!("https://www.qwant.com/?q={}", encoded),
+        "wikipedia" => {
+            let wp_sub = match lang {
+                crate::i18n::UiLanguage::Ru => "ru",
+                crate::i18n::UiLanguage::En => "en",
+            };
+            format!(
+                "https://{}.wikipedia.org/wiki/Special:Search?search={}",
+                wp_sub, encoded
+            )
+        }
+        "perplexity" => format!("https://www.perplexity.ai/search?q={}", encoded),
         _ => format!("https://duckduckgo.com/?q={}&kl={}", encoded, ddg_kl),
     }
 }

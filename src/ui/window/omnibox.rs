@@ -207,6 +207,7 @@ impl Inner {
                         self.omnibox_popup.close();
                         self.suppress_omnibox_search.set(true);
                         self.header.set_address(&url);
+                        self.update_security_popover(&url);
                         self.suppress_omnibox_search.set(false);
                         self.header
                             .back_button
@@ -233,6 +234,7 @@ impl Inner {
         self.omnibox_popup.close();
         self.suppress_omnibox_search.set(true);
         self.header.set_address(&url);
+        self.update_security_popover(&url);
         self.suppress_omnibox_search.set(false);
         self.header.back_button.set_sensitive(
             maybe_view
@@ -301,6 +303,83 @@ impl Inner {
         self.update_compat_banner();
     }
 
+    pub(super) fn update_security_popover(&self, url: &str) {
+        let is_search = !url.starts_with("http://") && !url.starts_with("https://");
+        let is_dark = self.is_dark();
+        if is_search {
+            let default_eng = self.current_search_engine();
+            self.search_engine_popover.set_default_engine(&default_eng);
+            if is_dark {
+                self.search_engine_popover
+                    .popover()
+                    .remove_css_class("light-mode");
+            } else {
+                self.search_engine_popover
+                    .popover()
+                    .add_css_class("light-mode");
+            }
+            self.header
+                .security_button
+                .set_popover(Some(self.search_engine_popover.popover()));
+            self.header
+                .security_button
+                .set_tooltip_text(Some(crate::i18n::tr("header.search_engine_picker_tooltip")));
+        } else {
+            if is_dark {
+                self.shield_popover.popover().remove_css_class("light-mode");
+            } else {
+                self.shield_popover.popover().add_css_class("light-mode");
+            }
+            self.header
+                .security_button
+                .set_popover(Some(self.shield_popover.popover()));
+            self.header
+                .security_button
+                .set_tooltip_text(Some(crate::i18n::tr("header.shield_tooltip")));
+        }
+    }
+
+    pub(crate) fn handle_one_off_engine_selected(&self, engine: &str) {
+        self.search_engine_popover.popdown();
+        let text = self.header.address_entry.text().to_string();
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            let target = crate::browser::BrowserEngine::resolve_url_with_engine(trimmed, engine);
+            if let Some(tab) = self.current_tab() {
+                if let Some(view) = tab.view() {
+                    self.engine.borrow().apply_settings_for_uri(&view, &target);
+                }
+                tab.load_url(&target);
+                if let Some(view) = tab.view() {
+                    view.grab_focus();
+                }
+            }
+        } else {
+            *self.one_off_search_engine.borrow_mut() = Some(engine.to_string());
+            let display_name = match engine {
+                "google" => "Google",
+                "yandex" => "Яндекс",
+                "duckduckgo" => "DuckDuckGo",
+                "bing" => "Bing",
+                "brave" => "Brave",
+                "startpage" => "Startpage",
+                "ecosia" => "Ecosia",
+                "qwant" => "Qwant",
+                "wikipedia" => "Wikipedia",
+                "perplexity" => "Perplexity",
+                other => other,
+            };
+            let placeholder = match crate::i18n::current_language() {
+                crate::i18n::UiLanguage::Ru => format!("Поиск в {}...", display_name),
+                crate::i18n::UiLanguage::En => format!("Search with {}...", display_name),
+            };
+            self.header
+                .address_entry
+                .set_placeholder_text(Some(&placeholder));
+            self.header.focus_address();
+        }
+    }
+
     pub(super) fn current_search_engine(&self) -> String {
         let engine = self
             .db
@@ -321,7 +400,14 @@ impl Inner {
 
     pub(super) fn navigate_from_entry(&self, entry: &Entry) {
         self.omnibox_popup.close();
-        let engine = self.current_search_engine();
+        let engine = if let Some(one_off) = self.one_off_search_engine.borrow_mut().take() {
+            self.header
+                .address_entry
+                .set_placeholder_text(Some(crate::i18n::tr("header.address_placeholder")));
+            one_off
+        } else {
+            self.current_search_engine()
+        };
         let target = BrowserEngine::resolve_url_with_engine(&entry.text(), &engine);
         if self.is_split_view.get() && self.is_split_focused.get() {
             if let Some(ref view) = *self.split_web_view.borrow() {

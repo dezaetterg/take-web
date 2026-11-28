@@ -1,8 +1,8 @@
 use std::env;
 
 use super::gpu::{
-    detect_all_gpus, detect_has_render_node, detect_is_vm, is_nvidia,
-    is_software_rendering_forced, is_wayland_session, resolve_active_gpu, DetectedGpu, GpuVendor,
+    detect_all_gpus, detect_has_render_node, detect_is_vm, is_nvidia, is_software_rendering_forced,
+    is_wayland_session, resolve_active_gpu, DetectedGpu, GpuVendor,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

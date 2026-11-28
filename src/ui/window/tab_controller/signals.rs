@@ -86,18 +86,23 @@ impl Inner {
         });
 
         let weak_audio = Rc::downgrade(self);
+        let tab_audio_private = tab.is_private;
         view.connect_is_playing_audio_notify(move |v| {
             if let Some(this) = weak_audio.upgrade() {
                 if let Some(ref mpris) = *this.mpris_controller.borrow() {
                     let is_playing = v.is_playing_audio();
-                    let title = v.title().map(|t| t.to_string()).unwrap_or_default();
-                    let url = v.uri().map(|u| u.to_string()).unwrap_or_default();
                     let status = if is_playing {
                         mpris_server::PlaybackStatus::Playing
                     } else {
                         mpris_server::PlaybackStatus::Paused
                     };
-                    mpris.update_playback(status, &title, "", &url);
+                    if tab_audio_private || this.is_private_mode.get() {
+                        mpris.update_playback(status, "Private Media", "", "");
+                    } else {
+                        let title = v.title().map(|t| t.to_string()).unwrap_or_default();
+                        let url = v.uri().map(|u| u.to_string()).unwrap_or_default();
+                        mpris.update_playback(status, &title, "", &url);
+                    }
                 }
             }
         });
@@ -234,8 +239,8 @@ impl Inner {
                             .map(|t| t.to_string())
                             .filter(|t| !t.trim().is_empty())
                             .unwrap_or_else(|| logical.clone());
-                        log::info!("Page load finished: {} (title: {:?})", logical, title);
                         if !tab_load.is_private {
+                            log::debug!("Page load finished: {} (title: {:?})", logical, title);
                             this.record_history_visit(&title, &logical);
                         }
                         this.trigger_auto_translate_if_needed(&tab_load, &logical);
@@ -304,11 +309,18 @@ impl Inner {
                 WebProcessTerminationReason::Crashed => {
                     let target_url = tab_crash.logical_url();
                     if tab_crash.should_auto_retry_crash(&target_url) {
-                        log::info!(
-                            "Auto-recovering tab #{} from WebProcess termination by reloading {}",
-                            tab_crash.id,
-                            target_url
-                        );
+                        if tab_crash.is_private {
+                            log::info!(
+                                "Auto-recovering private tab #{} from WebProcess termination",
+                                tab_crash.id
+                            );
+                        } else {
+                            log::info!(
+                                "Auto-recovering tab #{} from WebProcess termination by reloading {}",
+                                tab_crash.id,
+                                target_url
+                            );
+                        }
                         if let Some(this) = weak_crash.upgrade() {
                             this.engine
                                 .borrow()
@@ -510,8 +522,16 @@ impl Inner {
                                     .unwrap_or(true);
 
                                 // 0. Block remote web pages from navigating to local file:// system
+                                let is_priv_nav = tab_policy.is_private
+                                    || weak_policy
+                                        .upgrade()
+                                        .is_some_and(|w| w.is_private_mode.get());
                                 if uri.starts_with("file://") && !current_view_uri.is_empty() && !current_view_uri.starts_with("file://") {
-                                    log::warn!("SECURITY ALERT: Blocked untrusted cross-origin navigation to file://: {uri} from {current_view_uri}");
+                                    if is_priv_nav {
+                                        log::warn!("SECURITY ALERT: Blocked untrusted cross-origin navigation to file:// from private tab");
+                                    } else {
+                                        log::warn!("SECURITY ALERT: Blocked untrusted cross-origin navigation to file://: {uri} from {current_view_uri}");
+                                    }
                                     decision.ignore();
                                     return true;
                                 }
@@ -519,7 +539,11 @@ impl Inner {
                                 // 1. Restrict internal actions to internal origins only
                                 if uri.starts_with("take://action/") {
                                     if !is_from_internal_page {
-                                        log::warn!("SECURITY ALERT: Blocked unauthorized action request from non-internal origin ({current_view_uri}): {uri}");
+                                        if is_priv_nav {
+                                            log::warn!("SECURITY ALERT: Blocked unauthorized action request from private tab");
+                                        } else {
+                                            log::warn!("SECURITY ALERT: Blocked unauthorized action request from non-internal origin ({current_view_uri}): {uri}");
+                                        }
                                         decision.ignore();
                                         return true;
                                     }
@@ -538,8 +562,6 @@ impl Inner {
                                                 for (k, v) in parsed.query_pairs() {
                                                     if k == "level" {
                                                         let _ = this.db.set_setting("privacy_level", &v);
-                                                    } else if k == "config" {
-                                                        let _ = this.db.set_setting("privacy_config", &v);
                                                     }
                                                 }
                                                 this.refresh_privacy_pages();
@@ -560,7 +582,11 @@ impl Inner {
                                         || nav_type == Some(webkit6::NavigationType::BackForward)
                                         || nav_type == Some(webkit6::NavigationType::Reload);
                                     if !is_allowed_internal {
-                                        log::warn!("SECURITY ALERT: Blocked untrusted external navigation to internal URI: {uri} from {current_view_uri}");
+                                        if is_priv_nav {
+                                            log::warn!("SECURITY ALERT: Blocked untrusted external navigation to internal URI from private tab");
+                                        } else {
+                                            log::warn!("SECURITY ALERT: Blocked untrusted external navigation to internal URI: {uri} from {current_view_uri}");
+                                        }
                                         decision.ignore();
                                         return true;
                                     }
@@ -587,10 +613,11 @@ impl Inner {
                                         || is_from_internal_page);
 
                                 if let Some(this) = weak_policy.upgrade() {
+                                    let is_priv = tab_policy.is_private || this.is_private_mode.get();
                                     let current_page_adblock_off = !current_view_uri.is_empty()
-                                        && this.engine.borrow().is_adblock_disabled_for_url(&current_view_uri);
+                                        && this.engine.borrow().is_adblock_disabled_for_url_with_privacy(&current_view_uri, is_priv);
                                     let is_hardened = this.engine.borrow().current_profile().enables_url_tracking_protection()
-                                        && !this.engine.borrow().is_adblock_disabled_for_url(&effective_uri)
+                                        && !this.engine.borrow().is_adblock_disabled_for_url_with_privacy(&effective_uri, is_priv)
                                         && !current_page_adblock_off;
                                     let cleaned_uri = if is_hardened
                                         && !is_oauth_or_auth
@@ -601,7 +628,6 @@ impl Inner {
                                         if cleaned.is_some() {
                                             if let Ok(parsed_u) = url::Url::parse(&effective_uri) {
                                                 if let Some(h) = parsed_u.host_str() {
-                                                    let is_priv = tab_policy.is_private;
                                                     this.record_tracker_blocked(h, "URL Tracking Protection", is_priv);
                                                     if !is_priv {
                                                         this.refresh_privacy_pages();
@@ -627,7 +653,9 @@ impl Inner {
                                         && final_target != uri.as_str()
                                         && !UrlCleaner::is_auth_or_oauth_url(&final_target)
                                     {
-                                        log::info!("Navigation policy rewrite: {uri} -> {final_target}");
+                                        if !is_priv {
+                                            log::debug!("Navigation policy rewrite: {uri} -> {final_target}");
+                                        }
                                         decision.ignore();
                                         view.load_uri(&final_target);
                                         return true;
@@ -637,7 +665,9 @@ impl Inner {
                                     && is_get_method
                                     && effective_uri != uri.as_str()
                                 {
-                                    log::info!("HTTPS-Only: upgrading in-flight navigation from {uri} to {effective_uri}");
+                                    if !tab_policy.is_private {
+                                        log::debug!("HTTPS-Only: upgrading in-flight navigation from {uri} to {effective_uri}");
+                                    }
                                     tab_policy.set_requested_url(&effective_uri);
                                     decision.ignore();
                                     view.load_uri(&effective_uri);
@@ -688,15 +718,18 @@ impl Inner {
             let perm_key = perm_type.as_str();
 
             // 1. Check if a decision was already persisted in SQLite for this origin and type
-            if let Ok(Some(saved_state)) = this.db.get_site_permission(&origin, perm_key) {
-                if saved_state == "allow" {
-                    log::info!("Permission auto-allowed from DB: {origin} -> {perm_key}");
-                    request.allow();
-                    return true;
-                } else if saved_state == "deny" {
-                    log::info!("Permission auto-denied from DB: {origin} -> {perm_key}");
-                    request.deny();
-                    return true;
+            // Never inherit persistent SQLite permission decisions inside Private Mode.
+            if !tab_is_private && !this.is_private_mode.get() {
+                if let Ok(Some(saved_state)) = this.db.get_site_permission(&origin, perm_key) {
+                    if saved_state == "allow" {
+                        log::debug!("Permission auto-allowed from DB: {origin} -> {perm_key}");
+                        request.allow();
+                        return true;
+                    } else if saved_state == "deny" {
+                        log::debug!("Permission auto-denied from DB: {origin} -> {perm_key}");
+                        request.deny();
+                        return true;
+                    }
                 }
             }
 
@@ -715,10 +748,14 @@ impl Inner {
 
             this.permission_bar.prompt(info, move |allowed, remember| {
                 if allowed {
-                    log::info!("Permission granted by user: {origin_clone} -> {perm_key} (remember: {remember})");
+                    if !tab_is_private {
+                        log::debug!("Permission granted by user: {origin_clone} -> {perm_key} (remember: {remember})");
+                    }
                     req_clone.allow();
                 } else {
-                    log::info!("Permission denied by user: {origin_clone} -> {perm_key} (remember: {remember})");
+                    if !tab_is_private {
+                        log::debug!("Permission denied by user: {origin_clone} -> {perm_key} (remember: {remember})");
+                    }
                     req_clone.deny();
                 }
 
@@ -781,7 +818,21 @@ impl Inner {
                     let copy_link_action = gio::SimpleAction::new("copy-link-address", None);
                     copy_link_action.connect_activate(move |_, _| {
                         if let Some(w) = weak_copy.upgrade() {
-                            w.window.clipboard().set_text(&link_for_copy);
+                            let is_priv = tab_is_private || w.is_private_mode.get();
+                            let text_to_copy = if w
+                                .engine
+                                .borrow()
+                                .current_profile()
+                                .enables_url_tracking_protection()
+                                && !w.engine.borrow().is_adblock_disabled_for_url_with_privacy(
+                                    &link_for_copy,
+                                    is_priv,
+                                ) {
+                                UrlCleaner::strip_tracking(&link_for_copy)
+                            } else {
+                                link_for_copy.clone()
+                            };
+                            w.window.clipboard().set_text(&text_to_copy);
                             w.toast(crate::i18n::tr("app.link_copied"));
                         }
                     });
@@ -823,5 +874,4 @@ impl Inner {
             false
         });
     }
-
 }

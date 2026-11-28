@@ -164,7 +164,7 @@ menubutton.take-downloads-button > button:disabled {
     background-color: rgba(255, 255, 255, 0.07);
     border: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 11px;
-    padding: 0 4px 0 12px;
+    padding: 0 4px 0 4px;
     min-height: 34px;
     min-width: 220px;
     box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
@@ -2089,27 +2089,27 @@ window.take-browser-window.light-mode box.take-overview-dock.linked {
 window.take-browser-window.light-mode .take-dock-btn,
 window.take-browser-window.light-mode .take-overview-dock button.take-dock-btn,
 window.take-browser-window.light-mode .take-overview-dock.linked > button.take-dock-btn {
-    color: #57606a !important;
-    background: transparent !important;
-    background-color: transparent !important;
-    border: 1px solid transparent !important;
-    box-shadow: none !important;
+    color: #57606a;
+    background: transparent;
+    background-color: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
 }
 
 window.take-browser-window.light-mode .take-dock-btn:hover,
 window.take-browser-window.light-mode .take-overview-dock button.take-dock-btn:hover,
 window.take-browser-window.light-mode .take-overview-dock.linked > button.take-dock-btn:hover {
-    color: #1f2328 !important;
-    background-color: rgba(0, 0, 0, 0.05) !important;
+    color: #1f2328;
+    background-color: rgba(0, 0, 0, 0.05);
 }
 
 window.take-browser-window.light-mode .take-dock-btn.take-dock-active,
 window.take-browser-window.light-mode .take-overview-dock button.take-dock-btn.take-dock-active,
 window.take-browser-window.light-mode .take-overview-dock.linked > button.take-dock-btn.take-dock-active {
-    color: #1f2328 !important;
-    background-color: #ffffff !important;
-    border: 1px solid rgba(0, 0, 0, 0.1) !important;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08) !important;
+    color: #1f2328;
+    background-color: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
 /* Tab Overview Floating Action Dock */
@@ -2125,15 +2125,15 @@ box.take-overview-dock.linked {
 .take-dock-btn,
 .take-overview-dock button.take-dock-btn,
 .take-overview-dock.linked > button.take-dock-btn {
-    border-radius: 9999px !important;
-    padding: 6px 18px !important;
-    font-size: 13px !important;
-    font-weight: 500 !important;
-    color: rgba(255, 255, 255, 0.75) !important;
-    background: transparent !important;
-    background-color: transparent !important;
-    border: 1px solid transparent !important;
-    box-shadow: none !important;
+    border-radius: 9999px;
+    padding: 6px 18px;
+    font-size: 13px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.75);
+    background: transparent;
+    background-color: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
     transition: all 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -2148,18 +2148,18 @@ box.take-overview-dock.linked {
 .take-dock-btn:hover,
 .take-overview-dock button.take-dock-btn:hover,
 .take-overview-dock.linked > button.take-dock-btn:hover {
-    color: #ffffff !important;
-    background-color: rgba(255, 255, 255, 0.08) !important;
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.08);
 }
 
 .take-dock-btn.take-dock-active,
 .take-overview-dock button.take-dock-btn.take-dock-active,
 .take-overview-dock.linked > button.take-dock-btn.take-dock-active {
-    color: #ffffff !important;
-    background-color: rgba(255, 255, 255, 0.18) !important;
-    border: 1px solid rgba(255, 255, 255, 0.2) !important;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
-    font-weight: 600 !important;
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.18);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    font-weight: 600;
 }
 
 /* Sidebar Anonymous / Incognito Mode */
@@ -2262,43 +2262,261 @@ popover.take-sleeping-tabs-popover > contents {
     box-shadow: 0 4px 14px rgba(248, 81, 73, 0.25);
 }
 
-/* Security Button in Address Capsule */
+/* Security & Search Button in Address Capsule - Adwaita flat native style */
+.take-address-capsule button,
+.take-address-capsule menubutton,
+.take-address-capsule menubutton > button,
+headerbar .take-address-capsule button,
+headerbar .take-address-capsule menubutton > button,
 .take-security-button,
 menubutton.take-security-button,
-menubutton.take-security-button > button {
-    background: transparent !important;
-    background-color: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
-    border-radius: 8px !important;
-    padding: 2px 6px !important;
-    margin: 0 !important;
-    min-width: 28px;
-    min-height: 28px;
+menubutton.take-security-button > button,
+.take-security-inner {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+    padding: 2px 4px;
+    margin: 0;
+    min-width: 26px;
+    min-height: 26px;
+    transition: background-color 150ms ease, color 150ms ease;
 }
 
+.take-address-capsule button:hover,
+.take-address-capsule menubutton > button:hover,
+headerbar .take-address-capsule button:hover,
+headerbar .take-address-capsule menubutton > button:hover,
 .take-security-button:hover,
-menubutton.take-security-button > button:hover {
-    background-color: rgba(255, 255, 255, 0.08) !important;
+menubutton.take-security-button > button:hover,
+.take-security-inner:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+    background-image: none;
+    box-shadow: none;
+    border-radius: 6px;
+}
+
+.take-address-capsule button:active,
+.take-address-capsule button:checked,
+.take-address-capsule menubutton > button:active,
+.take-address-capsule menubutton > button:checked,
+headerbar .take-address-capsule button:active,
+headerbar .take-address-capsule menubutton > button:active,
+.take-security-button:active,
+.take-security-button:checked,
+menubutton.take-security-button > button:active,
+menubutton.take-security-button > button:checked,
+.take-security-inner:active,
+.take-security-inner:checked {
+    background-color: rgba(255, 255, 255, 0.14);
+    background-image: none;
+    box-shadow: none;
+    border-radius: 6px;
 }
 
 .take-security-button.insecure,
 menubutton.take-security-button.insecure > button {
-    color: #ff453a !important;
+    color: #ff453a;
 }
 
+window.take-browser-window.light-mode .take-address-capsule button,
+window.take-browser-window.light-mode .take-address-capsule menubutton,
+window.take-browser-window.light-mode .take-address-capsule menubutton > button,
+window.take-browser-window.light-mode headerbar .take-address-capsule button,
+window.take-browser-window.light-mode headerbar .take-address-capsule menubutton > button,
 window.take-browser-window.light-mode .take-security-button,
 window.take-browser-window.light-mode menubutton.take-security-button,
-window.take-browser-window.light-mode menubutton.take-security-button > button {
-    background: transparent !important;
-    background-color: transparent !important;
-    border: none !important;
-    box-shadow: none !important;
+window.take-browser-window.light-mode menubutton.take-security-button > button,
+window.take-browser-window.light-mode .take-security-inner {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
 }
 
+window.take-browser-window.light-mode .take-address-capsule button:hover,
+window.take-browser-window.light-mode .take-address-capsule menubutton > button:hover,
+window.take-browser-window.light-mode headerbar .take-address-capsule button:hover,
+window.take-browser-window.light-mode headerbar .take-address-capsule menubutton > button:hover,
 window.take-browser-window.light-mode .take-security-button:hover,
-window.take-browser-window.light-mode menubutton.take-security-button > button:hover {
-    background-color: rgba(0, 0, 0, 0.06) !important;
+window.take-browser-window.light-mode menubutton.take-security-button > button:hover,
+window.take-browser-window.light-mode .take-security-inner:hover {
+    background-color: rgba(0, 0, 0, 0.06);
+    background-image: none;
+    box-shadow: none;
+    border-radius: 6px;
+}
+
+window.take-browser-window.light-mode .take-address-capsule button:active,
+window.take-browser-window.light-mode .take-address-capsule button:checked,
+window.take-browser-window.light-mode .take-address-capsule menubutton > button:active,
+window.take-browser-window.light-mode .take-address-capsule menubutton > button:checked,
+window.take-browser-window.light-mode headerbar .take-address-capsule button:active,
+window.take-browser-window.light-mode headerbar .take-address-capsule menubutton > button:active,
+window.take-browser-window.light-mode .take-security-button:active,
+window.take-browser-window.light-mode .take-security-button:checked,
+window.take-browser-window.light-mode menubutton.take-security-button > button:active,
+window.take-browser-window.light-mode menubutton.take-security-button > button:checked,
+window.take-browser-window.light-mode .take-security-inner:active,
+window.take-browser-window.light-mode .take-security-inner:checked {
+    background-color: rgba(0, 0, 0, 0.10);
+    background-image: none;
+    box-shadow: none;
+    border-radius: 6px;
+}
+
+/* One-Off Search Engine Popover (Adwaita native styling) */
+popover.take-search-engine-popover {
+    background: transparent;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+}
+
+popover.take-search-engine-popover > arrow {
+    background: #252730;
+    background-color: #252730;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+popover.take-search-engine-popover > contents {
+    background: #252730;
+    background-color: #252730;
+    color: #f5f5f7;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55);
+    padding: 8px;
+    margin: 0;
+    min-width: 320px;
+}
+
+popover.take-search-engine-popover box,
+popover.take-search-engine-popover scrolledwindow,
+popover.take-search-engine-popover viewport,
+popover.take-search-engine-popover list {
+    background: transparent;
+    background-color: transparent;
+    border: none;
+}
+
+popover.take-search-engine-popover.light-mode > arrow {
+    background: #ffffff;
+    background-color: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+popover.take-search-engine-popover.light-mode > contents {
+    background: #ffffff;
+    background-color: #ffffff;
+    color: #111827;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.16);
+}
+
+.take-search-engine-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #f5f5f7;
+    margin-bottom: 2px;
+}
+
+.take-search-engine-subtitle {
+    font-size: 11.5px;
+    color: #9ba3b4;
+    margin-bottom: 4px;
+}
+
+popover.take-search-engine-popover.light-mode .take-search-engine-title {
+    color: #111827;
+}
+
+popover.take-search-engine-popover.light-mode .take-search-engine-subtitle {
+    color: #4b5563;
+}
+
+.take-engine-item {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 8px;
+    padding: 6px 8px;
+    margin: 1px 0;
+    transition: background-color 150ms ease;
+}
+
+.take-engine-item:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.take-engine-item:active {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+popover.take-search-engine-popover.light-mode .take-engine-item:hover {
+    background-color: rgba(0, 0, 0, 0.06);
+}
+
+popover.take-search-engine-popover.light-mode .take-engine-item:active {
+    background-color: rgba(0, 0, 0, 0.10);
+}
+
+.take-engine-avatar {
+    font-size: 12px;
+    font-weight: 700;
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 6px;
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #3584e4;
+}
+
+popover.take-search-engine-popover.light-mode .take-engine-avatar {
+    background-color: rgba(0, 102, 204, 0.10);
+    color: #0066cc;
+}
+
+.take-engine-item-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: #f5f5f7;
+}
+
+popover.take-search-engine-popover.light-mode .take-engine-item-name {
+    color: #111827;
+}
+
+.take-engine-item-desc {
+    font-size: 11px;
+    color: #9ba3b4;
+}
+
+popover.take-search-engine-popover.light-mode .take-engine-item-desc {
+    color: #4b5563;
+}
+
+.take-engine-badge {
+    background-color: rgba(10, 132, 255, 0.15);
+    color: #3584e4;
+    border: 1px solid rgba(10, 132, 255, 0.3);
+    border-radius: 6px;
+    padding: 2px 6px;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+popover.take-search-engine-popover.light-mode .take-engine-badge {
+    background-color: rgba(0, 102, 204, 0.12);
+    color: #0066cc;
+    border: 1px solid rgba(0, 102, 204, 0.3);
 }
 
 /* Take Shield Firefox-style Popover */
@@ -2422,20 +2640,20 @@ button.take-shield-action-btn {
     padding: 10px 12px;
     font-size: 13px;
     font-weight: 500;
-    background: transparent !important;
-    background-color: transparent !important;
-    border: 1px solid transparent !important;
-    box-shadow: none !important;
+    background: transparent;
+    background-color: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
 }
 
 .take-shield-action-btn:hover,
 button.take-shield-action-btn:hover {
-    background-color: rgba(255, 255, 255, 0.07) !important;
+    background-color: rgba(255, 255, 255, 0.07);
 }
 
 .take-shield-popover.light-mode .take-shield-action-btn:hover,
 .take-shield-popover.light-mode button.take-shield-action-btn:hover {
-    background-color: rgba(0, 0, 0, 0.05) !important;
+    background-color: rgba(0, 0, 0, 0.05);
 }
 
 .take-shield-link-btn,
@@ -2444,15 +2662,15 @@ button.take-shield-link-btn {
     padding: 6px 12px;
     font-size: 13px;
     color: #2997ff;
-    background: transparent !important;
-    background-color: transparent !important;
-    border: 1px solid transparent !important;
-    box-shadow: none !important;
+    background: transparent;
+    background-color: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
 }
 
 .take-shield-link-btn:hover,
 button.take-shield-link-btn:hover {
-    background-color: rgba(41, 151, 255, 0.1) !important;
+    background-color: rgba(41, 151, 255, 0.1);
 }
 
 /* Minimalist Trackers Display */

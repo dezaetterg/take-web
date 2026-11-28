@@ -1,5 +1,5 @@
-use std::rc::Rc;
 use gtk4::prelude::*;
+use std::rc::Rc;
 use webkit6::prelude::*;
 
 use super::super::{Inner, START_URL};
@@ -96,7 +96,6 @@ impl Inner {
         });
     }
 
-
     pub(crate) fn enter_private_browsing(self: &Rc<Self>) {
         if self.is_private_mode.get() {
             return;
@@ -146,6 +145,9 @@ impl Inner {
         if self.is_private_mode.get() {
             return;
         }
+        if self.is_split_view.get() {
+            self.close_split_view();
+        }
         let was_open = self.tab_overview.borrow().is_open();
         self.is_private_mode.set(true);
         self.tab_bar.set_view(Some(&self.private_tab_view));
@@ -188,6 +190,9 @@ impl Inner {
         if !self.is_private_mode.get() {
             return;
         }
+        if self.is_split_view.get() {
+            self.close_split_view();
+        }
         self.session_guard.set_locked(true);
         let was_open = self.tab_overview.borrow().is_open();
         self.is_private_mode.set(false);
@@ -228,6 +233,9 @@ impl Inner {
 
     pub(crate) fn wipe_private_session(self: &Rc<Self>) {
         self.session_guard.reset();
+        if self.is_split_view.get() {
+            self.close_split_view();
+        }
         if self.is_private_mode.get() {
             self.exit_private_browsing();
         } else {
@@ -260,10 +268,10 @@ impl Inner {
         }
 
         self.engine.borrow().wipe_ephemeral_network();
+        self.download_manager.clear_private_downloads();
 
         self.toast(crate::i18n::tr("app.private_session_ended"));
     }
-
 
     pub(crate) fn discard_tab(self: &Rc<Self>, tab_id: u64) -> bool {
         let tab = self.tabs.borrow().iter().find(|t| t.id == tab_id).cloned();
@@ -355,7 +363,7 @@ impl Inner {
         });
 
         let domain = FaviconManager::extract_domain(&url);
-        let cached_fav = if !domain.is_empty() {
+        let cached_fav = if !tab.is_private && !domain.is_empty() {
             FaviconManager::global().get_cached(&domain)
         } else {
             None
@@ -383,10 +391,17 @@ impl Inner {
             .set_tooltip(&format!("{title} ({sleeping_suffix})"));
         tab.page.set_live_thumbnail(false);
         tab.page.set_loading(false);
-        log::info!(
-            "Tab #{} ({url}) discarded: WebView detached and dropped to eliminate child WebKitWebProcess memory",
-            tab.id
-        );
+        if tab.is_private {
+            log::debug!(
+                "Private tab #{} discarded: WebView detached and dropped",
+                tab.id
+            );
+        } else {
+            log::debug!(
+                "Tab #{} ({url}) discarded: WebView detached and dropped",
+                tab.id
+            );
+        }
         true
     }
 
@@ -450,7 +465,11 @@ impl Inner {
         if let Some(pos) = media_progress {
             tab.last_media_position.set(Some(pos));
         }
-        log::info!("Tab #{} restored from discard, reloading {}", tab.id, url);
+        if is_priv {
+            log::debug!("Private tab #{} restored from discard", tab.id);
+        } else {
+            log::debug!("Tab #{} restored from discard, reloading {}", tab.id, url);
+        }
     }
 
     /// Enforces the LRU cap on live (non-discarded) WebViews.
@@ -524,11 +543,18 @@ impl Inner {
 
         let need_to_discard = total_live.saturating_sub(max_live_tabs);
         for tab in candidates.into_iter().take(need_to_discard) {
-            log::info!(
-                "LRU Process Cap reached ({total_live} > {max_live_tabs}): discarding tab #{} ({})",
-                tab.id,
-                tab.logical_url()
-            );
+            if tab.is_private {
+                log::debug!(
+                    "LRU Process Cap reached ({total_live} > {max_live_tabs}): discarding private tab #{}",
+                    tab.id
+                );
+            } else {
+                log::debug!(
+                    "LRU Process Cap reached ({total_live} > {max_live_tabs}): discarding tab #{} ({})",
+                    tab.id,
+                    tab.logical_url()
+                );
+            }
             self.discard_tab(tab.id);
         }
     }
@@ -548,5 +574,4 @@ impl Inner {
     fn calculate_default_max_live_tabs() -> usize {
         Self::calculate_max_live_tabs_for_ram(crate::browser::performance::detect_total_ram_mb())
     }
-
 }

@@ -1,7 +1,7 @@
-use std::rc::Rc;
 use gtk4::gio::{self, ActionEntry};
 use gtk4::prelude::*;
 use libadwaita as adw;
+use std::rc::Rc;
 use webkit6::prelude::*;
 
 use super::{set_sidebar_visible, BrowserWindow, Inner, SETTINGS_URL, TRACKERS_URL};
@@ -129,7 +129,6 @@ impl Inner {
             }
         }
     }
-
 
     pub(crate) fn connect_sidebar(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
@@ -509,5 +508,4 @@ impl Inner {
             }
         }
     }
-
 }

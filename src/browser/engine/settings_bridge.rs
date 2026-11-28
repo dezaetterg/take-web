@@ -79,8 +79,22 @@ impl BrowserEngine {
             return;
         }
         self.adblock_enabled.set(enabled);
+        let has_private_filter = self.private_content_filter.borrow().is_some();
         if let Some(filter) = self.content_filter.borrow().as_ref() {
-            for ucm in self.all_ucms() {
+            let targets: Vec<&webkit6::UserContentManager> = if has_private_filter {
+                vec![
+                    &self.work_user_content_manager,
+                    &self.hardened_user_content_manager,
+                ]
+            } else {
+                vec![
+                    &self.work_user_content_manager,
+                    &self.hardened_user_content_manager,
+                    &self.private_work_user_content_manager,
+                    &self.private_hardened_user_content_manager,
+                ]
+            };
+            for ucm in targets {
                 if enabled {
                     ucm.add_filter(filter);
                 } else {
@@ -88,6 +102,18 @@ impl BrowserEngine {
                 }
             }
             log::info!("Adblock content filter set to: {enabled}");
+        }
+        if let Some(priv_filter) = self.private_content_filter.borrow().as_ref() {
+            for ucm in [
+                &self.private_work_user_content_manager,
+                &self.private_hardened_user_content_manager,
+            ] {
+                if enabled {
+                    ucm.add_filter(priv_filter);
+                } else {
+                    ucm.remove_filter(priv_filter);
+                }
+            }
         }
     }
 

@@ -212,5 +212,4 @@ impl Inner {
         self.invalidate_tab_group_cache();
         self.refresh_tabs_and_groups();
     }
-
 }

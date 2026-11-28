@@ -1,5 +1,6 @@
-/// Standardized Linux Fontconfig XML that hides personal user fonts and rare Ghostscript/URW
-/// faces while keeping core Linux typography, Cyrillic/CJK fallbacks, and Emoji intact.
+/// Standardized Linux Fontconfig XML that hides personal user font directories and rare
+/// PostScript/URW faces while keeping core Linux typography, distro-agnostic Noto paths
+/// (Debian/Ubuntu, Arch, Fedora), standard GTK UI fonts, Cyrillic/CJK fallbacks, and Emoji intact.
 const ISOLATED_FONTCONFIG_XML: &str = r#"<?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
 <fontconfig>
@@ -10,24 +11,27 @@ const ISOLATED_FONTCONFIG_XML: &str = r#"<?xml version="1.0"?>
   <cachedir prefix="xdg">fontconfig</cachedir>
   <selectfont>
     <acceptfont>
-      <glob>*/truetype/noto/NotoColorEmoji*</glob>
-      <glob>*/truetype/noto/NotoMono*</glob>
-      <glob>*/truetype/noto/NotoSans-*</glob>
-      <glob>*/truetype/noto/NotoSansMono*</glob>
-      <glob>*/truetype/noto/NotoSansDisplay*</glob>
-      <glob>*/truetype/noto/NotoSerif-*</glob>
-      <glob>*/truetype/noto/NotoSerifDisplay*</glob>
-      <glob>*/truetype/noto/NotoSansMath*</glob>
-      <glob>*/truetype/noto/NotoSansSymbols*</glob>
-      <glob>*/truetype/noto/NotoSansArabic-*</glob>
-      <glob>*/truetype/noto/NotoSansHebrew-*</glob>
-      <glob>*/truetype/noto/NotoSansDevanagari-*</glob>
-      <glob>*/truetype/noto/NotoSansThai-*</glob>
-      <glob>*/truetype/noto/NotoSansBengali-*</glob>
-      <glob>*/truetype/noto/NotoSansTamil-*</glob>
-      <glob>*/truetype/noto/NotoSansGeorgian-*</glob>
-      <glob>*/truetype/noto/NotoSansArmenian-*</glob>
-      <glob>*/truetype/noto/NotoSansEthiopic-*</glob>
+      <glob>*/NotoColorEmoji*</glob>
+      <glob>*/NotoMono*</glob>
+      <glob>*/NotoSans-*</glob>
+      <glob>*/NotoSansMono*</glob>
+      <glob>*/NotoSansDisplay*</glob>
+      <glob>*/NotoSerif-*</glob>
+      <glob>*/NotoSerifDisplay*</glob>
+      <glob>*/NotoSansMath*</glob>
+      <glob>*/NotoSansSymbols*</glob>
+      <glob>*/NotoSansArabic-*</glob>
+      <glob>*/NotoSansHebrew-*</glob>
+      <glob>*/NotoSansDevanagari-*</glob>
+      <glob>*/NotoSansThai-*</glob>
+      <glob>*/NotoSansBengali-*</glob>
+      <glob>*/NotoSansTamil-*</glob>
+      <glob>*/NotoSansGeorgian-*</glob>
+      <glob>*/NotoSansArmenian-*</glob>
+      <glob>*/NotoSansEthiopic-*</glob>
+      <glob>*/Inter*</glob>
+      <glob>*/Cantarell*</glob>
+      <glob>*/Adwaita*</glob>
     </acceptfont>
     <rejectfont>
       <glob>*/.fonts*</glob>
@@ -41,7 +45,6 @@ const ISOLATED_FONTCONFIG_XML: &str = r#"<?xml version="1.0"?>
       <glob>*/fira*</glob>
       <glob>*/lato*</glob>
       <glob>*/roboto*</glob>
-      <glob>*/inter-vf*</glob>
       <glob>*/font-awesome*</glob>
       <glob>*/URWBookman*</glob>
       <glob>*/C059*</glob>
@@ -50,8 +53,9 @@ const ISOLATED_FONTCONFIG_XML: &str = r#"<?xml version="1.0"?>
       <glob>*/URWGothic*</glob>
       <glob>*/D050000L*</glob>
       <glob>*/StandardSymbolsPS*</glob>
-      <glob>*/opentype/noto/NotoSerifCJK*</glob>
-      <glob>*/truetype/noto/*</glob>
+      <glob>*/NotoSerifCJK*</glob>
+      <glob>*/noto/*</glob>
+      <glob>*/google-noto/*</glob>
       <pattern><patelt name="family"><string>Apple Color Emoji</string></patelt></pattern>
     </rejectfont>
   </selectfont>
