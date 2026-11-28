@@ -117,23 +117,22 @@ mod tests {
     fn test_user_agent_and_platform_spoofing() {
         let balanced = build_script_with_options("secret", &[], &[], false, false);
         assert!(balanced.contains("const STRICT_FP_MODE = false;"));
-        assert!(balanced.contains("X11; Linux x86_64"));
-        assert!(balanced.contains("AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15"));
+        assert!(balanced.contains("Macintosh; Intel Mac OS X 10_15_7"));
+        assert!(balanced
+            .contains("AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15"));
+        assert!(!balanced.contains("X11; Linux x86_64"));
         assert!(!balanced.contains("Version/60.5"));
-        assert!(balanced.contains("const TARGET_PLATFORM = 'Linux x86_64';"));
+        assert!(balanced.contains("const TARGET_PLATFORM = 'MacIntel';"));
+        assert!(balanced.contains("const TARGET_VENDOR = 'Apple Computer, Inc.';"));
         assert!(balanced.contains("globalPrivacyControl"));
-        assert!(!balanced.contains("MacIntel"));
-        assert!(!balanced.contains("'Apple GPU'"));
 
         let strict = build_script_with_options("secret", &[], &[], true, true);
         assert!(strict.contains("const STRICT_FP_MODE = true;"));
         assert!(strict.contains(
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15"
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15"
         ));
-        assert!(!strict.contains("Version/60.5"));
-        assert!(strict.contains("const TARGET_PLATFORM = 'Linux x86_64';"));
-        assert!(!strict.contains("MacIntel"));
-        assert!(!strict.contains("'Apple GPU'"));
+        assert!(!strict.contains("X11; Linux x86_64"));
+        assert!(strict.contains("const TARGET_PLATFORM = 'MacIntel';"));
         assert!(strict.contains("'en-US'"));
         assert!(strict.contains("['en-US']"));
     }
@@ -147,6 +146,11 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("nyOffsetMinutes"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("installDateAndIntlSpoof"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("DateTimeFormat"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("NumberFormat"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("Collator"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("RelativeTimeFormat"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("PluralRules"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("ListFormat"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("toLocaleString"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("toLocaleTimeString"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("toTimeString"));
@@ -157,6 +161,8 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("1920"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("1080"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("colorDepth"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("landscape-primary"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("ScreenOrientation"));
     }
 
     #[test]
@@ -216,13 +222,16 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("readPixels"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("WebGLRenderingContext"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("WebGL2RenderingContext"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("const TARGET_WEBGL_VENDOR = 'Intel';"));
-        assert!(ANTI_FINGERPRINT_SCRIPT
-            .contains("const TARGET_WEBGL_RENDERER = 'Mesa Intel(R) UHD Graphics 620 (KBL GT2)';"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("const TARGET_WEBGL_VENDOR = 'Apple Inc.';"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("const TARGET_WEBGL_RENDERER = 'Apple GPU';"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("spoofWebGLParameter"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("isBlockedWebGLExtension"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("0x8A2F"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("0x8A2B"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("0x8824"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("0x8CDF"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("return 16384"));
-        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("'Apple GPU'"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("Mesa Intel(R) UHD Graphics 620"));
     }
 
     #[test]
@@ -233,6 +242,9 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("getByteFrequencyData"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("readOnlyAudioBuffers"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("clonedChannelCache"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("OfflineAudioCompletionEvent"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("renderedBuffer"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("getDomainAudioScale"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("startRendering"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("decodeAudioData"));
     }
@@ -316,10 +328,13 @@ mod tests {
         let (worker_prelude, _) = worker_section
             .split_once("let cspBlocksBlobWorkers")
             .expect("workerPrelude end");
-        assert!(worker_prelude.contains("Linux x86_64"));
-        assert!(!worker_prelude.contains("MacIntel"));
-        assert!(!worker_prelude.contains("Apple GPU"));
-        assert!(worker_prelude.contains("Mesa Intel(R) UHD Graphics 620 (KBL GT2)"));
+        assert!(worker_prelude.contains("MacIntel"));
+        assert!(worker_prelude.contains("Apple Computer, Inc."));
+        assert!(worker_prelude.contains("globalPrivacyControl"));
+        assert!(!worker_prelude.contains("Linux x86_64"));
+        assert!(worker_prelude.contains("Apple Inc."));
+        assert!(worker_prelude.contains("Apple GPU"));
+        assert!(!worker_prelude.contains("Mesa Intel(R) UHD Graphics 620"));
         assert!(worker_prelude.contains("HW_CONCURRENCY"));
         assert!(worker_prelude.contains("delete WorkerNavigator.prototype.deviceMemory"));
         assert!(!worker_prelude.contains("'deviceMemory', 8"));

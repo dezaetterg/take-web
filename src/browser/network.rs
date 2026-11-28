@@ -17,12 +17,11 @@ pub const HARDENED_ACCEPT_HEADER: &str =
 /// Standard Accept-Encoding header
 #[allow(dead_code)]
 pub const HARDENED_ACCEPT_ENCODING_HEADER: &str = "gzip, deflate, br";
-/// Standardized native Linux WebKit User-Agent for Hardened profile (matches host OS & JSC stack, without bogus Version/60.5)
+/// Standardized macOS Safari 18.6 WebKit User-Agent for Hardened profile (mass-market bucket + matches native JSC & Apple vendor)
 pub const HARDENED_USER_AGENT: &str =
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15";
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
 
-pub const HARDENED_TLS_PRIORITY: &str =
-    "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-KX-ALL:+ECDHE-ECDSA:+ECDHE-RSA:-CIPHER-ALL:+AES-128-GCM:+AES-256-GCM:+CHACHA20-POLY1305:-MAC-ALL:+AEAD:-GROUP-ALL:+GROUP-X25519:+GROUP-SECP256R1:+GROUP-SECP384R1";
+pub const HARDENED_TLS_PRIORITY: &str = "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2";
 
 pub fn apply_tls_hardening() {
     if std::env::var_os("G_TLS_GNUTLS_PRIORITY").is_none() {
@@ -547,13 +546,12 @@ mod tests {
     }
 
     #[test]
-    fn test_hardened_user_agent_is_linux_webkit() {
-        assert!(HARDENED_USER_AGENT.contains("X11; Linux x86_64"));
+    fn test_hardened_user_agent_is_safari_macos() {
+        assert!(HARDENED_USER_AGENT.contains("Macintosh; Intel Mac OS X 10_15_7"));
         assert!(HARDENED_USER_AGENT
-            .contains("AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15"));
+            .contains("AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15"));
+        assert!(!HARDENED_USER_AGENT.contains("Linux x86_64"));
         assert!(!HARDENED_USER_AGENT.contains("Version/60.5"));
-        assert!(!HARDENED_USER_AGENT.contains("Version/18.2"));
-        assert!(!HARDENED_USER_AGENT.contains("Macintosh"));
         assert_eq!(
             NetworkManager::parse_cookie_policy("always"),
             CookieAcceptPolicy::Always
@@ -570,16 +568,13 @@ mod tests {
 
     #[test]
     fn test_tls_hardening_priority() {
+        assert_eq!(
+            HARDENED_TLS_PRIORITY,
+            "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2"
+        );
         assert!(HARDENED_TLS_PRIORITY.contains("VERS-TLS1.3"));
         assert!(HARDENED_TLS_PRIORITY.contains("VERS-TLS1.2"));
         assert!(HARDENED_TLS_PRIORITY.contains("-VERS-ALL"));
-        assert!(HARDENED_TLS_PRIORITY.contains("AES-128-GCM"));
-        assert!(HARDENED_TLS_PRIORITY.contains("AES-256-GCM"));
-        assert!(HARDENED_TLS_PRIORITY.contains("CHACHA20-POLY1305"));
-        assert!(HARDENED_TLS_PRIORITY.contains("-KX-ALL"));
-        assert!(HARDENED_TLS_PRIORITY.contains("ECDHE"));
-        assert!(HARDENED_TLS_PRIORITY
-            .contains("-GROUP-ALL:+GROUP-X25519:+GROUP-SECP256R1:+GROUP-SECP384R1"));
 
         std::env::remove_var("G_TLS_GNUTLS_PRIORITY");
         apply_tls_hardening();

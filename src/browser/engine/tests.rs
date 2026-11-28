@@ -164,9 +164,12 @@ fn test_ipc_token_and_filter_helpers() {
 
     let fc_path = ensure_isolated_fontconfig_file().expect("fontconfig file generated");
     let fc_xml = std::fs::read_to_string(&fc_path).expect("read generated fontconfig");
-    assert!(fc_xml.contains("<glob>*/.fonts*</glob>"));
+    assert!(fc_xml.contains("<rejectfont>"));
+    assert!(fc_xml.contains("<pattern></pattern>"));
+    assert!(fc_xml.contains("Liberation Sans"));
+    assert!(fc_xml.contains("Noto Color Emoji"));
+    assert!(!fc_xml.contains("/etc/fonts/conf.d"));
     assert!(!fc_xml.contains("<glob>*/urw-base35*</glob>"));
-    assert!(fc_xml.contains("<glob>*/applefonts*</glob>"));
 
     assert_eq!(
         BrowserEngine::content_filter_signature(b"abc"),

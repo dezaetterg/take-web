@@ -1,64 +1,63 @@
-/// Standardized Linux Fontconfig XML that hides personal user font directories and rare
-/// PostScript/URW faces while keeping core Linux typography, distro-agnostic Noto paths
-/// (Debian/Ubuntu, Arch, Fedora), standard GTK UI fonts, Cyrillic/CJK fallbacks, and Emoji intact.
+/// Strict allowlist Fontconfig XML that completely isolates TakeWeb from host `/etc/fonts/conf.d`,
+/// user font directories, and distro-specific faces while keeping canonical Sans, Serif, Mono,
+/// Cyrillic coverage, and Color Emoji intact with zero JS layout overhead.
 const ISOLATED_FONTCONFIG_XML: &str = r#"<?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
 <fontconfig>
-  <description>TakeWeb standardized Linux fontconfig profile</description>
+  <description>TakeWeb strict allowlist fontconfig profile</description>
   <dir>/usr/share/fonts</dir>
-  <include ignore_missing="yes">/etc/fonts/conf.d</include>
   <cachedir>/var/cache/fontconfig</cachedir>
   <cachedir prefix="xdg">fontconfig</cachedir>
   <selectfont>
+    <rejectfont>
+      <pattern></pattern>
+    </rejectfont>
     <acceptfont>
-      <glob>*/NotoColorEmoji*</glob>
-      <glob>*/NotoMono*</glob>
-      <glob>*/NotoSans-*</glob>
-      <glob>*/NotoSansMono*</glob>
-      <glob>*/NotoSansDisplay*</glob>
-      <glob>*/NotoSerif-*</glob>
-      <glob>*/NotoSerifDisplay*</glob>
-      <glob>*/NotoSansMath*</glob>
-      <glob>*/NotoSansSymbols*</glob>
-      <glob>*/NotoSansArabic-*</glob>
-      <glob>*/NotoSansHebrew-*</glob>
-      <glob>*/NotoSansDevanagari-*</glob>
-      <glob>*/NotoSansThai-*</glob>
-      <glob>*/NotoSansBengali-*</glob>
-      <glob>*/NotoSansTamil-*</glob>
-      <glob>*/NotoSansGeorgian-*</glob>
-      <glob>*/NotoSansArmenian-*</glob>
-      <glob>*/NotoSansEthiopic-*</glob>
-      <glob>*/Inter*</glob>
-      <glob>*/Cantarell*</glob>
-      <glob>*/Adwaita*</glob>
+      <pattern><patelt name="family"><string>Liberation Sans</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Liberation Serif</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Liberation Mono</string></patelt></pattern>
+      <pattern><patelt name="family"><string>DejaVu Sans</string></patelt></pattern>
+      <pattern><patelt name="family"><string>DejaVu Serif</string></patelt></pattern>
+      <pattern><patelt name="family"><string>DejaVu Sans Mono</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Color Emoji</string></patelt></pattern>
     </acceptfont>
     <rejectfont>
-      <glob>*/.fonts*</glob>
-      <glob>*/.local/share/fonts*</glob>
-      <glob>*/X11*</glob>
-      <glob>*/applefonts*</glob>
-      <glob>*/hack*</glob>
-      <glob>*/libreoffice*</glob>
-      <glob>*/nanum*</glob>
-      <glob>*/freefont*</glob>
-      <glob>*/fira*</glob>
-      <glob>*/lato*</glob>
-      <glob>*/roboto*</glob>
-      <glob>*/font-awesome*</glob>
-      <glob>*/URWBookman*</glob>
-      <glob>*/C059*</glob>
-      <glob>*/P052*</glob>
-      <glob>*/Z003*</glob>
-      <glob>*/URWGothic*</glob>
-      <glob>*/D050000L*</glob>
-      <glob>*/StandardSymbolsPS*</glob>
-      <glob>*/NotoSerifCJK*</glob>
-      <glob>*/noto/*</glob>
-      <glob>*/google-noto/*</glob>
-      <pattern><patelt name="family"><string>Apple Color Emoji</string></patelt></pattern>
+      <glob>*/DejaVu*Condensed*</glob>
+      <glob>*/DejaVu*Light*</glob>
+      <pattern><patelt name="family"><string>DejaVu Sans Condensed</string></patelt></pattern>
+      <pattern><patelt name="family"><string>DejaVu Sans Light</string></patelt></pattern>
+      <pattern><patelt name="family"><string>DejaVu Serif Condensed</string></patelt></pattern>
     </rejectfont>
   </selectfont>
+  <match target="pattern">
+    <test qual="any" name="family"><string>sans-serif</string></test>
+    <edit name="family" mode="prepend" binding="strong"><string>Liberation Sans</string></edit>
+    <edit name="family" mode="append" binding="weak"><string>DejaVu Sans</string><string>Noto Color Emoji</string></edit>
+  </match>
+  <match target="pattern">
+    <test qual="any" name="family"><string>serif</string></test>
+    <edit name="family" mode="prepend" binding="strong"><string>Liberation Serif</string></edit>
+    <edit name="family" mode="append" binding="weak"><string>DejaVu Serif</string><string>Noto Color Emoji</string></edit>
+  </match>
+  <match target="pattern">
+    <test qual="any" name="family"><string>monospace</string></test>
+    <edit name="family" mode="prepend" binding="strong"><string>Liberation Mono</string></edit>
+    <edit name="family" mode="append" binding="weak"><string>DejaVu Sans Mono</string></edit>
+  </match>
+  <match target="pattern">
+    <test qual="any" name="family"><string>emoji</string></test>
+    <edit name="family" mode="prepend" binding="strong"><string>Noto Color Emoji</string></edit>
+  </match>
+  <alias><family>system-ui</family><prefer><family>Liberation Sans</family><family>DejaVu Sans</family></prefer></alias>
+  <alias><family>Arial</family><prefer><family>Liberation Sans</family></prefer></alias>
+  <alias><family>Helvetica</family><prefer><family>Liberation Sans</family></prefer></alias>
+  <alias><family>Helvetica Neue</family><prefer><family>Liberation Sans</family></prefer></alias>
+  <alias><family>Times New Roman</family><prefer><family>Liberation Serif</family></prefer></alias>
+  <alias><family>Times</family><prefer><family>Liberation Serif</family></prefer></alias>
+  <alias><family>Courier New</family><prefer><family>Liberation Mono</family></prefer></alias>
+  <alias><family>Courier</family><prefer><family>Liberation Mono</family></prefer></alias>
+  <alias><family>Georgia</family><prefer><family>Liberation Serif</family></prefer></alias>
+  <alias><family>Verdana</family><prefer><family>DejaVu Sans</family></prefer></alias>
 </fontconfig>
 "#;
 

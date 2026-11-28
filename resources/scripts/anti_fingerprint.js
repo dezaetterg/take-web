@@ -258,10 +258,11 @@
         return hash >>> 0;
     }
 
-    // --- 1. User-Agent & Platform Spoofing (Standardized native Linux WebKitGTK UA across Balanced & Strict) ---
-    const TARGET_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15";
-    const TARGET_APP_VERSION = "5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15";
-    const TARGET_PLATFORM = 'Linux x86_64';
+    // --- 1. User-Agent & Platform Spoofing (Coherent macOS Safari 18.6 WebKit persona across Balanced & Strict) ---
+    const TARGET_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
+    const TARGET_APP_VERSION = "5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
+    const TARGET_PLATFORM = 'MacIntel';
+    const TARGET_VENDOR = 'Apple Computer, Inc.';
     const HW_CORE_POOL = [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32];
     const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getDomainSeed() % HW_CORE_POOL.length];
 
@@ -269,6 +270,7 @@
         definePropertyStealth(Navigator.prototype, 'userAgent', TARGET_UA);
         definePropertyStealth(Navigator.prototype, 'appVersion', TARGET_APP_VERSION);
         definePropertyStealth(Navigator.prototype, 'platform', TARGET_PLATFORM);
+        definePropertyStealth(Navigator.prototype, 'vendor', TARGET_VENDOR);
         try { delete Navigator.prototype.deviceMemory; } catch (_) {}
 
         // Per-domain desktop core bucket consistent across main thread and workers
@@ -593,6 +595,50 @@
             } catch (_) {}
         }
 
+        const wrapLocaleOnlyIntl = (ctorName) => {
+            if (typeof scope.Intl === 'undefined' || !scope.Intl[ctorName]) return;
+            const OrigCtor = scope.Intl[ctorName];
+            try {
+                const ctorProxy = nativeCtorWrap(new Proxy(OrigCtor, {
+                    construct(target, args, newTarget) {
+                        const nextArgs = Array.prototype.slice.call(args);
+                        if (nextArgs.length === 0) {
+                            if (defaultLocale) nextArgs.push(defaultLocale);
+                        } else if (nextArgs[0] === undefined && defaultLocale) {
+                            nextArgs[0] = defaultLocale;
+                        }
+                        return Reflect.construct(target, nextArgs, newTarget === ctorProxy ? target : newTarget);
+                    },
+                    apply(target, thisArg, args) {
+                        const nextArgs = Array.prototype.slice.call(args);
+                        if (nextArgs.length === 0) {
+                            if (defaultLocale) nextArgs.push(defaultLocale);
+                        } else if (nextArgs[0] === undefined && defaultLocale) {
+                            nextArgs[0] = defaultLocale;
+                        }
+                        return Reflect.apply(target, thisArg, nextArgs);
+                    }
+                }), ctorName);
+                if (OrigCtor.prototype) {
+                    Object.defineProperty(OrigCtor.prototype, 'constructor', {
+                        value: ctorProxy,
+                        writable: true,
+                        configurable: true,
+                        enumerable: false
+                    });
+                }
+                Object.defineProperty(scope.Intl, ctorName, {
+                    value: ctorProxy,
+                    writable: true,
+                    configurable: true,
+                    enumerable: false
+                });
+            } catch (_) {}
+        };
+        for (const intlName of ['NumberFormat', 'Collator', 'RelativeTimeFormat', 'PluralRules', 'ListFormat', 'Segmenter', 'DisplayNames']) {
+            wrapLocaleOnlyIntl(intlName);
+        }
+
         if (typeof scope.Date !== 'undefined' && scope.Date.prototype) {
             const OrigDate = scope.Date;
             const dProto = OrigDate.prototype;
@@ -807,6 +853,21 @@
         definePropertyStealth(window, 'devicePixelRatio', 1);
     } catch (_) {}
 
+    try {
+        if (typeof ScreenOrientation !== 'undefined' && ScreenOrientation.prototype) {
+            definePropertyStealth(ScreenOrientation.prototype, 'type', 'landscape-primary');
+            definePropertyStealth(ScreenOrientation.prototype, 'angle', 0);
+        }
+        if (typeof screen !== 'undefined' && screen.orientation) {
+            if (Object.prototype.hasOwnProperty.call(screen.orientation, 'type')) {
+                definePropertyStealth(screen.orientation, 'type', 'landscape-primary');
+            }
+            if (Object.prototype.hasOwnProperty.call(screen.orientation, 'angle')) {
+                definePropertyStealth(screen.orientation, 'angle', 0);
+            }
+        }
+    } catch (_) {}
+
     // --- 4b. CSS Media Query Normalization (window.matchMedia) ---
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
         const origMatchMedia = window.matchMedia;
@@ -878,6 +939,13 @@
                     const c = parseFloat(val);
                     if (!Number.isFinite(c)) return null;
                     res = feat === 'color' ? (8 === c) : (feat.startsWith('min') ? (8 >= c) : (8 <= c));
+                } else if (feat === 'orientation') {
+                    if (val !== 'landscape' && val !== 'portrait') return null;
+                    res = (val === 'landscape');
+                } else if (feat === 'pointer' || feat === 'any-pointer') {
+                    res = (val === 'fine');
+                } else if (feat === 'hover' || feat === 'any-hover') {
+                    res = (val === 'hover');
                 } else if (STRICT_FP_MODE && feat === 'prefers-color-scheme') {
                     res = (val === 'light');
                 } else {
@@ -889,7 +957,9 @@
                     feat === 'device-height' || feat === 'min-device-height' || feat === 'max-device-height' ||
                     feat === 'device-aspect-ratio' || feat === 'min-device-aspect-ratio' || feat === 'max-device-aspect-ratio' ||
                     feat === 'resolution' || feat === 'min-resolution' || feat === 'max-resolution' ||
-                    feat.startsWith('-webkit-') && feat.includes('device-pixel-ratio') ||
+                    feat === 'orientation' || feat === 'pointer' || feat === 'any-pointer' ||
+                    feat === 'hover' || feat === 'any-hover' ||
+                    (feat.startsWith('-webkit-') && feat.includes('device-pixel-ratio')) ||
                     (STRICT_FP_MODE && feat === 'prefers-color-scheme')) {
                     touched = true;
                 }
@@ -1741,16 +1811,18 @@
     }
 
     // --- 7. WebGL Spoofing & Readback Farbling ---
-    // Both Balanced and Strict mask upstream WebKitGTK's hardcoded "Apple GPU" with common Linux Mesa Intel strings,
-    // normalize GPU capability limits to Intel UHD 620 (preventing host NVIDIA/AMD cap leakage),
-    // filter vendor-mismatched NV_* extensions, and perturb readPixels buffers deterministically per origin.
-    const TARGET_WEBGL_VENDOR = 'Intel';
-    const TARGET_WEBGL_RENDERER = 'Mesa Intel(R) UHD Graphics 620 (KBL GT2)';
+    // Coherent Safari/WebKit Apple GPU persona: normalizes WebGL1 + WebGL2 hardware limits,
+    // allowlists Safari/Apple GPU extensions (eliminating Linux Mesa spoofing mismatches),
+    // and perturbs readPixels buffers deterministically per origin.
+    const TARGET_WEBGL_VENDOR = 'Apple Inc.';
+    const TARGET_WEBGL_RENDERER = 'Apple GPU';
 
     function spoofWebGLParameter(pname, vendor, renderer) {
         switch (pname) {
             case 0x9245: return vendor;                                // UNMASKED_VENDOR_WEBGL
             case 0x9246: return renderer;                              // UNMASKED_RENDERER_WEBGL
+            case 0x1F00: return 'WebKit';                              // VENDOR
+            case 0x1F01: return 'WebKit WebGL';                        // RENDERER
             case 0x0D33: return 16384;                                 // MAX_TEXTURE_SIZE
             case 0x851C: return 16384;                                 // MAX_CUBE_MAP_TEXTURE_SIZE
             case 0x84E8: return 16384;                                 // MAX_RENDERBUFFER_SIZE
@@ -1758,15 +1830,36 @@
             case 0x8073: return 2048;                                  // MAX_3D_TEXTURE_SIZE
             case 0x88FF: return 2048;                                  // MAX_ARRAY_TEXTURE_LAYERS
             case 0x846E: return new Float32Array([1, 1]);              // ALIASED_LINE_WIDTH_RANGE
-            case 0x846D: return new Float32Array([1, 255]);            // ALIASED_POINT_SIZE_RANGE
+            case 0x846D: return new Float32Array([1, 511]);            // ALIASED_POINT_SIZE_RANGE
             case 0x8872: return 16;                                    // MAX_TEXTURE_IMAGE_UNITS
             case 0x8B4C: return 16;                                    // MAX_VERTEX_TEXTURE_IMAGE_UNITS
             case 0x8B4D: return 32;                                    // MAX_COMBINED_TEXTURE_IMAGE_UNITS
-            case 0x8DFC: return 15;                                    // MAX_VARYING_VECTORS
+            case 0x8DFC: return 31;                                    // MAX_VARYING_VECTORS
             case 0x8DFB: return 1024;                                  // MAX_VERTEX_UNIFORM_VECTORS
             case 0x8DFD: return 1024;                                  // MAX_FRAGMENT_UNIFORM_VECTORS
             case 0x8869: return 16;                                    // MAX_VERTEX_ATTRIBS
-            case 0x8D57: return 8;                                     // MAX_SAMPLES
+            case 0x8D57: return 4;                                     // MAX_SAMPLES
+            // WebGL2 standardized Apple GPU limits (neutralize Linux Mesa caps)
+            case 0x8A2F: return 24;                                    // MAX_UNIFORM_BUFFER_BINDINGS
+            case 0x8A2B: return 12;                                    // MAX_VERTEX_UNIFORM_BLOCKS
+            case 0x8A2D: return 12;                                    // MAX_FRAGMENT_UNIFORM_BLOCKS
+            case 0x8A2E: return 24;                                    // MAX_COMBINED_UNIFORM_BLOCKS
+            case 0x8A30: return 65536;                                 // MAX_UNIFORM_BLOCK_SIZE
+            case 0x8B4A: return 4096;                                  // MAX_VERTEX_UNIFORM_COMPONENTS
+            case 0x8B49: return 4096;                                  // MAX_FRAGMENT_UNIFORM_COMPONENTS
+            case 0x8A31: return 200704;                                // MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS
+            case 0x8A33: return 200704;                                // MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS
+            case 0x8B4B: return 124;                                   // MAX_VARYING_COMPONENTS
+            case 0x9122: return 124;                                   // MAX_VERTEX_OUTPUT_COMPONENTS
+            case 0x9125: return 124;                                   // MAX_FRAGMENT_INPUT_COMPONENTS
+            case 0x8824: return 8;                                     // MAX_DRAW_BUFFERS
+            case 0x8CDF: return 8;                                     // MAX_COLOR_ATTACHMENTS
+            case 0x8C8B: return 4;                                     // MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS
+            case 0x8C8A: return 64;                                    // MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS
+            case 0x8C80: return 4;                                     // MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS
+            case 0x84FF: return 16;                                    // MAX_TEXTURE_MAX_ANISOTROPY_EXT
+            case 0x8D6B: return 4294967294;                            // MAX_ELEMENT_INDEX
+            case 0x9247: return 0;                                     // MAX_CLIENT_WAIT_TIMEOUT_WEBGL
             default: return undefined;
         }
     }
@@ -1774,9 +1867,47 @@
     function isBlockedWebGLExtension(name) {
         if (typeof name !== 'string') return false;
         const lower = name.toLowerCase();
-        if (/^(nv_|amd_|ati_)/i.test(name)) return true;
-        if (lower === 'webgl_debug_shaders') return true;
-        return false;
+        if (lower === 'webgl_debug_shaders' || /^(nv_|amd_|ati_)/.test(lower) || /_(nv|amd|ati)$/.test(lower)) {
+            return true;
+        }
+        const allowed = {
+            'angle_instanced_arrays': 1,
+            'ext_blend_minmax': 1,
+            'ext_clip_control': 1,
+            'ext_color_buffer_float': 1,
+            'ext_color_buffer_half_float': 1,
+            'ext_depth_clamp': 1,
+            'ext_float_blend': 1,
+            'ext_frag_depth': 1,
+            'ext_polygon_offset_clamp': 1,
+            'ext_shader_texture_lod': 1,
+            'ext_srgb': 1,
+            'ext_texture_filter_anisotropic': 1,
+            'ext_texture_norm16': 1,
+            'khr_parallel_shader_compile': 1,
+            'oes_draw_buffers_indexed': 1,
+            'oes_element_index_uint': 1,
+            'oes_fbo_render_mipmap': 1,
+            'oes_standard_derivatives': 1,
+            'oes_texture_float': 1,
+            'oes_texture_float_linear': 1,
+            'oes_texture_half_float': 1,
+            'oes_texture_half_float_linear': 1,
+            'oes_vertex_array_object': 1,
+            'webgl_clip_cull_distance': 1,
+            'webgl_color_buffer_float': 1,
+            'webgl_compressed_texture_astc': 1,
+            'webgl_compressed_texture_etc': 1,
+            'webgl_compressed_texture_pvrtc': 1,
+            'webgl_compressed_texture_s3tc': 1,
+            'webgl_compressed_texture_s3tc_srgb': 1,
+            'webgl_debug_renderer_info': 1,
+            'webgl_depth_texture': 1,
+            'webgl_draw_buffers': 1,
+            'webgl_lose_context': 1,
+            'webgl_multi_draw': 1
+        };
+        return !Object.prototype.hasOwnProperty.call(allowed, lower);
     }
 
     function hookWebGL(proto) {
@@ -1878,10 +2009,39 @@
         } catch (_) {}
     }
 
-    const offlineProto = typeof OfflineAudioContext !== 'undefined'
-        ? OfflineAudioContext.prototype
-        : (typeof webkitOfflineAudioContext !== 'undefined' ? webkitOfflineAudioContext.prototype : null);
-    if (offlineProto && offlineProto.startRendering) {
+    function getDomainAudioScale() {
+        const seed = (getDomainSeed() ^ 0xA1D105C1) >>> 0;
+        const unit = ((seed & 0xFFFF) / 32767.5) - 1.0;
+        const signed = unit >= 0 ? (0.25 + unit * 0.75) : (-0.25 + unit * 0.75);
+        return 1 + signed * 1e-4;
+    }
+
+    if (typeof OfflineAudioCompletionEvent !== 'undefined' && OfflineAudioCompletionEvent.prototype) {
+        const renderedDesc = Object.getOwnPropertyDescriptor(OfflineAudioCompletionEvent.prototype, 'renderedBuffer');
+        if (renderedDesc && renderedDesc.get) {
+            const origGetRendered = renderedDesc.get;
+            Object.defineProperty(OfflineAudioCompletionEvent.prototype, 'renderedBuffer', {
+                get: registerNative(function() {
+                    const buf = origGetRendered.call(this);
+                    if (buf) markReadOnlyBuffer(buf);
+                    return buf;
+                }, 'get renderedBuffer', origGetRendered),
+                enumerable: renderedDesc.enumerable,
+                configurable: renderedDesc.configurable
+            });
+        }
+    }
+
+    const offlineProtos = [];
+    if (typeof OfflineAudioContext !== 'undefined' && OfflineAudioContext.prototype) {
+        offlineProtos.push(OfflineAudioContext.prototype);
+    }
+    if (typeof webkitOfflineAudioContext !== 'undefined' && webkitOfflineAudioContext.prototype &&
+        offlineProtos.indexOf(webkitOfflineAudioContext.prototype) === -1) {
+        offlineProtos.push(webkitOfflineAudioContext.prototype);
+    }
+    for (const offlineProto of offlineProtos) {
+        if (!offlineProto.startRendering) continue;
         const origStartRendering = offlineProto.startRendering;
         const hookedStartRendering = function() {
             const ret = origStartRendering.apply(this, arguments);
@@ -1982,8 +2142,9 @@
                     const len = clone.length;
                     const seed = (getDomainSeed() ^ 0xA5A5A5A5 ^ ((channel | 0) * 997)) >>> 0;
                     const prng = createPrng(seed);
+                    const audioScale = getDomainAudioScale();
                     for (let i = 0; i < len; i++) {
-                        clone[i] += (prng() - 0.5) * 1e-5;
+                        clone[i] = clone[i] * audioScale + (prng() - 0.5) * 1e-5;
                     }
                     perBufferMap.set(channel, clone);
                     recordDefense('audio', 1);
@@ -2005,8 +2166,9 @@
                         const len = destination.length;
                         const seed = (getDomainSeed() ^ 0xA5A5A5A5 ^ ((channelNumber | 0) * 997) ^ ((startInChannel | 0) * 31)) >>> 0;
                         const prng = createPrng(seed);
+                        const audioScale = getDomainAudioScale();
                         for (let i = 0; i < len; i++) {
-                            destination[i] += (prng() - 0.5) * 1e-5;
+                            destination[i] = destination[i] * audioScale + (prng() - 0.5) * 1e-5;
                         }
                     }
                 } catch (_) {}
@@ -2566,7 +2728,9 @@
                 if (typeof WorkerNavigator !== 'undefined') {
                     defStealth(WorkerNavigator.prototype, 'userAgent', TARGET_UA);
                     defStealth(WorkerNavigator.prototype, 'appVersion', TARGET_APP);
-                    defStealth(WorkerNavigator.prototype, 'platform', 'Linux x86_64');
+                    defStealth(WorkerNavigator.prototype, 'platform', 'MacIntel');
+                    defStealth(WorkerNavigator.prototype, 'vendor', 'Apple Computer, Inc.');
+                    defStealth(WorkerNavigator.prototype, 'globalPrivacyControl', true);
                     try { delete WorkerNavigator.prototype.deviceMemory; } catch (_) {}
                     defStealth(WorkerNavigator.prototype, 'hardwareConcurrency', HW_CONCURRENCY);
                     defStealth(WorkerNavigator.prototype, 'maxTouchPoints', 0);
@@ -2594,8 +2758,8 @@
 
                 const hookWorkerWebGL = function(proto) {
                     if (!proto) return;
-                    const workerVendor = 'Intel';
-                    const workerRenderer = 'Mesa Intel(R) UHD Graphics 620 (KBL GT2)';
+                    const workerVendor = 'Apple Inc.';
+                    const workerRenderer = 'Apple GPU';
                     if (proto.getParameter) {
                         const origGetParam = proto.getParameter;
                         proto.getParameter = function(pname) {
