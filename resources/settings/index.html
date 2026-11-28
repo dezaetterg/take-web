@@ -526,6 +526,97 @@
                         </div>
                     </div>
 
+                    <div class="settings-card" id="filter-lists-card">
+                        <h2 class="card-title">{{settings.filter_lists_title}}</h2>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <span class="setting-name">{{settings.filter_lists_title}}</span>
+                                <span class="setting-desc" id="adblock-lists-status">{{settings.filter_lists_desc}}</span>
+                            </div>
+                            <div class="setting-control">
+                                <button class="btn btn-secondary" id="update-adblock-lists-btn" type="button">{{settings.filter_lists_update_btn}}</button>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <span class="setting-name">{{settings.filter_lists_easylist_title}}</span>
+                                <span class="setting-desc">{{settings.filter_lists_easylist_desc}}</span>
+                            </div>
+                            <div class="setting-control">
+                                <label class="switch">
+                                    <input type="checkbox" id="adblock-list-easylist" checked>
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <span class="setting-name">{{settings.filter_lists_easyprivacy_title}}</span>
+                                <span class="setting-desc">{{settings.filter_lists_easyprivacy_desc}}</span>
+                            </div>
+                            <div class="setting-control">
+                                <label class="switch">
+                                    <input type="checkbox" id="adblock-list-easyprivacy" checked>
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <span class="setting-name">{{settings.filter_lists_peterlowe_title}}</span>
+                                <span class="setting-desc">{{settings.filter_lists_peterlowe_desc}}</span>
+                            </div>
+                            <div class="setting-control">
+                                <label class="switch">
+                                    <input type="checkbox" id="adblock-list-peterlowe" checked>
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <span class="setting-name">{{settings.filter_lists_ublock_title}}</span>
+                                <span class="setting-desc">{{settings.filter_lists_ublock_desc}}</span>
+                            </div>
+                            <div class="setting-control">
+                                <label class="switch">
+                                    <input type="checkbox" id="adblock-list-ublock" checked>
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <span class="setting-name">{{settings.filter_lists_ruadlist_title}}</span>
+                                <span class="setting-desc">{{settings.filter_lists_ruadlist_desc}}</span>
+                            </div>
+                            <div class="setting-control">
+                                <label class="switch">
+                                    <input type="checkbox" id="adblock-list-ruadlist">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <span class="setting-name">{{settings.filter_lists_auto_update_title}}</span>
+                                <span class="setting-desc">{{settings.filter_lists_auto_update_desc}}</span>
+                            </div>
+                            <div class="setting-control">
+                                <label class="switch">
+                                    <input type="checkbox" id="adblock-auto-update" checked>
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="settings-card" id="site-exceptions-card" data-label-adblock="{{settings.site_exceptions_adblock_label}}" data-label-fp="{{settings.site_exceptions_fp_label}}" data-label-remove="{{settings.site_exceptions_remove_btn}}" data-label-empty="{{settings.site_exceptions_empty}}">
                         <h2 class="card-title">{{settings.site_exceptions_title}}</h2>
                         <div class="setting-row">

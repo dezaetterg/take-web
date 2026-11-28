@@ -68,6 +68,7 @@ fi
 
 echo "Removing binary and desktop entries..."
 rm -f "$INSTALL_DIR/takeweb"
+rm -f "$USER_DATA_DIR/extensions/libtakeweb_web_extension.so"
 rm -f "$DESKTOP_DIR/takeweb.desktop" "$DESKTOP_DIR/io.github.dezaetterg.TakeWeb.desktop"
 rm -f "$USER_DESKTOP/takeweb.desktop" 2>/dev/null || true
 

@@ -350,9 +350,10 @@ perform_installation() {
         ensure_rustup_toolchain
     fi
     RELEASE_BIN="$SCRIPT_DIR/target/release/takeweb"
-    if [ ! -f "$RELEASE_BIN" ]; then
-        echo -e "  ${C_SKY}Compiling release binary with optimizations (cargo build --release)...${C_RESET}"
-        cargo build --release --manifest-path "$SCRIPT_DIR/Cargo.toml"
+    RELEASE_EXT="$SCRIPT_DIR/target/release/libtakeweb_web_extension.so"
+    if [ ! -f "$RELEASE_BIN" ] || [ ! -f "$RELEASE_EXT" ]; then
+        echo -e "  ${C_SKY}Compiling release binary and WebProcess extension (cargo build --release --workspace)...${C_RESET}"
+        cargo build --release --workspace --manifest-path "$SCRIPT_DIR/Cargo.toml"
     fi
 
     if [ ! -f "$RELEASE_BIN" ]; then
@@ -361,9 +362,15 @@ perform_installation() {
     fi
     info "Release binary built successfully."
 
-    # 3. Deploy binary
+    # 3. Deploy binary and WebKit WebProcess extension
     install -m 755 "$RELEASE_BIN" "$INSTALL_DIR/takeweb"
     info "Binary installed to $INSTALL_DIR/takeweb"
+
+    if [ -f "$RELEASE_EXT" ]; then
+        mkdir -p "$USER_DATA_DIR/extensions"
+        install -m 755 "$RELEASE_EXT" "$USER_DATA_DIR/extensions/libtakeweb_web_extension.so"
+        info "WebProcess extension installed to $USER_DATA_DIR/extensions/libtakeweb_web_extension.so"
+    fi
 
     # 4. Deploy icons (raster resolutions 16..512 + scalable SVG)
     for size in 16 22 24 32 48 64 96 128 256 512; do

@@ -115,6 +115,17 @@ impl BrowserEngine {
                 }
             }
         }
+        self.rebuild_user_scripts();
+        self.broadcast_extension_config();
+    }
+
+    pub fn set_enabled_filter_lists<F: FnOnce() + 'static>(
+        &self,
+        lists: Vec<takeweb_privacy::filter_lists::FilterListId>,
+        on_done: Option<F>,
+    ) {
+        *self.enabled_filter_lists.borrow_mut() = lists;
+        self.reload_adblock_engine_async(on_done);
     }
 
     /// Returns the active hardened-profile User-Agent for main browsing tabs.
@@ -134,6 +145,7 @@ impl BrowserEngine {
         self.compat_settings.set_user_agent(None);
         self.compat_settings.set_enable_mock_capture_devices(false);
         self.rebuild_user_scripts();
+        self.broadcast_extension_config();
         log::info!("Anti-fingerprinting mode set to: {enabled}");
     }
 
@@ -147,6 +159,7 @@ impl BrowserEngine {
             .set_user_agent(Some(self.active_hardened_user_agent()));
         self.compat_settings.set_user_agent(None);
         self.rebuild_user_scripts();
+        self.broadcast_extension_config();
         log::info!("Strict anti-fingerprinting mode set to: {enabled}");
     }
 
@@ -168,6 +181,7 @@ impl BrowserEngine {
         };
         self.web_context.set_preferred_languages(preferred);
         self.rebuild_user_scripts();
+        self.broadcast_extension_config();
         log::info!("Standardize language (en-US) set to: {enabled}");
     }
 

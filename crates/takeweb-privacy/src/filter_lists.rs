@@ -1,0 +1,240 @@
+//! Catalog, bundled offline snapshots, disk cache paths, and validation for industrial filter lists.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use flate2::read::GzDecoder;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+pub const ADBLOCK_SCHEMA_VERSION: u32 = 1;
+pub const MAX_FILTER_LIST_BYTES: usize = 25 * 1024 * 1024;
+pub const MIN_FILTER_LIST_RULES: usize = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterListId {
+    EasyList,
+    EasyPrivacy,
+    PeterLowe,
+    Ublock,
+    RuAdList,
+}
+
+impl FilterListId {
+    pub const ALL: [FilterListId; 5] = [
+        FilterListId::EasyList,
+        FilterListId::EasyPrivacy,
+        FilterListId::PeterLowe,
+        FilterListId::Ublock,
+        FilterListId::RuAdList,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FilterListId::EasyList => "easylist",
+            FilterListId::EasyPrivacy => "easyprivacy",
+            FilterListId::PeterLowe => "peterlowe",
+            FilterListId::Ublock => "ublock",
+            FilterListId::RuAdList => "ruadlist",
+        }
+    }
+
+    pub fn setting_key(self) -> &'static str {
+        match self {
+            FilterListId::EasyList => "adblock_list_easylist",
+            FilterListId::EasyPrivacy => "adblock_list_easyprivacy",
+            FilterListId::PeterLowe => "adblock_list_peterlowe",
+            FilterListId::Ublock => "adblock_list_ublock",
+            FilterListId::RuAdList => "adblock_list_ruadlist",
+        }
+    }
+
+    pub fn source_urls(self) -> &'static [&'static str] {
+        match self {
+            FilterListId::EasyList => &["https://easylist.to/easylist/easylist.txt"],
+            FilterListId::EasyPrivacy => &["https://easylist.to/easylist/easyprivacy.txt"],
+            FilterListId::PeterLowe => &[
+                "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext",
+            ],
+            FilterListId::Ublock => &[
+                "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+                "https://ublockorigin.github.io/uAssets/filters/privacy.txt",
+                "https://ublockorigin.github.io/uAssets/filters/badware.txt",
+            ],
+            FilterListId::RuAdList => &["https://easylist-downloads.adblockplus.org/advblock.txt"],
+        }
+    }
+
+    pub fn default_enabled(self, is_russian_ui: bool) -> bool {
+        match self {
+            FilterListId::RuAdList => is_russian_ui,
+            _ => true,
+        }
+    }
+
+    pub fn bundled_gz(self) -> &'static [u8] {
+        match self {
+            FilterListId::EasyList => {
+                include_bytes!("../../../resources/filters/bundled/easylist.txt.gz")
+            }
+            FilterListId::EasyPrivacy => {
+                include_bytes!("../../../resources/filters/bundled/easyprivacy.txt.gz")
+            }
+            FilterListId::PeterLowe => {
+                include_bytes!("../../../resources/filters/bundled/peterlowe.txt.gz")
+            }
+            FilterListId::Ublock => {
+                include_bytes!("../../../resources/filters/bundled/ublock.txt.gz")
+            }
+            FilterListId::RuAdList => {
+                include_bytes!("../../../resources/filters/bundled/ruadlist.txt.gz")
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FilterListsState {
+    pub last_updated_unix: u64,
+    pub rule_count: usize,
+    pub active_lists: Vec<String>,
+}
+
+/// Validates downloaded or cached filter list text, rejecting HTML error pages, empty files,
+/// or oversized payloads.
+pub fn validate_filter_list_text(raw: &str) -> Result<(), String> {
+    if raw.len() > MAX_FILTER_LIST_BYTES {
+        return Err(format!(
+            "Filter list exceeds max size ({} > {} bytes)",
+            raw.len(),
+            MAX_FILTER_LIST_BYTES
+        ));
+    }
+    let trimmed_start = raw.trim_start();
+    if trimmed_start.is_empty() {
+        return Err("Filter list is empty".to_string());
+    }
+    let head_lower: String = trimmed_start
+        .chars()
+        .take(512)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if head_lower.contains("<!doctype html")
+        || head_lower.starts_with("<html")
+        || head_lower.contains("<head>")
+    {
+        return Err("Filter list payload looks like an HTML page".to_string());
+    }
+    let valid_lines = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('!') && !l.starts_with('['))
+        .count();
+    if valid_lines < MIN_FILTER_LIST_RULES {
+        return Err(format!(
+            "Filter list contains too few rules ({valid_lines} < {MIN_FILTER_LIST_RULES})"
+        ));
+    }
+    Ok(())
+}
+
+/// Decompresses the bundled `.txt.gz` snapshot for `id`.
+pub fn load_bundled_list_text(id: FilterListId) -> Result<String, String> {
+    let mut decoder = GzDecoder::new(id.bundled_gz());
+    let mut text = String::new();
+    decoder
+        .read_to_string(&mut text)
+        .map_err(|e| format!("Failed to decompress bundled {}: {e}", id.as_str()))?;
+    Ok(text)
+}
+
+/// Loads the freshest validated list text for `id`: prefers `lists_dir/<id>.txt` when present
+/// and valid, otherwise falls back to the bundled `.txt.gz` snapshot.
+pub fn load_effective_list_text(
+    id: FilterListId,
+    lists_dir: Option<&Path>,
+) -> Result<String, String> {
+    if let Some(dir) = lists_dir {
+        let cached = dir.join(format!("{}.txt", id.as_str()));
+        if let Ok(content) = std::fs::read_to_string(&cached) {
+            if validate_filter_list_text(&content).is_ok() {
+                return Ok(content);
+            }
+        }
+    }
+    load_bundled_list_text(id)
+}
+
+/// Computes a deterministic 16-hex-char cache key for the enabled lists and their text contents.
+pub fn compute_engine_cache_key(lists: &[(FilterListId, &str)]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(ADBLOCK_SCHEMA_VERSION.to_le_bytes());
+    let mut sorted: Vec<(FilterListId, &str)> = lists.to_vec();
+    sorted.sort_by_key(|(id, _)| id.as_str());
+    for (id, text) in sorted {
+        hasher.update(id.as_str().as_bytes());
+        hasher.update(b":");
+        hasher.update((text.len() as u64).to_le_bytes());
+        hasher.update(text.as_bytes());
+        hasher.update(b"\0");
+    }
+    let digest = hasher.finalize();
+    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn count_rule_lines(text: &str) -> usize {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('!') && !l.starts_with('['))
+        .count()
+}
+
+pub fn lists_subdir(cache_root: &Path) -> PathBuf {
+    cache_root.join("lists")
+}
+
+pub fn state_json_path(cache_root: &Path) -> PathBuf {
+    cache_root.join("state.json")
+}
+
+pub fn read_lists_state(cache_root: &Path) -> FilterListsState {
+    let path = state_json_path(cache_root);
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn write_lists_state(cache_root: &Path, state: &FilterListsState) {
+    let _ = std::fs::create_dir_all(cache_root);
+    let path = state_json_path(cache_root);
+    let tmp = cache_root.join("state.json.tmp");
+    if let Ok(json) = serde_json::to_vec_pretty(state) {
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_filter_list_text() {
+        assert!(validate_filter_list_text("").is_err());
+        assert!(validate_filter_list_text("<!DOCTYPE html><html><body>404</body></html>").is_err());
+        assert!(validate_filter_list_text("||ads.example.com^\n").is_err());
+        let valid: String = (0..60).map(|i| format!("||ad{i}.example.com^\n")).collect();
+        assert!(validate_filter_list_text(&valid).is_ok());
+    }
+
+    #[test]
+    fn test_bundled_snapshots_decompress_and_validate() {
+        for id in FilterListId::ALL {
+            let txt = load_bundled_list_text(id).expect("bundled list decompresses");
+            validate_filter_list_text(&txt).expect("bundled list validates");
+        }
+    }
+}

@@ -1,5 +1,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use takeweb_privacy::adblock_engine::AdblockEngine;
+use takeweb_privacy::filter_lists::{
+    compute_engine_cache_key, count_rule_lines, lists_subdir, load_effective_list_text,
+    read_lists_state, write_lists_state, FilterListId, FilterListsState,
+};
 use webkit6::prelude::*;
 use webkit6::{UserContentFilter, UserContentFilterStore, UserContentManager};
 
@@ -135,7 +140,130 @@ impl BrowserEngine {
         );
     }
 
+    pub fn initialize_adblock_engine(&self) {
+        let enabled_lists = self.enabled_filter_lists.borrow().clone();
+        if enabled_lists.is_empty() {
+            *self.adblock_engine.write().unwrap() = None;
+            *self.adblock_dat_path.borrow_mut() = None;
+            self.adblock_rule_count.set(0);
+            self.adblock_dat_version
+                .set(self.adblock_dat_version.get() + 1);
+            self.broadcast_extension_config();
+            return;
+        }
+
+        let cache_dir = self.adblock_cache_dir.clone();
+        let lists_dir = lists_subdir(&cache_dir);
+        let lists_dir_opt = lists_dir.exists().then_some(lists_dir.as_path());
+
+        // Fast-path: check if the precompiled `.dat` for the current list hashes already exists
+        let mut loaded_texts: Vec<(FilterListId, String)> = Vec::with_capacity(enabled_lists.len());
+        for &id in &enabled_lists {
+            if let Ok(text) = load_effective_list_text(id, lists_dir_opt) {
+                loaded_texts.push((id, text));
+            }
+        }
+        if !loaded_texts.is_empty() {
+            let refs: Vec<(FilterListId, &str)> = loaded_texts
+                .iter()
+                .map(|(id, s)| (*id, s.as_str()))
+                .collect();
+            let key = compute_engine_cache_key(&refs);
+            let dat_path = cache_dir.join(format!("engine-{key}.dat"));
+            let count_path = cache_dir.join(format!("engine-{key}.count"));
+            if dat_path.exists() {
+                if let Ok(mut eng) = AdblockEngine::from_dat_file(&dat_path) {
+                    let rule_count = std::fs::read_to_string(&count_path)
+                        .ok()
+                        .and_then(|s| s.trim().parse::<usize>().ok())
+                        .unwrap_or_else(|| refs.iter().map(|(_, t)| count_rule_lines(t)).sum());
+                    eng.rule_count = rule_count;
+                    *self.adblock_engine.write().unwrap() = Some(eng);
+                    *self.adblock_dat_path.borrow_mut() =
+                        Some(dat_path.to_string_lossy().into_owned());
+                    self.adblock_rule_count.set(rule_count);
+                    self.adblock_dat_version
+                        .set(self.adblock_dat_version.get() + 1);
+                    self.broadcast_extension_config();
+                    log::info!("adblock: loaded precompiled engine ({rule_count} rules)");
+                    return;
+                }
+            }
+        }
+
+        // Cold cache miss: compile off-thread so startup stays non-blocking
+        self.reload_adblock_engine_async(None::<fn()>);
+    }
+
+    pub fn reload_adblock_engine_async<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
+        let enabled_lists = self.enabled_filter_lists.borrow().clone();
+        if enabled_lists.is_empty() {
+            *self.adblock_engine.write().unwrap() = None;
+            *self.adblock_dat_path.borrow_mut() = None;
+            self.adblock_rule_count.set(0);
+            self.adblock_dat_version
+                .set(self.adblock_dat_version.get() + 1);
+            self.broadcast_extension_config();
+            if let Some(done) = on_done {
+                done();
+            }
+            return;
+        }
+
+        let cache_dir = self.adblock_cache_dir.clone();
+        let ctx = self.shared_extension_ctx();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let lists_dir = lists_subdir(&cache_dir);
+            let lists_opt = lists_dir.exists().then_some(lists_dir.as_path());
+            let res = AdblockEngine::load_or_compile(&cache_dir, lists_opt, &enabled_lists);
+            if let Ok((_, _, count)) = &res {
+                let prev = read_lists_state(&cache_dir);
+                write_lists_state(
+                    &cache_dir,
+                    &FilterListsState {
+                        last_updated_unix: prev.last_updated_unix,
+                        rule_count: *count,
+                        active_lists: enabled_lists
+                            .iter()
+                            .map(|id| id.as_str().to_string())
+                            .collect(),
+                    },
+                );
+            }
+            let _ = tx.send(res);
+        });
+
+        glib::spawn_future_local(async move {
+            if let Ok(Ok((eng, dat_path, rule_count))) = rx.await {
+                *ctx.adblock_engine.write().unwrap() = Some(eng);
+                *ctx.adblock_dat_path.borrow_mut() = Some(dat_path.to_string_lossy().into_owned());
+                ctx.adblock_rule_count.set(rule_count);
+                ctx.adblock_dat_version
+                    .set(ctx.adblock_dat_version.get() + 1);
+                ctx.broadcast();
+                log::info!("adblock: compiled engine ({rule_count} rules)");
+            }
+            if let Some(done) = on_done {
+                done();
+            }
+        });
+    }
+
     pub fn rebuild_content_filter<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
+        if self.web_extension_loaded {
+            if let Some(old_filter) = self.content_filter.borrow_mut().take() {
+                for ucm in self.all_ucms() {
+                    ucm.remove_filter(&old_filter);
+                }
+            }
+            self.broadcast_extension_config();
+            if let Some(done) = on_done {
+                done();
+            }
+            return;
+        }
+
         let mut filter_dir = glib::user_cache_dir();
         filter_dir.push("takeweb");
         filter_dir.push("filters");
@@ -274,6 +402,7 @@ impl BrowserEngine {
         *self.fp_disabled_domains.borrow_mut() = fp_disabled;
         *self.adblock_disabled_domains.borrow_mut() = adblock_disabled;
         self.rebuild_user_scripts();
+        self.broadcast_extension_config();
         self.rebuild_content_filter(on_done);
     }
 
@@ -367,6 +496,7 @@ impl BrowserEngine {
             }
         }
         self.rebuild_user_scripts();
+        self.broadcast_extension_config();
     }
 
     /// Updates ephemeral (session-only) per-site Take Shield overrides for private browsing.
@@ -411,12 +541,20 @@ impl BrowserEngine {
         }
 
         self.rebuild_user_scripts();
+        self.broadcast_extension_config();
         self.rebuild_private_content_filter(on_done);
     }
 
     /// Compiles and attaches a private-session-only content filter in a temporary directory
     /// so private site exceptions never leak to normal browsing or persist on disk.
     pub fn rebuild_private_content_filter<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
+        if self.web_extension_loaded {
+            self.broadcast_extension_config();
+            if let Some(done) = on_done {
+                done();
+            }
+            return;
+        }
         if self.private_adblock_disabled_domains.borrow().is_empty() {
             self.reset_private_content_filter();
             if let Some(done) = on_done {

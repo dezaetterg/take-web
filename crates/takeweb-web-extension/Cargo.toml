@@ -1,0 +1,18 @@
+[package]
+name = "takeweb-web-extension"
+version = "0.1.2"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "takeweb_web_extension"
+crate-type = ["cdylib"]
+
+[dependencies]
+glib = "0.22"
+serde_json = "1.0"
+takeweb-privacy = { path = "../takeweb-privacy" }
+url = "2.5"
+
+[build-dependencies]
+pkg-config = "0.3"

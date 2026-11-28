@@ -1,0 +1,90 @@
+#![allow(non_camel_case_types, dead_code)]
+
+use std::ffi::{c_char, c_void};
+
+#[repr(C)]
+pub struct WebKitWebProcessExtension {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+pub struct WebKitWebPage {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+pub struct WebKitURIRequest {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+pub struct WebKitURIResponse {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+pub struct WebKitUserMessage {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+pub struct SoupMessageHeaders {
+    _private: [u8; 0],
+}
+
+pub type gboolean = i32;
+pub type gpointer = *mut c_void;
+pub type GCallback = Option<unsafe extern "C" fn()>;
+pub type GClosureNotify = Option<unsafe extern "C" fn(gpointer, *mut c_void)>;
+
+extern "C" {
+    pub fn webkit_web_page_get_id(web_page: *mut WebKitWebPage) -> u64;
+    pub fn webkit_web_page_get_uri(web_page: *mut WebKitWebPage) -> *const c_char;
+
+    pub fn webkit_uri_request_get_uri(request: *mut WebKitURIRequest) -> *const c_char;
+    pub fn webkit_uri_request_set_uri(request: *mut WebKitURIRequest, uri: *const c_char);
+    pub fn webkit_uri_request_get_http_method(request: *mut WebKitURIRequest) -> *const c_char;
+    pub fn webkit_uri_request_get_http_headers(
+        request: *mut WebKitURIRequest,
+    ) -> *mut SoupMessageHeaders;
+
+    pub fn webkit_user_message_new(
+        name: *const c_char,
+        parameters: *mut glib::ffi::GVariant,
+    ) -> *mut WebKitUserMessage;
+    pub fn webkit_user_message_get_name(message: *mut WebKitUserMessage) -> *const c_char;
+    pub fn webkit_user_message_get_parameters(
+        message: *mut WebKitUserMessage,
+    ) -> *mut glib::ffi::GVariant;
+
+    pub fn webkit_web_process_extension_send_message_to_context(
+        extension: *mut WebKitWebProcessExtension,
+        message: *mut WebKitUserMessage,
+        cancellable: *mut c_void,
+        callback: *mut c_void,
+        user_data: gpointer,
+    );
+
+    pub fn soup_message_headers_get_one(
+        hdrs: *mut SoupMessageHeaders,
+        name: *const c_char,
+    ) -> *const c_char;
+    pub fn soup_message_headers_replace(
+        hdrs: *mut SoupMessageHeaders,
+        name: *const c_char,
+        value: *const c_char,
+    );
+    pub fn soup_message_headers_remove(hdrs: *mut SoupMessageHeaders, name: *const c_char);
+
+    pub fn g_signal_connect_data(
+        instance: gpointer,
+        detailed_signal: *const c_char,
+        c_handler: GCallback,
+        data: gpointer,
+        destroy_data: GClosureNotify,
+        connect_flags: u32,
+    ) -> usize;
+
+    pub fn g_object_ref_sink(object: gpointer) -> gpointer;
+    pub fn g_object_unref(object: gpointer);
+}

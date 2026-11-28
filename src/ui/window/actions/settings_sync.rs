@@ -4,6 +4,77 @@ use webkit6::prelude::*;
 use super::super::{set_sidebar_visible, Inner};
 
 impl Inner {
+    pub(crate) fn collect_enabled_filter_lists(
+        &self,
+    ) -> Vec<takeweb_privacy::filter_lists::FilterListId> {
+        let all = self.db.get_all_settings().unwrap_or_default();
+        let is_ru = crate::i18n::current_language() == crate::i18n::UiLanguage::Ru;
+        takeweb_privacy::filter_lists::FilterListId::ALL
+            .iter()
+            .copied()
+            .filter(|id| {
+                all.get(id.setting_key())
+                    .map(|v| v != "false")
+                    .unwrap_or_else(|| id.default_enabled(is_ru))
+            })
+            .collect()
+    }
+
+    pub(crate) fn trigger_adblock_list_update(self: &Rc<Self>, manual: bool) {
+        let enabled = self.collect_enabled_filter_lists();
+        if enabled.is_empty() {
+            return;
+        }
+        {
+            let eng = self.engine.borrow();
+            if eng.is_adblock_updating() {
+                return;
+            }
+            eng.set_adblock_updating(true);
+        }
+        self.refresh_settings_pages();
+
+        let weak = Rc::downgrade(self);
+        let cache_root = crate::browser::adblock_updater::adblock_cache_root();
+        glib::spawn_future_local(async move {
+            let res =
+                crate::browser::adblock_updater::update_enabled_lists(&cache_root, &enabled).await;
+            if let Some(this) = weak.upgrade() {
+                match res {
+                    Ok(updated) => {
+                        log::info!("adblock_updater: updated {updated} filter list(s)");
+                        let weak_done = Rc::downgrade(&this);
+                        this.engine
+                            .borrow()
+                            .reload_adblock_engine_async(Some(move || {
+                                if let Some(inner) = weak_done.upgrade() {
+                                    inner.engine.borrow().set_adblock_updating(false);
+                                    inner.refresh_settings_pages();
+                                    if manual {
+                                        inner.toast(crate::i18n::tr(
+                                            "settings.filter_lists_updated_toast",
+                                        ));
+                                    }
+                                }
+                            }));
+                    }
+                    Err(err) => {
+                        this.engine.borrow().set_adblock_updating(false);
+                        this.refresh_settings_pages();
+                        if manual {
+                            log::warn!("adblock_updater: manual update failed: {err}");
+                            this.toast(crate::i18n::tr(
+                                "settings.filter_lists_update_failed_toast",
+                            ));
+                        } else {
+                            log::debug!("adblock_updater: background update skipped/failed: {err}");
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     pub(crate) fn sync_site_exceptions_to_engine<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
         let exceptions = self
             .db
@@ -59,6 +130,13 @@ impl Inner {
                 | "shield_standardize_language"
                 | "shield_itp"
                 | "shield_https_only"
+                | "adblock_list_easylist"
+                | "adblock_list_easyprivacy"
+                | "adblock_list_peterlowe"
+                | "adblock_list_ublock"
+                | "adblock_list_ruadlist"
+                | "adblock_auto_update"
+                | "update_adblock_lists"
                 | "cookie_policy"
                 | "default_search_engine"
                 | "startup_action"
@@ -118,6 +196,11 @@ impl Inner {
 
         if key == "check_updates" {
             self.check_for_updates(true);
+            return;
+        }
+
+        if key == "update_adblock_lists" {
+            self.trigger_adblock_list_update(true);
             return;
         }
 
@@ -282,6 +365,22 @@ impl Inner {
             }
             "shield_https_only" => {
                 self.engine.borrow().set_https_only(value != "false");
+            }
+            "adblock_list_easylist"
+            | "adblock_list_easyprivacy"
+            | "adblock_list_peterlowe"
+            | "adblock_list_ublock"
+            | "adblock_list_ruadlist" => {
+                let lists = self.collect_enabled_filter_lists();
+                let weak = Rc::downgrade(self);
+                self.engine.borrow().set_enabled_filter_lists(
+                    lists,
+                    Some(move || {
+                        if let Some(this) = weak.upgrade() {
+                            this.refresh_settings_pages();
+                        }
+                    }),
+                );
             }
             "cookie_policy" => {
                 self.engine.borrow().set_cookie_policy(value);

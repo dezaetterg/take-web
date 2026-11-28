@@ -125,6 +125,22 @@ impl BrowserEngine {
             }
         }
 
+        if self.adblock_enabled.get() && self.current_profile().enables_content_blocker() {
+            static COSMETIC_FILTER_SCRIPT: &str =
+                include_str!("../../../resources/scripts/cosmetic_filter.js");
+            let cosmetic_script = UserScript::for_world(
+                COSMETIC_FILTER_SCRIPT,
+                UserContentInjectedFrames::AllFrames,
+                UserScriptInjectionTime::Start,
+                IPC_WORLD,
+                &[],
+                &["take://*/*", "file://*/*"],
+            );
+            for ucm in self.all_ucms() {
+                ucm.add_script(&cosmetic_script);
+            }
+        }
+
         if self.test_mode {
             let console_script = Self::create_console_interceptor_script();
             for ucm in self.all_ucms() {
@@ -137,6 +153,105 @@ impl BrowserEngine {
     pub fn setup_internal_handlers(_ucm: &UserContentManager) {
         // Obsolete unauthenticated handlers removed. All first-party IPC is now authenticated
         // through `settingsChange` with session token verification.
+    }
+
+    /// Registers the `takeCosmetic` IPC handler (with reply) for isolated-world cosmetic CSS
+    /// and dynamic class/id hiding.
+    pub(super) fn setup_cosmetic_handlers(&self) {
+        for (ucm, is_private) in self.ucms_with_privacy() {
+            ucm.register_script_message_handler_with_reply("takeCosmetic", Some(IPC_WORLD));
+            let adblock_on = self.adblock_enabled.clone();
+            let engine_slot = self.adblock_engine.clone();
+            let ab_disabled = self.adblock_disabled_domains.clone();
+            let priv_ab_disabled = self.private_adblock_disabled_domains.clone();
+            ucm.connect_script_message_with_reply_received(
+                Some("takeCosmetic"),
+                move |_, val, reply| {
+                    let Some(ctx) = val.context() else {
+                        reply.return_error_message("missing JSC context");
+                        return true;
+                    };
+                    let raw = val.to_str();
+                    let Ok(req) = serde_json::from_str::<serde_json::Value>(raw.as_str()) else {
+                        let jsc_val = webkit6::javascriptcore::Value::new_string(
+                            &ctx,
+                            Some("{\"disabled\":true}"),
+                        );
+                        reply.return_value(&jsc_val);
+                        return true;
+                    };
+                    let url = req.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                    let excepted = !adblock_on.get()
+                        || Self::host_matches_list(url, &ab_disabled.borrow())
+                        || (is_private && Self::host_matches_list(url, &priv_ab_disabled.borrow()));
+                    if excepted || url.is_empty() {
+                        let jsc_val = webkit6::javascriptcore::Value::new_string(
+                            &ctx,
+                            Some("{\"disabled\":true}"),
+                        );
+                        reply.return_value(&jsc_val);
+                        return true;
+                    }
+
+                    let guard = engine_slot.read().unwrap();
+                    let Some(eng) = guard.as_ref() else {
+                        let jsc_val = webkit6::javascriptcore::Value::new_string(&ctx, Some("{}"));
+                        reply.return_value(&jsc_val);
+                        return true;
+                    };
+
+                    let msg_type = req.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    let response_json = if msg_type == "init" {
+                        let plan = eng.cosmetic_plan_for_url(url);
+                        serde_json::json!({
+                            "css": plan.css,
+                            "generichide": plan.generichide,
+                            "exceptions": plan.exceptions,
+                        })
+                        .to_string()
+                    } else if msg_type == "survey" {
+                        let classes: Vec<String> = req
+                            .get("classes")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|x| x.as_str().map(str::to_string))
+                                    .take(1500)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let ids: Vec<String> = req
+                            .get("ids")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|x| x.as_str().map(str::to_string))
+                                    .take(500)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let exceptions: Vec<String> = req
+                            .get("exceptions")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|x| x.as_str().map(str::to_string))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let css = eng.hidden_class_id_css(&classes, &ids, &exceptions);
+                        serde_json::json!({ "css": css }).to_string()
+                    } else {
+                        "{}".to_string()
+                    };
+
+                    let jsc_val =
+                        webkit6::javascriptcore::Value::new_string(&ctx, Some(&response_json));
+                    reply.return_value(&jsc_val);
+                    true
+                },
+            );
+        }
     }
 
     /// Registers the trackerBlocked message handler to observe and record blocked tracker attempts.

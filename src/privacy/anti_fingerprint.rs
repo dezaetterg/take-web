@@ -38,10 +38,7 @@ pub fn create_user_script_with_options(
         standardize_language,
         strict_fp_mode,
     );
-    let mut block_patterns: Vec<String> = vec![
-        "take://*/*".to_string(),
-        "file://*/*".to_string(),
-    ];
+    let mut block_patterns: Vec<String> = vec!["take://*/*".to_string(), "file://*/*".to_string()];
     for d in fp_disabled_domains {
         let clean = d.trim().to_ascii_lowercase();
         if !clean.is_empty() {
@@ -120,22 +117,23 @@ mod tests {
     fn test_user_agent_and_platform_spoofing() {
         let balanced = build_script_with_options("secret", &[], &[], false, false);
         assert!(balanced.contains("const STRICT_FP_MODE = false;"));
-        assert!(balanced.contains("Macintosh; Intel Mac OS X 10_15_7"));
-        assert!(
-            balanced.contains("AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15")
-        );
+        assert!(balanced.contains("X11; Linux x86_64"));
+        assert!(balanced.contains("AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15"));
         assert!(!balanced.contains("Version/60.5"));
-        assert!(balanced.contains("const TARGET_PLATFORM = 'MacIntel';"));
-        assert!(balanced.contains("'Apple GPU'"));
+        assert!(balanced.contains("const TARGET_PLATFORM = 'Linux x86_64';"));
+        assert!(balanced.contains("globalPrivacyControl"));
+        assert!(!balanced.contains("MacIntel"));
+        assert!(!balanced.contains("'Apple GPU'"));
 
         let strict = build_script_with_options("secret", &[], &[], true, true);
         assert!(strict.contains("const STRICT_FP_MODE = true;"));
         assert!(strict.contains(
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15"
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15"
         ));
         assert!(!strict.contains("Version/60.5"));
-        assert!(strict.contains("const TARGET_PLATFORM = 'MacIntel';"));
-        assert!(strict.contains("'Apple GPU'"));
+        assert!(strict.contains("const TARGET_PLATFORM = 'Linux x86_64';"));
+        assert!(!strict.contains("MacIntel"));
+        assert!(!strict.contains("'Apple GPU'"));
         assert!(strict.contains("'en-US'"));
         assert!(strict.contains("['en-US']"));
     }
@@ -218,12 +216,13 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("readPixels"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("WebGLRenderingContext"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("WebGL2RenderingContext"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("const TARGET_WEBGL_VENDOR = 'Apple Inc.';"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("const TARGET_WEBGL_RENDERER = 'Apple GPU';"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("const TARGET_WEBGL_VENDOR = 'Intel';"));
+        assert!(ANTI_FINGERPRINT_SCRIPT
+            .contains("const TARGET_WEBGL_RENDERER = 'Mesa Intel(R) UHD Graphics 620 (KBL GT2)';"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("spoofWebGLParameter"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("isBlockedWebGLExtension"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("return 16384"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("case 0x8A2F:"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("'Apple GPU'"));
     }
 
     #[test]
@@ -255,8 +254,9 @@ mod tests {
     fn test_hardware_concurrency_fixed_without_device_memory() {
         assert!(ANTI_FINGERPRINT_SCRIPT
             .contains("const HW_CORE_POOL = [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32];"));
-        assert!(ANTI_FINGERPRINT_SCRIPT
-            .contains("const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getDomainSeed() % HW_CORE_POOL.length];"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains(
+            "const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getDomainSeed() % HW_CORE_POOL.length];"
+        ));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains(
             "definePropertyStealth(Navigator.prototype, 'hardwareConcurrency', TARGET_HW_CONCURRENCY)"
         ));
@@ -316,8 +316,10 @@ mod tests {
         let (worker_prelude, _) = worker_section
             .split_once("let cspBlocksBlobWorkers")
             .expect("workerPrelude end");
-        assert!(worker_prelude.contains("MacIntel"));
-        assert!(worker_prelude.contains("Apple GPU"));
+        assert!(worker_prelude.contains("Linux x86_64"));
+        assert!(!worker_prelude.contains("MacIntel"));
+        assert!(!worker_prelude.contains("Apple GPU"));
+        assert!(worker_prelude.contains("Mesa Intel(R) UHD Graphics 620 (KBL GT2)"));
         assert!(worker_prelude.contains("HW_CONCURRENCY"));
         assert!(worker_prelude.contains("delete WorkerNavigator.prototype.deviceMemory"));
         assert!(!worker_prelude.contains("'deviceMemory', 8"));

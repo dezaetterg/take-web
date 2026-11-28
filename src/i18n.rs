@@ -19,7 +19,7 @@ impl UiLanguage {
 
     pub fn accept_language_header(self) -> &'static str {
         match self {
-            Self::En => "en-US",
+            Self::En => "en-US,en;q=0.9",
             Self::Ru => "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
         }
     }

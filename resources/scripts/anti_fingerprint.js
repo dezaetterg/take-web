@@ -262,8 +262,8 @@
     const TARGET_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15";
     const TARGET_APP_VERSION = "5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15";
     const TARGET_PLATFORM = 'Linux x86_64';
-    const HW_CORE_POOL = [2, 4, 8, 16];
-    const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getSessionSeed() % HW_CORE_POOL.length];
+    const HW_CORE_POOL = [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32];
+    const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getDomainSeed() % HW_CORE_POOL.length];
 
     if (typeof Navigator !== 'undefined') {
         definePropertyStealth(Navigator.prototype, 'userAgent', TARGET_UA);
@@ -271,9 +271,10 @@
         definePropertyStealth(Navigator.prototype, 'platform', TARGET_PLATFORM);
         try { delete Navigator.prototype.deviceMemory; } catch (_) {}
 
-        // Per-domain desktop core bucket [2, 4, 8, 16] consistent across main thread and workers
+        // Per-domain desktop core bucket consistent across main thread and workers
         definePropertyStealth(Navigator.prototype, 'hardwareConcurrency', TARGET_HW_CONCURRENCY);
         definePropertyStealth(Navigator.prototype, 'maxTouchPoints', 0);
+        definePropertyStealth(Navigator.prototype, 'globalPrivacyControl', true);
         definePropertyStealth(Navigator.prototype, 'language', window.__TAKE_LANG__ || '/*__TAKE_NAV_LANG__*/' || 'en-US');
         definePropertyStealth(Navigator.prototype, 'languages', Object.freeze(window.__TAKE_LANGS__ || /*__TAKE_NAV_LANGS__*/));
     }
@@ -488,7 +489,7 @@
         document.createEvent = registerNative(hookedCreateEvent, 'createEvent');
     }
 
-    // --- 3. Time Zone & Date Masking ("America/New_York", EST/EDT when locale is English) ---
+    // --- 3. Time Zone & Date Masking ("America/New_York" or "Europe/Moscow" for RU) ---
     const SAFE_DEFAULT_LOCALE = (() => {
         try {
             const rawLang = (typeof window !== 'undefined' && window.__TAKE_LANG__) || '/*__TAKE_NAV_LANG__*/';
@@ -497,7 +498,13 @@
             return 'en-US';
         }
     })();
-    const SHOULD_SPOOF_TIMEZONE = SAFE_DEFAULT_LOCALE.toLowerCase().startsWith('en');
+
+    function resolveSpoofedTimezone(locale) {
+        return (typeof locale === 'string' && locale.toLowerCase().startsWith('ru'))
+            ? 'Europe/Moscow'
+            : 'America/New_York';
+    }
+    const SPOOFED_TIMEZONE = resolveSpoofedTimezone(SAFE_DEFAULT_LOCALE);
 
     function nyOffsetMinutes(dateOrMs) {
         const t = typeof dateOrMs === 'number' ? dateOrMs : (dateOrMs && dateOrMs.getTime ? dateOrMs.getTime() : NaN);
@@ -514,16 +521,26 @@
         return (t >= dstStart && t < dstEnd) ? 240 : 300;
     }
 
-    function nyWall(dateObj) {
+    function tzOffsetMinutes(tzName, dateOrMs) {
+        if (tzName === 'Europe/Moscow') {
+            return -180;
+        }
+        return nyOffsetMinutes(dateOrMs);
+    }
+
+    function nyWall(dateObj, tzName) {
         const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         const pad2 = (n) => (n < 10 ? '0' + n : String(n));
-        const off = nyOffsetMinutes(dateObj);
+        const activeTz = tzName || 'America/New_York';
+        const off = tzOffsetMinutes(activeTz, dateObj);
         const wall = new Date(dateObj.getTime() - off * 60000);
         const yr = String(wall.getUTCFullYear()).padStart(4, '0');
         const datePart = WEEKDAYS[wall.getUTCDay()] + ' ' + MONTHS[wall.getUTCMonth()] + ' ' + pad2(wall.getUTCDate()) + ' ' + yr;
         const timeHms = pad2(wall.getUTCHours()) + ':' + pad2(wall.getUTCMinutes()) + ':' + pad2(wall.getUTCSeconds());
-        const tzLabel = off === 240 ? 'GMT-0400 (Eastern Daylight Time)' : 'GMT-0500 (Eastern Standard Time)';
+        const tzLabel = activeTz === 'Europe/Moscow'
+            ? 'GMT+0300 (Moscow Standard Time)'
+            : (off === 240 ? 'GMT-0400 (Eastern Daylight Time)' : 'GMT-0500 (Eastern Standard Time)');
         return { datePart, timePart: timeHms + ' ' + tzLabel };
     }
 
@@ -593,11 +610,11 @@
             const origGetUTCSeconds = dProto.getUTCSeconds;
             const origGetUTCMilliseconds = dProto.getUTCMilliseconds;
 
-            const toWallMs = (utcMs) => utcMs - nyOffsetMinutes(utcMs) * 60000;
+            const toWallMs = (utcMs) => utcMs - tzOffsetMinutes(tzName, utcMs) * 60000;
             const wallToUtcMs = (y, m, d, hh, mm, ss, ms) => {
                 const approxUtc = OrigDate.UTC(y, m, d, hh, mm, ss, ms);
                 if (Number.isNaN(approxUtc)) return NaN;
-                const off1 = nyOffsetMinutes(approxUtc + nyOffsetMinutes(approxUtc) * 60000);
+                const off1 = tzOffsetMinutes(tzName, approxUtc + tzOffsetMinutes(tzName, approxUtc) * 60000);
                 return approxUtc + off1 * 60000;
             };
             const currentWallObj = (dateInst) => {
@@ -608,22 +625,22 @@
 
             dProto.getTimezoneOffset = nativeWrap(function() {
                 const ms = origGetTime.call(this);
-                return Number.isNaN(ms) ? NaN : nyOffsetMinutes(ms);
+                return Number.isNaN(ms) ? NaN : tzOffsetMinutes(tzName, ms);
             }, 'getTimezoneOffset', dProto.getTimezoneOffset);
 
             dProto.toDateString = nativeWrap(function() {
                 if (Number.isNaN(origGetTime.call(this))) return origToDateString.call(this);
-                return nyWall(this).datePart;
+                return nyWall(this, tzName).datePart;
             }, 'toDateString', origToDateString);
 
             dProto.toTimeString = nativeWrap(function() {
                 if (Number.isNaN(origGetTime.call(this))) return origToTimeString.call(this);
-                return nyWall(this).timePart;
+                return nyWall(this, tzName).timePart;
             }, 'toTimeString', origToTimeString);
 
             dProto.toString = nativeWrap(function() {
                 if (Number.isNaN(origGetTime.call(this))) return origToString.call(this);
-                const w = nyWall(this);
+                const w = nyWall(this, tzName);
                 return w.datePart + ' ' + w.timePart;
             }, 'toString', origToString);
 
@@ -760,9 +777,7 @@
         }
     }
 
-    if (SHOULD_SPOOF_TIMEZONE) {
-        installDateAndIntlSpoof(typeof globalThis !== 'undefined' ? globalThis : window, 'America/New_York', SAFE_DEFAULT_LOCALE, registerNative, registerNativeCtor);
-    }
+    installDateAndIntlSpoof(typeof globalThis !== 'undefined' ? globalThis : window, SPOOFED_TIMEZONE, SAFE_DEFAULT_LOCALE, registerNative, registerNativeCtor);
 
     // --- 4. Screen Size & Display Geometry (Standard 1920x1080 @ 24-bit) ---
     if (typeof Screen !== 'undefined') {
@@ -2328,7 +2343,59 @@
             };
             RTCPeerConnection.prototype.removeEventListener = registerNative(hookedRemoveEventListener, 'removeEventListener', origPcRemoveEventListener);
         }
+
+        if (RTCPeerConnection.prototype.getStats) {
+            const origGetStats = RTCPeerConnection.prototype.getStats;
+            const hookedGetStats = function() {
+                const ret = origGetStats.apply(this, arguments);
+                if (ret && typeof ret.then === 'function') {
+                    return ret.then(function(report) {
+                        if (!report || typeof report.forEach !== 'function') return report;
+                        let redacted = false;
+                        const sanitized = new Map();
+                        report.forEach(function(stat, id) {
+                            if (stat && (stat.type === 'local-candidate' || stat.type === 'remote-candidate')) {
+                                if (isSensitiveIceText(stat.ip) || isSensitiveIceText(stat.address) || isSensitiveIceText(stat.url)) {
+                                    redacted = true;
+                                    return;
+                                }
+                            }
+                            sanitized.set(id, stat);
+                        });
+                        if (redacted) {
+                            recordDefense('webrtc', 1);
+                            return sanitized;
+                        }
+                        return report;
+                    });
+                }
+                return ret;
+            };
+            RTCPeerConnection.prototype.getStats = registerNative(hookedGetStats, 'getStats', origGetStats);
+        }
     }
+
+    // --- 12b. Gamepad & SpeechSynthesis Enumeration Neutralization ---
+    try {
+        if (typeof Navigator !== 'undefined' && Navigator.prototype.getGamepads) {
+            Navigator.prototype.getGamepads = registerNative(function() {
+                return [null, null, null, null];
+            }, 'getGamepads', Navigator.prototype.getGamepads);
+        }
+        if (typeof navigator !== 'undefined' && Object.prototype.hasOwnProperty.call(navigator, 'getGamepads')) {
+            navigator.getGamepads = registerNative(function() {
+                return [null, null, null, null];
+            }, 'getGamepads', navigator.getGamepads);
+        }
+    } catch (_) {}
+
+    try {
+        if (typeof speechSynthesis !== 'undefined' && speechSynthesis && typeof speechSynthesis.getVoices === 'function') {
+            speechSynthesis.getVoices = registerNative(function() {
+                return [];
+            }, 'getVoices', speechSynthesis.getVoices);
+        }
+    } catch (_) {}
 
     // --- 13. Client Hints (Sec-CH-UA) Suppression ---
     // Ensure Client Hints cannot leak Chromium internals under standard Linux WebKit persona
@@ -2338,43 +2405,11 @@
     } catch (_) {}
 
     // --- 14. Network Header Alignment Safeguard (Client-side XHR / Fetch) ---
-    // Normalizes Accept headers set by jQuery ($.ajax) or test scripts to match Safari
-    if (typeof XMLHttpRequest !== 'undefined') {
-        const origSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
-        const hookedSetRequestHeader = function(header, value) {
-            if (typeof header === 'string' && header.toLowerCase() === 'accept') {
-                if (typeof value === 'string' && value.includes('q=0.01')) {
-                    value = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
-                }
-            }
-            return origSetRequestHeader.call(this, header, value);
-        };
-        XMLHttpRequest.prototype.setRequestHeader = registerNative(hookedSetRequestHeader, 'setRequestHeader');
-    }
-
-    // Merge header sanitization & telemetry detection into a single window.fetch wrapper
+    // Normal HTTP header normalization runs in the WebKit WebProcess Extension; here we retain
+    // client-side telemetry detection on fetch/XHR.
     if (typeof window !== 'undefined' && window.fetch) {
         const origFetch = window.fetch;
-        window.fetch = registerNative(function(input, init) {
-            if (init && init.headers) {
-                try {
-                    if (init.headers instanceof Headers) {
-                        const acc = init.headers.get('accept');
-                        if (acc && acc.includes('q=0.01')) {
-                            init.headers.set('accept', 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
-                        }
-                    } else if (typeof init.headers === 'object') {
-                        for (const key of Object.keys(init.headers)) {
-                            if (key.toLowerCase() === 'accept') {
-                                const val = String(init.headers[key]);
-                                if (val.includes('q=0.01')) {
-                                    init.headers[key] = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
-                                }
-                            }
-                        }
-                    }
-                } catch (_) {}
-            }
+        window.fetch = registerNative(function(input) {
             const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
             if (url && (url.includes('gen_204') || url.includes('client_204'))) {
                 checkAndReportTracker(url, 'Telemetry Intercept');
@@ -2540,11 +2575,10 @@
                 }
 
                 ${nyOffsetMinutes.toString()}
+                ${tzOffsetMinutes.toString()}
                 ${nyWall.toString()}
                 ${installDateAndIntlSpoof.toString()}
-                if (${SHOULD_SPOOF_TIMEZONE ? 'true' : 'false'}) {
-                    installDateAndIntlSpoof(typeof self !== 'undefined' ? self : globalThis, 'America/New_York', ${JSON.stringify(SAFE_DEFAULT_LOCALE)}, null);
-                }
+                installDateAndIntlSpoof(typeof self !== 'undefined' ? self : globalThis, ${JSON.stringify(SPOOFED_TIMEZONE)}, ${JSON.stringify(SAFE_DEFAULT_LOCALE)}, null);
 
                 if (typeof performance !== 'undefined' && performance.now) {
                     const origNow = performance.now.bind(performance);

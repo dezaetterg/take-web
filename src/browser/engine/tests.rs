@@ -364,6 +364,7 @@ fn test_engine_webkit_profiles_and_sessions() {
             disable_fingerprint: true,
             created_at: 0,
         }],
+        enabled_filter_lists: StartupPrivacyConfig::default_filter_lists(),
     };
     let batched = BrowserEngine::with_startup_privacy(BrowserProfile::Hardened, true, startup_cfg);
     assert!(batched.is_strict_fingerprint_enabled());

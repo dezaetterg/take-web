@@ -1,11 +1,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::{Arc, RwLock};
 
 use gtk4::gio;
+use takeweb_privacy::adblock_engine::AdblockEngine;
+use takeweb_privacy::ext_protocol::ExtensionConfig;
+use takeweb_privacy::filter_lists::FilterListId;
 use webkit6::prelude::*;
 use webkit6::{
-    CacheModel, HardwareAccelerationPolicy, MemoryPressureSettings, Settings, UserContentFilter,
-    UserContentManager, WebContext, WebView,
+    CacheModel, HardwareAccelerationPolicy, LoadEvent, MemoryPressureSettings, Settings,
+    UserContentFilter, UserContentManager, WebContext, WebView,
 };
 
 use super::network::NetworkManager;
@@ -17,6 +21,7 @@ pub mod fontconfig;
 pub(super) mod settings_bridge;
 pub mod url_resolver;
 pub(super) mod user_scripts;
+pub(super) mod web_extension;
 
 #[cfg(test)]
 mod tests;
@@ -50,9 +55,20 @@ pub struct StartupPrivacyConfig {
     pub https_only_enabled: bool,
     pub cookie_policy: String,
     pub exceptions: Vec<crate::storage::models::SitePrivacyException>,
+    pub enabled_filter_lists: Vec<FilterListId>,
 }
 
 impl StartupPrivacyConfig {
+    #[cfg(test)]
+    pub fn default_filter_lists() -> Vec<FilterListId> {
+        let is_ru = crate::i18n::current_language() == crate::i18n::UiLanguage::Ru;
+        FilterListId::ALL
+            .iter()
+            .copied()
+            .filter(|id| id.default_enabled(is_ru))
+            .collect()
+    }
+
     #[cfg(test)]
     pub fn default_for_profile(profile: BrowserProfile) -> Self {
         Self {
@@ -64,6 +80,7 @@ impl StartupPrivacyConfig {
             https_only_enabled: true,
             cookie_policy: "no_third_party".to_string(),
             exceptions: Vec::new(),
+            enabled_filter_lists: Self::default_filter_lists(),
         }
     }
 }
@@ -109,6 +126,16 @@ pub struct BrowserEngine {
     pub(super) filter_cancellable: RefCell<Option<gio::Cancellable>>,
     pub(super) private_filter_cancellable: RefCell<Option<gio::Cancellable>>,
     pub(super) filter_saves_pending: Rc<std::cell::Cell<usize>>,
+    pub(super) adblock_engine: Arc<RwLock<Option<AdblockEngine>>>,
+    pub(super) enabled_filter_lists: Rc<RefCell<Vec<FilterListId>>>,
+    pub(super) adblock_dat_path: Rc<RefCell<Option<String>>>,
+    pub(super) adblock_dat_version: Rc<std::cell::Cell<u64>>,
+    pub(super) adblock_rule_count: Rc<std::cell::Cell<usize>>,
+    pub(super) adblock_updating: Rc<std::cell::Cell<bool>>,
+    pub(super) private_page_ids: Rc<RefCell<Vec<u64>>>,
+    pub(super) extension_config: Rc<RefCell<ExtensionConfig>>,
+    pub(super) web_extension_loaded: bool,
+    pub(super) adblock_cache_dir: std::path::PathBuf,
 }
 
 impl Drop for BrowserEngine {
@@ -192,8 +219,35 @@ impl BrowserEngine {
         web_context.set_preferred_languages(preferred);
         web_context.set_spell_checking_languages(spell);
 
-        // WebKit Bubblewrap sandbox path configuration for fonts and system resources
-        Self::configure_sandbox_paths(&web_context);
+        let ext_dir = web_extension::resolve_web_extension_dir();
+        let adblock_cache_dir = crate::browser::adblock_updater::adblock_cache_root();
+        let _ = std::fs::create_dir_all(&adblock_cache_dir);
+
+        // WebKit Bubblewrap sandbox path configuration for fonts, system resources, and web extension
+        Self::configure_sandbox_paths(&web_context, ext_dir.as_deref(), &adblock_cache_dir);
+
+        let tracker_callback: Rc<RefCell<Option<TrackerCallback>>> = Rc::new(RefCell::new(None));
+        let private_page_ids: Rc<RefCell<Vec<u64>>> = Rc::new(RefCell::new(Vec::new()));
+        let extension_config = Rc::new(RefCell::new(ExtensionConfig::default()));
+        let web_extension_loaded = if let Some(ref dir) = ext_dir {
+            web_extension::attach_web_extension(
+                &web_context,
+                dir,
+                extension_config.clone(),
+                tracker_callback.clone(),
+                private_page_ids.clone(),
+            );
+            log::info!(
+                "engine: WebProcess extension attached from {}",
+                dir.display()
+            );
+            true
+        } else {
+            log::warn!(
+                "engine: libtakeweb_web_extension.so not found; falling back to UserContentFilterStore"
+            );
+            false
+        };
 
         // Persistent NetworkSession with 500 MB disk cache in ~/.cache/takeweb/http-cache/,
         // ITP enabled, and HTTPS-Only / strict TLS policy.
@@ -294,7 +348,7 @@ impl BrowserEngine {
             private_hardened_user_content_manager,
             content_filter,
             private_content_filter,
-            tracker_callback: Rc::new(RefCell::new(None)),
+            tracker_callback,
             fingerprint_callback: Rc::new(RefCell::new(None)),
             settings_callback: Rc::new(RefCell::new(None)),
             translate_callback: Rc::new(RefCell::new(None)),
@@ -323,16 +377,33 @@ impl BrowserEngine {
             filter_cancellable: RefCell::new(None),
             private_filter_cancellable: RefCell::new(None),
             filter_saves_pending: Rc::new(std::cell::Cell::new(0)),
+            adblock_engine: Arc::new(RwLock::new(None)),
+            enabled_filter_lists: Rc::new(RefCell::new(config.enabled_filter_lists)),
+            adblock_dat_path: Rc::new(RefCell::new(None)),
+            adblock_dat_version: Rc::new(std::cell::Cell::new(0)),
+            adblock_rule_count: Rc::new(std::cell::Cell::new(0)),
+            adblock_updating: Rc::new(std::cell::Cell::new(false)),
+            private_page_ids,
+            extension_config,
+            web_extension_loaded,
+            adblock_cache_dir,
         };
+        engine.setup_cosmetic_handlers();
+        engine.initialize_adblock_engine();
         engine.rebuild_user_scripts();
         engine.rebuild_content_filter(None::<fn()>);
+        engine.broadcast_extension_config();
         engine
     }
 
     /// Whitelists essential system directories in the WebKit Bubblewrap sandbox while
     /// intentionally excluding personal user font directories (~/.fonts, ~/.local/share/fonts).
     /// WebKitGTK requires these paths to exist before any web process is spawned.
-    fn configure_sandbox_paths(web_context: &WebContext) {
+    fn configure_sandbox_paths(
+        web_context: &WebContext,
+        ext_dir: Option<&std::path::Path>,
+        adblock_cache_dir: &std::path::Path,
+    ) {
         use std::path::PathBuf;
 
         let mut candidate_paths: Vec<PathBuf> = vec![
@@ -349,6 +420,10 @@ impl BrowserEngine {
 
         let user_cache = glib::user_cache_dir();
         candidate_paths.push(user_cache.join("fontconfig"));
+        candidate_paths.push(adblock_cache_dir.to_path_buf());
+        if let Some(dir) = ext_dir {
+            candidate_paths.push(dir.to_path_buf());
+        }
 
         if let Some(conf_path) = ensure_isolated_fontconfig_file() {
             if let Some(fc_dir) = conf_path.parent() {
@@ -433,7 +508,6 @@ impl BrowserEngine {
     }
 
     /// Returns the session-scoped secret IPC token required for first-party IPC communications.
-    #[cfg(test)]
     pub fn ipc_token(&self) -> &str {
         &self.ipc_token
     }
@@ -524,9 +598,11 @@ impl BrowserEngine {
             self.private_adblock_disabled_domains.borrow_mut().clear();
             self.reset_private_content_filter();
         }
+        self.private_page_ids.borrow_mut().clear();
         if had_private_fp || had_private_adblock {
             self.rebuild_user_scripts();
         }
+        self.broadcast_extension_config();
     }
 
     /// Returns the ephemeral `NetworkSession` if a private session is active.
@@ -602,102 +678,123 @@ impl BrowserEngine {
                 .build(),
         };
 
-        // Network-level header sanitization for Hardened profile and WebKit Content Filter failure tracking
-        let profile_ref = self.profile.clone();
-        let adblock_enabled_ref = self.adblock_enabled.clone();
-        let anti_fp_ref = self.anti_fp_enabled.clone();
-        let standardize_lang_ref = self.standardize_language_enabled.clone();
-        let fp_disabled_ref = self.fp_disabled_domains.clone();
-        let private_fp_disabled_ref = self.private_fp_disabled_domains.clone();
-        let adblock_disabled_ref = self.adblock_disabled_domains.clone();
-        let private_adblock_disabled_ref = self.private_adblock_disabled_domains.clone();
-        let tracker_cb_slot = self.tracker_callback.clone();
-        view.connect_resource_load_started(move |view, resource, request| {
-            let profile = *profile_ref.borrow();
-            let want_fp = profile.enables_anti_fingerprinting() && anti_fp_ref.get();
-            let want_lang_spoof = standardize_lang_ref.get();
-            let want_adblock = profile.enables_content_blocker() && adblock_enabled_ref.get();
-            if !want_fp && !want_lang_spoof && !want_adblock {
-                return;
-            }
+        let page_id = view.page_id();
+        if is_ephemeral {
+            self.private_page_ids.borrow_mut().push(page_id);
+            self.broadcast_extension_config();
+            let priv_ids_destroy = self.private_page_ids.clone();
+            view.connect_destroy(move |_| {
+                priv_ids_destroy.borrow_mut().retain(|&id| id != page_id);
+            });
+        }
 
-            let page_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
-            let req_uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
-            let host_to_check = if !page_uri.is_empty() {
-                page_uri.as_str()
-            } else {
-                req_uri.as_str()
-            };
-
-            if want_fp || want_lang_spoof {
-                let fp_excepted = {
-                    let list = fp_disabled_ref.borrow();
-                    let matches_persistent = !list.is_empty()
-                        && ((!page_uri.is_empty() && Self::host_matches_list(&page_uri, &list))
-                            || (!req_uri.is_empty() && Self::host_matches_list(&req_uri, &list)));
-                    if matches_persistent {
-                        true
-                    } else if is_ephemeral {
-                        let priv_list = private_fp_disabled_ref.borrow();
-                        !priv_list.is_empty()
-                            && ((!page_uri.is_empty()
-                                && Self::host_matches_list(&page_uri, &priv_list))
-                                || (!req_uri.is_empty()
-                                    && Self::host_matches_list(&req_uri, &priv_list)))
-                    } else {
-                        false
-                    }
-                };
-                if !fp_excepted {
-                    NetworkManager::sanitize_request_headers(request, want_fp, want_lang_spoof);
+        // Inject adblock scriptlets (##+js(...)) into main world on LoadEvent::Committed
+        // so page CSP cannot block defensive scriptlets.
+        {
+            let profile_ref = self.profile.clone();
+            let adblock_enabled_ref = self.adblock_enabled.clone();
+            let adblock_engine_ref = self.adblock_engine.clone();
+            let adblock_disabled_ref = self.adblock_disabled_domains.clone();
+            let private_adblock_disabled_ref = self.private_adblock_disabled_domains.clone();
+            view.connect_load_changed(move |v, event| {
+                if event != LoadEvent::Committed {
+                    return;
                 }
-            }
-
-            if want_adblock && !req_uri.is_empty() {
-                let adblock_excepted = {
-                    let list = adblock_disabled_ref.borrow();
-                    let matches_persistent =
-                        !list.is_empty() && Self::host_matches_list(host_to_check, &list);
-                    if matches_persistent {
-                        true
-                    } else if is_ephemeral {
-                        let priv_list = private_adblock_disabled_ref.borrow();
-                        !priv_list.is_empty() && Self::host_matches_list(host_to_check, &priv_list)
-                    } else {
-                        false
-                    }
+                if !profile_ref.borrow().enables_content_blocker() || !adblock_enabled_ref.get() {
+                    return;
+                }
+                let Some(uri) = v.uri() else {
+                    return;
                 };
-                if !adblock_excepted {
-                    let uri_str = req_uri;
-                    let cb_slot = tracker_cb_slot.clone();
-                    let adblock_flag = adblock_enabled_ref.clone();
-                    resource.connect_failed(move |_res, error| {
-                        if !adblock_flag.get() {
-                            return;
+                if !uri.starts_with("http://") && !uri.starts_with("https://") {
+                    return;
+                }
+                let excepted = Self::host_matches_list(&uri, &adblock_disabled_ref.borrow())
+                    || (is_ephemeral
+                        && Self::host_matches_list(&uri, &private_adblock_disabled_ref.borrow()));
+                if excepted {
+                    return;
+                }
+                let script = {
+                    let guard = adblock_engine_ref.read().unwrap();
+                    guard
+                        .as_ref()
+                        .map(|eng| eng.cosmetic_plan_for_url(&uri).injected_script)
+                        .unwrap_or_default()
+                };
+                if !script.is_empty() {
+                    v.evaluate_javascript(&script, None, None, None::<&gio::Cancellable>, |_| {});
+                }
+            });
+        }
+
+        // Fallback WebKit Content Filter failure tracking when WebProcess extension is unavailable
+        if !self.web_extension_loaded {
+            let profile_ref = self.profile.clone();
+            let adblock_enabled_ref = self.adblock_enabled.clone();
+            let adblock_disabled_ref = self.adblock_disabled_domains.clone();
+            let private_adblock_disabled_ref = self.private_adblock_disabled_domains.clone();
+            let tracker_cb_slot = self.tracker_callback.clone();
+            view.connect_resource_load_started(move |view, resource, request| {
+                let profile = *profile_ref.borrow();
+                let want_adblock = profile.enables_content_blocker() && adblock_enabled_ref.get();
+                if !want_adblock {
+                    return;
+                }
+
+                let page_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+                let req_uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
+                let host_to_check = if !page_uri.is_empty() {
+                    page_uri.as_str()
+                } else {
+                    req_uri.as_str()
+                };
+
+                if !req_uri.is_empty() {
+                    let adblock_excepted = {
+                        let list = adblock_disabled_ref.borrow();
+                        let matches_persistent =
+                            !list.is_empty() && Self::host_matches_list(host_to_check, &list);
+                        if matches_persistent {
+                            true
+                        } else if is_ephemeral {
+                            let priv_list = private_adblock_disabled_ref.borrow();
+                            !priv_list.is_empty()
+                                && Self::host_matches_list(host_to_check, &priv_list)
+                        } else {
+                            false
                         }
-                        let err_msg = error.message();
-                        let err_lower = err_msg.to_lowercase();
-                        // Only count actual WebKit content-blocker rejections — never user-cancelled
-                        // navigations (`cancelled` / g-io-error-quark:19).
-                        if err_lower.contains("blocked") {
-                            if let Some((domain, rule)) =
-                                crate::privacy::tracker_stats::classify_tracker(&uri_str)
-                            {
-                                if let Some(cb) = cb_slot.borrow().as_ref() {
-                                    cb(&domain, &rule, is_ephemeral);
-                                }
-                            } else if let Ok(parsed) = url::Url::parse(&uri_str) {
-                                if let Some(host) = parsed.host_str() {
+                    };
+                    if !adblock_excepted {
+                        let uri_str = req_uri;
+                        let cb_slot = tracker_cb_slot.clone();
+                        let adblock_flag = adblock_enabled_ref.clone();
+                        resource.connect_failed(move |_res, error| {
+                            if !adblock_flag.get() {
+                                return;
+                            }
+                            let err_msg = error.message();
+                            let err_lower = err_msg.to_lowercase();
+                            if err_lower.contains("blocked") {
+                                if let Some((domain, rule)) =
+                                    crate::privacy::tracker_stats::classify_tracker(&uri_str)
+                                {
                                     if let Some(cb) = cb_slot.borrow().as_ref() {
-                                        cb(host, "Content Filter", is_ephemeral);
+                                        cb(&domain, &rule, is_ephemeral);
+                                    }
+                                } else if let Ok(parsed) = url::Url::parse(&uri_str) {
+                                    if let Some(host) = parsed.host_str() {
+                                        if let Some(cb) = cb_slot.borrow().as_ref() {
+                                            cb(host, "Content Filter", is_ephemeral);
+                                        }
                                     }
                                 }
                             }
-                        }
-                    });
+                        });
+                    }
                 }
-            }
-        });
+            });
+        }
 
         view
     }

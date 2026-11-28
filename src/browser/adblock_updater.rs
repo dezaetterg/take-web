@@ -1,0 +1,134 @@
+//! Background filter list auto-updater using `soup3::Session`.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gtk4::gio;
+use gtk4::glib;
+use soup::prelude::*;
+use takeweb_privacy::filter_lists::{
+    lists_subdir, read_lists_state, validate_filter_list_text, write_lists_state, FilterListId,
+    FilterListsState, MAX_FILTER_LIST_BYTES,
+};
+
+pub const AUTO_UPDATE_INTERVAL_SECS: u64 = 48 * 3600;
+
+pub fn adblock_cache_root() -> PathBuf {
+    glib::user_cache_dir().join("takeweb").join("adblock")
+}
+
+pub fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub fn should_auto_update(cache_root: &Path, auto_update_enabled: bool) -> bool {
+    if !auto_update_enabled {
+        return false;
+    }
+    let state = read_lists_state(cache_root);
+    if state.last_updated_unix == 0 {
+        return true;
+    }
+    now_unix_secs().saturating_sub(state.last_updated_unix) >= AUTO_UPDATE_INTERVAL_SECS
+}
+
+async fn download_text(session: &soup::Session, url: &str) -> Result<String, String> {
+    let msg = soup::Message::new("GET", url).map_err(|e| format!("{url}: {e}"))?;
+    let cancellable = gio::Cancellable::new();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    session.send_and_read_async(&msg, glib::Priority::LOW, Some(&cancellable), move |res| {
+        let _ = tx.send(res);
+    });
+    let bytes = rx
+        .await
+        .map_err(|_| format!("{url}: cancelled"))?
+        .map_err(|e| format!("{url}: {e}"))?;
+    if msg.status() != soup::Status::Ok {
+        return Err(format!("{url}: HTTP {:?}", msg.status()));
+    }
+    if bytes.len() > MAX_FILTER_LIST_BYTES {
+        return Err(format!("{url}: response too large ({} bytes)", bytes.len()));
+    }
+    String::from_utf8(bytes.as_ref().to_vec()).map_err(|e| format!("{url}: invalid UTF-8: {e}"))
+}
+
+/// Downloads enabled filter lists into `<cache_root>/lists/<id>.txt`, validates them,
+/// and updates `state.json`. Returns `true` if at least one list updated successfully.
+pub async fn update_enabled_lists(
+    cache_root: &Path,
+    enabled_lists: &[FilterListId],
+) -> Result<usize, String> {
+    let lists_dir = lists_subdir(cache_root);
+    std::fs::create_dir_all(&lists_dir)
+        .map_err(|e| format!("Failed to create {}: {e}", lists_dir.display()))?;
+
+    let session = soup::Session::new();
+    session.set_timeout(30);
+    session.set_user_agent(&format!("TakeWeb/{}", env!("CARGO_PKG_VERSION")));
+
+    let mut updated_count = 0usize;
+    let mut last_err = None;
+
+    for &id in enabled_lists {
+        let mut combined = String::new();
+        let mut ok = true;
+        for url in id.source_urls() {
+            match download_text(&session, url).await {
+                Ok(part) => {
+                    if !combined.is_empty() {
+                        combined.push('\n');
+                    }
+                    combined.push_str(&part);
+                }
+                Err(err) => {
+                    log::debug!("adblock_updater: failed to fetch {}: {err}", id.as_str());
+                    last_err = Some(err);
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        if let Err(err) = validate_filter_list_text(&combined) {
+            log::warn!(
+                "adblock_updater: validation failed for {}: {err}",
+                id.as_str()
+            );
+            last_err = Some(err);
+            continue;
+        }
+        let target = lists_dir.join(format!("{}.txt", id.as_str()));
+        let tmp = lists_dir.join(format!("{}.txt.tmp", id.as_str()));
+        if let Err(err) = std::fs::write(&tmp, combined.as_bytes()) {
+            last_err = Some(format!("write failed: {err}"));
+            continue;
+        }
+        if let Err(err) = std::fs::rename(&tmp, &target) {
+            let _ = std::fs::remove_file(&tmp);
+            last_err = Some(format!("rename failed: {err}"));
+            continue;
+        }
+        updated_count += 1;
+    }
+
+    if updated_count > 0 {
+        let prev = read_lists_state(cache_root);
+        let new_state = FilterListsState {
+            last_updated_unix: now_unix_secs(),
+            rule_count: prev.rule_count,
+            active_lists: enabled_lists
+                .iter()
+                .map(|id| id.as_str().to_string())
+                .collect(),
+        };
+        write_lists_state(cache_root, &new_state);
+        Ok(updated_count)
+    } else {
+        Err(last_err.unwrap_or_else(|| "No filter lists could be updated".to_string()))
+    }
+}

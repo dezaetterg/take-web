@@ -279,7 +279,7 @@ impl Inner {
         {
             let token_js = format!(
                 "if (!window.__TAKE_ACTION_TOKEN__) Object.defineProperty(window, '__TAKE_ACTION_TOKEN__', {{ value: '{}', writable: false, configurable: false }});",
-                self.engine.action_token()
+                self.engine.borrow().action_token()
             );
             view.evaluate_javascript(&token_js, None, None, None::<&gio::Cancellable>, |_| {});
         }
@@ -302,13 +302,38 @@ impl Inner {
         {
             let token_js = format!(
                 "if (!window.__TAKE_IPC_TOKEN__) Object.defineProperty(window, '__TAKE_IPC_TOKEN__', {{ value: '{}', writable: false, configurable: false }});",
-                self.engine.ipc_token()
+                self.engine.borrow().ipc_token()
             );
             view.evaluate_javascript(&token_js, None, None, None::<&gio::Cancellable>, |_| {});
         }
         let update_info = self.latest_update.borrow().clone();
+        let (rule_count, active_lists, updating, ext_loaded) = {
+            let eng = self.engine.borrow();
+            (
+                eng.adblock_rule_count(),
+                eng.enabled_filter_lists()
+                    .into_iter()
+                    .map(|id| id.as_str().to_string())
+                    .collect::<Vec<_>>(),
+                eng.is_adblock_updating(),
+                eng.is_web_extension_loaded(),
+            )
+        };
+        let list_state = takeweb_privacy::filter_lists::read_lists_state(
+            &crate::browser::adblock_updater::adblock_cache_root(),
+        );
         let enrich = move |payload: &mut serde_json::Value| {
             if let Some(map) = payload.as_object_mut() {
+                map.insert(
+                    "adblock_status".to_string(),
+                    serde_json::json!({
+                        "rule_count": rule_count,
+                        "active_lists": active_lists,
+                        "last_updated_unix": list_state.last_updated_unix,
+                        "updating": updating,
+                        "web_extension_loaded": ext_loaded,
+                    }),
+                );
                 if let Some(ref info) = update_info {
                     map.insert(
                         "update_available".to_string(),

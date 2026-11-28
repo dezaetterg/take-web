@@ -11,6 +11,7 @@ use webkit6::{
 pub const MAX_DISK_CACHE_BYTES: u64 = 500 * 1024 * 1024;
 
 /// Standard Accept header for WebKit (eliminates libsoup/WebKitGTK fingerprinting)
+#[cfg(test)]
 pub const HARDENED_ACCEPT_HEADER: &str =
     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 /// Standard Accept-Encoding header
@@ -302,6 +303,7 @@ impl NetworkManager {
     /// Standardizes outgoing request headers (Accept, Accept-Language, and Client Hints)
     /// when anti-fingerprinting or language standardization is enabled. Spares images,
     /// fonts, stylesheets, and media subresources from header rewriting to preserve HTTP/2 compression.
+    #[cfg(test)]
     pub fn sanitize_request_headers(
         request: &webkit6::URIRequest,
         sanitize_fp_headers: bool,
@@ -500,7 +502,10 @@ mod tests {
         }
         NetworkManager::sanitize_request_headers(&req_en, true, true);
         if let Some(headers) = req_en.http_headers() {
-            assert_eq!(headers.one("Accept-Language").as_deref(), Some("en-US"));
+            assert_eq!(
+                headers.one("Accept-Language").as_deref(),
+                Some("en-US,en;q=0.9")
+            );
         }
     }
 

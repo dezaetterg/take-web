@@ -1154,6 +1154,35 @@
             renderSiteExceptions(data.site_privacy_exceptions);
         }
 
+        // AdBlock filter list status & active toggles
+        if (data.adblock_status && typeof data.adblock_status === 'object') {
+            const st = data.adblock_status;
+            const activeSet = new Set(Array.isArray(st.active_lists) ? st.active_lists : []);
+            const listIds = ['easylist', 'easyprivacy', 'peterlowe', 'ublock', 'ruadlist'];
+            listIds.forEach((id) => {
+                const cb = document.getElementById(`adblock-list-${id}`);
+                const ipcKey = `adblock_list_${id}`;
+                if (cb && data[ipcKey] === undefined) {
+                    cb.checked = activeSet.has(id);
+                }
+            });
+            const statusEl = document.getElementById('adblock-lists-status');
+            if (statusEl && typeof st.rule_count === 'number' && st.rule_count > 0) {
+                statusEl.textContent = tr(
+                    'settings.filter_lists_status_rules',
+                    '{count} active rules',
+                    { count: st.rule_count.toLocaleString() }
+                );
+            }
+            const updateListsBtn = document.getElementById('update-adblock-lists-btn');
+            if (updateListsBtn) {
+                updateListsBtn.disabled = Boolean(st.updating);
+                updateListsBtn.textContent = st.updating
+                    ? tr('settings.filter_lists_updating_btn', 'Updating...')
+                    : tr('settings.filter_lists_update_btn', 'Update Lists');
+            }
+        }
+
         // Update checker banner
         const updateBanner = document.getElementById('update-available-banner');
         const updateLink = document.getElementById('update-download-link');
@@ -1203,6 +1232,14 @@
         if (updateBtn) {
             updateBtn.addEventListener('click', () => {
                 notifySettingChanged('check_updates', 'true');
+            });
+        }
+        const updateListsBtn = document.getElementById('update-adblock-lists-btn');
+        if (updateListsBtn) {
+            updateListsBtn.addEventListener('click', () => {
+                updateListsBtn.disabled = true;
+                updateListsBtn.textContent = tr('settings.filter_lists_updating_btn', 'Updating...');
+                notifySettingChanged('update_adblock_lists', 'true');
             });
         }
     }

@@ -462,6 +462,22 @@ impl BrowserWindow {
                 Some("3") | Some("4")
             ),
         };
+        let is_ru_ui = crate::i18n::current_language() == crate::i18n::UiLanguage::Ru;
+        let enabled_filter_lists: Vec<takeweb_privacy::filter_lists::FilterListId> =
+            takeweb_privacy::filter_lists::FilterListId::ALL
+                .iter()
+                .copied()
+                .filter(|id| {
+                    settings
+                        .get(id.setting_key())
+                        .map(|v| v != "false")
+                        .unwrap_or_else(|| id.default_enabled(is_ru_ui))
+                })
+                .collect();
+        let adblock_auto_update = settings
+            .get("adblock_auto_update")
+            .map(|v| v != "false")
+            .unwrap_or(true);
         let startup_privacy = crate::browser::engine::StartupPrivacyConfig {
             adblock_enabled: settings
                 .get("shield_adblock")
@@ -489,6 +505,7 @@ impl BrowserWindow {
                 .cloned()
                 .unwrap_or_else(|| "no_third_party".to_string()),
             exceptions: db.get_all_site_privacy_exceptions().unwrap_or_default(),
+            enabled_filter_lists,
         };
         let engine = BrowserEngine::with_startup_privacy(
             BrowserProfile::Hardened,
@@ -826,8 +843,18 @@ impl BrowserWindow {
             });
         }
 
-        // Update checks are strictly manual (Settings -> Check for updates) so TakeWeb
-        // never initiates background network connections on startup.
+        // Background AdBlock filter list auto-update (non-blocking, 20s after startup, max once per 48h).
+        if !is_test_suite && adblock_auto_update {
+            let weak_adblock = Rc::downgrade(&inner);
+            glib::timeout_add_seconds_local_once(20, move || {
+                if let Some(this) = weak_adblock.upgrade() {
+                    let cache_root = crate::browser::adblock_updater::adblock_cache_root();
+                    if crate::browser::adblock_updater::should_auto_update(&cache_root, true) {
+                        this.trigger_adblock_list_update(false);
+                    }
+                }
+            });
+        }
 
         Self { inner }
     }
