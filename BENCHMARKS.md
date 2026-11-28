@@ -21,21 +21,22 @@ Each test case runs inside a clean temporary directory:
 - Chrome runs with a clean `--user-data-dir` and `--no-first-run --no-default-browser-check --disable-sync --password-store=basic`.
 
 ### Three Test Layers
-1. **CI and unit tests (`cargo test`):** 144 unit tests verify URL normalization and tracker stripping, GnuTLS cipher strings, anti-fingerprinting script generation, `/proc` parsers, memory-pressure heuristics, SQLite + `AsyncDb` queues, hibernation state logic, and translation parity between `en.json` and `ru.json`.
+1. **CI and unit tests (`cargo test`):** 169 unit tests (`145` in `takeweb` + `24` in `takeweb-privacy`) verify URL normalization and tracker stripping, GnuTLS cipher strings, anti-fingerprinting script generation, `/proc` parsers, memory-pressure heuristics, split network/cosmetic `adblock-rust` engines, `takeweb-reap-idle` lifecycle predicates, SQLite + `AsyncDb` queues, hibernation state logic, and translation parity between `en.json` and `ru.json`.
 2. **Engine smoke check (`takeweb --test-suite`):** opens WebKitGTK in isolated test mode and runs live DOM checks for CSS `backdrop-filter`, custom web fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`.
 3. **Offline fixture suite (`benchmarks/benchmark.py --offline`) + adversarial stress tests:**
    - `--offline` serves deterministic local pages on `127.0.0.1` (`60` styled `.card` blocks plus a `<canvas>` text render) so CDN variance, third-party ads, and network latency do not skew comparisons.
    - `run_speed_suite` serves `/ping` (for Cold Boot and Warm Boot wall times) and a local compute page covering tight Float64Array loops, `Date` coercion, `400`-node layout/bounding-rect passes, `500`-iteration CSS font-family reflow checks, 120 Canvas 2D draws + `getImageData` + `toDataURL`, and `25` scrolled `requestAnimationFrame` frames.
    - Extra adversarial runs on `0.1.2` tested single-tab cross-origin redirect chains (`127.0.0.1..8`), `15` cross-origin `<iframe>` embeds, a `4000`-node `document.title` + `history.replaceState` storm, `8` CLI tabs in normal and private mode, and `9s` live loads of `en.wikipedia.org/wiki/Linux` and `www.reddit.com`.
 
-### Benchmark Machine & Tested Desktop Setups
-TakeWeb has been tested manually across four machines:
+### Benchmark Machines & Tested Desktop Setups
+TakeWeb has been tested manually across five machines:
 - Intel Core i7-3520M + Intel HD Graphics 4000 (Linux Mint Cinnamon, X11)
+- Intel Broadwell-U (4 threads) + Intel HD Graphics 5500 (hybrid NVIDIA GeForce 830M inactive), 15 GiB RAM (Arch Linux, kernel `7.3.6-arch1-1`, Wayland, Mesa `26.3.1`, GTK `4.24.2`, WebKitGTK `2.54.3`)
 - AMD Radeon R7 360 (Debian 13 Trixie, GNOME on Wayland)
 - NVIDIA RTX 3070 (Arch Linux, GNOME on Wayland)
 - NVIDIA RTX 4060, AMD Ryzen 5 5600, 32 GiB DDR4 RAM (PikaOS / Debian Sid base, Linux 6.18.55 x86_64, GNOME on Wayland via XWayland bridge `GDK_BACKEND=x11`, `GSK_RENDERER=gl`, GTK 4.14.5, Libadwaita 1.5.0, WebKitGTK 2.52+)
 
-All numbers in the tables below were recorded on the RTX 4060 PikaOS machine.
+Tables in Sections 2–4 below were recorded on the **RTX 4060 / PikaOS** desktop (`0.1.2-beta`); Section 5 records full post-optimization benchmarks (`PSS`, `RSS`, Speed, Cross-Origin Reaper, Split Adblock, and Scroll Pacing) on the **Intel HD Graphics 5500 / Arch Linux** laptop.
 
 ---
 
@@ -78,9 +79,11 @@ Honest tradeoffs shown by the table:
 
 ---
 
-## 4. Stress Scenarios and Bug Regression Checks (`0.1.2-beta`)
+## 4. Stress Scenarios and Bug Regression Checks (`0.1.2-beta` Desktop, RTX 4060)
 
-During testing, an earlier build consumed `~2.4 GB` on a single Facebook tab and `1062–1146.8 MiB PSS` (`11` `WebKitWebProcess` children) in a 6-origin redirect test. Because WebKitGTK 2.52 enables `ProcessSwapOnCrossSiteNavigation`, each cross-origin redirect stayed in `WebProcessCache` even with `enable_page_cache = false`, and `triggerMemoryPressureEvent(false)` was ignored by WebKit's internal hold-off timer on repeat navigations. Triggering `WTF::MemoryPressureHandler::releaseMemory(Critical::No, Synchronous::No)` after navigation settles (`1.5s` debounce, `3s` cooldown) clears those stale cached processes without reloading open tabs.
+During testing, an earlier build consumed `~2.4 GB` on a single Facebook tab and `1062–1146.8 MiB PSS` (`11` `WebKitWebProcess` children) in a 6-origin redirect test. Because WebKitGTK 2.52+ enables `ProcessSwapOnCrossSiteNavigation`, each cross-origin redirect stayed in `WebProcessCache` even with `enable_page_cache = false`, and `triggerMemoryPressureEvent(false)` was ignored by WebKit's internal hold-off timer on repeat navigations.
+
+In `0.1.2-beta`, TakeWeb briefly triggered `WTF::MemoryPressureHandler::releaseMemory(Critical::No, Synchronous::No)` via `dlsym` inside the UI process. That unexported C++ call risked invalidating GTK/WebKit render-tree state (`SEGV`, especially on proprietary NVIDIA drivers) and was later replaced with `takeweb-reap-idle` inside `libtakeweb_web_extension.so` (`g_object_weak_ref` on `WebKitWebPage` + child-side `_exit(0)` and `malloc_trim(0)`). See Section 5 for verified post-replacement numbers.
 
 | Stress Scenario | TakeWeb (`0.1.2-beta`) | Google Chrome |
 | :--- | :--- | :--- |
@@ -96,7 +99,51 @@ Note on `bwrap` spares: under Bubblewrap sandboxing, WebKitGTK can still retain 
 
 ---
 
-## 5. Reproducing These Benchmarks
+## 5. Intel HD Graphics 5500 Laptop Benchmarks (Arch Linux, Wayland, WebKitGTK 2.54.3)
+
+Measured on the Intel Broadwell-U laptop (4 threads, Intel HD Graphics 5500, 15 GiB RAM, Arch Linux `7.3.6-arch1-1`, Wayland, Mesa `26.3.1`, GTK `4.24.2`, WebKitGTK `2.54.3`) using `benchmarks/benchmark.py --offline --no-chrome`. Google Chrome is not installed on this machine, so no Chrome column is shown.
+
+### 5.1 Memory Footprint (`PSS` and `RSS`)
+
+| Scenario | Browser | PSS (MiB) | RSS (MiB) | OS Procs | Notes |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| Cold Start (`about:blank`, 5s) | TakeWeb | **276.3** | **424.3** | 8 | Before opening web content |
+| 1 Tab (`Main Page`, 8s) | TakeWeb | **363.0** | **561.6** | 8 | `takeweb` + Network + 1 WebProc |
+| 5 Tabs (`1 Active, 4 Lazy`, 9s) | TakeWeb | **294.4** | **496.0** | 8 | Down from `388.3` MiB via lazy split adblock |
+| 5 Tabs (`Cycled, Default Limits`, 21s) | TakeWeb | 541.0 | 1285.6 | 32 | All 5 tabs active (`5` WebProc) |
+| 5 Tabs (`Cycled, LRU Cap=4`, 21s) | TakeWeb | **440.3** | **1047.9** | 26 | `4` live WebProc, 1 discarded |
+| 10 Tabs (`1 Active, 9 Lazy`, 10s) | TakeWeb | **290.2** | **491.3** | 8 | Down from `371.2` MiB via lazy split adblock |
+| 10 Tabs (`Cycled, Default Limits`, 26s) | TakeWeb | 715.9 | 1875.9 | 50 | `8` live WebProc cap on 16 GiB RAM |
+| 10 Tabs (`Cycled, LRU Cap=4`, 26s) | TakeWeb | **467.3** | **1078.5** | 26 | `4` live WebProc, 6 discarded |
+| 10 Tabs Active (Pre-Sleep, 15s) | TakeWeb | 723.7 | 1870.1 | 50 | Peak before idle hibernation |
+| 10 Tabs After Idle Hibernation (+22s) | TakeWeb | **263.8** | **468.8** | 8 | **`-63.5%` PSS**, **`-74.9%` RSS** |
+| 1 Tab Cross-Origin (8 origins, cold XDG `@13s`) | TakeWeb | 583.1 | 1523.4 | 44 | Cold shader compile delays hop #8 to `~12.5s` (`7` WebProc at `12.7s`, drops to `2` WebProc at `14s`) |
+| 1 Tab Cross-Origin (8 origins, warm cache `@9s -> @13s`) | TakeWeb | 662.0 -> **265.9** | 1872.5 -> **526.2** | 56 -> **14** | `takeweb-reap-idle`: `9` -> **`2` WebProc** (`-59.8%` PSS / `-71.9%` RSS) |
+
+### 5.2 Startup and Engine Speed (`--offline` Speed Suite)
+
+| Browser / Mode | Boot ms | Total ms | JS ms | Date ms | DOM/Rect | Font ms | Canvas ms | rAF 25 | PSS (MiB) | RSS (MiB) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| TakeWeb Balanced (Cold, empty XDG) | 6736.3 | 10302.1 | 94.0 | 32.0 | 128.0 | 946.0 | 128.0 | 1254.0 | 322.7 | 523.8 |
+| TakeWeb Balanced (Warm) | **1759.3** | **3209.8** | 112.0 | 28.0 | **92.0** | 926.0 | 76.0 | **402.0** | **278.7** | **479.0** |
+| TakeWeb Strict (Cold, empty XDG) | 7250.6 | 10357.7 | 80.0 | 40.0 | 380.0 | 1000.0 | 100.0 | 1180.0 | 317.7 | 518.7 |
+| TakeWeb Strict (Warm) | **1481.2** | **3380.2** | **60.0** | 40.0 | 220.0 | 960.0 | **40.0** | 420.0 | **283.4** | **483.4** |
+
+Why Cold Boot (`6.7–7.3 s`) differs so sharply from Warm Boot (`1.5–1.8 s`): in isolated `--offline` runs `XDG_CACHE_HOME` starts completely empty, so Mesa `26.3.1` compiles GPU shaders into `mesa_shader_cache/` from scratch on the 4-thread Broadwell-U CPU alongside first-run `adblock-rust` `.dat` compilation (`~0.65 s` off-thread). With an existing user cache, boot time immediately drops to the Warm numbers.
+
+### 5.3 Adblock Split Cache, Idle Reaper, and Scroll Pacing
+
+- **Split `adblock-rust` cache (`RuleTypes::NetworkOnly` + `CosmeticOnly` + lazy WebProcess load):**
+  - Previously, a monolithic `8.0 MiB` `engine-*.dat` (`~179.9k` rules) was deserialized inside the UI process AND eagerly inside every spawned `WebKitWebProcess`, adding **+10.2 MiB PSS / +9.8 MiB Private_Dirty per `WebKitWebProcess`** (5 cycled tabs: `541.0 MiB` with adblock vs `490.0 MiB` with adblock off).
+  - Splitting into `engine-*-cosmetic.dat` (**2.16 MiB**, UI process only) and `engine-*-network.dat` (**5.81 MiB**, lazy-loaded in `libtakeweb_web_extension.so` only on the first active `http/https` request, `0` bytes in prewarmed helpers and `take://`) reduced 5-tab and 10-tab lazy baseline PSS by **81–94 MiB** (`388.3 -> 294.4 MiB` and `371.2 -> 290.2 MiB`).
+- **Scroll frame pacing (`90` continuous `requestAnimationFrame` frames across `1800` gradient/shadow DOM cards + `position: sticky; backdrop-filter: blur(12px)`):**
+  - **Before optimization** (3-run average on Intel HD 5500): `57.7 FPS`, `p95 = 23.7 ms`, `p99 = 47.0 ms` (up to `61 ms`), `3` severe frames `>33.3 ms`.
+  - **`WEBKIT_SKIA_GPU_PAINTING_THREADS=2`** (tested & rejected): dropped to **`34.7 FPS`**, `max = 685 ms`, `8` severe frames `>33.3 ms` due to Mesa EGL lock contention (`=1` kept).
+  - **`WEBKIT_FORCE_VBLANK_TIMER=1` + `WebKitFeature` scroll/compositing flags** (final build, 3 runs): `56.9 / 59.4 / 54.2 FPS`, `p95 = 25 / 22 / 25 ms`, `p99 = 51 / 36 / 140 ms`, `1–2` severe frames `>33.3 ms` (standalone `WEBKIT_FORCE_VBLANK_TIMER=1` averaged **`59.2 FPS`**, `p95 = 21.7 ms`, `p99 = 35.7 ms`). Dead env vars ignored by WebKitGTK 2.54 (`WEBKIT_FORCE_DMABUF_RENDERER`, `WEBKIT_FORCE_COMPOSITING_MODE`, `WEBKIT_DISABLE_FRAME_RATE_LIMIT`) were removed in favor of `WEBKIT_FORCE_VBLANK_TIMER=1` and the public `WebKitSettings` feature API (`AcceleratedCompositingForFixedPosition`, `EventHandlerDrivenSmoothKeyboardScrolling`, and `ForceCompositingMode` when enabled).
+
+---
+
+## 6. Reproducing These Benchmarks
 
 ```bash
 git clone https://github.com/dezaetterg/take-web.git

@@ -145,6 +145,8 @@ pub(crate) struct Inner {
     pub(super) fb_compat_banner: ActionBanner,
     pub(super) fb_compat_dismissed: Cell<bool>,
     pub(super) session_path: Option<std::path::PathBuf>,
+    pub(super) pending_session_save: RefCell<Option<(std::path::PathBuf, SessionState)>>,
+    pub(super) session_save_inflight: Cell<bool>,
     pub(super) last_crashed_session: RefCell<Option<SessionState>>,
     pub(super) download_manager: Rc<DownloadManager>,
     pub(super) downloads_popover: Rc<DownloadsPopover>,
@@ -154,6 +156,7 @@ pub(crate) struct Inner {
     pub(super) translate_popover: Rc<TranslatePopover>,
     pub(super) translate_download_cancellable: RefCell<Option<gio::Cancellable>>,
     pub(super) translator_view: RefCell<Option<webkit6::WebView>>,
+    pub(super) translator_idle_source: RefCell<Option<glib::SourceId>>,
     pub(super) translator_host_ready: Cell<bool>,
     pub(super) translator_pending_jobs: RefCell<Vec<String>>,
     pub(super) translator_inflight_requests:
@@ -185,8 +188,11 @@ pub(crate) struct Inner {
     pub(super) reclaim_source: RefCell<Option<glib::SourceId>>,
     pub(super) last_webprocess_reclaim: Cell<Option<std::time::Instant>>,
     pub(super) bookmark_urls: RefCell<std::collections::HashSet<String>>,
+    pub(super) reading_list_domains: RefCell<std::collections::HashSet<String>>,
+    pub(super) synced_favicon_domains: RefCell<std::collections::HashSet<String>>,
     pub(super) domain_zooms: RefCell<std::collections::HashMap<String, f64>>,
     pub(super) cached_group_counts: RefCell<Vec<(String, String, usize)>>,
+    pub(super) letterboxing_enabled: Cell<bool>,
     pub(super) auto_translate_enabled: Cell<bool>,
     pub(super) auto_translate_target: RefCell<String>,
     pub(super) auto_translate_languages: RefCell<std::collections::HashMap<String, String>>,
@@ -462,6 +468,10 @@ impl BrowserWindow {
                 Some("3") | Some("4")
             ),
         };
+        let letterboxing_enabled = match settings.get("shield_letterboxing").map(|s| s.as_str()) {
+            Some(val) => val == "true",
+            None => strict_fp,
+        };
         let is_ru_ui = crate::i18n::current_language() == crate::i18n::UiLanguage::Ru;
         let enabled_filter_lists: Vec<takeweb_privacy::filter_lists::FilterListId> =
             takeweb_privacy::filter_lists::FilterListId::ALL
@@ -611,6 +621,8 @@ impl BrowserWindow {
             fb_compat_banner,
             fb_compat_dismissed: Cell::new(fb_compat_dismissed),
             session_path,
+            pending_session_save: RefCell::new(None),
+            session_save_inflight: Cell::new(false),
             last_crashed_session: RefCell::new(last_crashed_session),
             download_manager,
             downloads_popover,
@@ -620,6 +632,7 @@ impl BrowserWindow {
             translate_popover: Rc::clone(&translate_popover),
             translate_download_cancellable: RefCell::new(None),
             translator_view: RefCell::new(None),
+            translator_idle_source: RefCell::new(None),
             translator_host_ready: Cell::new(false),
             translator_pending_jobs: RefCell::new(Vec::new()),
             translator_inflight_requests: RefCell::new(std::collections::HashMap::new()),
@@ -649,8 +662,11 @@ impl BrowserWindow {
             reclaim_source: RefCell::new(None),
             last_webprocess_reclaim: Cell::new(None),
             bookmark_urls: RefCell::new(bookmark_urls),
+            reading_list_domains: RefCell::new(std::collections::HashSet::new()),
+            synced_favicon_domains: RefCell::new(std::collections::HashSet::new()),
             domain_zooms: RefCell::new(domain_zooms),
             cached_group_counts: RefCell::new(cached_group_counts),
+            letterboxing_enabled: Cell::new(letterboxing_enabled),
             auto_translate_enabled: Cell::new(auto_translate_enabled),
             auto_translate_target: RefCell::new(auto_translate_target),
             auto_translate_languages: RefCell::new(auto_translate_languages),

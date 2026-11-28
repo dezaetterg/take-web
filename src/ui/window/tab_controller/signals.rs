@@ -115,6 +115,41 @@ impl Inner {
             }
         });
 
+        let weak_fav = Rc::downgrade(self);
+        let tab_fav_private = tab.is_private;
+        view.connect_favicon_notify(move |v| {
+            let Some(this) = weak_fav.upgrade() else {
+                return;
+            };
+            if tab_fav_private || this.is_private_mode.get() {
+                return;
+            }
+            let (Some(texture), Some(uri)) = (v.favicon(), v.uri()) else {
+                return;
+            };
+            let domain = FaviconManager::extract_domain(&uri);
+            if domain.is_empty() || BrowserEngine::is_internal_uri(&uri) {
+                return;
+            }
+            FaviconManager::global().save_texture(&domain, &texture);
+            if this
+                .synced_favicon_domains
+                .borrow_mut()
+                .insert(domain.clone())
+            {
+                let in_library = {
+                    let bms = this.bookmark_urls.borrow();
+                    let rls = this.reading_list_domains.borrow();
+                    bms.iter()
+                        .any(|u| FaviconManager::extract_domain(u) == domain)
+                        || rls.contains(&domain)
+                };
+                if in_library {
+                    this.refresh_library();
+                }
+            }
+        });
+
         let weak = Rc::downgrade(self);
         let tab_load = Rc::downgrade(tab);
         let page_load = page_weak.clone();
@@ -128,6 +163,7 @@ impl Inner {
                 if let Some(this) = weak.upgrade() {
                     let effective = tab_load.logical_url();
                     this.engine.borrow().apply_settings_for_uri(view, &effective);
+                    this.sync_letterboxing_for_tab(&tab_load, Some(&effective));
                     this.refresh_shield_popover();
                 }
                 *tab_load.detected_lang.borrow_mut() = None;
@@ -167,6 +203,7 @@ impl Inner {
             if event == LoadEvent::Redirected {
                 if let (Some(this), Some(uri)) = (weak.upgrade(), view.uri()) {
                     this.engine.borrow().apply_settings_for_uri(view, &uri);
+                    this.sync_letterboxing_for_tab(&tab_load, Some(&uri));
                 }
                 if let Some(this) = if_selected(&weak, &page_load) {
                     this.update_compat_banner();
@@ -764,9 +801,6 @@ impl Inner {
                         if !inner.is_private_mode.get() {
                             let state = if allowed { "allow" } else { "deny" };
                             let _ = inner.db.set_site_permission(&origin_clone, perm_key, state);
-                            if inner.async_db.is_enabled() {
-                                inner.async_db.set_site_permission(&origin_clone, perm_key, state);
-                            }
                         }
                     }
                 }

@@ -447,9 +447,7 @@ pub fn calculate_desired_graphics_config_internal(
     }
 
     // 3. WebKit DMA-BUF:
-    // On NVIDIA + X11/XWayland (has_x), zero-copy DMA-BUF is required for smooth fullscreen
-    // scrolling; forcing SHM saturates CPU and stutters on NVIDIA (e.g. RTX 4060).
-    // On pure Wayland (!has_x), default to safe SHM transport unless explicitly opted into DMA-BUF.
+    // WebKitGTK 2.54 uses DMA-BUF by default when available; only disable or force SHM when needed.
     let dmabuf_opt_in = env::var("TAKEWEB_WEBKIT_DMABUF")
         .map(|v| v == "on" || v == "1")
         .unwrap_or(false);
@@ -465,21 +463,7 @@ pub fn calculate_desired_graphics_config_internal(
     {
         config.push(("WEBKIT_DISABLE_DMABUF_RENDERER".into(), "1".into()));
     } else if effective_nvidia
-        && dmabuf_force_shm
-        && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none()
-        && env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
-    {
-        config.push(("WEBKIT_DMABUF_RENDERER_FORCE_SHM".into(), "1".into()));
-    } else if effective_nvidia
-        && has_x
-        && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none()
-        && env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
-    {
-        config.push(("WEBKIT_FORCE_DMABUF_RENDERER".into(), "1".into()));
-    } else if effective_nvidia
-        && !has_x
-        && !dmabuf_opt_in
-        && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none()
+        && (dmabuf_force_shm || (!has_x && !dmabuf_opt_in))
         && env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
     {
         config.push(("WEBKIT_DMABUF_RENDERER_FORCE_SHM".into(), "1".into()));
@@ -536,16 +520,9 @@ pub fn calculate_desired_graphics_config_internal(
         }
     } else if effective_nvidia && has_x {
         // NVIDIA + X11/XWayland: keep GPU painting conservative (1 thread) to avoid libnvidia-eglcore
-        // races while enabling accelerated compositing so fullscreen scrolling stays fluid.
+        // races while enabling accelerated compositing (ForceCompositingMode feature) cleanly.
         if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
             config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
-        }
-        if env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none()
-            && !env::var("TAKEWEB_FORCE_COMPOSITING_MODE")
-                .map(|v| v == "0" || v.eq_ignore_ascii_case("false"))
-                .unwrap_or(false)
-        {
-            config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
         }
     } else if effective_nvidia {
         // NVIDIA on pure Wayland without XWayland: paint Skia tiles on CPU threads with SHM
@@ -554,27 +531,20 @@ pub fn calculate_desired_graphics_config_internal(
             config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "0".into()));
         }
     } else if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
-        // Keep GPU painting threads conservative (1) on Intel/AMD to prevent Mesa EGL races,
-        // and let WebKit enter compositing mode on demand rather than forcing AC layers everywhere
-        // (mitigates WebKitGTK 2.52 Skia backdrop-filter compositing memory bloat).
+        // Keep GPU painting threads conservative (1) on Intel/AMD to prevent Mesa EGL races.
         config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
     }
-    if !(effective_nvidia && has_x && !is_software_mode && has_render_node)
-        && env::var("TAKEWEB_FORCE_COMPOSITING_MODE")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false)
-        && env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none()
-    {
-        config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
-    }
 
-    // High-refresh-rate displays: allow explicit uncap via TAKEWEB_DISABLE_FRAME_RATE_LIMIT=1.
-    // Leaving it unset allows WebKitGTK to pace frames to monitor refresh rate, preventing
-    // GPU queue saturation and compositor stuttering during fullscreen unredirection.
-    if let Ok(v) = env::var("TAKEWEB_DISABLE_FRAME_RATE_LIMIT") {
-        if v == "1" || v.eq_ignore_ascii_case("true") {
-            config.push(("WEBKIT_DISABLE_FRAME_RATE_LIMIT".into(), "1".into()));
-        }
+    // Use WebKit's monotonic VBlank timer when hardware rendering is active to reduce
+    // scroll frame-pacing spikes and >33ms jank (allow opt-out via TAKEWEB_FORCE_VBLANK_TIMER=0).
+    if !is_software_mode
+        && has_render_node
+        && env::var_os("WEBKIT_FORCE_VBLANK_TIMER").is_none()
+        && !env::var("TAKEWEB_FORCE_VBLANK_TIMER")
+            .map(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+            .unwrap_or(false)
+    {
+        config.push(("WEBKIT_FORCE_VBLANK_TIMER".into(), "1".into()));
     }
 
     // 6. GStreamer Media Sink & Codec Ranking:

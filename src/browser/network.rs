@@ -1,4 +1,5 @@
 use std::cell::Cell;
+#[cfg(test)]
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -6,9 +7,6 @@ use gtk4::gio;
 use webkit6::{
     CookieAcceptPolicy, MemoryPressureSettings, NetworkSession, TLSErrorsPolicy, WebsiteDataTypes,
 };
-
-/// Target maximum disk cache size: 500 MB (in bytes).
-pub const MAX_DISK_CACHE_BYTES: u64 = 500 * 1024 * 1024;
 
 /// Standard Accept header for WebKit (eliminates libsoup/WebKitGTK fingerprinting)
 #[cfg(test)]
@@ -105,13 +103,6 @@ impl NetworkManager {
 
         // 5. Strict TLS policy for HTTPS-Only mode
         session.set_tls_errors_policy(TLSErrorsPolicy::Fail);
-
-        // 6. Asynchronously prune disk cache off the UI startup critical path
-        let prune_path = cache_dir.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(15));
-            Self::prune_disk_cache_dir(&prune_path, MAX_DISK_CACHE_BYTES);
-        });
 
         log::info!(
             "NetworkSession initialized: cache_dir={}, itp=true, https_only=true",
@@ -216,6 +207,7 @@ impl NetworkManager {
     }
 
     /// Calculates recursive directory size in bytes.
+    #[cfg(test)]
     pub fn get_dir_size(dir: &Path) -> u64 {
         let mut total = 0u64;
         if let Ok(entries) = std::fs::read_dir(dir) {
@@ -234,6 +226,7 @@ impl NetworkManager {
     }
 
     /// Recursively prunes oldest cache files if total size exceeds `max_bytes`.
+    #[cfg(test)]
     pub fn prune_disk_cache_dir(dir: &Path, max_bytes: u64) {
         let current_size = Self::get_dir_size(dir);
         if current_size <= max_bytes {
@@ -265,6 +258,7 @@ impl NetworkManager {
         }
     }
 
+    #[cfg(test)]
     fn collect_files(dir: &Path, files: &mut Vec<(PathBuf, u64, std::time::SystemTime)>) {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {

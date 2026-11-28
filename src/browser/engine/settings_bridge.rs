@@ -115,6 +115,23 @@ impl BrowserEngine {
                 }
             }
         }
+        if enabled {
+            let needs_load = self
+                .adblock_engine
+                .read()
+                .map(|g| g.is_none())
+                .unwrap_or(false)
+                && !self.enabled_filter_lists.borrow().is_empty();
+            if needs_load {
+                self.initialize_adblock_engine();
+            }
+        } else {
+            if let Ok(mut guard) = self.adblock_engine.write() {
+                *guard = None;
+            }
+            *self.adblock_dat_path.borrow_mut() = None;
+            crate::browser::performance::trim_process_memory();
+        }
         self.rebuild_user_scripts();
         self.broadcast_extension_config();
     }
@@ -163,6 +180,7 @@ impl BrowserEngine {
         log::info!("Strict anti-fingerprinting mode set to: {enabled}");
     }
 
+    #[cfg(test)]
     pub fn is_strict_fingerprint_enabled(&self) -> bool {
         self.strict_fp_enabled.get()
     }

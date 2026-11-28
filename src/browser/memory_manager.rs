@@ -67,6 +67,7 @@ pub struct MemoryManager {
     active_tab: Rc<RefCell<Option<u64>>>,
     timer_source: RefCell<Option<glib::SourceId>>,
     low_memory_mode: std::cell::Cell<bool>,
+    proc_poll_inflight: std::cell::Cell<bool>,
     low_mem_callback: RefCell<Option<LowMemoryCallback>>,
     discard_callback: RefCell<Option<DiscardTabCallback>>,
     tick_callback: RefCell<Option<TickCallback>>,
@@ -83,6 +84,7 @@ impl MemoryManager {
             active_tab,
             timer_source: RefCell::new(None),
             low_memory_mode: std::cell::Cell::new(false),
+            proc_poll_inflight: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
             discard_callback: RefCell::new(None),
             tick_callback: RefCell::new(None),
@@ -249,31 +251,47 @@ impl MemoryManager {
         }
     }
 
-    /// Checks all background tabs and advances them through the two-tier lifecycle:
-    /// Active -> Light Suspended (after 20s/10s) -> Warm BFCache Parking / Deep Hibernation (after 600s/60s).
-    pub fn check_inactive_tabs(&self) {
-        // Dynamic real-time host + WebKitWebProcess memory pressure check
-        let live_tabs = self
-            .tabs
-            .borrow()
-            .values()
-            .filter(|t| t.view.upgrade().is_some() && !t.is_hibernated())
-            .count();
-        let (wp_count, wp_rss_mb) = crate::browser::performance::measure_child_web_process_stats();
-        let mem_ratio = crate::browser::performance::detect_meminfo_ratio();
-        let is_low = crate::browser::performance::evaluate_memory_pressure(
-            self.low_memory_mode.get(),
-            mem_ratio,
-            wp_count,
-            wp_rss_mb,
-            live_tabs,
-        );
-        if self.low_memory_mode.get() != is_low {
-            self.set_low_memory_mode(is_low);
-            log::info!(
-                "MemoryManager: Dynamic memory pressure update: low_memory={is_low} (ratio={:.2}, wp_count={wp_count}, wp_rss_mb={wp_rss_mb}, live_tabs={live_tabs})",
-                mem_ratio.unwrap_or(1.0)
-            );
+    /// Checks all background tabs and advances them through the lifecycle:
+    /// Active -> Light Suspended -> Deep Hibernation (Tab Discarded).
+    pub fn check_inactive_tabs(self: &Rc<Self>) {
+        // Offload /proc tree & meminfo scanning off the GTK main thread.
+        if !self.proc_poll_inflight.replace(true) {
+            let live_tabs = self
+                .tabs
+                .borrow()
+                .values()
+                .filter(|t| t.view.upgrade().is_some() && !t.is_hibernated())
+                .count();
+            let weak = Rc::downgrade(self);
+            gtk4::glib::spawn_future_local(async move {
+                let res = gtk4::gio::spawn_blocking(move || {
+                    let (wp_count, wp_rss_mb) =
+                        crate::browser::performance::measure_child_web_process_stats();
+                    let mem_ratio = crate::browser::performance::detect_meminfo_ratio();
+                    (wp_count, wp_rss_mb, mem_ratio)
+                })
+                .await;
+
+                if let Some(mgr) = weak.upgrade() {
+                    mgr.proc_poll_inflight.set(false);
+                    if let Ok((wp_count, wp_rss_mb, mem_ratio)) = res {
+                        let is_low = crate::browser::performance::evaluate_memory_pressure(
+                            mgr.low_memory_mode.get(),
+                            mem_ratio,
+                            wp_count,
+                            wp_rss_mb,
+                            live_tabs,
+                        );
+                        if mgr.low_memory_mode.get() != is_low {
+                            mgr.set_low_memory_mode(is_low);
+                            log::info!(
+                                "MemoryManager: Dynamic memory pressure update: low_memory={is_low} (ratio={:.2}, wp_count={wp_count}, wp_rss_mb={wp_rss_mb}, live_tabs={live_tabs})",
+                                mem_ratio.unwrap_or(1.0)
+                            );
+                        }
+                    }
+                }
+            });
         }
 
         let mut to_suspend: Vec<u64> = Vec::new();
@@ -399,13 +417,11 @@ impl MemoryManager {
                 park_actions.push((id, view, uri_str));
             }
         }
-        for (id, view, uri_str) in park_actions {
-            let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};if(window.gc){try{window.gc();}catch(_){}}";
+        for (id, view, _uri_str) in park_actions {
+            let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};";
             view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
             crate::browser::performance::trim_process_memory();
-            log::info!(
-                "MemoryManager: Tab id={id} ({uri_str}) -> ParkedInPageCache (zero-reload warm sleep, backing store preserved)"
-            );
+            log::debug!("MemoryManager: Tab id={id} staged for deep hibernation");
         }
 
         // Process deep discards under memory pressure
@@ -713,6 +729,7 @@ mod tests {
             active_tab,
             timer_source: RefCell::new(None),
             low_memory_mode: std::cell::Cell::new(false),
+            proc_poll_inflight: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
             discard_callback: RefCell::new(None),
             tick_callback: RefCell::new(None),
@@ -741,6 +758,7 @@ mod tests {
             active_tab,
             timer_source: RefCell::new(None),
             low_memory_mode: std::cell::Cell::new(false),
+            proc_poll_inflight: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
             discard_callback: RefCell::new(None),
             tick_callback: RefCell::new(None),
@@ -858,6 +876,7 @@ mod tests {
             active_tab: Rc::new(RefCell::new(Some(1))),
             timer_source: RefCell::new(None),
             low_memory_mode: std::cell::Cell::new(false),
+            proc_poll_inflight: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
             discard_callback: RefCell::new(None),
             tick_callback: RefCell::new(None),
@@ -879,6 +898,7 @@ mod tests {
             active_tab: Rc::new(RefCell::new(Some(1))),
             timer_source: RefCell::new(None),
             low_memory_mode: std::cell::Cell::new(false),
+            proc_poll_inflight: std::cell::Cell::new(false),
             low_mem_callback: RefCell::new(None),
             discard_callback: RefCell::new(None),
             tick_callback: RefCell::new(None),

@@ -1,5 +1,6 @@
 mod ffi;
 
+use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
@@ -7,8 +8,9 @@ use std::sync::{Mutex, OnceLock};
 use glib::translate::{from_glib_none, ToGlibPtr};
 use takeweb_privacy::adblock_engine::AdblockEngine;
 use takeweb_privacy::ext_protocol::{
-    host_matches_domain_list, normalize_host, BlockedRequestEvent, ExtensionConfig,
-    MSG_BLOCKED_EVENT, MSG_CONFIG_UPDATE,
+    extract_http_origin, host_matches_domain_list, normalize_host, should_reap_web_process,
+    BlockedRequestEvent, ExtensionConfig, ReapIdleRequest, MSG_BLOCKED_EVENT, MSG_CONFIG_UPDATE,
+    MSG_REAP_IDLE,
 };
 use takeweb_privacy::headers::{
     compute_referer_action, infer_request_type, is_document_navigation, RefererAction,
@@ -23,6 +25,9 @@ struct ExtensionState {
     loaded_dat_path: Option<String>,
     loaded_dat_version: u64,
     extension_ptr: usize,
+    ever_hosted_page: bool,
+    live_pages: HashMap<usize, u64>,
+    page_origins: HashMap<u64, String>,
 }
 
 static STATE: OnceLock<Mutex<ExtensionState>> = OnceLock::new();
@@ -35,6 +40,9 @@ fn state() -> &'static Mutex<ExtensionState> {
             loaded_dat_path: None,
             loaded_dat_version: 0,
             extension_ptr: 0,
+            ever_hosted_page: false,
+            live_pages: HashMap::new(),
+            page_origins: HashMap::new(),
         })
     })
 }
@@ -183,10 +191,16 @@ unsafe extern "C" fn on_send_request(
     };
 
     let (config, is_private, adblock_excepted, fp_excepted, extension_ptr, adblock_decision) = {
-        let Ok(guard) = state().lock() else {
+        let Ok(mut guard) = state().lock() else {
             return 0;
         };
-        let cfg = &guard.config;
+        if is_doc_nav {
+            let nav_origin = extract_http_origin(&req_uri);
+            if !nav_origin.is_empty() {
+                guard.page_origins.insert(page_id, nav_origin);
+            }
+        }
+        let cfg = guard.config.clone();
         let is_priv = cfg.private_page_ids.contains(&page_id);
         let ab_exc = !cfg.adblock_enabled
             || host_matches_domain_list(&effective_source_url, &cfg.adblock_disabled_domains)
@@ -214,6 +228,9 @@ unsafe extern "C" fn on_send_request(
         let eval_uri = cleaned_opt.as_deref().unwrap_or(&req_uri);
 
         let decision = if !ab_exc {
+            // Lazy load adblock network engine only on the first active http(s) request
+            // so prewarmed WebProcesses and take:// views consume 0 adblock RAM.
+            reload_engine_if_needed(&mut guard);
             guard.engine.as_ref().map(|eng| {
                 let req_type = infer_request_type(
                     sec_fetch_dest.as_deref(),
@@ -227,12 +244,13 @@ unsafe extern "C" fn on_send_request(
             None
         };
 
+        let ext_ptr = guard.extension_ptr;
         (
-            cfg.clone(),
+            cfg,
             is_priv,
             ab_exc,
             fp_exc,
-            guard.extension_ptr,
+            ext_ptr,
             (cleaned_opt, decision),
         )
     };
@@ -350,6 +368,19 @@ unsafe extern "C" fn on_send_request(
     0
 }
 
+unsafe extern "C" fn on_page_finalized(
+    _data: ffi::gpointer,
+    where_the_object_was: *mut std::ffi::c_void,
+) {
+    if let Ok(mut guard) = state().lock() {
+        if let Some(pid) = guard.live_pages.remove(&(where_the_object_was as usize)) {
+            if !guard.live_pages.values().any(|&v| v == pid) {
+                guard.page_origins.remove(&pid);
+            }
+        }
+    }
+}
+
 unsafe extern "C" fn on_page_created(
     _extension: *mut ffi::WebKitWebProcessExtension,
     web_page: *mut ffi::WebKitWebPage,
@@ -358,6 +389,13 @@ unsafe extern "C" fn on_page_created(
     if web_page.is_null() {
         return;
     }
+    let page_id = ffi::webkit_web_page_get_id(web_page);
+    if let Ok(mut guard) = state().lock() {
+        guard.ever_hosted_page = true;
+        guard.live_pages.insert(web_page as usize, page_id);
+    }
+    ffi::g_object_weak_ref(web_page.cast(), on_page_finalized, web_page.cast());
+
     let sig = CString::new("send-request").expect("cstr");
     let cb: unsafe extern "C" fn(
         *mut ffi::WebKitWebPage,
@@ -394,21 +432,65 @@ unsafe extern "C" fn on_user_message_received(
     let Some(name) = cstr_to_string(ffi::webkit_user_message_get_name(message)) else {
         return;
     };
-    if name != MSG_CONFIG_UPDATE {
-        return;
-    }
     let params = ffi::webkit_user_message_get_parameters(message);
     if params.is_null() {
         return;
     }
     let variant: glib::Variant = from_glib_none(params);
-    if let Some(json) = variant.str() {
+    let Some(json) = variant.str() else {
+        return;
+    };
+
+    if name == MSG_CONFIG_UPDATE {
         if let Ok(new_cfg) = serde_json::from_str::<ExtensionConfig>(json) {
             apply_process_timezone_and_locale(&new_cfg);
+            let mut trimmed = false;
             if let Ok(mut guard) = state().lock() {
+                let version_changed = guard.loaded_dat_version != new_cfg.adblock_dat_version
+                    || guard.loaded_dat_path != new_cfg.adblock_dat_path;
+                if (!new_cfg.adblock_enabled
+                    || new_cfg.adblock_dat_path.is_none()
+                    || version_changed)
+                    && guard.engine.is_some()
+                {
+                    guard.engine = None;
+                    guard.loaded_dat_path = None;
+                    trimmed = true;
+                }
                 guard.config = new_cfg;
-                reload_engine_if_needed(&mut guard);
             }
+            if trimmed {
+                ffi::malloc_trim(0);
+            }
+        }
+    } else if name == MSG_REAP_IDLE {
+        let Ok(req) = serde_json::from_str::<ReapIdleRequest>(json) else {
+            return;
+        };
+        let (ever_hosted, hosted_pages) = {
+            let Ok(guard) = state().lock() else {
+                return;
+            };
+            let mut hosted = Vec::with_capacity(guard.live_pages.len());
+            for (&ptr, &pid) in &guard.live_pages {
+                let raw_uri =
+                    cstr_to_string(ffi::webkit_web_page_get_uri(ptr as *mut ffi::WebKitWebPage))
+                        .unwrap_or_default();
+                let origin = extract_http_origin(&raw_uri);
+                let eff_origin = if origin.is_empty() {
+                    guard.page_origins.get(&pid).cloned().unwrap_or_default()
+                } else {
+                    origin
+                };
+                hosted.push((pid, eff_origin));
+            }
+            (guard.ever_hosted_page, hosted)
+        };
+
+        if should_reap_web_process(ever_hosted, &hosted_pages, &req.active_pages) {
+            ffi::_exit(0);
+        } else if req.trim_memory {
+            ffi::malloc_trim(0);
         }
     }
 }
@@ -439,7 +521,6 @@ pub unsafe extern "C" fn webkit_web_process_extension_initialize_with_user_data(
             }
         }
         apply_process_timezone_and_locale(&guard.config);
-        reload_engine_if_needed(&mut guard);
     }
 
     let page_sig = CString::new("page-created").expect("cstr");

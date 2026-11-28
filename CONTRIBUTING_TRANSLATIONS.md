@@ -56,38 +56,31 @@ cp resources/locales/en.json resources/locales/de.json
 Translate all string values in `de.json`. Do not change the JSON structure or key names.
 
 ### Step 2: Register in `src/i18n.rs`
-1. Add your language to `UiLanguage`:
+1. Add your language variant to `UiLanguage`:
    ```rust
-   #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+   #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+   #[repr(u8)]
    pub enum UiLanguage {
-       #[default]
-       En,
-       Ru,
-       De, // Your new language
+       Ru = 0,
+       En = 1,
+       De = 2, // Your new language
    }
    ```
-2. Embed the JSON file:
+2. Embed the JSON file alongside `EN_JSON` and `RU_JSON`:
    ```rust
    pub static DE_JSON: &str = include_str!("../resources/locales/de.json");
    ```
-3. Update `code()` and `from_code()`:
-   ```rust
-   UiLanguage::De => "de",
-   ```
-4. Update `resolve_language()` to recognize the new language code:
-   ```rust
-   "de" => UiLanguage::De,
-   ```
-5. Add to `get_locale_json_by_code()` and the `lazy_static` table loader in `get_or_init_locale_table()`.
+3. Update `UiLanguage::as_code`, `accept_language_header`, `webkit_preferred_languages`, and `spell_checking_languages` for `Self::De`.
+4. Add `de_map` to `LocaleStore` in `init_store()` and wire `resolve_language()`, `current_language()`, `set_language_from_code()`, `tr_lang()`, and `get_current_locale_json()`.
 
-### Step 3: Add Option in Settings UI
+### Step 3: Add Language Button in Settings UI
 In `resources/locales/en.json` and other locales, add display names under `settings.lang_*` if needed.
-In `resources/settings/index.html`, add `<option value="de">Deutsch</option>` to the language selector.
+In `resources/settings/index.html`, add the new `.lang-btn[data-lang="de"]` option inside `.lang-switcher`.
 
 ### Step 4: Run Verification Tests
 ```bash
-cargo test --bin takeweb
-cargo clippy --all-targets -- -D warnings
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ```
 

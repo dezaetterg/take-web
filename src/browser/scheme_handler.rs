@@ -53,6 +53,7 @@ const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
 const JSON: &str = "application/json; charset=utf-8";
 const PNG: &str = "image/png";
+const WEBP: &str = "image/webp";
 
 /// Maps `take://<host>/<path>` onto an embedded resource.
 fn lookup(host: &str, path: &str) -> Option<Asset> {
@@ -61,13 +62,15 @@ fn lookup(host: &str, path: &str) -> Option<Asset> {
         ("start", "" | "index.html") => asset!(HTML, "startpage/index.html"),
         ("start", "startpage.css") => asset!(CSS, "startpage/startpage.css"),
         ("start", "startpage.js") => asset!(JS, "startpage/startpage.js"),
-        ("start", "raccoon.png") => asset!(PNG, "startpage/raccoon.png"),
-        ("start", "purple_hills.png") => asset!(PNG, "startpage/purple_hills.png"),
+        ("start", "raccoon.png" | "raccoon.webp") => asset!(WEBP, "startpage/raccoon.webp"),
+        ("start", "purple_hills.png" | "purple_hills.webp") => {
+            asset!(WEBP, "startpage/purple_hills.webp")
+        }
 
         ("settings", "" | "index.html") => asset!(HTML, "settings/index.html"),
         ("settings", "settings.css") => asset!(CSS, "settings/settings.css"),
         ("settings", "settings.js") => asset!(JS, "settings/settings.js"),
-        ("settings", "raccoon.png") => asset!(PNG, "settings/raccoon.png"),
+        ("settings", "raccoon.png" | "raccoon.webp") => asset!(WEBP, "startpage/raccoon.webp"),
 
         ("trackers" | "privacy", "" | "index.html") => asset!(HTML, "trackers/index.html"),
         ("trackers" | "privacy", "trackers.css") => asset!(CSS, "trackers/trackers.css"),
@@ -126,7 +129,7 @@ fn respond(
     headers.append("Referrer-Policy", "no-referrer");
     // Cache static embedded assets (CSS, JS, PNG) to make opening new tabs instant,
     // while ensuring HTML pages revalidate with no-cache so dynamic state is fresh.
-    if mime == PNG || mime == CSS || mime == JS {
+    if mime == PNG || mime == WEBP || mime == CSS || mime == JS {
         headers.append("Cache-Control", "public, max-age=86400");
     } else {
         headers.append("Cache-Control", "no-cache");
@@ -155,7 +158,7 @@ fn respond_owned(
     headers.append("Content-Security-Policy", csp);
     headers.append("X-Content-Type-Options", "nosniff");
     headers.append("Referrer-Policy", "no-referrer");
-    if mime == PNG || mime == CSS || mime == JS {
+    if mime == PNG || mime == WEBP || mime == CSS || mime == JS {
         headers.append("Cache-Control", "public, max-age=86400");
     } else {
         headers.append("Cache-Control", "no-cache");
@@ -216,26 +219,6 @@ fn handle_translator_host(request: &URISchemeRequest, path: &str) {
                 b"404 WASM Binary Not Found",
             );
         }
-        "wasm_payload.js" => {
-            let request = request.clone();
-            glib::spawn_future_local(async move {
-                let bytes = gio::spawn_blocking(crate::browser::translator::build_wasm_payload_js)
-                    .await
-                    .ok()
-                    .flatten();
-                match bytes {
-                    Some(bytes) => respond_owned(&request, 200, "OK", JS, TRANSLATOR_CSP, bytes),
-                    None => respond(
-                        &request,
-                        404,
-                        "Not Found",
-                        "text/plain; charset=utf-8",
-                        TRANSLATOR_CSP,
-                        b"404 WASM Binary Not Found",
-                    ),
-                }
-            });
-        }
         p if p.starts_with("models/") && p.ends_with("/manifest.json") => {
             let pair = p["models/".len()..p.len() - "/manifest.json".len()].to_string();
             match crate::browser::translator::build_model_manifest_json(&pair) {
@@ -249,29 +232,6 @@ fn handle_translator_host(request: &URISchemeRequest, path: &str) {
                     b"404 Model Manifest Not Found",
                 ),
             }
-        }
-        p if p.starts_with("models/") && p.ends_with(".js") => {
-            let pair = p["models/".len()..p.len() - ".js".len()].to_string();
-            let request = request.clone();
-            glib::spawn_future_local(async move {
-                let bytes = gio::spawn_blocking(move || {
-                    crate::browser::translator::build_model_bundle_js(&pair)
-                })
-                .await
-                .ok()
-                .flatten();
-                match bytes {
-                    Some(bytes) => respond_owned(&request, 200, "OK", JS, TRANSLATOR_CSP, bytes),
-                    None => respond(
-                        &request,
-                        404,
-                        "Not Found",
-                        "text/plain; charset=utf-8",
-                        TRANSLATOR_CSP,
-                        b"404 Model Bundle Not Found",
-                    ),
-                }
-            });
         }
         _ => respond(
             request,

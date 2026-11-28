@@ -1,7 +1,8 @@
+use gtk4::prelude::*;
 use std::rc::Rc;
 use webkit6::prelude::*;
 
-use super::super::{set_sidebar_visible, Inner};
+use super::super::{set_sidebar_visible, BrowserTab, Inner};
 
 impl Inner {
     pub(crate) fn collect_enabled_filter_lists(
@@ -98,20 +99,71 @@ impl Inner {
         self.sync_letterboxing_for_all_tabs();
     }
 
+    fn effective_letterboxing_bounds(&self, tab: &BrowserTab) -> (i32, i32) {
+        let cw = tab.container.width();
+        let ch = tab.container.height();
+        let tab_view = self.tab_view();
+        let tv_w = tab_view.width();
+        let tv_h = tab_view.height();
+        let avail_w = if cw > 0 {
+            cw
+        } else if tv_w > 0 {
+            tv_w
+        } else {
+            self.view_paned.width()
+        };
+        let avail_h = if ch > 0 {
+            ch
+        } else if tv_h > 0 {
+            tv_h
+        } else {
+            self.view_paned.height()
+        };
+        (avail_w, avail_h)
+    }
+
+    pub(crate) fn sync_letterboxing_for_tab(&self, tab: &BrowserTab, target_url: Option<&str>) {
+        let enabled = self.letterboxing_enabled.get();
+        let (avail_w, avail_h) = self.effective_letterboxing_bounds(tab);
+        let url = target_url
+            .map(str::to_string)
+            .unwrap_or_else(|| tab.logical_url());
+        let fp_disabled = self
+            .engine
+            .borrow()
+            .is_fingerprint_disabled_for_url_with_privacy(&url, tab.is_private);
+        tab.apply_letterboxing_for_url(&url, enabled && !fp_disabled, avail_w, avail_h);
+    }
+
     pub(crate) fn sync_letterboxing_for_all_tabs(&self) {
+        let enabled = self.letterboxing_enabled.get();
         let eng = self.engine.borrow();
-        let strict = eng.is_strict_fingerprint_enabled();
+        let tab_view = self.tab_view();
+        let tv_w = tab_view.width();
+        let tv_h = tab_view.height();
         let paned_w = self.view_paned.width();
         let paned_h = self.view_paned.height();
         for tab in self.tabs.borrow().iter() {
             let cw = tab.container.width();
             let ch = tab.container.height();
-            let avail_w = if cw > 0 { cw } else { paned_w };
-            let avail_h = if ch > 0 { ch } else { paned_h };
+            let avail_w = if cw > 0 {
+                cw
+            } else if tv_w > 0 {
+                tv_w
+            } else {
+                paned_w
+            };
+            let avail_h = if ch > 0 {
+                ch
+            } else if tv_h > 0 {
+                tv_h
+            } else {
+                paned_h
+            };
             let logical = tab.logical_url();
             let fp_disabled =
                 eng.is_fingerprint_disabled_for_url_with_privacy(&logical, tab.is_private);
-            tab.apply_letterboxing(strict && !fp_disabled, avail_w, avail_h);
+            tab.apply_letterboxing_for_url(&logical, enabled && !fp_disabled, avail_w, avail_h);
         }
     }
 
@@ -146,6 +198,7 @@ impl Inner {
                 | "shield_adblock"
                 | "shield_fingerprint"
                 | "shield_strict_fingerprint"
+                | "shield_letterboxing"
                 | "shield_standardize_language"
                 | "shield_itp"
                 | "shield_https_only"
@@ -180,9 +233,6 @@ impl Inner {
                 return;
             }
             let _ = self.db.set_setting(key, value.trim());
-            if self.async_db.is_enabled() {
-                self.async_db.set_setting(key, value.trim());
-            }
             return;
         }
 
@@ -373,6 +423,10 @@ impl Inner {
             "shield_strict_fingerprint" => {
                 self.engine.borrow().set_strict_fingerprint(value == "true");
                 self.reapply_tab_settings();
+            }
+            "shield_letterboxing" => {
+                self.letterboxing_enabled.set(value == "true");
+                self.sync_letterboxing_for_all_tabs();
             }
             "shield_standardize_language" => {
                 self.engine

@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use adblock::lists::{FilterSet, ParseOptions};
+use adblock::lists::{FilterSet, ParseOptions, RuleTypes};
 use adblock::request::Request;
 use adblock::resources::{MimeType, PermissionMask, Resource, ResourceType};
 use adblock::Engine;
@@ -74,11 +74,23 @@ impl AdblockEngine {
     /// Builds a fresh [`AdblockEngine`] from raw filter list texts, attaching built-in redirect
     /// surrogates and scriptlet resources.
     pub fn from_filter_texts<'a>(lists: impl IntoIterator<Item = &'a str>) -> (Self, usize) {
+        Self::from_filter_texts_with_rule_types(lists, RuleTypes::All)
+    }
+
+    /// Builds a fresh [`AdblockEngine`] keeping only `rule_types` (`All`, `NetworkOnly`, or `CosmeticOnly`).
+    pub fn from_filter_texts_with_rule_types<'a>(
+        lists: impl IntoIterator<Item = &'a str>,
+        rule_types: RuleTypes,
+    ) -> (Self, usize) {
         let mut filter_set = FilterSet::new(false);
         let mut rule_count = 0usize;
+        let opts = ParseOptions {
+            rule_types,
+            ..ParseOptions::default()
+        };
         for text in lists {
             rule_count += count_rule_lines(text);
-            filter_set.add_filter_list(text.to_string(), ParseOptions::default());
+            filter_set.add_filter_list(text.to_string(), opts);
         }
         let mut engine = Engine::new_with_filter_set(filter_set);
         engine.use_resources(builtin_resources());
@@ -156,6 +168,78 @@ impl AdblockEngine {
         }
         prune_stale_dat_files(cache_dir, &key);
         Ok((eng, dat_path, rule_count))
+    }
+
+    /// Loads or compiles split engines for minimal memory footprint:
+    /// - `engine-{key}-cosmetic.dat` (`RuleTypes::CosmeticOnly`) returned in-memory for the UI process
+    /// - `engine-{key}-network.dat` (`RuleTypes::NetworkOnly`) path returned for WebProcess extensions
+    pub fn load_or_compile_split(
+        cache_dir: &Path,
+        lists_dir: Option<&Path>,
+        enabled_lists: &[FilterListId],
+    ) -> Result<(Self, PathBuf, usize), String> {
+        let _ = std::fs::create_dir_all(cache_dir);
+        let mut loaded_texts: Vec<(FilterListId, String)> = Vec::with_capacity(enabled_lists.len());
+        for &id in enabled_lists {
+            match load_effective_list_text(id, lists_dir) {
+                Ok(text) => loaded_texts.push((id, text)),
+                Err(err) => log::warn!("adblock: failed to load {}: {err}", id.as_str()),
+            }
+        }
+        if loaded_texts.is_empty() {
+            return Err("No adblock filter lists could be loaded".to_string());
+        }
+
+        let refs: Vec<(FilterListId, &str)> = loaded_texts
+            .iter()
+            .map(|(id, s)| (*id, s.as_str()))
+            .collect();
+        let key = compute_engine_cache_key(&refs);
+        let cosmetic_dat = cache_dir.join(format!("engine-{key}-cosmetic.dat"));
+        let network_dat = cache_dir.join(format!("engine-{key}-network.dat"));
+        let count_path = cache_dir.join(format!("engine-{key}.count"));
+
+        if cosmetic_dat.exists() && network_dat.exists() {
+            match Self::from_dat_file(&cosmetic_dat) {
+                Ok(mut eng) => {
+                    let rule_count = std::fs::read_to_string(&count_path)
+                        .ok()
+                        .and_then(|s| s.trim().parse::<usize>().ok())
+                        .unwrap_or_else(|| refs.iter().map(|(_, t)| count_rule_lines(t)).sum());
+                    eng.rule_count = rule_count;
+                    return Ok((eng, network_dat, rule_count));
+                }
+                Err(err) => {
+                    log::warn!(
+                        "adblock: cached split cosmetic .dat load failed ({err}), recompiling"
+                    );
+                }
+            }
+        }
+
+        let (cosmetic_eng, rule_count) = Self::from_filter_texts_with_rule_types(
+            refs.iter().map(|(_, t)| *t),
+            RuleTypes::CosmeticOnly,
+        );
+        let (network_eng, _) = Self::from_filter_texts_with_rule_types(
+            refs.iter().map(|(_, t)| *t),
+            RuleTypes::NetworkOnly,
+        );
+
+        let cosmetic_bytes = cosmetic_eng.serialize();
+        let network_bytes = network_eng.serialize();
+
+        let tmp_cos = cache_dir.join(format!("engine-{key}-cosmetic.dat.tmp"));
+        let tmp_net = cache_dir.join(format!("engine-{key}-network.dat.tmp"));
+        if std::fs::write(&tmp_cos, &cosmetic_bytes).is_ok() {
+            let _ = std::fs::rename(&tmp_cos, &cosmetic_dat);
+        }
+        if std::fs::write(&tmp_net, &network_bytes).is_ok() {
+            let _ = std::fs::rename(&tmp_net, &network_dat);
+        }
+        let _ = std::fs::write(&count_path, rule_count.to_string());
+        prune_stale_dat_files(cache_dir, &key);
+        Ok((cosmetic_eng, network_dat, rule_count))
     }
 
     /// Evaluates whether a network request should be blocked or redirected.
@@ -239,6 +323,8 @@ impl AdblockEngine {
 
 fn prune_stale_dat_files(cache_dir: &Path, active_key: &str) {
     let keep_dat = format!("engine-{active_key}.dat");
+    let keep_cosmetic = format!("engine-{active_key}-cosmetic.dat");
+    let keep_network = format!("engine-{active_key}-network.dat");
     let keep_cnt = format!("engine-{active_key}.count");
     if let Ok(entries) = std::fs::read_dir(cache_dir) {
         for entry in entries.flatten() {
@@ -247,6 +333,8 @@ fn prune_stale_dat_files(cache_dir: &Path, active_key: &str) {
             if name_str.starts_with("engine-")
                 && (name_str.ends_with(".dat") || name_str.ends_with(".count"))
                 && name_str != keep_dat
+                && name_str != keep_cosmetic
+                && name_str != keep_network
                 && name_str != keep_cnt
             {
                 let _ = std::fs::remove_file(entry.path());
@@ -506,5 +594,49 @@ example.org#@#.ad-placement\n";
         assert!(!generic_hidden.css.contains(".adsbygoogle"));
         assert!(!generic_hidden.css.contains(".ad-placement"));
         assert!(!generic_hidden.css.contains("#adblock-bait"));
+    }
+
+    #[test]
+    fn test_split_network_and_cosmetic_engines() {
+        let dir = std::env::temp_dir().join(format!("takeweb-split-ab-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let lists = [
+            FilterListId::EasyList,
+            FilterListId::EasyPrivacy,
+            FilterListId::PeterLowe,
+            FilterListId::Ublock,
+        ];
+        let (cosmetic_eng, net_dat_path, rule_count) =
+            AdblockEngine::load_or_compile_split(&dir, None, &lists)
+                .expect("split adblock compile");
+        assert!(rule_count > 50_000);
+        assert!(net_dat_path.exists());
+        let cos_dat_path = net_dat_path.parent().unwrap().join(
+            net_dat_path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .replace("-network.dat", "-cosmetic.dat"),
+        );
+        assert!(cos_dat_path.exists());
+
+        // Verify network-only engine blocks trackers + supports $redirect surrogates
+        let net_eng = AdblockEngine::from_dat_file(&net_dat_path).expect("load network.dat");
+        assert!(
+            net_eng
+                .check_request(
+                    "https://www.google-analytics.com/analytics.js",
+                    "https://example.com/",
+                    "script",
+                    "GET"
+                )
+                .blocked
+        );
+
+        // Verify cosmetic-only engine still returns CSS selectors
+        let plan = cosmetic_eng.cosmetic_plan_for_url("https://example.com/");
+        assert!(plan.css.contains(".adsbygoogle"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

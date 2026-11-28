@@ -16,7 +16,7 @@ pub(crate) struct ClosedTab {
 }
 
 impl Inner {
-    pub(super) fn save_current_session(&self, clean_shutdown: bool) {
+    pub(super) fn save_current_session(self: &Rc<Self>, clean_shutdown: bool) {
         let Some(path) = self.session_path.as_ref() else {
             return;
         };
@@ -51,9 +51,48 @@ impl Inner {
             saved_at,
         };
 
-        if let Err(err) = SessionManager::save_session(path, &state) {
-            log::warn!("cannot save session to {}: {err}", path.display());
+        if clean_shutdown {
+            *self.pending_session_save.borrow_mut() = None;
+            if let Err(err) = SessionManager::save_session(path, &state) {
+                log::warn!("cannot save session to {}: {err}", path.display());
+            }
+            return;
         }
+
+        *self.pending_session_save.borrow_mut() = Some((path.clone(), state));
+        self.flush_pending_session_async();
+    }
+
+    fn flush_pending_session_async(self: &Rc<Self>) {
+        if self.session_save_inflight.get() {
+            return;
+        }
+        let Some((path, state)) = self.pending_session_save.borrow_mut().take() else {
+            return;
+        };
+        self.session_save_inflight.set(true);
+        let weak = Rc::downgrade(self);
+        gtk4::glib::spawn_future_local(async move {
+            let log_path = path.clone();
+            let res =
+                gtk4::gio::spawn_blocking(move || SessionManager::save_session(&path, &state))
+                    .await;
+            match res {
+                Ok(Err(err)) => {
+                    log::warn!("cannot save session to {}: {err}", log_path.display());
+                }
+                Err(err) => {
+                    log::warn!("session background save failed: {err:?}");
+                }
+                Ok(Ok(())) => {}
+            }
+            if let Some(this) = weak.upgrade() {
+                this.session_save_inflight.set(false);
+                if this.pending_session_save.borrow().is_some() {
+                    this.flush_pending_session_async();
+                }
+            }
+        });
     }
 
     pub(super) fn restore_session(self: &Rc<Self>, state: &SessionState) {

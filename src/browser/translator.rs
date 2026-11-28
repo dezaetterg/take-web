@@ -1535,55 +1535,6 @@ pub const TRANSLATOR_HOST_HTML: &str = r#"<!DOCTYPE html>
 </html>
 "#;
 
-pub fn build_wasm_payload_js() -> Option<Vec<u8>> {
-    let wasm_path = wasm_runtime_dir().join("bergamot-translator-worker.wasm");
-    let bytes = fs::read(wasm_path).ok()?;
-    let b64 = glib::base64_encode(&bytes);
-    Some(format!("window.__BERGAMOT_WASM_B64__ = \"{b64}\";\n").into_bytes())
-}
-
-pub fn build_model_bundle_js(pair: &str) -> Option<Vec<u8>> {
-    let spec = find_model_spec(pair)?;
-    let dir = model_pair_dir(spec.pair);
-
-    let mut model_b64 = String::new();
-    let mut lex_b64 = String::new();
-    let mut vocab_b64s: Vec<String> = Vec::new();
-
-    for file in spec.files {
-        let bytes = fs::read(dir.join(file.filename)).ok()?;
-        let encoded = glib::base64_encode(&bytes).to_string();
-        match file.role {
-            BergamotFileRole::Model => model_b64 = encoded,
-            BergamotFileRole::Lex => lex_b64 = encoded,
-            BergamotFileRole::Vocab | BergamotFileRole::SrcVocab => {
-                vocab_b64s.insert(0, encoded);
-            }
-            BergamotFileRole::TrgVocab => {
-                vocab_b64s.push(encoded);
-            }
-            _ => {}
-        }
-    }
-
-    if model_b64.is_empty() || lex_b64.is_empty() || vocab_b64s.is_empty() {
-        return None;
-    }
-
-    let vocabs_json = serde_json::to_string(&vocab_b64s).ok()?;
-    let pair_json = serde_json::to_string(spec.pair).ok()?;
-
-    let js = format!(
-        "window.__BERGAMOT_MODELS_B64__ = window.__BERGAMOT_MODELS_B64__ || {{}};\n\
-         window.__BERGAMOT_MODELS_B64__[{pair_json}] = {{\n\
-           model: \"{model_b64}\",\n\
-           lex: \"{lex_b64}\",\n\
-           vocabs: {vocabs_json}\n\
-         }};\n"
-    );
-    Some(js.into_bytes())
-}
-
 /// Returns a JSON manifest with `take-bergamot://models/<pair>/<file>` URLs
 /// so the translator host fetches raw binaries instead of encoding/decoding base64.
 pub fn build_model_manifest_json(pair: &str) -> Option<Vec<u8>> {

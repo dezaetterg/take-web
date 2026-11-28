@@ -44,9 +44,8 @@ When anti-fingerprinting (`anti_fingerprint.js`) is active, ICE candidate gather
 - Private windows use an ephemeral in-memory `NetworkSession` (`localStorage`, `IndexedDB`, cookies, and cache clear on close) and can be locked with a password (`Ctrl+Shift+L`).
 
 ### Network Trackers
-- Ad and tracker blocking runs natively in WebKit via `WebKitUserContentFilter` rules compiled from `resources/filters/default_rules.json`.
-- Filtering happens inside WebKit before DOM injection, so pages do not see extra extension DOM elements.
-- Known blocker/analytics requests are counted locally per domain and displayed in the Take Shield popover.
+- Ad and tracker blocking uses `adblock-rust` (`~179k` rules from EasyList, EasyPrivacy, Peter Lowe, uBlock filters, and RUAdList) inside `libtakeweb_web_extension.so` (`send-request` network blocking + split lazy `network.dat`) paired with isolated-world cosmetic hiding (`cosmetic.dat`).
+- Known blocker/analytics requests are counted locally per domain and displayed in the Take Shield popover. When `adblock_auto_update` is enabled (configurable in Settings), filter lists refresh automatically at most once every 48 hours; there is no startup update check against GitHub Releases.
 
 ### URL Query Stripping
 Navigation URLs and copied links strip known tracking parameters in [`src/privacy/url_cleaner.rs`](src/privacy/url_cleaner.rs):

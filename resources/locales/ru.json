@@ -411,6 +411,8 @@
     "anti_fingerprint_desc": "Рандомизация Canvas, Audio, WebGL и системных характеристик",
     "strict_fingerprint_title": "Строгий режим отпечатка (шрифты + таймер)",
     "strict_fingerprint_desc": "Блокировка редких шрифтов в DOM/CSS-метриках и огрубление таймера до 20 мс",
+    "letterboxing_title": "Ограничение размера окна (Letterboxing)",
+    "letterboxing_desc": "Добавлять отступы вокруг сайтов для округления области просмотра и защиты от отслеживания по размеру окна",
     "standardize_language_title": "Маскировка языка (en-US)",
     "standardize_language_desc": "Скрывать системный язык и заголовок Accept-Language (сайты будут открываться на английском)",
     "itp_title": "Интеллектуальная защита от трекинга (ITP)",

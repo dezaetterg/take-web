@@ -44,17 +44,10 @@ for arg in "$@"; do
     esac
 done
 
-# --- Print Colorful CLI Banner ---
+# --- Print CLI Header ---
 print_banner() {
     echo
-    echo -e "${C_PURPLE}  ████████╗ █████╗ ██╗  ██╗███████╗   ██╗    ██╗███████╗██████╗ ${C_RESET}"
-    echo -e "${C_VIOLET}  ╚══██╔══╝██╔══██╗██║ ██╔╝██╔════╝   ██║    ██║██╔════╝██╔══██╗${C_RESET}"
-    echo -e "${C_SKY}     ██║   ███████║█████╔╝ █████╗     ██║ █╗ ██║█████╗  ██████╔╝${C_RESET}"
-    echo -e "${C_CYAN}     ██║   ██╔══██║██╔═██╗ ██╔══╝     ██║███╗██║██╔══╝  ██╔══██╗${C_RESET}"
-    echo -e "${C_CYAN}     ██║   ██║  ██║██║  ██╗███████╗    ╚███╔███╔╝███████╗██████╔╝${C_RESET}"
-    echo -e "${C_DIM}     ╚═╝   ╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝     ╚══╝╚══╝ ╚══════╝╚═════╝ ${C_RESET}"
-    echo -e "   ${C_BOLD}${C_WHITE}TakeWeb${C_RESET} ${C_DIM}— Next-Gen Native Linux Browser (Rust + GTK4 + WebKitGTK 6.0)${C_RESET}"
-    echo -e "   ${C_GREEN}[Zero-Cloud Privacy]${C_RESET} ${C_SKY}[Bergamot WASM]${C_RESET} ${C_PURPLE}[Bubblewrap Sandbox]${C_RESET}"
+    echo -e "   ${C_BOLD}${C_WHITE}TakeWeb${C_RESET} ${C_DIM}(Rust + GTK4 + WebKitGTK 6.0)${C_RESET}"
     echo
 }
 

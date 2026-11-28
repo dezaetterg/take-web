@@ -142,7 +142,7 @@ impl BrowserEngine {
 
     pub fn initialize_adblock_engine(&self) {
         let enabled_lists = self.enabled_filter_lists.borrow().clone();
-        if enabled_lists.is_empty() {
+        if !self.adblock_enabled.get() || enabled_lists.is_empty() {
             *self.adblock_engine.write().unwrap() = None;
             *self.adblock_dat_path.borrow_mut() = None;
             self.adblock_rule_count.set(0);
@@ -156,7 +156,7 @@ impl BrowserEngine {
         let lists_dir = lists_subdir(&cache_dir);
         let lists_dir_opt = lists_dir.exists().then_some(lists_dir.as_path());
 
-        // Fast-path: check if the precompiled `.dat` for the current list hashes already exists
+        // Fast-path: check if precompiled split `.dat` files (`-cosmetic.dat` + `-network.dat`) exist
         let mut loaded_texts: Vec<(FilterListId, String)> = Vec::with_capacity(enabled_lists.len());
         for &id in &enabled_lists {
             if let Ok(text) = load_effective_list_text(id, lists_dir_opt) {
@@ -169,10 +169,11 @@ impl BrowserEngine {
                 .map(|(id, s)| (*id, s.as_str()))
                 .collect();
             let key = compute_engine_cache_key(&refs);
-            let dat_path = cache_dir.join(format!("engine-{key}.dat"));
+            let cosmetic_dat = cache_dir.join(format!("engine-{key}-cosmetic.dat"));
+            let network_dat = cache_dir.join(format!("engine-{key}-network.dat"));
             let count_path = cache_dir.join(format!("engine-{key}.count"));
-            if dat_path.exists() {
-                if let Ok(mut eng) = AdblockEngine::from_dat_file(&dat_path) {
+            if cosmetic_dat.exists() && network_dat.exists() {
+                if let Ok(mut eng) = AdblockEngine::from_dat_file(&cosmetic_dat) {
                     let rule_count = std::fs::read_to_string(&count_path)
                         .ok()
                         .and_then(|s| s.trim().parse::<usize>().ok())
@@ -180,12 +181,12 @@ impl BrowserEngine {
                     eng.rule_count = rule_count;
                     *self.adblock_engine.write().unwrap() = Some(eng);
                     *self.adblock_dat_path.borrow_mut() =
-                        Some(dat_path.to_string_lossy().into_owned());
+                        Some(network_dat.to_string_lossy().into_owned());
                     self.adblock_rule_count.set(rule_count);
                     self.adblock_dat_version
                         .set(self.adblock_dat_version.get() + 1);
                     self.broadcast_extension_config();
-                    log::info!("adblock: loaded precompiled engine ({rule_count} rules)");
+                    log::info!("adblock: loaded precompiled split engine ({rule_count} rules)");
                     return;
                 }
             }
@@ -197,7 +198,7 @@ impl BrowserEngine {
 
     pub fn reload_adblock_engine_async<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
         let enabled_lists = self.enabled_filter_lists.borrow().clone();
-        if enabled_lists.is_empty() {
+        if !self.adblock_enabled.get() || enabled_lists.is_empty() {
             *self.adblock_engine.write().unwrap() = None;
             *self.adblock_dat_path.borrow_mut() = None;
             self.adblock_rule_count.set(0);
@@ -216,7 +217,7 @@ impl BrowserEngine {
         std::thread::spawn(move || {
             let lists_dir = lists_subdir(&cache_dir);
             let lists_opt = lists_dir.exists().then_some(lists_dir.as_path());
-            let res = AdblockEngine::load_or_compile(&cache_dir, lists_opt, &enabled_lists);
+            let res = AdblockEngine::load_or_compile_split(&cache_dir, lists_opt, &enabled_lists);
             if let Ok((_, _, count)) = &res {
                 let prev = read_lists_state(&cache_dir);
                 write_lists_state(
@@ -235,14 +236,15 @@ impl BrowserEngine {
         });
 
         glib::spawn_future_local(async move {
-            if let Ok(Ok((eng, dat_path, rule_count))) = rx.await {
+            if let Ok(Ok((eng, network_dat_path, rule_count))) = rx.await {
                 *ctx.adblock_engine.write().unwrap() = Some(eng);
-                *ctx.adblock_dat_path.borrow_mut() = Some(dat_path.to_string_lossy().into_owned());
+                *ctx.adblock_dat_path.borrow_mut() =
+                    Some(network_dat_path.to_string_lossy().into_owned());
                 ctx.adblock_rule_count.set(rule_count);
                 ctx.adblock_dat_version
                     .set(ctx.adblock_dat_version.get() + 1);
                 ctx.broadcast();
-                log::info!("adblock: compiled engine ({rule_count} rules)");
+                log::info!("adblock: compiled split engine ({rule_count} rules)");
             }
             if let Some(done) = on_done {
                 done();

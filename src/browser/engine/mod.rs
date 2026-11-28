@@ -315,6 +315,16 @@ impl BrowserEngine {
             s.set_enable_mock_capture_devices(false);
         }
 
+        let force_compositing = if let Ok(v) = std::env::var("TAKEWEB_FORCE_COMPOSITING_MODE") {
+            v == "1" || v.eq_ignore_ascii_case("true")
+        } else {
+            super::performance::gpu::is_nvidia()
+                && !super::performance::gpu::is_software_rendering_forced()
+                && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+        };
+        Self::configure_scroll_and_compositing_features(&web_settings, force_compositing);
+        Self::configure_scroll_and_compositing_features(&compat_settings, force_compositing);
+
         // Apply standardized Linux WebKit User-Agent strictly to fingerprinted views.
         // Compatibility views (anti-FP off globally or per-site) and internal views keep the
         // native WebKitGTK Linux User-Agent.
@@ -467,11 +477,33 @@ impl BrowserEngine {
             .unwrap_or(false)
     }
 
-    /// Safely triggers memory pressure relief, flushes `WebProcessCache` capacity via the
-    /// public `WebContext::set_cache_model` API, and trims process heap arenas.
-    ///
-    /// Avoids calling unexported private C++ WTF symbols via `dlsym`, which can
-    /// invalidate WebKitGTK's internal render tree / GTK snapshot state and cause SEGV.
+    fn configure_scroll_and_compositing_features(settings: &Settings, force_compositing: bool) {
+        let Some(features) = Settings::all_features() else {
+            return;
+        };
+        for i in 0..features.length() {
+            let Some(feat) = features.get(i) else {
+                continue;
+            };
+            let Some(id) = feat.identifier() else {
+                continue;
+            };
+            match id.as_str() {
+                "AcceleratedCompositingForFixedPosition"
+                | "EventHandlerDrivenSmoothKeyboardScrolling" => {
+                    settings.set_feature_enabled(&feat, true);
+                }
+                "ForceCompositingMode" if force_compositing => {
+                    settings.set_feature_enabled(&feat, true);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Safely triggers memory pressure relief and evicts idle `WebProcessCache` children via
+    /// `libtakeweb_web_extension.so`, avoiding unexported C++ WTF symbols that can trigger
+    /// render-tree SEGV on proprietary NVIDIA drivers.
     #[cfg(target_os = "linux")]
     pub fn trigger_webkit_memory_pressure_relief(&self) -> bool {
         if !Self::page_cache_enabled_from_env() {
@@ -481,8 +513,27 @@ impl BrowserEngine {
         true
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn trigger_webkit_memory_pressure_relief_with_pages(
+        &self,
+        active_pages: &[takeweb_privacy::ext_protocol::ActivePageRef],
+    ) -> bool {
+        if !Self::page_cache_enabled_from_env() {
+            self.web_context.set_cache_model(CacheModel::DocumentViewer);
+        }
+        self.reap_idle_web_processes(active_pages, true)
+    }
+
     #[cfg(not(target_os = "linux"))]
     pub fn trigger_webkit_memory_pressure_relief(&self) -> bool {
+        false
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn trigger_webkit_memory_pressure_relief_with_pages(
+        &self,
+        _active_pages: &[takeweb_privacy::ext_protocol::ActivePageRef],
+    ) -> bool {
         false
     }
 

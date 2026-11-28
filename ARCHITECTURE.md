@@ -57,7 +57,7 @@ TakeWeb designates Microsoft's `mimalloc` as the global memory allocator (`#[glo
 
 ### 2.2. Lazy Tab Loading UI and Instant State Preview
 When multiple URLs are opened at startup, restored from a previous session, or opened in the background from external links, TakeWeb defers `WebView` allocation. The browser constructs a lightweight `BrowserTab::new_lazy` container:
-* **Visual Status and Cached Favicons**: The tab immediately resolves cached site favicons via `FaviconManager::global().get_cached(&domain)` from local disk cache. If unavailable, it displays the fallback symbolic icon. A status indicator badge (`weather-few-clouds-symbolic`) and localized tooltip (`Sleeping tab`) clearly communicate dormant state without confusing the user.
+* **Visual Status and Cached Favicons**: The tab immediately resolves cached site favicons via `FaviconManager::global().get_cached(&domain)` from local disk cache. If unavailable, it displays the fallback symbolic icon. A status indicator badge (`weather-clear-night-symbolic`) and localized tooltip (`Sleeping tab`) clearly communicate dormant state without confusing the user.
 * **Zero Child Process Overhead**: Zero `WebKitWebProcess` or Bubblewrap sandbox instances are spawned, keeping child process memory footprint at 0 bytes until first activation.
 * **On-Demand Wakeup**: When the user selects the tab, `restore_tab` activates the loading spinner, drops the sleeping indicator, creates the `WebView`, and initiates navigation.
 
@@ -72,17 +72,17 @@ When a background tab exceeds its idle threshold or is evicted by the LRU proces
 7. Upon user selection, `restore_tab` reinstantiates the `WebView`, calls `restore_session_state`, and navigates to `list.current_item()`, preserving Back and Forward navigation history, scroll position, and media timestamp.
 
 ### 2.4. LRU Process Cap, Dirty Form Protection, and Multitasking Safeguards
-To limit memory growth during multi-tab browsing while protecting active work, TakeWeb enforces an adaptive process cap in [`src/ui/window/tab_controller.rs`](src/ui/window/tab_controller.rs):
+To limit memory growth during multi-tab browsing while protecting active work, TakeWeb enforces an adaptive process cap in [`src/ui/window/tab_controller/lifecycle.rs`](src/ui/window/tab_controller/lifecycle.rs):
 * **Adaptive Live Tab Limit:** If `TAKEWEB_MAX_LIVE_TABS` is unset, `calculate_max_live_tabs_for_ram` sets the cap to `4` (<=4 GiB), `6` (<=8 GiB), `8` (<=16 GiB), or `10` (>16 GiB), halved to `(cap / 2).max(3)` when `low_memory_mode` is active.
 * **Form Protection Invariant (`has_dirty_form`):** Input in `input`, `textarea`, and `contenteditable` fields is tracked over `takeMedia` IPC. Tabs with unsaved text are spared from eviction unless host RAM is low.
-* **Inactivity Grace Windows:** Idle thresholds scale by load: `5s` when an explicit cap is set or `total_live > max_live_tabs * 2`, `10s` under `low_memory_mode` or `total_live > max_live_tabs`, and `45s` otherwise (overridable via `TAKEWEB_MIN_INACTIVE_AGE_SECS`).
+* **Inactivity Grace Windows:** Idle thresholds scale by load: `5s` when an explicit cap is set or `total_live > max_live_tabs * 2`, and `10s` otherwise (overridable via `TAKEWEB_MIN_INACTIVE_AGE_SECS`).
 * **Navigation State Synchronization:** In-page navigations and redirects update `requested_url` via `connect_uri_notify` and `LoadEvent::Committed`, ensuring restored tabs return to the current URL rather than the initial start page.
 * **Safety Invariant:** The active selected tab and tabs currently playing audio or video (`view.is_playing_audio()`) are protected from eviction.
 
 ### 2.5. On-Demand Script Injection, Caching, and `WebProcessCache` Relief
 * **Lazy Script Evaluation:** Reader Mode (Readability) and Bergamot WASM scripts are evaluated via `evaluate_javascript` only when invoked; `LoadEvent::Finished` skips `detectPageLanguage()` unless translation has been injected on the tab.
-* **SQLite & Disk Cache Limits:** SQLite uses `PRAGMA cache_size = -2000` (~2 MB per connection); the HTTP disk cache caps at 500 MB with background LRU pruning.
-* **PageCache & Cross-Origin Eviction:** `enable_page_cache` defaults to `false` (opt in via `TAKEWEB_ENABLE_PAGE_CACHE=1`). Because WebKitGTK 2.52 enables `ProcessSwapOnCrossSiteNavigation`, cross-origin redirects can accumulate swapped processes inside `WebProcessCache`. A debounced check (`1.5s` delay, `3s` cooldown) measures child `WebKitWebProcess` count and RSS under `bwrap` and calls `WTF::MemoryPressureHandler::releaseMemory(Critical::No, Synchronous::No)` to clear stale cached processes without reloading active tabs.
+* **SQLite Cache Limits:** SQLite uses `PRAGMA cache_size = -2000` (~2 MB per connection), with `AsyncDb` offloading writes off the GTK main thread.
+* **PageCache & Cross-Origin Eviction:** `enable_page_cache` defaults to `false` (opt in via `TAKEWEB_ENABLE_PAGE_CACHE=1`). Because WebKitGTK 2.52+ enables `ProcessSwapOnCrossSiteNavigation`, cross-origin redirects can accumulate swapped processes inside `WebProcessCache`. A debounced check (`1.5s` delay, `3s` cooldown) inspects descendant `WebKitWebProcess` count/RSS via `/proc` off the UI thread and broadcasts `takeweb-reap-idle` to `libtakeweb_web_extension.so` so stale cached processes (`g_object_weak_ref` / orphaned origin) exit cleanly (`_exit(0)`) without unsafe C++ symbols or reloading active tabs.
 
 ### 2.6. WebKit Memory Pressure Calibration
 On startup, `detect_memory_pressure_plan` and `detect_web_process_memory_pressure_plan` inspect `/proc/meminfo` and apply thresholds to `NetworkSession` and `WebContext`:
@@ -99,7 +99,7 @@ Periodic polling in `MemoryManager` also flips `CacheModel` between `DocumentBro
 
 ## 3. Graphics Pipeline and Hardware Profiles
 
-Graphics subsystem configuration is finalized prior to GTK initialization in [`src/browser/performance.rs`](src/browser/performance.rs):
+Graphics subsystem configuration is finalized prior to GTK initialization in [`src/browser/performance/`](src/browser/performance/):
 
 ```text
 [takeweb startup]
@@ -169,7 +169,7 @@ User data is stored locally in an embedded SQLite database:
 ## 5. Cookie Storage and Site Data Isolation
 
 * **Physical Storage:** Cookies, `localStorage`, `IndexedDB`, and HSTS cache are isolated within `~/.local/share/takeweb/` (in `cookies.db`) via `WebKitWebsiteDataManager`.
-* **Zero-Repo Isolation:** User data lives strictly under the standard XDG data directory, never inside the source repository. Database files, caches, and session dumps are excluded in `.gitignore`.
+* **Profile Directory Separation:** User data lives strictly under the standard XDG data directory (`~/.local/share/takeweb/`), separate from the source tree.
 * **Private Browsing (RAM-Only):** Private tabs use an ephemeral context (`WebKitWebsiteDataManager(is_ephemeral = true)`). State resides entirely in memory and is discarded upon tab closure.
 * **Tracker Blocking Policy:** The browser enforces `WebKitCookieAcceptPolicy::NoThirdParty` by default, mitigating cross-site tracking (Intelligent Tracking Prevention).
 
@@ -189,5 +189,5 @@ User data is stored locally in an embedded SQLite database:
 * **Split View (`F3` / `Ctrl+\`):** Vector workspace division using `GtkPaned` with independent web processes and tab selection controls.
 * **PWA / App Mode (`--app=<URL>`):** Runs web applications in standalone chromeless windows and generates desktop entries in `~/.local/share/applications/`.
 * **Localization (i18n):** Embedded `en.json` and `ru.json` translation files with compile-time parity validation via unit tests and automatic system language detection.
-* **Built-in TakeWeb Icon Theme:** 63 symbolic SVG icons embedded directly into the binary and automatically unpacked/registered for GTK4, ensuring identical, crisp icons across any desktop environment or window manager (Hyprland, Sway, KDE Plasma, i3, XFCE, GNOME).
+* **Built-in TakeWeb Icon Theme:** 64 symbolic SVG icons embedded directly into the binary and unpacked/registered for GTK4, ensuring consistent icons across desktop environments and window managers (Hyprland, Sway, KDE Plasma, i3, XFCE, GNOME).
 * **MPRIS D-Bus Integration:** Standard media controls registered at `org.mpris.MediaPlayer2.takeweb`, integrating with Waybar, KDE media widgets, and `playerctl`.

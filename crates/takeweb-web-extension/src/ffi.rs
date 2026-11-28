@@ -36,6 +36,7 @@ pub type gboolean = i32;
 pub type gpointer = *mut c_void;
 pub type GCallback = Option<unsafe extern "C" fn()>;
 pub type GClosureNotify = Option<unsafe extern "C" fn(gpointer, *mut c_void)>;
+pub type GWeakNotify = unsafe extern "C" fn(data: gpointer, where_the_object_was: *mut c_void);
 
 extern "C" {
     pub fn webkit_web_page_get_id(web_page: *mut WebKitWebPage) -> u64;
@@ -87,7 +88,10 @@ extern "C" {
 
     pub fn g_object_ref_sink(object: gpointer) -> gpointer;
     pub fn g_object_unref(object: gpointer);
+    pub fn g_object_weak_ref(object: gpointer, notify: GWeakNotify, data: gpointer);
 
     pub fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
     pub fn tzset();
+    pub fn malloc_trim(pad: usize) -> c_int;
+    pub fn _exit(status: c_int) -> !;
 }

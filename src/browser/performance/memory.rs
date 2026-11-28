@@ -118,11 +118,17 @@ pub fn apply_malloc_tuning() {
                 value: std::os::raw::c_int,
             ) -> std::os::raw::c_int;
         }
-        // M_TRIM_THRESHOLD = -1, M_ARENA_MAX = -8 in glibc <malloc.h>
-        if env::var_os("MALLOC_TRIM_THRESHOLD_").is_none() {
+        // Apply even when configure_graphics_environment() populated TakeWeb's defaults.
+        if env::var("MALLOC_TRIM_THRESHOLD_")
+            .map(|v| v == "65536")
+            .unwrap_or(true)
+        {
             let _ = mallopt(-1, 65536);
         }
-        if env::var_os("MALLOC_ARENA_MAX").is_none() {
+        if env::var("MALLOC_ARENA_MAX")
+            .map(|v| v == "2")
+            .unwrap_or(true)
+        {
             let _ = mallopt(-8, 2);
         }
     }
@@ -151,13 +157,6 @@ pub fn apply_tuning() -> bool {
     let low_mem = detect_meminfo_ratio().map(low_memory).unwrap_or(false);
     let profile = detect_hardware_profile();
 
-    if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
-        std::env::set_var("MIMALLOC_PURGE_DELAY", "100");
-    }
-
-    // Rely on WebKit MemoryPressureSettings and MIMALLOC_PURGE_DELAY to cap WebProcess RAM;
-    // overriding JSC heap fractions / 250ms GC periods stalls heavy JS SPAs by several seconds.
-
     crate::browser::network::apply_tls_hardening();
 
     // Logging: must be emitted once at startup
@@ -169,10 +168,13 @@ pub fn apply_tuning() -> bool {
 }
 
 pub fn detect_total_ram_mb() -> u64 {
-    std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|s| parse_meminfo_total_mb(&s))
-        .unwrap_or(8192)
+    static TOTAL_RAM_MB: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *TOTAL_RAM_MB.get_or_init(|| {
+        std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|s| parse_meminfo_total_mb(&s))
+            .unwrap_or(8192)
+    })
 }
 
 pub(crate) fn parse_proc_children(content: &str) -> Vec<u32> {

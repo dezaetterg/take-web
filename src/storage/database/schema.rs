@@ -3,7 +3,7 @@ use rusqlite::{params, Result};
 use super::{BrowserDatabase, FAVORITES_FOLDER, LEGACY_FAVORITES_FOLDER};
 
 pub(crate) const DEFAULT_FAVORITES: [(&str, &str); 4] = [
-    ("Apple", "https://apple.com"),
+    ("Wikipedia", "https://en.wikipedia.org"),
     ("Google", "https://google.com"),
     ("GitHub", "https://github.com"),
     ("DuckDuckGo", "https://duckduckgo.com"),

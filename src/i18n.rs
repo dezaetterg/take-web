@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -53,6 +53,18 @@ static STORE: OnceLock<LocaleStore> = OnceLock::new();
 
 fn intern_str(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
+}
+
+fn intern_missing_key(key: &str) -> &'static str {
+    static MISSING_KEYS: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    let cache = MISSING_KEYS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = cache.lock().unwrap();
+    if let Some(&existing) = guard.get(key) {
+        return existing;
+    }
+    let leaked: &'static str = Box::leak(key.to_owned().into_boxed_str());
+    guard.insert(key.to_owned(), leaked);
+    leaked
 }
 
 fn flatten_json(
@@ -157,10 +169,22 @@ pub fn detect_language(configured: Option<&str>) -> UiLanguage {
     resolve_language(configured, sys_locale.as_deref())
 }
 
-/// Initializes the active UI language.
+/// Initializes the active UI language (must run before spawning worker threads).
 pub fn init_locale(configured_code: Option<&str>) {
     let lang = detect_language(configured_code);
     set_language(lang);
+    unsafe {
+        match lang {
+            UiLanguage::En => {
+                std::env::set_var("LANGUAGE", "en_US:en");
+                std::env::set_var("LC_MESSAGES", "en_US.UTF-8");
+            }
+            UiLanguage::Ru => {
+                std::env::set_var("LANGUAGE", "ru_RU:ru");
+                std::env::set_var("LC_MESSAGES", "ru_RU.UTF-8");
+            }
+        }
+    }
 }
 
 pub fn current_language() -> UiLanguage {
@@ -176,16 +200,6 @@ pub fn current_language_code() -> &'static str {
 
 pub fn set_language(lang: UiLanguage) {
     CURRENT_LANG.store(lang as u8, Ordering::Relaxed);
-    match lang {
-        UiLanguage::En => {
-            std::env::set_var("LANGUAGE", "en_US:en");
-            std::env::set_var("LC_MESSAGES", "en_US.UTF-8");
-        }
-        UiLanguage::Ru => {
-            std::env::set_var("LANGUAGE", "ru_RU:ru");
-            std::env::set_var("LC_MESSAGES", "ru_RU.UTF-8");
-        }
-    }
 }
 
 pub fn set_language_from_code(code: &str) {
@@ -228,8 +242,8 @@ pub fn tr_lang(key: &str, lang: UiLanguage) -> &'static str {
         }
     }
 
-    // 3. Fallback to static leaked key
-    intern_str(key.to_string())
+    // 3. Fallback to cached missing key
+    intern_missing_key(key)
 }
 
 /// Translates a given key with zero allocations using the current active language.

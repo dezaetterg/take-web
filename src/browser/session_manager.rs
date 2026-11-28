@@ -8,6 +8,7 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -64,13 +65,22 @@ impl SessionManager {
         }
     }
 
-    /// Atomically writes session state using a `.tmp` file and rename.
+    /// Atomically writes session state using a unique `.tmp` file and rename.
     pub fn save_session(path: &Path, session: &SessionState) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
 
-        let tmp_path = path.with_extension("tmp");
+        static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_name = format!(
+            "{}.{}.{seq}.tmp",
+            path.file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("session.json"),
+            std::process::id()
+        );
+        let tmp_path = path.with_file_name(tmp_name);
         let json = serde_json::to_string_pretty(session)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 

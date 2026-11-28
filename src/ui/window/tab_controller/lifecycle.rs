@@ -36,10 +36,48 @@ impl Inner {
             .count()
     }
 
+    fn collect_active_page_refs(&self) -> Vec<takeweb_privacy::ext_protocol::ActivePageRef> {
+        let mut refs = Vec::new();
+        for tab in self.tabs.borrow().iter() {
+            if tab.is_discarded() {
+                continue;
+            }
+            if let Some(view) = tab.view() {
+                let uri = view
+                    .uri()
+                    .map(|u| u.to_string())
+                    .unwrap_or_else(|| tab.logical_url());
+                refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
+                    page_id: view.page_id(),
+                    origin: takeweb_privacy::ext_protocol::extract_http_origin(&uri),
+                });
+            }
+        }
+        if let Some(ref view) = *self.split_web_view.borrow() {
+            let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+            refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
+                page_id: view.page_id(),
+                origin: takeweb_privacy::ext_protocol::extract_http_origin(&uri),
+            });
+        }
+        if let Some(ref view) = *self.translator_view.borrow() {
+            let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+            refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
+                page_id: view.page_id(),
+                origin: takeweb_privacy::ext_protocol::extract_http_origin(&uri),
+            });
+        }
+        refs
+    }
+
     /// Trailing-edge debounced post-navigation / post-close check that evicts orphaned
-    /// cross-site `WebProcessCache` processes via `MemoryPressureHandler` when process count
-    /// or RSS exceeds normal bounds, respecting a 3s cooldown.
+    /// cross-site `WebProcessCache` processes cleanly via WebProcess extension IPC when
+    /// process count or RSS exceeds normal bounds, respecting a 3s cooldown.
     pub(crate) fn schedule_excess_webprocess_reclaim(self: &Rc<Self>) {
+        self.schedule_webprocess_reclaim_inner(false);
+    }
+
+    fn schedule_webprocess_reclaim_inner(self: &Rc<Self>, post_close: bool) {
         if let Some(prev) = self.reclaim_source.borrow_mut().take() {
             prev.remove();
         }
@@ -57,22 +95,31 @@ impl Inner {
             };
             *this.reclaim_source.borrow_mut() = None;
 
+            if super::DETACHED_TABS.with(|dt| !dt.borrow().is_empty()) {
+                return;
+            }
+
             let live_tabs = this.live_tab_count();
             let (wp_count, wp_rss_mb) =
                 crate::browser::performance::measure_child_web_process_stats();
             let total_ram_mb = crate::browser::performance::detect_total_ram_mb();
-            if crate::browser::performance::should_reclaim_web_process_cache(
+            let should_reclaim = crate::browser::performance::should_reclaim_web_process_cache(
                 total_ram_mb,
                 wp_count,
                 wp_rss_mb,
                 live_tabs,
-            ) {
+            ) || (post_close && wp_count > live_tabs.saturating_add(1));
+            if should_reclaim {
                 this.last_webprocess_reclaim
                     .set(Some(std::time::Instant::now()));
-                let evicted = this.engine.borrow().trigger_webkit_memory_pressure_relief();
+                let active_pages = this.collect_active_page_refs();
+                let evicted = this
+                    .engine
+                    .borrow()
+                    .trigger_webkit_memory_pressure_relief_with_pages(&active_pages);
                 crate::browser::performance::trim_process_memory();
                 log::info!(
-                    "WebProcess reclaim check: wp_count={wp_count} wp_rss={wp_rss_mb}MiB live_tabs={live_tabs} evicted={evicted}"
+                    "WebProcess reclaim check: wp_count={wp_count} wp_rss={wp_rss_mb}MiB live_tabs={live_tabs} post_close={post_close} evicted={evicted}"
                 );
             }
         });
@@ -91,7 +138,7 @@ impl Inner {
             }
             crate::browser::performance::trim_process_memory();
             if let Some(this) = weak.upgrade() {
-                this.schedule_excess_webprocess_reclaim();
+                this.schedule_webprocess_reclaim_inner(true);
             }
         });
     }
@@ -437,7 +484,12 @@ impl Inner {
         if is_priv {
             new_view.add_css_class("take-private-web-view");
         }
-        new_view.set_background_color(&gtk4::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0));
+        let bg = if libadwaita::StyleManager::default().is_dark() {
+            gtk4::gdk::RGBA::new(0.055, 0.063, 0.078, 1.0)
+        } else {
+            gtk4::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0)
+        };
+        new_view.set_background_color(&bg);
         new_view.set_hexpand(true);
         new_view.set_vexpand(true);
 
@@ -451,9 +503,13 @@ impl Inner {
         self.attach_tab_signals(tab, &new_view);
 
         self.engine.borrow().apply_settings_for_uri(&new_view, &url);
+        self.sync_letterboxing_for_tab(tab, Some(&url));
 
         if let Some(ref s) = session_state {
             new_view.restore_session_state(s);
+            if let Some(item) = new_view.back_forward_list().and_then(|l| l.current_item()) {
+                new_view.go_to_back_forward_list_item(&item);
+            }
         }
         if new_view.uri().is_none() && !url.is_empty() && url != "about:blank" {
             tab.load_url(&url);
@@ -509,10 +565,8 @@ impl Inner {
             std::time::Duration::from_secs(secs)
         } else if explicit_cap.is_some() || total_live > max_live_tabs * 2 {
             std::time::Duration::from_secs(5)
-        } else if is_low_memory || total_live > max_live_tabs {
-            std::time::Duration::from_secs(10)
         } else {
-            std::time::Duration::from_secs(45)
+            std::time::Duration::from_secs(10)
         };
 
         // Candidates for discard: live, not selected, not playing audio, and inactive for at least min_inactive_age

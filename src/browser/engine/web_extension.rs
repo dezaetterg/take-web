@@ -4,7 +4,10 @@ use std::rc::Rc;
 use std::sync::{Arc, RwLock};
 
 use takeweb_privacy::adblock_engine::AdblockEngine;
-use takeweb_privacy::ext_protocol::{BlockedRequestEvent, ExtensionConfig, MSG_CONFIG_UPDATE};
+use takeweb_privacy::ext_protocol::{
+    ActivePageRef, BlockedRequestEvent, ExtensionConfig, ReapIdleRequest, MSG_CONFIG_UPDATE,
+    MSG_REAP_IDLE,
+};
 use takeweb_privacy::filter_lists::FilterListId;
 use webkit6::{UserMessage, WebContext};
 
@@ -218,6 +221,31 @@ impl BrowserEngine {
 
     pub fn broadcast_extension_config(&self) {
         self.shared_extension_ctx().broadcast();
+    }
+
+    /// Asks child `WebKitWebProcess` extensions to exit gracefully (`_exit(0)`) when their
+    /// hosted `WebKitWebPage` instances are no longer active (closed tabs or stale PSON
+    /// `WebProcessCache` origins), while leaving live active tabs and empty prewarmed helpers
+    /// untouched. Optionally calls `malloc_trim(0)` inside active WebProcesses.
+    pub fn reap_idle_web_processes(
+        &self,
+        active_pages: &[ActivePageRef],
+        trim_memory: bool,
+    ) -> bool {
+        crate::browser::performance::trim_process_memory();
+        if !self.web_extension_loaded {
+            return false;
+        }
+        let req = ReapIdleRequest {
+            active_pages: active_pages.to_vec(),
+            trim_memory,
+        };
+        if let Ok(json) = serde_json::to_string(&req) {
+            let msg = UserMessage::new(MSG_REAP_IDLE, Some(&glib::Variant::from(json)));
+            self.web_context.send_message_to_all_extensions(&msg);
+            return true;
+        }
+        false
     }
 
     pub fn is_web_extension_loaded(&self) -> bool {

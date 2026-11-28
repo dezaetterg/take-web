@@ -20,8 +20,36 @@ impl Inner {
         *self.translator_view.borrow_mut() = Some(view);
     }
 
-    pub(super) fn dispatch_to_translator_host(&self, js: String) {
+    pub(super) fn unload_translator_view(&self) {
+        if let Some(src) = self.translator_idle_source.borrow_mut().take() {
+            src.remove();
+        }
+        self.translator_host_ready.set(false);
+        self.translator_pending_jobs.borrow_mut().clear();
+        if let Some(view) = self.translator_view.borrow_mut().take() {
+            self.content_overlay.remove_overlay(&view);
+            view.terminate_web_process();
+        }
+    }
+
+    pub(super) fn touch_translator_idle_timer(self: &Rc<Self>) {
+        if let Some(prev) = self.translator_idle_source.borrow_mut().take() {
+            prev.remove();
+        }
+        let weak = Rc::downgrade(self);
+        let source_id = glib::timeout_add_seconds_local_once(300, move || {
+            if let Some(this) = weak.upgrade() {
+                *this.translator_idle_source.borrow_mut() = None;
+                this.unload_translator_view();
+                log::info!("Unloaded idle translator WebView to reclaim RAM");
+            }
+        });
+        *self.translator_idle_source.borrow_mut() = Some(source_id);
+    }
+
+    pub(super) fn dispatch_to_translator_host(self: &Rc<Self>, js: String) {
         self.ensure_translator_view();
+        self.touch_translator_idle_timer();
         if self.translator_host_ready.get() {
             if let Some(ref view) = *self.translator_view.borrow() {
                 view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});

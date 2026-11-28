@@ -89,11 +89,8 @@ impl ShieldPopover {
             .label(crate::i18n::tr("shield.secure_connection"))
             .css_classes(["take-shield-connection-label"])
             .build();
-        let connection_chevron = Image::from_icon_name("go-next-symbolic");
-        connection_chevron.add_css_class("take-shield-chevron");
         connection_cluster.append(&connection_icon);
         connection_cluster.append(&connection_label);
-        connection_cluster.append(&connection_chevron);
 
         header_row.append(&domain_cluster);
         header_row.append(&connection_cluster);

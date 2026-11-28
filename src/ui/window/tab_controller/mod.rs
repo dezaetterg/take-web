@@ -59,6 +59,7 @@ impl Inner {
         if let Some(view) = tab.view() {
             self.engine.borrow().apply_settings_for_uri(&view, url);
         }
+        self.sync_letterboxing_for_tab(&tab, Some(url));
         tab.load_url(url);
         target_view.set_selected_page(&tab.page);
         self.enforce_max_live_tabs();

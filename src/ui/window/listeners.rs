@@ -1141,21 +1141,17 @@ pub(super) fn setup_window_listeners(
         },
     );
 
+    // Load & apply persisted browser settings in a single bulk read.
+    let all_settings = inner.db.get_all_settings().unwrap_or_default();
+    let get_s = |k: &str| all_settings.get(k).map(|s| s.as_str());
+
     // Load & apply saved theme setting
-    let saved_theme = inner
-        .db
-        .get_setting("theme")
-        .unwrap_or(None)
-        .unwrap_or_else(|| "dark".to_string());
-    inner.apply_theme_setting(&saved_theme);
+    let saved_theme = get_s("theme").unwrap_or("dark");
+    inner.apply_theme_setting(saved_theme);
 
     // Load & apply saved GTK interface style mode (takeweb by default)
-    let saved_gtk_theme_mode = inner
-        .db
-        .get_setting("gtk_theme_mode")
-        .unwrap_or(None)
-        .unwrap_or_else(|| "takeweb".to_string());
-    inner.apply_gtk_theme_mode(&saved_gtk_theme_mode);
+    let saved_gtk_theme_mode = get_s("gtk_theme_mode").unwrap_or("takeweb");
+    inner.apply_gtk_theme_mode(saved_gtk_theme_mode);
 
     let weak_theme = Rc::downgrade(inner);
     adw::StyleManager::default().connect_dark_notify(move |mgr| {
@@ -1173,80 +1169,79 @@ pub(super) fn setup_window_listeners(
     });
 
     // Load and apply persisted browser settings
-    if let Ok(Some(v)) = inner.db.get_setting("omnibox_suggestions") {
+    if let Some(v) = get_s("omnibox_suggestions") {
         inner.omnibox_suggestions_enabled.set(v != "false");
     }
-    if let Ok(Some(v)) = inner.db.get_setting("open_tabs_related") {
+    if let Some(v) = get_s("open_tabs_related") {
         inner.open_tabs_related.set(v != "false");
     }
     if !inner.is_app_mode.get() {
-        if let Ok(Some(v)) = inner.db.get_setting("sidebar_default_visible") {
+        if let Some(v) = get_s("sidebar_default_visible") {
             let show = v != "false";
             inner.sidebar_default_visible.set(show);
             super::menu::set_sidebar_visible(&inner.split_view, show);
         }
     }
-    if let Ok(Some(v)) = inner.db.get_setting("close_window_with_last_tab") {
+    if let Some(v) = get_s("close_window_with_last_tab") {
         inner.close_window_with_last_tab.set(v != "false");
     }
-    if let Ok(Some(dir)) = inner.db.get_setting("download_dir") {
+    if let Some(dir) = get_s("download_dir") {
         inner
             .download_manager
             .set_download_dir(Some(std::path::PathBuf::from(dir)));
     }
-    if let Ok(Some(ask)) = inner.db.get_setting("ask_download_location") {
+    if let Some(ask) = get_s("ask_download_location") {
         inner.download_manager.set_ask_destination(ask == "true");
     }
 
     // Apply WebKit engine settings
     {
         let engine = inner.engine.borrow();
-        if let Ok(Some(v)) = inner.db.get_setting("hardware_acceleration") {
+        if let Some(v) = get_s("hardware_acceleration") {
             engine.set_hardware_acceleration(v != "false");
         }
-        if let Ok(Some(v)) = inner.db.get_setting("smooth_scrolling") {
+        if let Some(v) = get_s("smooth_scrolling") {
             engine.set_smooth_scrolling(v != "false");
         }
-        if let Ok(Some(v)) = inner.db.get_setting("enable_javascript") {
+        if let Some(v) = get_s("enable_javascript") {
             engine.set_javascript_enabled(v != "false");
         }
-        if let Ok(Some(v)) = inner.db.get_setting("block_autoplay") {
+        if let Some(v) = get_s("block_autoplay") {
             engine.set_block_autoplay(v == "true");
         }
-        if let Ok(Some(v)) = inner.db.get_setting("webrtc_protection") {
+        if let Some(v) = get_s("webrtc_protection") {
             engine.set_webrtc_protection(v == "true");
         }
-        if let Ok(Some(v)) = inner.db.get_setting("shield_adblock") {
+        if let Some(v) = get_s("shield_adblock") {
             engine.set_adblock_enabled(v != "false");
         }
-        if let Ok(Some(v)) = inner.db.get_setting("shield_fingerprint") {
+        if let Some(v) = get_s("shield_fingerprint") {
             engine.set_anti_fingerprint(v != "false");
         }
-        let strict_fp = match inner.db.get_setting("shield_strict_fingerprint") {
-            Ok(Some(v)) => v == "true",
-            _ => matches!(
-                inner
-                    .db
-                    .get_setting("privacy_level")
-                    .ok()
-                    .flatten()
-                    .as_deref(),
-                Some("3") | Some("4")
-            ),
+        let strict_fp = match get_s("shield_strict_fingerprint") {
+            Some(v) => v == "true",
+            None => matches!(get_s("privacy_level"), Some("3") | Some("4")),
         };
         engine.set_strict_fingerprint(strict_fp);
-        if let Ok(Some(v)) = inner.db.get_setting("shield_standardize_language") {
+        let letterboxing = match get_s("shield_letterboxing") {
+            Some(v) => v == "true",
+            None => strict_fp,
+        };
+        inner.letterboxing_enabled.set(letterboxing);
+        if let Some(v) = get_s("shield_standardize_language") {
             engine.set_standardize_language(v == "true");
         }
-        if let Ok(Some(v)) = inner.db.get_setting("shield_itp") {
+        if let Some(v) = get_s("shield_itp") {
             engine.set_itp_enabled(v != "false");
         }
-        if let Ok(Some(v)) = inner.db.get_setting("shield_https_only") {
+        if let Some(v) = get_s("shield_https_only") {
             engine.set_https_only(v != "false");
         }
-        if let Ok(Some(v)) = inner.db.get_setting("cookie_policy") {
-            engine.set_cookie_policy(&v);
+        if let Some(v) = get_s("cookie_policy") {
+            engine.set_cookie_policy(v);
         }
+        drop(engine);
+        inner.sync_letterboxing_for_all_tabs();
     }
 
     {

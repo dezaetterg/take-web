@@ -51,7 +51,7 @@ Wider hardware and distro combinations are still untested. Expect bugs in page c
 - Automatic query parameter stripping: removes `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, and `_openstat` (among others) on navigation and copy.
 - Third-party cookies disabled by default. Private windows use an ephemeral in-memory context and can be password-locked (`Ctrl+Shift+L`).
 - Language synchronization: HTTP `Accept-Language`, `navigator.languages`, and search engine query parameters match your configured UI language.
-- No built-in telemetry. The only network connections initiated by the browser itself are manual update checks against GitHub Releases and on-demand Bergamot translation model downloads.
+- No built-in telemetry. Background network connections are limited to optional AdBlock filter list updates (every 48 hours when enabled in settings), manual update checks against GitHub Releases, and on-demand Bergamot translation model downloads.
 
 **Offline Translations**
 - Page and selected text translations run locally using Mozilla Bergamot (WASM). Text is not sent to external translation APIs. Language models download on demand into `~/.local/share/takeweb/models/bergamot/`.
@@ -59,7 +59,7 @@ Wider hardware and distro combinations are still untested. Expect bugs in page c
 **Memory Management**
 - Lazy Tab Loading: background and restored tabs start as lightweight widget stubs without spawning a `WebKitWebProcess` until selected.
 - True Tab Discarding & Dynamic LRU Cap: inactive tabs drop their WebView while keeping serialized history, scroll offset, and media `currentTime`, and tabs with unsubmitted forms or active audio/video are spared. The live tab cap scales with RAM (`4` on <=4 GiB, `6` on <=8 GiB, `8` on <=16 GiB, `10` on >16 GiB, tightened to `(cap / 2).max(3)` under low memory, or overridden via `TAKEWEB_MAX_LIVE_TABS`).
-- Cross-origin `WebProcessCache` eviction: monitors child `WebKitWebProcess` count/RSS via `/proc` and triggers `WTF::MemoryPressureHandler::releaseMemory(No, No)` after navigation bursts or tab closes so stale cross-site processes do not stay resident.
+- Cross-origin `WebProcessCache` eviction: monitors child `WebKitWebProcess` count/RSS via `/proc` off the UI thread and evicts stale cached processes via `takeweb-reap-idle` in `libtakeweb_web_extension.so` without affecting active tabs.
 - Global Allocator & Caches: uses `mimalloc` in the UI process, glibc `mallopt` + env tuning for WebKit processes, SQLite cache clamped to 2 MB per connection, and a 500 MB LRU-pruned HTTP disk cache.
 
 **Storage and Customization**
@@ -116,7 +116,7 @@ TakeWeb runs across three separate process tiers: the native GTK4 UI process, th
 ## Testing and Benchmarks
 
 All tests on `0.1.2-beta` run in three layers:
-1. **CI and unit tests (`cargo test`):** 143 Rust unit tests check URL cleaning, tracker rules, GnuTLS cipher strings, anti-fingerprinting script flags, SQLite/FTS5 operations, async database writes, memory pressure heuristics, `/proc` parsers, and `en.json`/`ru.json` key parity. CI also enforces `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`.
+1. **CI and unit tests (`cargo test`):** 169 Rust unit tests (`145` in `takeweb` + `24` in `takeweb-privacy`) check URL cleaning, tracker rules, split network/cosmetic `adblock-rust` engines, `takeweb-reap-idle` rules, GnuTLS cipher strings, anti-fingerprinting script flags, SQLite/FTS5 operations, async database writes, memory pressure heuristics, `/proc` parsers, and `en.json`/`ru.json` key parity. CI also enforces `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
 2. **Engine integration suite (`takeweb --test-suite`):** launches WebKitGTK in an isolated mode and checks `backdrop-filter`, custom fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`.
 3. **Isolated process-tree benchmarks and stress tests:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) spawns TakeWeb and Google Chrome in clean temporary `XDG_*` / `--user-data-dir` directories and sums `PSS` (and `RSS`) directly from `/proc/<pid>/smaps_rollup` across all child processes (`takeweb`, `WebKitNetworkProcess`, `WebKitWebProcess`, `bwrap`, `xdg-dbus-proxy`). Alongside `--offline` local HTML/Canvas fixtures, we ran adversarial stress tests covering 8-hop cross-origin redirect chains, 15 cross-origin `<iframe>` embeds, rapid `title`/`history.replaceState` storms, and live sites (Wikipedia, Reddit) on the RTX 4060 PikaOS machine:
 
@@ -161,7 +161,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 target/release/takeweb --test-suite
 ```
 
-The GitHub Actions workflow runs formatting, `clippy -D warnings`, and the 143 unit tests.
+The GitHub Actions workflow runs formatting, `clippy -D warnings`, and the workspace unit tests (`169` total).
 
 ## License
 

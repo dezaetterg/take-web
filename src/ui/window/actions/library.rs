@@ -18,13 +18,20 @@ impl Inner {
         if self.is_private_mode.get() {
             self.sidebar.render_reading_list(&[]);
             self.sidebar.render_bookmarks(&[]);
+            self.reading_list_domains.borrow_mut().clear();
             if let Ok(urls) = self.db.get_all_bookmark_urls() {
                 *self.bookmark_urls.borrow_mut() = urls;
             }
             return;
         }
         match self.db.get_reading_list(false) {
-            Ok(items) => self.sidebar.render_reading_list(&items),
+            Ok(items) => {
+                *self.reading_list_domains.borrow_mut() = items
+                    .iter()
+                    .map(|i| crate::browser::favicon::FaviconManager::extract_domain(&i.url))
+                    .collect();
+                self.sidebar.render_reading_list(&items);
+            }
             Err(err) => log::warn!("cannot load reading list: {err}"),
         }
         match self.db.get_bookmarks(None) {

@@ -298,7 +298,12 @@ impl BrowserTab {
         if is_private {
             web_view.add_css_class("take-private-web-view");
         }
-        web_view.set_background_color(&gtk4::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0));
+        let bg = if libadwaita::StyleManager::default().is_dark() {
+            gtk4::gdk::RGBA::new(0.055, 0.063, 0.078, 1.0)
+        } else {
+            gtk4::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0)
+        };
+        web_view.set_background_color(&bg);
         web_view.set_hexpand(true);
         web_view.set_vexpand(true);
 
@@ -746,6 +751,14 @@ impl BrowserTab {
         req
     }
 
+    pub fn should_apply_letterboxing(
+        letterboxing_enabled: bool,
+        fp_disabled: bool,
+        url: &str,
+    ) -> bool {
+        letterboxing_enabled && !fp_disabled && !BrowserEngine::is_internal_uri(url)
+    }
+
     pub fn compute_letterbox_margins(avail_w: i32, avail_h: i32) -> (i32, i32, i32, i32) {
         if avail_w < 400 || avail_h < 300 {
             return (0, 0, 0, 0);
@@ -757,9 +770,8 @@ impl BrowserTab {
         (dx / 2, dx - dx / 2, dy / 2, dy - dy / 2)
     }
 
-    pub fn apply_letterboxing(&self, enabled: bool, avail_w: i32, avail_h: i32) {
-        let is_internal = BrowserEngine::is_internal_uri(&self.logical_url());
-        let active = enabled && !is_internal;
+    pub fn apply_letterboxing_for_url(&self, url: &str, enabled: bool, avail_w: i32, avail_h: i32) {
+        let active = Self::should_apply_letterboxing(enabled, false, url);
         let (ms, me, mt, mb) = if active {
             Self::compute_letterbox_margins(avail_w, avail_h)
         } else {
@@ -779,9 +791,11 @@ impl BrowserTab {
                 view.set_margin_bottom(mb);
             }
         }
-        if active && (ms > 0 || me > 0 || mt > 0 || mb > 0) {
+        let wants_class = active && (ms > 0 || me > 0 || mt > 0 || mb > 0);
+        let has_class = self.container.has_css_class("take-letterbox-container");
+        if wants_class && !has_class {
             self.container.add_css_class("take-letterbox-container");
-        } else {
+        } else if !wants_class && has_class {
             self.container.remove_css_class("take-letterbox-container");
         }
     }
@@ -928,5 +942,29 @@ mod tests {
             BrowserTab::compute_letterbox_margins(320, 240),
             (0, 0, 0, 0)
         );
+    }
+
+    #[test]
+    fn test_should_apply_letterboxing() {
+        assert!(!BrowserTab::should_apply_letterboxing(
+            false,
+            false,
+            "https://example.com"
+        ));
+        assert!(BrowserTab::should_apply_letterboxing(
+            true,
+            false,
+            "https://example.com"
+        ));
+        assert!(!BrowserTab::should_apply_letterboxing(
+            true,
+            false,
+            "take://start"
+        ));
+        assert!(!BrowserTab::should_apply_letterboxing(
+            true,
+            true,
+            "https://example.com"
+        ));
     }
 }

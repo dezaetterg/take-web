@@ -411,6 +411,8 @@
     "anti_fingerprint_desc": "Protect Canvas, Audio, WebGL and hardware identifiers",
     "strict_fingerprint_title": "Strict Fingerprint Shield (Fonts + Timer)",
     "strict_fingerprint_desc": "Blocks rare font probing in DOM/CSS metrics and enforces 20ms timers",
+    "letterboxing_title": "Window Letterboxing",
+    "letterboxing_desc": "Add margins around websites to round viewport size and resist window-size fingerprinting",
     "standardize_language_title": "Standardize Language (en-US)",
     "standardize_language_desc": "Mask system language and Accept-Language header as en-US against fingerprinting",
     "itp_title": "Intelligent Tracking Prevention (ITP)",

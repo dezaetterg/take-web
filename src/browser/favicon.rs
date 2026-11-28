@@ -219,4 +219,16 @@ mod tests {
         assert_eq!(FaviconManager::sanitize_domain_key("take://start"), None);
         assert_eq!(FaviconManager::sanitize_domain_key(""), None);
     }
+
+    #[test]
+    fn extract_domain_normalizes_www_and_subpaths() {
+        assert_eq!(
+            FaviconManager::extract_domain("https://www.apple.com/nl/"),
+            FaviconManager::extract_domain("https://apple.com")
+        );
+        assert_eq!(
+            FaviconManager::extract_domain("https://www.google.com/search?q=test"),
+            "google.com"
+        );
+    }
 }

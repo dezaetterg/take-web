@@ -39,7 +39,7 @@ Section: web
 Priority: optional
 Architecture: amd64
 Depends: libgtk-4-1 (>= 4.12.0), libadwaita-1-0 (>= 1.5.0), libwebkitgtk-6.0-4 (>= 2.52.0), libsoup-3.0-0, libsqlite3-0
-Maintainer: TakeWeb Team <contact@takeweb.org>
+Maintainer: TakeWeb <dezaetterg@users.noreply.github.com>
 Description: TakeWeb - Privacy-first, zero-cloud lightweight web browser
  TakeWeb is a modern Linux browser built with Rust, GTK4, Libadwaita, and WebKitGTK.
  Features local offline translations via Bergamot WASM, built-in tracker shield,
@@ -211,7 +211,7 @@ echo "   Created: dist/${PKG_NAME}.tar.gz"
 echo "-> Creating Arch Linux PKGBUILD..."
 mkdir -p "${DIST_DIR}/arch"
 cat <<EOF > "${DIST_DIR}/arch/PKGBUILD"
-# Maintainer: TakeWeb Contributors <contact@takeweb.org>
+# Maintainer: TakeWeb Contributors <dezaetterg@users.noreply.github.com>
 pkgname=takeweb-bin
 pkgver=${VERSION}
 pkgrel=1
@@ -281,7 +281,7 @@ install -m 644 share/icons/hicolor/scalable/apps/takeweb.svg %{buildroot}%{_data
 %{_datadir}/icons/hicolor/*/apps/takeweb.*
 
 %changelog
-* Sun Nov 08 2026 TakeWeb Team <contact@takeweb.org> - 0.1.2-1
+* Sun Nov 08 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.1.2-1
 - Release 0.1.2: PSON crash fix, TLS X25519 speedup, safe tab discarding with session state & form guard, install.sh rustup check, site exceptions, Ctrl+Zoom, and GitHub update checker
 * Thu Nov 05 2026 TakeWeb Team <contact@takeweb.org> - 0.1.1-1
 - Release 0.1.1: memory optimizations, mimalloc, lazy tab loading, true tab discarding

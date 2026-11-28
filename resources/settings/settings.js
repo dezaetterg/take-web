@@ -409,6 +409,7 @@
                 'shield-https-only': false,
                 'shield-fingerprint': false,
                 'shield-strict-fingerprint': false,
+                'shield-letterboxing': false,
                 'shield-standardize-language': false,
                 'shield-itp': false,
                 'select-cookie-policy': 'always',
@@ -429,6 +430,7 @@
                 'shield-https-only': true,
                 'shield-fingerprint': true,
                 'shield-strict-fingerprint': false,
+                'shield-letterboxing': false,
                 'shield-standardize-language': false,
                 'shield-itp': true,
                 'select-cookie-policy': 'no_third_party',
@@ -449,6 +451,7 @@
                 'shield-https-only': true,
                 'shield-fingerprint': true,
                 'shield-strict-fingerprint': true,
+                'shield-letterboxing': true,
                 'shield-standardize-language': true,
                 'shield-itp': true,
                 'select-cookie-policy': 'no_third_party',
@@ -469,6 +472,7 @@
                 'shield-https-only': true,
                 'shield-fingerprint': true,
                 'shield-strict-fingerprint': true,
+                'shield-letterboxing': true,
                 'shield-standardize-language': true,
                 'shield-itp': true,
                 'select-cookie-policy': 'never',
@@ -586,6 +590,7 @@
             'shield-https-only': !!document.getElementById('shield-https-only')?.checked,
             'shield-fingerprint': !!document.getElementById('shield-fingerprint')?.checked,
             'shield-strict-fingerprint': !!document.getElementById('shield-strict-fingerprint')?.checked,
+            'shield-letterboxing': !!document.getElementById('shield-letterboxing')?.checked,
             'shield-standardize-language': !!document.getElementById('shield-standardize-language')?.checked,
             'shield-itp': !!document.getElementById('shield-itp')?.checked,
             'select-cookie-policy': document.getElementById('select-cookie-policy')?.dataset.value || 'no_third_party',
@@ -624,6 +629,7 @@
             if (current['shield-https-only']) score++;
             if (current['shield-fingerprint']) score++;
             if (current['shield-strict-fingerprint']) score++;
+            if (current['shield-letterboxing']) score++;
             if (current['shield-standardize-language']) score++;
             if (current['shield-itp']) score++;
             if (current['select-cookie-policy'] === 'never') score += 2;
@@ -635,7 +641,7 @@
             let closest = 2;
             if (score <= 2) closest = 1;
             else if (score <= 5) closest = 2;
-            else if (score <= 8) closest = 3;
+            else if (score <= 10) closest = 3;
             else closest = 4;
 
             if (slider) slider.value = closest;
@@ -739,8 +745,8 @@
 
             const privacyCheckboxIds = [
                 'shield-adblock', 'shield-https-only', 'shield-fingerprint',
-                'shield-strict-fingerprint', 'shield-standardize-language', 'shield-itp',
-                'block-autoplay', 'webrtc-protection', 'enable-javascript'
+                'shield-strict-fingerprint', 'shield-letterboxing', 'shield-standardize-language',
+                'shield-itp', 'block-autoplay', 'webrtc-protection', 'enable-javascript'
             ];
             if (privacyCheckboxIds.includes(cb.id)) {
                 checkCurrentPrivacyMatch();
@@ -1123,6 +1129,10 @@
                 cb.checked = (val === 'true' || val === true || val === '1');
             } else if (cb.id === 'shield-strict-fingerprint') {
                 cb.checked = (data.privacy_level === '3' || data.privacy_level === '4');
+            } else if (cb.id === 'shield-letterboxing') {
+                cb.checked = data.shield_strict_fingerprint !== undefined
+                    ? (data.shield_strict_fingerprint === 'true' || data.shield_strict_fingerprint === true)
+                    : (data.privacy_level === '3' || data.privacy_level === '4');
             }
         });
 
