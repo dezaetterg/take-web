@@ -331,11 +331,10 @@ impl BrowserEngine {
         web_settings.set_user_agent(Some(super::network::HARDENED_USER_AGENT));
         compat_settings.set_javascript_can_open_windows_automatically(true);
 
-        // Internal UI pages (take://start, take://settings, take://trackers, take://translator)
-        // do not require PageCache retention or GPU/WebGL compositing outside the test suite.
+        // Internal UI pages disable page cache and unneeded WebGL/2D canvas acceleration outside tests,
+        // while keeping compositor hardware acceleration enabled so backdrop-filter blur stays smooth.
         internal_settings.set_enable_page_cache(false);
         if !test_mode {
-            internal_settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
             internal_settings.set_enable_2d_canvas_acceleration(false);
             internal_settings.set_enable_webgl(false);
         }

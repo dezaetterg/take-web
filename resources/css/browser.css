@@ -1166,9 +1166,10 @@ popover.take-downloads-popover list {
 }
 
 .take-app-menu-row {
+    min-height: 28px;
     border-radius: 8px;
-    padding: 6px 10px;
-    margin: 1px 2px;
+    padding: 4px 10px;
+    margin: 0 2px;
     background-color: transparent;
     transition: background-color 100ms ease;
 }
@@ -1204,14 +1205,14 @@ popover.take-downloads-popover list {
 }
 
 .take-menu-zoom-row {
-    padding: 3px 6px;
+    padding: 2px 4px;
 }
 
 .take-menu-zoom-btn,
 .take-menu-fullscreen-btn {
-    min-width: 28px;
-    min-height: 28px;
-    padding: 4px;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 3px;
     border-radius: 6px;
     color: @take_text_secondary;
 }

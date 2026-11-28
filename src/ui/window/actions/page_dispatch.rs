@@ -469,7 +469,7 @@ impl Inner {
         if self.is_private_mode.get() == is_private {
             if let Some(tab) = self.current_tab() {
                 let mut list = tab.blocked_trackers.borrow_mut();
-                if !list.contains(&domain.to_string()) {
+                if !list.iter().any(|d| d == domain) {
                     list.push(domain.to_string());
                 }
             }

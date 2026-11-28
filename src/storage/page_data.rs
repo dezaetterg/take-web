@@ -42,7 +42,29 @@ pub fn start_page_payload(db: &BrowserDatabase) -> Value {
             Vec::new()
         })
         .into_iter()
-        .map(|b| json!({ "id": b.id, "title": b.title, "url": b.url }))
+        .map(|b| {
+            let domain = crate::browser::favicon::FaviconManager::extract_domain(&b.url);
+            let favicon_url = crate::browser::favicon::FaviconManager::global()
+                .cached_file_path(&domain)
+                .and_then(|p| std::fs::metadata(&p).ok())
+                .filter(|m| m.len() > 0)
+                .map(|m| {
+                    let v = m
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    format!("take://favicon/{domain}.png?v={v}")
+                });
+            json!({
+                "id": b.id,
+                "title": b.title,
+                "url": b.url,
+                "domain": domain,
+                "favicon_url": favicon_url,
+            })
+        })
         .collect();
 
     json!({

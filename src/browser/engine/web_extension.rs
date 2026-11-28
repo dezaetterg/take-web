@@ -124,6 +124,17 @@ pub(super) struct SharedExtensionContext {
 }
 
 impl SharedExtensionContext {
+    fn cached_fontconfig_path() -> Option<String> {
+        static ISOLATED_FONTCONFIG_PATH: std::sync::OnceLock<Option<String>> =
+            std::sync::OnceLock::new();
+        ISOLATED_FONTCONFIG_PATH
+            .get_or_init(|| {
+                crate::browser::engine::fontconfig::ensure_isolated_fontconfig_file()
+                    .map(|p| p.to_string_lossy().into_owned())
+            })
+            .clone()
+    }
+
     pub(super) fn build_config(&self) -> ExtensionConfig {
         let accept_language = if self.standardize_language_enabled.get() {
             crate::i18n::UiLanguage::En.accept_language_header()
@@ -148,8 +159,7 @@ impl SharedExtensionContext {
             private_page_ids: self.private_page_ids.borrow().clone(),
             adblock_dat_path: self.adblock_dat_path.borrow().clone(),
             adblock_dat_version: self.adblock_dat_version.get(),
-            fontconfig_path: crate::browser::engine::fontconfig::ensure_isolated_fontconfig_file()
-                .map(|p| p.to_string_lossy().into_owned()),
+            fontconfig_path: Self::cached_fontconfig_path(),
         }
     }
 

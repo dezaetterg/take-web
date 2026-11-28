@@ -257,6 +257,25 @@
                 </div>
             </div>
 
+            <!-- Tile Transparency Slider -->
+            <div class="drawer-section">
+                <div class="drawer-section-header drawer-section-header-row">
+                    <div>
+                        <h4>{{startpage.tile_style_title}}</h4>
+                        <span class="drawer-section-desc">{{startpage.tile_style_desc}}</span>
+                    </div>
+                    <span class="slider-value-badge" id="tile-transparency-value">45%</span>
+                </div>
+
+                <div class="opacity-slider-card">
+                    <input type="range" id="tile-transparency-slider" class="glass-range-slider" min="0" max="100" step="5" value="45" aria-label="{{startpage.tile_style_title}}">
+                    <div class="slider-endpoints">
+                        <span>{{startpage.tile_style_solid}}</span>
+                        <span>{{startpage.tile_style_glass}}</span>
+                    </div>
+                </div>
+            </div>
+
             <!-- Page Sections Toggle (Firefox style) -->
             <div class="drawer-section">
                 <div class="drawer-section-header">

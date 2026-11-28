@@ -53,6 +53,9 @@ impl Inner {
                     }
                 }
             }
+            if this.suppress_zoom_persist.get() {
+                return;
+            }
             let url = tab_zoom.logical_url();
             let domain = FaviconManager::extract_domain(&url);
             if !domain.is_empty()
@@ -134,7 +137,27 @@ impl Inner {
             if domain.is_empty() || BrowserEngine::is_internal_uri(&uri) {
                 return;
             }
-            FaviconManager::global().save_texture(&domain, &texture);
+            let weak_fav_refresh = Rc::downgrade(&this);
+            let domain_for_refresh = domain.clone();
+            FaviconManager::global().save_texture_with_callback(
+                &domain,
+                &texture,
+                Some(move || {
+                    if let Some(inner) = weak_fav_refresh.upgrade() {
+                        let in_favorites = {
+                            let bms = inner.library.bookmark_urls.borrow();
+                            let rls = inner.library.reading_list_domains.borrow();
+                            bms.iter()
+                                .any(|u| FaviconManager::extract_domain(u) == domain_for_refresh)
+                                || rls.contains(&domain_for_refresh)
+                        };
+                        if in_favorites {
+                            inner.library_changed();
+                            inner.refresh_privacy_pages();
+                        }
+                    }
+                }),
+            );
             if this
                 .library
                 .synced_favicon_domains
@@ -198,6 +221,7 @@ impl Inner {
                 if let Some(this) = weak.upgrade() {
                     let effective = tab_load.logical_url();
                     this.engine.borrow().apply_settings_for_uri(view, &effective);
+                    this.apply_expected_zoom_for_url(tab_load.id, view, &effective);
                 }
                 if let Some(this) = if_selected(&weak, &page_load) {
                     this.update_compat_banner();
@@ -246,25 +270,7 @@ impl Inner {
                         }
                         raw_logical.clone()
                     };
-                    let domain = FaviconManager::extract_domain(&logical);
-                    if !domain.is_empty() && !BrowserEngine::is_internal_uri(&logical) {
-                        let domain_lower = domain.to_ascii_lowercase();
-                        if let Some(saved_zoom) =
-                            this.library.domain_zooms.borrow().get(&domain_lower).copied()
-                        {
-                            view.set_zoom_level(saved_zoom);
-                            if let Some(curr) = this.current_tab() {
-                                if curr.id == tab_load.id {
-                                    if let Some(menu) = this.app_menu.borrow().as_ref() {
-                                        menu.set_zoom_text(&format!(
-                                            "{}%",
-                                            (saved_zoom * 100.0).round() as i32
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    this.apply_expected_zoom_for_url(tab_load.id, view, &logical);
                     if logical == START_URL && raw_logical == START_URL {
                         this.push_start_page_data(view);
                     } else if logical == TRACKERS_URL || logical == PRIVACY_URL {

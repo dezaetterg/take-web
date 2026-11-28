@@ -19,6 +19,19 @@ pub const CLIENT_HINTS_HEADERS: &[&str] = &[
     "Sec-CH-UA-WoW64",
 ];
 
+pub const CLIENT_HINTS_CSTR: &[&std::ffi::CStr] = &[
+    c"Sec-CH-UA",
+    c"Sec-CH-UA-Mobile",
+    c"Sec-CH-UA-Platform",
+    c"Sec-CH-UA-Model",
+    c"Sec-CH-UA-Platform-Version",
+    c"Sec-CH-UA-Full-Version",
+    c"Sec-CH-UA-Full-Version-List",
+    c"Sec-CH-UA-Arch",
+    c"Sec-CH-UA-Bitness",
+    c"Sec-CH-UA-WoW64",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefererPolicy {
     StrictOriginWhenCrossOrigin,

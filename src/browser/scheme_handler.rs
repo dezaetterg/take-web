@@ -191,6 +191,46 @@ fn respond_translator_file_async(
     });
 }
 
+pub fn resolve_favicon_path(path: &str) -> Option<std::path::PathBuf> {
+    let raw = path.trim_start_matches('/');
+    let domain = raw.strip_suffix(".png").unwrap_or(raw);
+    let key = crate::browser::favicon::FaviconManager::sanitize_domain_key(domain)?;
+    crate::browser::favicon::FaviconManager::global().cached_file_path(&key)
+}
+
+fn respond_favicon_async(request: &URISchemeRequest, path: &str) {
+    let Some(file_path) = resolve_favicon_path(path) else {
+        respond(
+            request,
+            404,
+            "Not Found",
+            "text/plain; charset=utf-8",
+            INTERNAL_CSP,
+            b"404 Not Found",
+        );
+        return;
+    };
+    let req = request.clone();
+    glib::spawn_future_local(async move {
+        let res = gio::spawn_blocking(move || std::fs::read(&file_path)).await;
+        match res {
+            Ok(Ok(bytes)) if !bytes.is_empty() => {
+                respond_owned(&req, 200, "OK", PNG, INTERNAL_CSP, bytes);
+            }
+            _ => {
+                respond(
+                    &req,
+                    404,
+                    "Not Found",
+                    "text/plain; charset=utf-8",
+                    INTERNAL_CSP,
+                    b"404 Not Found",
+                );
+            }
+        }
+    });
+}
+
 fn handle_translator_host(request: &URISchemeRequest, path: &str) {
     let clean = path.trim_start_matches('/');
     match clean {
@@ -294,6 +334,10 @@ fn handle(request: &URISchemeRequest) {
     if let Some((host, path)) = parse(&uri) {
         if host == "translator" {
             handle_translator_host(request, &path);
+            return;
+        }
+        if host == "favicon" {
+            respond_favicon_async(request, &path);
             return;
         }
         if host == "error" {
@@ -565,5 +609,14 @@ mod tests {
         assert!(resolve_bergamot_file("take-bergamot://wasm/../../etc/passwd").is_none());
         assert!(resolve_bergamot_file("take-bergamot://models/en-ru/evil.bin").is_none());
         assert!(resolve_bergamot_file("take-bergamot://models/xx-yy/vocab.spm").is_none());
+    }
+
+    #[test]
+    fn favicon_scheme_validates_domains_and_blocks_traversal() {
+        assert!(resolve_favicon_path("/ozon.ru.png").is_some());
+        assert!(resolve_favicon_path("/sub.example.com").is_some());
+        assert!(resolve_favicon_path("/../../etc/passwd.png").is_none());
+        assert!(resolve_favicon_path("/bad/slash.png").is_none());
+        assert!(resolve_favicon_path("/").is_none());
     }
 }

@@ -14,7 +14,7 @@ use takeweb_privacy::ext_protocol::{
 };
 use takeweb_privacy::headers::{
     compute_referer_action, infer_request_type, is_document_navigation, RefererAction,
-    RefererPolicy, CLIENT_HINTS_HEADERS, HARDENED_ACCEPT_ENCODING, HARDENED_ACCEPT_HEADER,
+    RefererPolicy, CLIENT_HINTS_CSTR, HARDENED_ACCEPT_ENCODING, HARDENED_ACCEPT_HEADER,
 };
 use takeweb_privacy::tracker_classify::classify_tracker;
 use takeweb_privacy::url_cleaner::UrlCleaner;
@@ -263,7 +263,16 @@ unsafe extern "C" fn on_send_request(
         page_uri.clone()
     };
 
-    let (config, is_private, adblock_excepted, fp_excepted, extension_ptr, adblock_decision) = {
+    let (
+        send_gpc,
+        strict_fp_enabled,
+        accept_language,
+        is_private,
+        adblock_excepted,
+        fp_excepted,
+        extension_ptr,
+        adblock_decision,
+    ) = {
         let Ok(mut guard) = state().lock() else {
             return 0;
         };
@@ -273,32 +282,46 @@ unsafe extern "C" fn on_send_request(
                 guard.page_origins.insert(page_id, nav_origin);
             }
         }
-        let cfg = guard.config.clone();
-        let is_priv = cfg.private_page_ids.contains(&page_id);
-        let ab_exc = !cfg.adblock_enabled
-            || host_matches_domain_list(&effective_source_url, &cfg.adblock_disabled_domains)
+        let is_priv = guard.config.private_page_ids.contains(&page_id);
+        let ab_exc = !guard.config.adblock_enabled
+            || host_matches_domain_list(
+                &effective_source_url,
+                &guard.config.adblock_disabled_domains,
+            )
             || (is_priv
                 && host_matches_domain_list(
                     &effective_source_url,
-                    &cfg.private_adblock_disabled_domains,
+                    &guard.config.private_adblock_disabled_domains,
                 ));
-        let fp_exc = !cfg.anti_fp_enabled
-            || host_matches_domain_list(&effective_source_url, &cfg.fp_disabled_domains)
-            || host_matches_domain_list(&req_uri, &cfg.fp_disabled_domains)
+        let fp_exc = !guard.config.anti_fp_enabled
+            || host_matches_domain_list(&effective_source_url, &guard.config.fp_disabled_domains)
+            || host_matches_domain_list(&req_uri, &guard.config.fp_disabled_domains)
             || (is_priv
                 && (host_matches_domain_list(
                     &effective_source_url,
-                    &cfg.private_fp_disabled_domains,
-                ) || host_matches_domain_list(&req_uri, &cfg.private_fp_disabled_domains)));
+                    &guard.config.private_fp_disabled_domains,
+                ) || host_matches_domain_list(
+                    &req_uri,
+                    &guard.config.private_fp_disabled_domains,
+                )));
 
         // Clean URL before adblock evaluation so cleaned URL is checked & sent
         let cleaned_opt =
-            if cfg.url_cleaning_enabled && !ab_exc && method.eq_ignore_ascii_case("GET") {
+            if guard.config.url_cleaning_enabled && !ab_exc && method.eq_ignore_ascii_case("GET") {
                 UrlCleaner::clean_url(&req_uri)
             } else {
                 None
             };
         let eval_uri = cleaned_opt.as_deref().unwrap_or(&req_uri);
+
+        let send_gpc = guard.config.send_gpc;
+        let strict_fp = guard.config.strict_fp_enabled;
+        let std_lang = guard.config.standardize_language;
+        let accept_lang = if (!fp_exc || std_lang) && !guard.config.accept_language.is_empty() {
+            Some(guard.config.accept_language.clone())
+        } else {
+            None
+        };
 
         let decision = if !ab_exc {
             // Lazy load adblock network engine only on the first active http(s) request
@@ -319,7 +342,9 @@ unsafe extern "C" fn on_send_request(
 
         let ext_ptr = guard.extension_ptr;
         (
-            cfg,
+            send_gpc,
+            strict_fp,
+            accept_lang,
             is_priv,
             ab_exc,
             fp_exc,
@@ -395,13 +420,13 @@ unsafe extern "C" fn on_send_request(
 
     if !headers.is_null() {
         // 1. Global Privacy Control (Sec-GPC: 1)
-        if config.send_gpc && !(fp_excepted && adblock_excepted) {
+        if send_gpc && !(fp_excepted && adblock_excepted) {
             header_replace(headers, c"Sec-GPC", "1");
         }
 
         // 2. Referer trimming / stripping
         if let Some(referer) = header_one(headers, c"Referer") {
-            let policy = if config.strict_fp_enabled && !fp_excepted {
+            let policy = if strict_fp_enabled && !fp_excepted {
                 RefererPolicy::StripCrossOrigin
             } else {
                 RefererPolicy::StrictOriginWhenCrossOrigin
@@ -415,16 +440,14 @@ unsafe extern "C" fn on_send_request(
 
         // 3. Client Hints removal
         if !fp_excepted {
-            for ch in CLIENT_HINTS_HEADERS {
-                if let Ok(ch_c) = CString::new(*ch) {
-                    header_remove(headers, &ch_c);
-                }
+            for &ch_c in CLIENT_HINTS_CSTR {
+                header_remove(headers, ch_c);
             }
         }
 
         // 4. Accept-Language normalization
-        if (!fp_excepted || config.standardize_language) && !config.accept_language.is_empty() {
-            header_replace(headers, c"Accept-Language", &config.accept_language);
+        if let Some(ref lang) = accept_language {
+            header_replace(headers, c"Accept-Language", lang);
         }
 
         // 5. Accept & Accept-Encoding normalization

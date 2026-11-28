@@ -273,18 +273,20 @@ body.has-wallpaper .glass-card {
     width: 64px;
     height: 64px;
     border-radius: 18px;
-    background: var(--squircle-bg);
-    border: 1px solid var(--squircle-border);
+    background: var(--tile-bg, var(--squircle-bg));
+    border: 1px solid var(--tile-border, var(--squircle-border));
+    backdrop-filter: var(--tile-blur, blur(12px));
+    -webkit-backdrop-filter: var(--tile-blur, blur(12px));
     display: flex;
     align-items: center;
     justify-content: center;
     box-shadow: var(--squircle-shadow);
     margin-bottom: 8px;
-    transition: background 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+    transition: background 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease, backdrop-filter 0.2s ease;
 }
 
 .favorite-item:hover .squircle-icon {
-    background: var(--bg-card-hover);
+    background: var(--tile-hover-bg, var(--bg-card-hover));
     border-color: var(--border-card-hover);
     box-shadow: var(--squircle-hover-shadow);
 }
@@ -294,6 +296,7 @@ body.has-wallpaper .glass-card {
     width: 32px;
     height: 32px;
     object-fit: contain;
+    border-radius: 6px;
 }
 
 .favorite-label {
@@ -587,6 +590,83 @@ body.has-wallpaper .glass-card {
     gap: 2px;
 }
 
+.drawer-section-header-row {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.slider-value-badge {
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+    background: rgba(0, 122, 255, 0.14);
+    border: 1px solid rgba(0, 122, 255, 0.28);
+    padding: 3px 9px;
+    border-radius: 9999px;
+    flex-shrink: 0;
+}
+
+.opacity-slider-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border-radius: 12px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-card);
+}
+
+.glass-range-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 9999px;
+    outline: none;
+    cursor: pointer;
+    background: linear-gradient(
+        to right,
+        var(--accent) 0%,
+        var(--accent) var(--slider-pct, 45%),
+        rgba(120, 120, 128, 0.28) var(--slider-pct, 45%),
+        rgba(120, 120, 128, 0.28) 100%
+    );
+}
+
+.glass-range-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 2px solid var(--accent);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+    cursor: grab;
+    transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.glass-range-slider::-webkit-slider-thumb:hover {
+    transform: scale(1.12);
+    box-shadow: 0 3px 10px rgba(0, 122, 255, 0.35);
+}
+
+.glass-range-slider::-webkit-slider-thumb:active {
+    cursor: grabbing;
+    transform: scale(1.04);
+}
+
+.slider-endpoints {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+
 .drawer-section-header h4 {
     font-size: 14.5px;
     font-weight: 600;
@@ -808,9 +888,9 @@ body.has-wallpaper .glass-card {
 }
 
 .add-favorite-btn .squircle-icon {
-    border: 1.5px dashed var(--squircle-border);
+    border: 1.5px dashed var(--tile-border, var(--squircle-border));
     color: var(--text-secondary);
-    background: var(--squircle-bg);
+    background: var(--tile-bg, var(--squircle-bg));
 }
 
 .add-favorite-btn:hover .squircle-icon {

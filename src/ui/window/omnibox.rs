@@ -219,6 +219,12 @@ impl Inner {
                         self.header
                             .set_progress(split_view.estimated_load_progress());
                         self.header.set_bookmarked(self.is_bookmarked(&url));
+                        if let Some(menu) = self.app_menu.borrow().as_ref() {
+                            menu.set_zoom_text(&format!(
+                                "{}%",
+                                (split_view.zoom_level() * 100.0).round() as i32
+                            ));
+                        }
                         return;
                     }
                 }
@@ -301,7 +307,6 @@ impl Inner {
             self.refresh_shield_popover();
         }
         self.update_compat_banner();
-        self.sync_letterboxing_for_all_tabs();
     }
 
     pub(super) fn update_security_popover(&self, url: &str) {
@@ -463,43 +468,102 @@ impl Inner {
         }
     }
 
-    pub(super) fn set_zoom_for_tab(&self, tab: &Rc<BrowserTab>, zoom: f64) {
-        if let Some(view) = tab.view() {
-            view.set_zoom_level(zoom);
+    fn active_zoom_view(&self) -> Option<(webkit6::WebView, Option<Rc<BrowserTab>>)> {
+        if self.split.active.get() && self.split.focused.get() {
+            if let Some(ref view) = *self.split.web_view.borrow() {
+                return Some((view.clone(), None));
+            }
         }
+        let tab = self.current_tab()?;
+        let view = tab.view()?;
+        Some((view, Some(tab)))
+    }
+
+    fn apply_zoom_to_active(&self, zoom: f64) {
+        let Some((view, tab_opt)) = self.active_zoom_view() else {
+            return;
+        };
+        let clamped = (zoom.clamp(0.3, 3.0) * 100.0).round() / 100.0;
+        view.set_zoom_level(clamped);
         if let Some(menu) = self.app_menu.borrow().as_ref() {
-            menu.set_zoom_text(&format!("{}%", (zoom * 100.0).round() as i32));
+            menu.set_zoom_text(&format!("{}%", (clamped * 100.0).round() as i32));
         }
-        let url = tab.logical_url();
+        let url = tab_opt
+            .as_ref()
+            .map(|t| t.logical_url())
+            .or_else(|| view.uri().map(|u| BrowserEngine::logical_url(&u)))
+            .unwrap_or_default();
+        let is_priv = tab_opt.as_ref().is_some_and(|t| t.is_private) || self.is_private_mode.get();
         let domain = FaviconManager::extract_domain(&url);
-        if !domain.is_empty()
-            && !BrowserEngine::is_internal_uri(&url)
-            && !tab.is_private
-            && !self.is_private_mode.get()
+        if !domain.is_empty() && !BrowserEngine::is_internal_uri(&url) && !is_priv {
+            self.persist_domain_zoom(&domain, clamped);
+        }
+    }
+
+    pub(crate) fn apply_expected_zoom_for_url(
+        &self,
+        tab_id: u64,
+        view: &webkit6::WebView,
+        logical_url: &str,
+    ) {
+        let target = if BrowserEngine::is_internal_uri(logical_url)
+            || logical_url.is_empty()
+            || logical_url == "about:blank"
         {
-            self.persist_domain_zoom(&domain, zoom);
+            1.0
+        } else {
+            let domain = FaviconManager::extract_domain(logical_url).to_ascii_lowercase();
+            self.library
+                .domain_zooms
+                .borrow()
+                .get(&domain)
+                .copied()
+                .unwrap_or_else(|| self.prefs.default_zoom.get())
+        };
+
+        if (view.zoom_level() - target).abs() > 0.005 {
+            self.suppress_zoom_persist.set(true);
+            view.set_zoom_level(target);
+            self.suppress_zoom_persist.set(false);
+        }
+        if let Some(curr) = self.current_tab() {
+            if curr.id == tab_id {
+                if let Some(menu) = self.app_menu.borrow().as_ref() {
+                    menu.set_zoom_text(&format!("{}%", (target * 100.0).round() as i32));
+                }
+            }
         }
     }
 
     pub(super) fn zoom_in(self: &Rc<Self>) {
-        if let Some(tab) = self.current_tab() {
-            let current = tab.view().map(|v| v.zoom_level()).unwrap_or(1.0);
-            let next = (current + 0.1).min(3.0);
-            self.set_zoom_for_tab(&tab, next);
+        if let Some((view, _)) = self.active_zoom_view() {
+            let current = view.zoom_level();
+            let next = ((current + 0.1).min(3.0) * 100.0).round() / 100.0;
+            self.apply_zoom_to_active(next);
         }
     }
 
     pub(super) fn zoom_out(self: &Rc<Self>) {
-        if let Some(tab) = self.current_tab() {
-            let current = tab.view().map(|v| v.zoom_level()).unwrap_or(1.0);
-            let next = (current - 0.1).max(0.3);
-            self.set_zoom_for_tab(&tab, next);
+        if let Some((view, _)) = self.active_zoom_view() {
+            let current = view.zoom_level();
+            let next = ((current - 0.1).max(0.3) * 100.0).round() / 100.0;
+            self.apply_zoom_to_active(next);
         }
     }
 
     pub(super) fn zoom_reset(self: &Rc<Self>) {
-        if let Some(tab) = self.current_tab() {
-            self.set_zoom_for_tab(&tab, 1.0);
+        if let Some((view, tab_opt)) = self.active_zoom_view() {
+            let url = tab_opt
+                .as_ref()
+                .map(|t| t.logical_url())
+                .or_else(|| view.uri().map(|u| BrowserEngine::logical_url(&u)))
+                .unwrap_or_default();
+            let target = if BrowserEngine::is_internal_uri(&url) || url.is_empty() {
+                1.0
+            } else {
+                self.prefs.default_zoom.get()
+            };
+            self.apply_zoom_to_active(target);
         }
     }
 

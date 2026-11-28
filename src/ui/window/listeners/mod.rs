@@ -118,6 +118,12 @@ fn apply_initial_settings(inner: &Rc<Inner>) {
     if let Some(ask) = get_s("ask_download_location") {
         inner.download_manager.set_ask_destination(ask == "true");
     }
+    if let Some(zoom_str) = get_s("default_zoom") {
+        if let Ok(zoom_num) = zoom_str.parse::<f64>() {
+            let z = (zoom_num.clamp(30.0, 300.0) / 100.0 * 100.0).round() / 100.0;
+            inner.prefs.default_zoom.set(z);
+        }
+    }
 
     // Apply WebKit engine settings
     {

@@ -364,10 +364,33 @@ impl Inner {
             }
             "default_zoom" => {
                 if let Ok(zoom_num) = value.parse::<f64>() {
-                    let zoom_level = zoom_num / 100.0;
+                    let zoom_level = (zoom_num.clamp(30.0, 300.0) / 100.0 * 100.0).round() / 100.0;
+                    self.prefs.default_zoom.set(zoom_level);
                     if let Some(tab) = self.current_tab() {
-                        if let Some(view) = tab.view() {
-                            view.set_zoom_level(zoom_level);
+                        let url = tab.logical_url();
+                        if !crate::browser::BrowserEngine::is_internal_uri(&url) {
+                            let domain_lower =
+                                crate::browser::favicon::FaviconManager::extract_domain(&url)
+                                    .to_ascii_lowercase();
+                            let has_override = !domain_lower.is_empty()
+                                && self
+                                    .library
+                                    .domain_zooms
+                                    .borrow()
+                                    .contains_key(&domain_lower);
+                            if !has_override {
+                                if let Some(view) = tab.view() {
+                                    self.suppress_zoom_persist.set(true);
+                                    view.set_zoom_level(zoom_level);
+                                    self.suppress_zoom_persist.set(false);
+                                    if let Some(menu) = self.app_menu.borrow().as_ref() {
+                                        menu.set_zoom_text(&format!(
+                                            "{}%",
+                                            (zoom_level * 100.0).round() as i32
+                                        ));
+                                    }
+                                }
+                            }
                         }
                     }
                 }

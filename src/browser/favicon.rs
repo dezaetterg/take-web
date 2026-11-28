@@ -116,12 +116,21 @@ impl FaviconManager {
     }
 
     pub fn save_texture(&self, domain: &str, texture: &gdk::Texture) {
+        self.save_texture_with_callback(domain, texture, None::<fn()>);
+    }
+
+    pub fn save_texture_with_callback<F: FnOnce() + 'static>(
+        &self,
+        domain: &str,
+        texture: &gdk::Texture,
+        on_saved: Option<F>,
+    ) {
         let Some(d) = Self::sanitize_domain_key(domain) else {
             return;
         };
         self.insert_cache_bounded(d.clone(), texture.clone());
         let file_path = self.dir.join(format!("{}.png", d));
-        if file_path.exists() {
+        if std::fs::metadata(&file_path).is_ok_and(|m| m.len() > 0) {
             return;
         }
         let width = texture.width();
@@ -144,6 +153,15 @@ impl FaviconManager {
         let mut pixels = vec![0u8; total];
         texture.download(&mut pixels, stride);
 
+        let (tx, rx) = crate::browser::async_util::oneshot::channel::<bool>();
+        if let Some(cb) = on_saved {
+            glib::spawn_future_local(async move {
+                if matches!(rx.await, Ok(true)) {
+                    cb();
+                }
+            });
+        }
+
         let saving_ref = Arc::clone(&self.saving);
         let dir = self.dir.clone();
         let domain_key = d.clone();
@@ -159,8 +177,11 @@ impl FaviconManager {
                     &bytes,
                     stride,
                 );
+                let mut saved_ok = false;
                 if mem_tex.save_to_png(&tmp_path).is_ok() {
-                    if fs::rename(&tmp_path, &file_path).is_err() {
+                    if fs::rename(&tmp_path, &file_path).is_ok() {
+                        saved_ok = true;
+                    } else {
                         let _ = fs::remove_file(&tmp_path);
                     }
                 } else {
@@ -169,6 +190,7 @@ impl FaviconManager {
                 if let Ok(mut saving) = saving_ref.lock() {
                     saving.remove(&domain_key);
                 }
+                let _ = tx.send(saved_ok);
             });
         if spawned.is_err() {
             if let Ok(mut saving) = self.saving.lock() {

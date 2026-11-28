@@ -324,6 +324,82 @@ function initCustomization() {
         });
     }
 
+    // --- Tile Transparency Slider (Light & Dark Themes) ---
+    const transparencySlider = document.getElementById('tile-transparency-slider');
+    const transparencyValue = document.getElementById('tile-transparency-value');
+
+    function isLightThemeActive() {
+        const attr = document.documentElement.getAttribute('data-theme');
+        if (attr === 'light') return true;
+        if (attr === 'dark') return false;
+        return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+    }
+
+    function applyTileTransparency(rawPct) {
+        const parsed = Number.parseInt(rawPct, 10);
+        const pct = Number.isFinite(parsed) ? Math.min(100, Math.max(0, parsed)) : 45;
+        const t = pct / 100;
+        const rootStyle = document.documentElement.style;
+        const isLight = isLightThemeActive();
+
+        let bg;
+        let hoverBg;
+        let border;
+        if (isLight) {
+            const bgAlpha = (1.0 - 0.78 * t).toFixed(3);
+            const hoverAlpha = Math.min(1.0, (1.0 - 0.78 * t) + 0.14).toFixed(3);
+            bg = `rgba(255, 255, 255, ${bgAlpha})`;
+            hoverBg = `rgba(255, 255, 255, ${hoverAlpha})`;
+            border = pct === 0
+                ? 'rgba(0, 0, 0, 0.08)'
+                : `rgba(255, 255, 255, ${(0.28 + 0.32 * t).toFixed(2)})`;
+        } else {
+            const bgAlpha = (0.96 - 0.84 * t).toFixed(3);
+            const hoverAlpha = Math.min(1.0, (0.96 - 0.84 * t) + 0.12).toFixed(3);
+            bg = `rgba(30, 34, 44, ${bgAlpha})`;
+            hoverBg = `rgba(42, 47, 60, ${hoverAlpha})`;
+            border = pct === 0
+                ? 'rgba(255, 255, 255, 0.10)'
+                : `rgba(255, 255, 255, ${(0.10 + 0.12 * t).toFixed(2)})`;
+        }
+
+        const blur = pct === 0 ? 'none' : `blur(${Math.round(6 + 16 * t)}px)`;
+        rootStyle.setProperty('--tile-bg', bg);
+        rootStyle.setProperty('--tile-hover-bg', hoverBg);
+        rootStyle.setProperty('--tile-border', border);
+        rootStyle.setProperty('--tile-blur', blur);
+        rootStyle.setProperty('--slider-pct', `${pct}%`);
+
+        if (transparencySlider && transparencySlider.value !== String(pct)) {
+            transparencySlider.value = String(pct);
+        }
+        if (transparencyValue) {
+            transparencyValue.textContent = `${pct}%`;
+        }
+        try {
+            localStorage.setItem('takeweb_tile_transparency', String(pct));
+        } catch (_) {}
+    }
+
+    const savedTransparency = localStorage.getItem('takeweb_tile_transparency');
+    applyTileTransparency(savedTransparency === null ? 45 : savedTransparency);
+
+    if (transparencySlider) {
+        const onSliderChange = () => applyTileTransparency(transparencySlider.value);
+        transparencySlider.addEventListener('input', onSliderChange);
+        transparencySlider.addEventListener('change', onSliderChange);
+    }
+
+    new MutationObserver((mutations) => {
+        for (const m of mutations) {
+            if (m.attributeName === 'data-theme') {
+                const cur = localStorage.getItem('takeweb_tile_transparency');
+                applyTileTransparency(cur === null ? 45 : cur);
+                break;
+            }
+        }
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
     // --- Section Toggles (Firefox Style) ---
     const sections = [
         { id: 'section-favorites', toggleId: 'toggle-favorites', key: 'takeweb_show_favorites' },
@@ -426,6 +502,15 @@ function renderFavorites(favorites) {
         });
         a.appendChild(delBtn);
 
+        const createMonogram = () => {
+            const icon = document.createElement('div');
+            icon.className = 'squircle-icon';
+            icon.textContent = (fav.title || '?').trim().charAt(0).toUpperCase();
+            icon.style.fontSize = '26px';
+            icon.style.fontWeight = '600';
+            return icon;
+        };
+
         const known = window.__favoriteIcons
             ? (window.__favoriteIcons[normalizeUrl(fav.url)] || window.__favoriteIcons[getDomainKey(fav.url)])
             : null;
@@ -434,13 +519,20 @@ function renderFavorites(favorites) {
             temp.innerHTML = known;
             const iconNode = temp.firstElementChild;
             if (iconNode) a.appendChild(iconNode);
-        } else {
+        } else if (fav.favicon_url) {
             const icon = document.createElement('div');
             icon.className = 'squircle-icon';
-            icon.textContent = (fav.title || '?').trim().charAt(0).toUpperCase();
-            icon.style.fontSize = '26px';
-            icon.style.fontWeight = '600';
+            const img = document.createElement('img');
+            img.src = fav.favicon_url;
+            img.alt = '';
+            img.decoding = 'async';
+            img.onerror = () => {
+                icon.replaceWith(createMonogram());
+            };
+            icon.appendChild(img);
             a.appendChild(icon);
+        } else {
+            a.appendChild(createMonogram());
         }
 
         const label = document.createElement('span');

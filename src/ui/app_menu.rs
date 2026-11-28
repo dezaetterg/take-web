@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Button, Image, Label, Orientation, Popover, Separator};
+use gtk4::{
+    Box as GtkBox, Button, Image, Label, Orientation, PolicyType, Popover, ScrolledWindow,
+    Separator,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMenuAction {
@@ -60,12 +63,12 @@ impl AppMenu {
         });
         popover.add_controller(key_ctrl);
 
-        let root = GtkBox::new(Orientation::Vertical, 2);
-        root.set_size_request(280, -1);
-        root.set_margin_top(8);
-        root.set_margin_bottom(8);
-        root.set_margin_start(8);
-        root.set_margin_end(8);
+        let root = GtkBox::new(Orientation::Vertical, 1);
+        root.set_size_request(268, -1);
+        root.set_margin_top(4);
+        root.set_margin_bottom(4);
+        root.set_margin_start(6);
+        root.set_margin_end(6);
 
         // Section 1: Tabs & Windows
         root.append(&Self::menu_item(
@@ -223,7 +226,15 @@ impl AppMenu {
             &popover,
         ));
 
-        popover.set_child(Some(&root));
+        let scrolled = ScrolledWindow::builder()
+            .hscrollbar_policy(PolicyType::Never)
+            .vscrollbar_policy(PolicyType::Automatic)
+            .propagate_natural_width(true)
+            .propagate_natural_height(true)
+            .max_content_height(540)
+            .child(&root)
+            .build();
+        popover.set_child(Some(&scrolled));
 
         Rc::new(Self {
             popover,
@@ -233,8 +244,8 @@ impl AppMenu {
 
     fn separator() -> Separator {
         let sep = Separator::new(Orientation::Horizontal);
-        sep.set_margin_top(4);
-        sep.set_margin_bottom(4);
+        sep.set_margin_top(2);
+        sep.set_margin_bottom(2);
         sep.add_css_class("take-menu-separator");
         sep
     }
@@ -289,10 +300,10 @@ impl AppMenu {
     fn zoom_row(on_action: &AppMenuCallback, popover: &Popover) -> (GtkBox, Label) {
         let root = GtkBox::new(Orientation::Horizontal, 6);
         root.add_css_class("take-menu-zoom-row");
-        root.set_margin_start(8);
-        root.set_margin_end(8);
-        root.set_margin_top(3);
-        root.set_margin_bottom(3);
+        root.set_margin_start(6);
+        root.set_margin_end(6);
+        root.set_margin_top(1);
+        root.set_margin_bottom(1);
 
         let title = Label::builder()
             .label(crate::i18n::tr("menu.zoom"))

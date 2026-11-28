@@ -309,12 +309,18 @@ impl Inner {
         self.switching_group.set(false);
 
         if !views_to_terminate.is_empty() {
+            let weak = Rc::downgrade(self);
             glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
                 for view in views_to_terminate {
                     view.terminate_web_process();
                 }
                 crate::browser::performance::trim_process_memory();
+                if let Some(this) = weak.upgrade() {
+                    this.schedule_webprocess_reclaim_inner(true);
+                }
             });
+        } else {
+            self.schedule_webprocess_reclaim_inner(true);
         }
 
         self.engine.borrow().wipe_ephemeral_network();

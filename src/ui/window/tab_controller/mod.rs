@@ -103,26 +103,13 @@ impl Inner {
         target_view: &adw::TabView,
         was_open: bool,
     ) {
-        let old_overview = self.tab_overview.borrow().clone();
-        if old_overview.is_open() {
-            old_overview.set_open(false);
+        let overview = self.tab_overview.borrow().clone();
+        if was_open && overview.is_open() {
+            overview.set_open(false);
         }
-        old_overview.set_child(None::<&gtk4::Widget>);
-        old_overview.set_view(None::<&adw::TabView>);
-
-        let new_overview = adw::TabOverview::new();
-        new_overview.set_view(Some(target_view));
-        new_overview.set_enable_search(true);
-        new_overview.set_enable_new_tab(false);
-        new_overview.set_child(Some(&self.toolbar_view));
-        new_overview.add_css_class("take-tab-overview");
-
-        self.wire_tab_overview_signals(&new_overview);
-        self.overview_overlay.set_child(Some(&new_overview));
-        *self.tab_overview.borrow_mut() = new_overview.clone();
-
+        overview.set_view(Some(target_view));
         if was_open && target_view.n_pages() > 0 {
-            new_overview.set_open(true);
+            overview.set_open(true);
         }
     }
 

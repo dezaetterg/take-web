@@ -373,6 +373,28 @@ impl BrowserTab {
         }
     }
 
+    /// Accumulates fine-grained touchpad scroll deltas while letting discrete wheel ticks
+    /// (`|dy| >= 1.0`) step immediately once per gesture notch.
+    pub fn accumulate_ctrl_scroll_step(accum: f64, dy: f64) -> (f64, i32) {
+        if dy == 0.0 {
+            return (accum, 0);
+        }
+        const STEP_THRESHOLD: f64 = 0.8;
+        let base = if accum != 0.0 && accum.signum() != dy.signum() {
+            0.0
+        } else {
+            accum
+        };
+        let next = base + dy;
+        if next <= -STEP_THRESHOLD {
+            (0.0, -1)
+        } else if next >= STEP_THRESHOLD {
+            (0.0, 1)
+        } else {
+            (next, 0)
+        }
+    }
+
     pub fn attach_ctrl_scroll_zoom(web_view: &WebView) {
         if web_view.has_css_class("take-ctrl-zoom-ready") {
             return;
@@ -382,6 +404,8 @@ impl BrowserTab {
         let scroll = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
         scroll.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let view_weak = web_view.downgrade();
+        let accum = Rc::new(Cell::new(0.0_f64));
+        let accum_scroll = Rc::clone(&accum);
         scroll.connect_scroll(move |ctrl, _dx, dy| {
             if !ctrl
                 .current_event_state()
@@ -389,12 +413,20 @@ impl BrowserTab {
             {
                 return glib::Propagation::Proceed;
             }
-            if let Some(view) = view_weak.upgrade() {
-                if let Some(next_zoom) = Self::compute_next_zoom(view.zoom_level(), dy) {
-                    view.set_zoom_level(next_zoom);
+            let (next_accum, step) = Self::accumulate_ctrl_scroll_step(accum_scroll.get(), dy);
+            accum_scroll.set(next_accum);
+            if step != 0 {
+                if let Some(view) = view_weak.upgrade() {
+                    if let Some(next_zoom) = Self::compute_next_zoom(view.zoom_level(), step as f64)
+                    {
+                        view.set_zoom_level(next_zoom);
+                    }
                 }
             }
             glib::Propagation::Stop
+        });
+        scroll.connect_scroll_end(move |_| {
+            accum.set(0.0);
         });
         web_view.add_controller(scroll);
     }
@@ -896,6 +928,29 @@ mod tests {
         assert_eq!(BrowserTab::compute_next_zoom(3.0, -1.0), Some(3.0));
         assert_eq!(BrowserTab::compute_next_zoom(0.3, 1.0), Some(0.3));
         assert_eq!(BrowserTab::compute_next_zoom(1.0, 0.0), None);
+    }
+
+    #[test]
+    fn test_accumulate_ctrl_scroll_step() {
+        // Discrete wheel ticks cross 0.8 immediately
+        assert_eq!(
+            BrowserTab::accumulate_ctrl_scroll_step(0.0, -1.0),
+            (0.0, -1)
+        );
+        assert_eq!(BrowserTab::accumulate_ctrl_scroll_step(0.0, 1.0), (0.0, 1));
+
+        // High-precision touchpad deltas accumulate cleanly until 0.8
+        let (a1, s1) = BrowserTab::accumulate_ctrl_scroll_step(0.0, -0.25);
+        assert_eq!(s1, 0);
+        let (a2, s2) = BrowserTab::accumulate_ctrl_scroll_step(a1, -0.35);
+        assert_eq!(s2, 0);
+        let (a3, s3) = BrowserTab::accumulate_ctrl_scroll_step(a2, -0.30);
+        assert_eq!((a3, s3), (0.0, -1));
+
+        // Reversing direction resets prior accumulator
+        let (rev_a, rev_s) = BrowserTab::accumulate_ctrl_scroll_step(-0.5, 0.2);
+        assert!(rev_a > 0.0);
+        assert_eq!(rev_s, 0);
     }
 
     #[test]
