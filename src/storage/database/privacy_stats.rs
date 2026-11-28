@@ -21,7 +21,7 @@ impl BrowserDatabase {
             "#,
             params![domain, rule, now, count as i64],
         )?;
-        // Prevent unbounded DB table growth (M7) by pruning older tracker records beyond 5000 entries
+        // Prevent unbounded DB table growth by pruning older tracker records beyond 5000 entries.
         self.conn.execute(
             r#"
             DELETE FROM tracker_stats WHERE domain IN (

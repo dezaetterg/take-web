@@ -365,7 +365,7 @@ impl BrowserEngine {
                 if let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) {
                     let msg_token = obj.get("token").and_then(|t| t.as_str()).unwrap_or("");
                     if msg_token.is_empty() || msg_token != token_clone.as_str() {
-                        log::warn!("SECURITY ALERT: Blocked unauthorized settingsChange IPC message (invalid or missing session token)!");
+                        log::warn!("Blocked unauthorized settingsChange IPC message (invalid or missing session token)");
                         return;
                     }
                     if let (Some(k), Some(v)) = (
@@ -446,7 +446,7 @@ impl BrowserEngine {
                 if let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) {
                     let msg_token = obj.get("token").and_then(|t| t.as_str()).unwrap_or("");
                     if msg_token.is_empty() || msg_token != token_clone.as_str() {
-                        log::warn!("SECURITY ALERT: Blocked unauthorized takeAction IPC message (invalid or missing action token)!");
+                        log::warn!("Blocked unauthorized takeAction IPC message (invalid or missing action token)");
                         return;
                     }
                     cb(json_str);
@@ -510,18 +510,35 @@ impl BrowserEngine {
         )
     }
 
-    pub(super) fn register_console_interceptor_handlers(ucm: &UserContentManager) {
+    pub(super) fn register_console_interceptor_handlers(ucm: &UserContentManager, test_mode: bool) {
         ucm.register_script_message_handler("consoleMessage", None);
         ucm.register_script_message_handler("testRunner", None);
 
-        fn process_console_message(value: &webkit6::javascriptcore::Value) {
+        let process_console_message = move |value: &webkit6::javascriptcore::Value| {
+            use std::io::Write;
+            use std::sync::atomic::{AtomicBool, Ordering};
+            static TEST_EXIT_SCHEDULED: AtomicBool = AtomicBool::new(false);
+
             let raw = value.to_str();
             let text = raw.as_str();
             if let Some(json_payload) = text.strip_prefix("TEST_RESULT: ") {
                 log::info!("TEST_RESULT: {}", json_payload);
                 println!("TEST_RESULT: {}", json_payload);
+                let _ = std::io::stdout().flush();
+                if test_mode && !TEST_EXIT_SCHEDULED.swap(true, Ordering::SeqCst) {
+                    let all_passed = serde_json::from_str::<serde_json::Value>(json_payload)
+                        .ok()
+                        .and_then(|v| v.get("all_passed").and_then(|b| b.as_bool()))
+                        .unwrap_or(false);
+                    glib::timeout_add_local_once(
+                        std::time::Duration::from_millis(100),
+                        move || {
+                            std::process::exit(if all_passed { 0 } else { 1 });
+                        },
+                    );
+                }
             }
-        }
+        };
 
         ucm.connect_script_message_received(Some("consoleMessage"), move |_, val| {
             process_console_message(val);

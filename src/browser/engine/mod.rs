@@ -280,7 +280,7 @@ impl BrowserEngine {
                 &private_work_user_content_manager,
                 &private_hardened_user_content_manager,
             ] {
-                Self::register_console_interceptor_handlers(ucm);
+                Self::register_console_interceptor_handlers(ucm, test_mode);
             }
         } else {
             log::info!("engine: test_mode is OFF, skipping console interceptor");

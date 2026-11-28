@@ -38,8 +38,6 @@ impl BrowserDatabase {
 
     pub fn clear_history(&self) -> Result<()> {
         self.conn.execute("DELETE FROM history", [])?;
-        self.conn
-            .execute("DELETE FROM omnibox_fts WHERE item_type = 'history'", [])?;
         Ok(())
     }
 

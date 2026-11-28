@@ -56,10 +56,32 @@ pub struct GroupEntry {
     pub tab_count: usize,
 }
 
+struct TabRowState {
+    title: String,
+    has_selected: bool,
+    is_loading: bool,
+    is_pinned: bool,
+    duplicate_count: usize,
+    icon: Option<gtk4::gio::Icon>,
+}
+
+struct TabRowHandle {
+    row: GtkBox,
+    spinner: Spinner,
+    icon_image: Image,
+    title_label: Label,
+    duplicate_badge: Label,
+    pin_icon: Image,
+    close_button: Button,
+    pages: Rc<RefCell<Vec<adw::TabPage>>>,
+    state: RefCell<TabRowState>,
+}
+
 #[derive(Clone)]
 pub struct BrowserSidebar {
     pub container: ScrolledWindow,
     tabs_box: GtkBox,
+    tab_rows: Rc<RefCell<Vec<TabRowHandle>>>,
     tabs_label: Label,
     private_box: GtkBox,
     groups_section: GtkBox,
@@ -145,6 +167,7 @@ impl BrowserSidebar {
         Self {
             container,
             tabs_box,
+            tab_rows: Rc::new(RefCell::new(Vec::new())),
             tabs_label,
             private_box,
             groups_section,
@@ -243,9 +266,23 @@ impl BrowserSidebar {
             .build()
     }
 
-    pub fn render_tabs(&self, entries: &[TabEntry]) {
-        Self::clear(&self.tabs_box);
+    fn icons_equal(a: Option<&gtk4::gio::Icon>, b: Option<&gtk4::gio::Icon>) -> bool {
+        use gtk4::gio::prelude::IconExt;
+        match (a, b) {
+            (Some(ia), Some(ib)) => ia.equal(Some(ib)),
+            (None, None) => true,
+            _ => false,
+        }
+    }
 
+    fn apply_tab_icon(image: &Image, icon: Option<&gtk4::gio::Icon>) {
+        match icon {
+            Some(gicon) => image.set_from_gicon(gicon),
+            None => image.set_icon_name(Some("web-browser-symbolic")),
+        }
+    }
+
+    pub fn render_tabs(&self, entries: &[TabEntry]) {
         struct GroupedTab {
             title: String,
             url: String,
@@ -284,9 +321,82 @@ impl BrowserSidebar {
             }
         }
 
+        let mut rows = self.tab_rows.borrow_mut();
+        let can_update_in_place = rows.len() == groups.len()
+            && rows
+                .iter()
+                .zip(groups.iter())
+                .all(|(h, g)| h.pages.borrow().first() == g.pages.first());
+
+        if can_update_in_place {
+            for (handle, group) in rows.iter().zip(groups) {
+                let duplicate_count = group.pages.len();
+                let is_duplicate = duplicate_count > 1;
+                *handle.pages.borrow_mut() = group.pages;
+
+                let mut prev = handle.state.borrow_mut();
+                if prev.has_selected != group.has_selected {
+                    if group.has_selected {
+                        handle.row.add_css_class("active");
+                    } else {
+                        handle.row.remove_css_class("active");
+                    }
+                    prev.has_selected = group.has_selected;
+                }
+
+                if prev.title != group.title {
+                    handle.title_label.set_text(&group.title);
+                    prev.title = group.title;
+                }
+
+                if prev.is_loading != group.is_loading {
+                    handle.spinner.set_spinning(group.is_loading);
+                    handle.spinner.set_visible(group.is_loading);
+                    handle.icon_image.set_visible(!group.is_loading);
+                    prev.is_loading = group.is_loading;
+                }
+
+                if !Self::icons_equal(prev.icon.as_ref(), group.icon.as_ref()) {
+                    Self::apply_tab_icon(&handle.icon_image, group.icon.as_ref());
+                    prev.icon = group.icon;
+                }
+
+                if prev.duplicate_count != duplicate_count {
+                    handle.duplicate_badge.set_visible(is_duplicate);
+                    if is_duplicate {
+                        let count_str = duplicate_count.to_string();
+                        handle.duplicate_badge.set_text(&count_str);
+                        handle
+                            .duplicate_badge
+                            .set_tooltip_text(Some(&crate::i18n::tr_fmt(
+                                "sidebar.duplicate_tabs_count",
+                                &[("count", &count_str)],
+                            )));
+                    }
+                    let close_tooltip = if is_duplicate {
+                        crate::i18n::tr("sidebar.close_duplicate_tab")
+                    } else {
+                        crate::i18n::tr("tab.close")
+                    };
+                    handle.close_button.set_tooltip_text(Some(close_tooltip));
+                    prev.duplicate_count = duplicate_count;
+                }
+
+                if prev.is_pinned != group.is_pinned {
+                    handle.pin_icon.set_visible(group.is_pinned);
+                    prev.is_pinned = group.is_pinned;
+                }
+            }
+            return;
+        }
+
+        Self::clear(&self.tabs_box);
+        rows.clear();
+
         for group in groups {
-            let is_duplicate = group.pages.len() > 1;
-            let first_page = group.pages[0].clone();
+            let duplicate_count = group.pages.len();
+            let is_duplicate = duplicate_count > 1;
+            let pages_rc = Rc::new(RefCell::new(group.pages));
 
             let row = GtkBox::new(Orientation::Horizontal, 8);
             row.add_css_class("take-sidebar-item");
@@ -297,19 +407,19 @@ impl BrowserSidebar {
             let content = GtkBox::new(Orientation::Horizontal, 8);
             content.set_hexpand(true);
 
-            if group.is_loading {
-                let spinner = Spinner::new();
-                spinner.set_spinning(true);
-                spinner.add_css_class("take-row-icon");
-                content.append(&spinner);
-            } else {
-                let icon = match &group.icon {
-                    Some(gicon) => Image::from_gicon(gicon),
-                    None => Image::from_icon_name("web-browser-symbolic"),
-                };
-                icon.add_css_class("take-row-icon");
-                content.append(&icon);
-            }
+            let spinner = Spinner::new();
+            spinner.add_css_class("take-row-icon");
+            spinner.set_spinning(group.is_loading);
+            spinner.set_visible(group.is_loading);
+            content.append(&spinner);
+
+            let icon_image = match &group.icon {
+                Some(gicon) => Image::from_gicon(gicon),
+                None => Image::from_icon_name("web-browser-symbolic"),
+            };
+            icon_image.add_css_class("take-row-icon");
+            icon_image.set_visible(!group.is_loading);
+            content.append(&icon_image);
 
             let title_label = Label::new(Some(&group.title));
             title_label.set_xalign(0.0);
@@ -317,55 +427,63 @@ impl BrowserSidebar {
             title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
             content.append(&title_label);
 
+            let duplicate_badge = Label::new(None);
+            duplicate_badge.add_css_class("take-duplicate-badge");
             if is_duplicate {
-                let counter = Label::new(Some(&group.pages.len().to_string()));
-                counter.add_css_class("take-duplicate-badge");
-                let count_str = group.pages.len().to_string();
-                counter.set_tooltip_text(Some(&crate::i18n::tr_fmt(
+                let count_str = duplicate_count.to_string();
+                duplicate_badge.set_text(&count_str);
+                duplicate_badge.set_tooltip_text(Some(&crate::i18n::tr_fmt(
                     "sidebar.duplicate_tabs_count",
                     &[("count", &count_str)],
                 )));
-                content.append(&counter);
+                duplicate_badge.set_visible(true);
+            } else {
+                duplicate_badge.set_visible(false);
             }
+            content.append(&duplicate_badge);
 
-            if group.is_pinned {
-                let pin = Image::from_icon_name("view-pin-symbolic");
-                pin.add_css_class("take-pin-mark");
-                content.append(&pin);
-            }
+            let pin_icon = Image::from_icon_name("view-pin-symbolic");
+            pin_icon.add_css_class("take-pin-mark");
+            pin_icon.set_visible(group.is_pinned);
+            content.append(&pin_icon);
 
             let click = GestureClick::new();
             click.set_button(0);
             let handler = self.handler.clone();
             let parent = self.container.clone();
             let row_for_click = row.clone();
-            let pages = group.pages.clone();
-            let context_page = first_page.clone();
+            let pages_click = Rc::clone(&pages_rc);
 
-            click.connect_pressed(move |gesture, _, _, _| match gesture.current_button() {
-                1 => {
-                    if pages.len() > 1 {
-                        Self::dispatch(&handler, SidebarAction::CycleTabGroup(pages.clone()));
-                    } else {
-                        Self::dispatch(&handler, SidebarAction::SelectTab(pages[0].clone()));
-                    }
+            click.connect_pressed(move |gesture, _, _, _| {
+                let pages = pages_click.borrow().clone();
+                if pages.is_empty() {
+                    return;
                 }
-                2 => {
-                    if pages.len() > 1 {
-                        Self::dispatch(&handler, SidebarAction::CloseDuplicateTab(pages.clone()));
-                    } else {
-                        Self::dispatch(&handler, SidebarAction::CloseTab(pages[0].clone()));
+                match gesture.current_button() {
+                    1 => {
+                        if pages.len() > 1 {
+                            Self::dispatch(&handler, SidebarAction::CycleTabGroup(pages));
+                        } else {
+                            Self::dispatch(&handler, SidebarAction::SelectTab(pages[0].clone()));
+                        }
                     }
-                }
-                3 => {
-                    if let Some(rect) = Self::anchor_rect(&row_for_click, &parent) {
-                        Self::dispatch(
-                            &handler,
-                            SidebarAction::TabContextMenu(context_page.clone(), rect),
-                        );
+                    2 => {
+                        if pages.len() > 1 {
+                            Self::dispatch(&handler, SidebarAction::CloseDuplicateTab(pages));
+                        } else {
+                            Self::dispatch(&handler, SidebarAction::CloseTab(pages[0].clone()));
+                        }
                     }
+                    3 => {
+                        if let Some(rect) = Self::anchor_rect(&row_for_click, &parent) {
+                            Self::dispatch(
+                                &handler,
+                                SidebarAction::TabContextMenu(pages[0].clone(), rect),
+                            );
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
             });
             content.add_controller(click);
             row.append(&content);
@@ -375,22 +493,38 @@ impl BrowserSidebar {
             } else {
                 crate::i18n::tr("tab.close")
             };
-            let close = Self::row_action_button("window-close-symbolic", close_tooltip);
+            let close_button = Self::row_action_button("window-close-symbolic", close_tooltip);
             let handler = self.handler.clone();
-            let close_pages = group.pages.clone();
-            close.connect_clicked(move |_| {
-                if close_pages.len() > 1 {
-                    Self::dispatch(
-                        &handler,
-                        SidebarAction::CloseDuplicateTab(close_pages.clone()),
-                    );
-                } else {
-                    Self::dispatch(&handler, SidebarAction::CloseTab(close_pages[0].clone()));
+            let pages_close = Rc::clone(&pages_rc);
+            close_button.connect_clicked(move |_| {
+                let pages = pages_close.borrow().clone();
+                if pages.len() > 1 {
+                    Self::dispatch(&handler, SidebarAction::CloseDuplicateTab(pages));
+                } else if let Some(first) = pages.into_iter().next() {
+                    Self::dispatch(&handler, SidebarAction::CloseTab(first));
                 }
             });
-            row.append(&close);
+            row.append(&close_button);
 
             self.tabs_box.append(&row);
+            rows.push(TabRowHandle {
+                row,
+                spinner,
+                icon_image,
+                title_label,
+                duplicate_badge,
+                pin_icon,
+                close_button,
+                pages: pages_rc,
+                state: RefCell::new(TabRowState {
+                    title: group.title,
+                    has_selected: group.has_selected,
+                    is_loading: group.is_loading,
+                    is_pinned: group.is_pinned,
+                    duplicate_count,
+                    icon: group.icon,
+                }),
+            });
         }
     }
 

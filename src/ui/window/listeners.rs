@@ -159,7 +159,8 @@ pub(super) fn setup_window_listeners(
                                         })
                                         .collect();
                                     if !matched.is_empty() {
-                                        let (tx, rx) = tokio::sync::oneshot::channel();
+                                        let (tx, rx) =
+                                            crate::browser::async_util::oneshot::channel();
                                         let v_opt = view_opt.clone();
                                         glib::spawn_future_local(async move {
                                             if rx.await.is_ok() {
@@ -773,21 +774,19 @@ pub(super) fn setup_window_listeners(
             };
             let nonce = payload.get("nonce").and_then(|v| v.as_str()).unwrap_or("");
             if nonce.is_empty() {
-                log::warn!("SECURITY ALERT: Blocked takeTranslate IPC without tab nonce");
+                log::warn!("Blocked takeTranslate IPC without tab nonce");
                 return;
             }
             let verified_tab = {
                 let mut nonces = this.translator_nonces.borrow_mut();
                 nonces.retain(|_, weak| weak.strong_count() > 0);
-                nonces.get(nonce).and_then(|weak| weak.upgrade()).filter(|t| {
-                    this.tabs
-                        .borrow()
-                        .iter()
-                        .any(|live| Rc::ptr_eq(live, t))
-                })
+                nonces
+                    .get(nonce)
+                    .and_then(|weak| weak.upgrade())
+                    .filter(|t| this.tabs.borrow().iter().any(|live| Rc::ptr_eq(live, t)))
             };
             let Some(verified_tab) = verified_tab else {
-                log::warn!("SECURITY ALERT: Blocked takeTranslate IPC with unknown or stale tab nonce");
+                log::warn!("Blocked takeTranslate IPC with unknown or stale tab nonce");
                 return;
             };
             let msg_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -849,7 +848,7 @@ pub(super) fn setup_window_listeners(
                             .iter()
                             .all(|p| crate::browser::translator::find_model_spec(p).is_some())
                     {
-                        log::warn!("SECURITY ALERT: Blocked translateBatch with invalid pairs");
+                        log::warn!("Blocked translateBatch with invalid pairs");
                         return;
                     }
                     let texts: Vec<String> = payload
@@ -864,7 +863,7 @@ pub(super) fn setup_window_listeners(
                     let total_text_bytes: usize = texts.iter().map(|s| s.len()).sum();
                     if texts.is_empty() || texts.len() > 64 || total_text_bytes > 65_536 {
                         log::warn!(
-                            "SECURITY ALERT: Blocked translateBatch exceeding batch limits (count={}, bytes={})",
+                            "Blocked translateBatch exceeding batch limits (count={}, bytes={})",
                             texts.len(),
                             total_text_bytes
                         );
@@ -1127,9 +1126,9 @@ pub(super) fn setup_window_listeners(
 
                 if let Some(ref mpris) = *this.mpris_controller.borrow() {
                     let status = match event {
-                        "play" => mpris_server::PlaybackStatus::Playing,
-                        "pause" => mpris_server::PlaybackStatus::Paused,
-                        _ => mpris_server::PlaybackStatus::Stopped,
+                        "play" => crate::browser::mpris::PlaybackStatus::Playing,
+                        "pause" => crate::browser::mpris::PlaybackStatus::Paused,
+                        _ => crate::browser::mpris::PlaybackStatus::Stopped,
                     };
                     if is_private || this.is_private_mode.get() {
                         mpris.update_playback(status, "Private Media", "", "");

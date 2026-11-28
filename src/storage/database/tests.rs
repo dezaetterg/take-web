@@ -347,6 +347,16 @@ fn history_clear_and_search() -> Result<()> {
     let fts_after_clear = db.search_omnibox("first", 10)?;
     assert!(fts_after_clear.is_empty());
 
+    // Verify bookmark update (upsert) & delete keep external-content FTS5 in sync with zero stale rows
+    let bm_id = db.add_bookmark("Old Title", "https://fts-sync.example", None)?;
+    assert_eq!(db.search_omnibox("Old", 10)?.len(), 1);
+    let updated_id = db.add_bookmark("Renamed Alpha", "https://fts-sync.example", None)?;
+    assert_eq!(updated_id, bm_id);
+    assert!(db.search_omnibox("Old", 10)?.is_empty());
+    assert_eq!(db.search_omnibox("Renamed", 10)?.len(), 1);
+    db.delete_bookmark(bm_id)?;
+    assert!(db.search_omnibox("Renamed", 10)?.is_empty());
+
     Ok(())
 }
 

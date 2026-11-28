@@ -42,16 +42,23 @@ impl BrowserDatabase {
             let sql = r#"
                 SELECT title, url, item_type
                 FROM (
-                    SELECT title, url, item_type, rank,
+                    SELECT title, url, item_type, score,
                            ROW_NUMBER() OVER (
                                 PARTITION BY url
-                                ORDER BY (CASE WHEN item_type = 'bookmark' THEN 0 ELSE 1 END), rank
+                                ORDER BY (CASE WHEN item_type = 'bookmark' THEN 0 ELSE 1 END), score
                            ) as rn
-                    FROM omnibox_fts
-                    WHERE omnibox_fts MATCH ?1
+                    FROM (
+                        SELECT title, url, 'bookmark' AS item_type, bm25(bookmarks_fts) AS score
+                        FROM bookmarks_fts
+                        WHERE bookmarks_fts MATCH ?1
+                        UNION ALL
+                        SELECT title, url, 'history' AS item_type, bm25(history_fts) AS score
+                        FROM history_fts
+                        WHERE history_fts MATCH ?1
+                    )
                 )
                 WHERE rn = 1
-                ORDER BY (CASE WHEN item_type = 'bookmark' THEN 0 ELSE 1 END), rank
+                ORDER BY (CASE WHEN item_type = 'bookmark' THEN 0 ELSE 1 END), score
                 LIMIT ?2
             "#;
             if let Ok(mut stmt) = self.conn.prepare(sql) {

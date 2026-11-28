@@ -38,7 +38,7 @@ pub fn should_auto_update(cache_root: &Path, auto_update_enabled: bool) -> bool 
 async fn download_text(session: &soup::Session, url: &str) -> Result<String, String> {
     let msg = soup::Message::new("GET", url).map_err(|e| format!("{url}: {e}"))?;
     let cancellable = gio::Cancellable::new();
-    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (tx, rx) = crate::browser::async_util::oneshot::channel();
     session.send_and_read_async(&msg, glib::Priority::LOW, Some(&cancellable), move |res| {
         let _ = tx.send(res);
     });

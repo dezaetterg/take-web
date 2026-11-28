@@ -89,7 +89,7 @@ pub async fn fetch_latest_release() -> Result<ReleaseUpdateInfo, String> {
     }
 
     let cancellable = gio::Cancellable::new();
-    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (tx, rx) = crate::browser::async_util::oneshot::channel();
     session.send_and_read_async(
         &msg,
         glib::Priority::DEFAULT,

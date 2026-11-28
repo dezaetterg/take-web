@@ -92,9 +92,9 @@ impl Inner {
                 if let Some(ref mpris) = *this.mpris_controller.borrow() {
                     let is_playing = v.is_playing_audio();
                     let status = if is_playing {
-                        mpris_server::PlaybackStatus::Playing
+                        crate::browser::mpris::PlaybackStatus::Playing
                     } else {
-                        mpris_server::PlaybackStatus::Paused
+                        crate::browser::mpris::PlaybackStatus::Paused
                     };
                     if tab_audio_private || this.is_private_mode.get() {
                         mpris.update_playback(status, "Private Media", "", "");
@@ -433,9 +433,7 @@ impl Inner {
             if (target_uri.starts_with("take://") && !opener_uri.starts_with("take://"))
                 || (target_uri.starts_with("file://") && !opener_uri.starts_with("file://"))
             {
-                log::warn!(
-                    "SECURITY ALERT: Blocked untrusted window.open({target_uri}) from {opener_uri}"
-                );
+                log::warn!("Blocked untrusted window.open({target_uri}) from {opener_uri}");
                 return None;
             }
             let this = weak.upgrade()?;
@@ -565,9 +563,9 @@ impl Inner {
                                         .is_some_and(|w| w.is_private_mode.get());
                                 if uri.starts_with("file://") && !current_view_uri.is_empty() && !current_view_uri.starts_with("file://") {
                                     if is_priv_nav {
-                                        log::warn!("SECURITY ALERT: Blocked untrusted cross-origin navigation to file:// from private tab");
+                                        log::warn!("Blocked untrusted cross-origin navigation to file:// from private tab");
                                     } else {
-                                        log::warn!("SECURITY ALERT: Blocked untrusted cross-origin navigation to file://: {uri} from {current_view_uri}");
+                                        log::warn!("Blocked untrusted cross-origin navigation to file://: {uri} from {current_view_uri}");
                                     }
                                     decision.ignore();
                                     return true;
@@ -577,9 +575,9 @@ impl Inner {
                                 if uri.starts_with("take://action/") {
                                     if !is_from_internal_page {
                                         if is_priv_nav {
-                                            log::warn!("SECURITY ALERT: Blocked unauthorized action request from private tab");
+                                            log::warn!("Blocked unauthorized action request from private tab");
                                         } else {
-                                            log::warn!("SECURITY ALERT: Blocked unauthorized action request from non-internal origin ({current_view_uri}): {uri}");
+                                            log::warn!("Blocked unauthorized action request from non-internal origin ({current_view_uri}): {uri}");
                                         }
                                         decision.ignore();
                                         return true;
@@ -620,9 +618,9 @@ impl Inner {
                                         || nav_type == Some(webkit6::NavigationType::Reload);
                                     if !is_allowed_internal {
                                         if is_priv_nav {
-                                            log::warn!("SECURITY ALERT: Blocked untrusted external navigation to internal URI from private tab");
+                                            log::warn!("Blocked untrusted external navigation to internal URI from private tab");
                                         } else {
-                                            log::warn!("SECURITY ALERT: Blocked untrusted external navigation to internal URI: {uri} from {current_view_uri}");
+                                            log::warn!("Blocked untrusted external navigation to internal URI: {uri} from {current_view_uri}");
                                         }
                                         decision.ignore();
                                         return true;

@@ -105,51 +105,87 @@ impl BrowserDatabase {
             CREATE INDEX IF NOT EXISTS idx_group_tabs ON tab_group_tabs(group_id, position ASC);
             CREATE INDEX IF NOT EXISTS idx_site_permissions_origin ON site_permissions(origin);
 
-            -- FTS5 Full-Text Search for Omnibox autocomplete
-            CREATE VIRTUAL TABLE IF NOT EXISTS omnibox_fts USING fts5(
+            -- External-content FTS5 tables for Omnibox autocomplete (zero duplicated text, O(log N) updates)
+            CREATE VIRTUAL TABLE IF NOT EXISTS bookmarks_fts USING fts5(
                 title,
                 url,
-                item_type UNINDEXED,
+                content='bookmarks',
+                content_rowid='id',
                 tokenize='unicode61 remove_diacritics 2'
             );
 
+            CREATE VIRTUAL TABLE IF NOT EXISTS history_fts USING fts5(
+                title,
+                url,
+                content='history',
+                content_rowid='id',
+                tokenize='unicode61 remove_diacritics 2'
+            );
+            "#,
+        )?;
+
+        let current_ver: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if current_ver < 3 {
+            self.conn.execute_batch(
+                r#"
+                DROP TRIGGER IF EXISTS trg_bookmarks_ai;
+                DROP TRIGGER IF EXISTS trg_bookmarks_au;
+                DROP TRIGGER IF EXISTS trg_bookmarks_ad;
+                DROP TRIGGER IF EXISTS trg_history_ai;
+                DROP TRIGGER IF EXISTS trg_history_au;
+                DROP TRIGGER IF EXISTS trg_history_ad;
+                DROP TABLE IF EXISTS omnibox_fts;
+                "#,
+            )?;
+        }
+
+        self.conn.execute_batch(
+            r#"
             CREATE TRIGGER IF NOT EXISTS trg_bookmarks_ai AFTER INSERT ON bookmarks BEGIN
-                DELETE FROM omnibox_fts WHERE url = new.url AND item_type = 'bookmark';
-                INSERT INTO omnibox_fts(title, url, item_type) VALUES (new.title, new.url, 'bookmark');
+                INSERT INTO bookmarks_fts(rowid, title, url) VALUES (new.id, new.title, new.url);
             END;
 
             CREATE TRIGGER IF NOT EXISTS trg_bookmarks_au AFTER UPDATE ON bookmarks BEGIN
-                DELETE FROM omnibox_fts WHERE url = old.url AND item_type = 'bookmark';
-                INSERT INTO omnibox_fts(title, url, item_type) VALUES (new.title, new.url, 'bookmark');
+                INSERT INTO bookmarks_fts(bookmarks_fts, rowid, title, url)
+                VALUES ('delete', old.id, old.title, old.url);
+                INSERT INTO bookmarks_fts(rowid, title, url) VALUES (new.id, new.title, new.url);
             END;
 
             CREATE TRIGGER IF NOT EXISTS trg_bookmarks_ad AFTER DELETE ON bookmarks BEGIN
-                DELETE FROM omnibox_fts WHERE url = old.url AND item_type = 'bookmark';
+                INSERT INTO bookmarks_fts(bookmarks_fts, rowid, title, url)
+                VALUES ('delete', old.id, old.title, old.url);
             END;
 
             CREATE TRIGGER IF NOT EXISTS trg_history_ai AFTER INSERT ON history BEGIN
-                DELETE FROM omnibox_fts WHERE url = new.url AND item_type = 'history';
-                INSERT INTO omnibox_fts(title, url, item_type) VALUES (new.title, new.url, 'history');
+                INSERT INTO history_fts(rowid, title, url) VALUES (new.id, new.title, new.url);
             END;
 
             CREATE TRIGGER IF NOT EXISTS trg_history_au AFTER UPDATE ON history BEGIN
-                DELETE FROM omnibox_fts WHERE url = old.url AND item_type = 'history';
-                INSERT INTO omnibox_fts(title, url, item_type) VALUES (new.title, new.url, 'history');
+                INSERT INTO history_fts(history_fts, rowid, title, url)
+                VALUES ('delete', old.id, old.title, old.url);
+                INSERT INTO history_fts(rowid, title, url) VALUES (new.id, new.title, new.url);
             END;
 
             CREATE TRIGGER IF NOT EXISTS trg_history_ad AFTER DELETE ON history BEGIN
-                DELETE FROM omnibox_fts WHERE url = old.url AND item_type = 'history';
+                INSERT INTO history_fts(history_fts, rowid, title, url)
+                VALUES ('delete', old.id, old.title, old.url);
             END;
-
-            INSERT INTO omnibox_fts(title, url, item_type)
-            SELECT title, url, 'bookmark' FROM bookmarks
-            WHERE NOT EXISTS (SELECT 1 FROM omnibox_fts WHERE item_type = 'bookmark');
-
-            INSERT INTO omnibox_fts(title, url, item_type)
-            SELECT title, url, 'history' FROM history
-            WHERE NOT EXISTS (SELECT 1 FROM omnibox_fts WHERE item_type = 'history');
             "#,
         )?;
+
+        if current_ver < 3 {
+            self.conn.execute_batch(
+                r#"
+                INSERT INTO bookmarks_fts(bookmarks_fts) VALUES ('rebuild');
+                INSERT INTO history_fts(history_fts) VALUES ('rebuild');
+                "#,
+            )?;
+            if current_ver == 2 {
+                self.conn.execute_batch("PRAGMA user_version = 3;")?;
+            }
+        }
 
         // Migration: ensure offline_path column exists in reading_list
         let _ = self
@@ -199,7 +235,7 @@ impl BrowserDatabase {
                 "INSERT OR IGNORE INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint) VALUES ('appleid.apple.com', strftime('%s', 'now'), 0, 1);",
                 [],
             );
-            self.conn.execute_batch("PRAGMA user_version = 2;")?;
+            self.conn.execute_batch("PRAGMA user_version = 3;")?;
         } else if version == 1 {
             // One-time upgrade for v1 databases; subsequent launches will not re-insert deleted entries.
             let _ = self.conn.execute(
@@ -210,7 +246,9 @@ impl BrowserDatabase {
                 "INSERT OR IGNORE INTO protection_exceptions (domain, created_at, disable_adblock, disable_fingerprint) VALUES ('appleid.apple.com', strftime('%s', 'now'), 0, 1);",
                 [],
             );
-            self.conn.execute_batch("PRAGMA user_version = 2;")?;
+            self.conn.execute_batch("PRAGMA user_version = 3;")?;
+        } else if version == 2 {
+            self.conn.execute_batch("PRAGMA user_version = 3;")?;
         }
 
         Ok(())

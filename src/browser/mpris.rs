@@ -1,15 +1,13 @@
 //! MPRIS D-Bus integration for TakeWeb (`org.mpris.MediaPlayer2.takeweb`).
-//! Exposes media player controls (Play, Pause, Next, Previous) to desktop shells,
-//! system tray media widgets, lockscreens, and keyboard media keys.
+//! Exposes media player controls (Play, Pause, Next, Previous) directly via GLib/GIO D-Bus
+//! without spawning extra async runtimes or threads.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
-use mpris_server::{
-    zbus::{fdo, Result as ZbusResult},
-    LoopStatus, Metadata, PlaybackRate, PlaybackStatus, PlayerInterface, Property, RootInterface,
-    Server, Time, TrackId, Volume,
-};
-use tokio::sync::RwLock;
+use gio::prelude::*;
+use gtk4::gio;
+use gtk4::glib::{self, variant::ObjectPath};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaCommand {
@@ -21,6 +19,23 @@ pub enum MediaCommand {
     Previous,
     Raise,
     Quit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybackStatus {
+    Playing,
+    Paused,
+    Stopped,
+}
+
+impl PlaybackStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Playing => "Playing",
+            Self::Paused => "Paused",
+            Self::Stopped => "Stopped",
+        }
+    }
 }
 
 pub type MediaCommandCallback = Arc<dyn Fn(MediaCommand) + Send + Sync + 'static>;
@@ -44,205 +59,72 @@ impl Default for MediaState {
     }
 }
 
-pub struct TakeMediaPlayer {
-    state: Arc<RwLock<MediaState>>,
-    command_cb: MediaCommandCallback,
-}
+const MPRIS_OBJECT_PATH: &str = "/org/mpris/MediaPlayer2";
+const MPRIS_BUS_NAME: &str = "org.mpris.MediaPlayer2.takeweb";
+const MPRIS_ROOT_IFACE: &str = "org.mpris.MediaPlayer2";
+const MPRIS_PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 
-impl RootInterface for TakeMediaPlayer {
-    async fn identity(&self) -> fdo::Result<String> {
-        Ok("Take Web".to_string())
-    }
+const MPRIS_INTROSPECTION_XML: &str = r#"
+<node>
+  <interface name="org.mpris.MediaPlayer2">
+    <method name="Raise"/>
+    <method name="Quit"/>
+    <property name="CanQuit" type="b" access="read"/>
+    <property name="Fullscreen" type="b" access="readwrite"/>
+    <property name="CanSetFullscreen" type="b" access="read"/>
+    <property name="CanRaise" type="b" access="read"/>
+    <property name="HasTrackList" type="b" access="read"/>
+    <property name="Identity" type="s" access="read"/>
+    <property name="DesktopEntry" type="s" access="read"/>
+    <property name="SupportedUriSchemes" type="as" access="read"/>
+    <property name="SupportedMimeTypes" type="as" access="read"/>
+  </interface>
+  <interface name="org.mpris.MediaPlayer2.Player">
+    <method name="Next"/>
+    <method name="Previous"/>
+    <method name="Pause"/>
+    <method name="PlayPause"/>
+    <method name="Stop"/>
+    <method name="Play"/>
+    <method name="Seek">
+      <arg direction="in" type="x" name="Offset"/>
+    </method>
+    <method name="SetPosition">
+      <arg direction="in" type="o" name="TrackId"/>
+      <arg direction="in" type="x" name="Position"/>
+    </method>
+    <method name="OpenUri">
+      <arg direction="in" type="s" name="Uri"/>
+    </method>
+    <property name="PlaybackStatus" type="s" access="read"/>
+    <property name="LoopStatus" type="s" access="readwrite"/>
+    <property name="Rate" type="d" access="readwrite"/>
+    <property name="Shuffle" type="b" access="readwrite"/>
+    <property name="Metadata" type="a{sv}" access="read"/>
+    <property name="Volume" type="d" access="readwrite"/>
+    <property name="Position" type="x" access="read"/>
+    <property name="MinimumRate" type="d" access="read"/>
+    <property name="MaximumRate" type="d" access="read"/>
+    <property name="CanGoNext" type="b" access="read"/>
+    <property name="CanGoPrevious" type="b" access="read"/>
+    <property name="CanPlay" type="b" access="read"/>
+    <property name="CanPause" type="b" access="read"/>
+    <property name="CanSeek" type="b" access="read"/>
+    <property name="CanControl" type="b" access="read"/>
+  </interface>
+</node>
+"#;
 
-    async fn desktop_entry(&self) -> fdo::Result<String> {
-        Ok("takeweb".to_string())
-    }
-
-    async fn supported_uri_schemes(&self) -> fdo::Result<Vec<String>> {
-        Ok(vec!["http".into(), "https".into()])
-    }
-
-    async fn supported_mime_types(&self) -> fdo::Result<Vec<String>> {
-        Ok(vec![
-            "audio/mpeg".into(),
-            "audio/ogg".into(),
-            "video/mp4".into(),
-            "video/webm".into(),
-        ])
-    }
-
-    async fn can_quit(&self) -> fdo::Result<bool> {
-        Ok(true)
-    }
-
-    async fn can_raise(&self) -> fdo::Result<bool> {
-        Ok(true)
-    }
-
-    async fn can_set_fullscreen(&self) -> fdo::Result<bool> {
-        Ok(false)
-    }
-
-    async fn has_track_list(&self) -> fdo::Result<bool> {
-        Ok(false)
-    }
-
-    async fn fullscreen(&self) -> fdo::Result<bool> {
-        Ok(false)
-    }
-
-    async fn set_fullscreen(&self, _fullscreen: bool) -> ZbusResult<()> {
-        Ok(())
-    }
-
-    async fn raise(&self) -> fdo::Result<()> {
-        (self.command_cb)(MediaCommand::Raise);
-        Ok(())
-    }
-
-    async fn quit(&self) -> fdo::Result<()> {
-        (self.command_cb)(MediaCommand::Quit);
-        Ok(())
-    }
-}
-
-impl PlayerInterface for TakeMediaPlayer {
-    async fn playback_status(&self) -> fdo::Result<PlaybackStatus> {
-        let state = self.state.read().await;
-        Ok(state.status)
-    }
-
-    async fn loop_status(&self) -> fdo::Result<LoopStatus> {
-        Ok(LoopStatus::None)
-    }
-
-    async fn set_loop_status(&self, _loop_status: LoopStatus) -> ZbusResult<()> {
-        Ok(())
-    }
-
-    async fn rate(&self) -> fdo::Result<PlaybackRate> {
-        Ok(1.0)
-    }
-
-    async fn set_rate(&self, _rate: PlaybackRate) -> ZbusResult<()> {
-        Ok(())
-    }
-
-    async fn shuffle(&self) -> fdo::Result<bool> {
-        Ok(false)
-    }
-
-    async fn set_shuffle(&self, _shuffle: bool) -> ZbusResult<()> {
-        Ok(())
-    }
-
-    async fn metadata(&self) -> fdo::Result<Metadata> {
-        let state = self.state.read().await;
-        let mut m = Metadata::new();
-        if let Ok(track_id) = TrackId::try_from("/org/mpris/MediaPlayer2/CurrentTrack") {
-            m.set_trackid(Some(track_id));
-        }
-        if !state.title.is_empty() {
-            m.set_title(Some(&state.title));
-        }
-        if !state.artist.is_empty() {
-            m.set_artist(Some(vec![state.artist.as_str()]));
-        }
-        if !state.url.is_empty() {
-            m.set_url(Some(&state.url));
-        }
-        Ok(m)
-    }
-
-    async fn volume(&self) -> fdo::Result<Volume> {
-        Ok(1.0)
-    }
-
-    async fn set_volume(&self, _volume: Volume) -> ZbusResult<()> {
-        Ok(())
-    }
-
-    async fn position(&self) -> fdo::Result<Time> {
-        Ok(Time::ZERO)
-    }
-
-    async fn minimum_rate(&self) -> fdo::Result<PlaybackRate> {
-        Ok(1.0)
-    }
-
-    async fn maximum_rate(&self) -> fdo::Result<PlaybackRate> {
-        Ok(1.0)
-    }
-
-    async fn can_go_next(&self) -> fdo::Result<bool> {
-        Ok(true)
-    }
-
-    async fn can_go_previous(&self) -> fdo::Result<bool> {
-        Ok(true)
-    }
-
-    async fn can_play(&self) -> fdo::Result<bool> {
-        Ok(true)
-    }
-
-    async fn can_pause(&self) -> fdo::Result<bool> {
-        Ok(true)
-    }
-
-    async fn can_seek(&self) -> fdo::Result<bool> {
-        Ok(false)
-    }
-
-    async fn can_control(&self) -> fdo::Result<bool> {
-        Ok(true)
-    }
-
-    async fn next(&self) -> fdo::Result<()> {
-        (self.command_cb)(MediaCommand::Next);
-        Ok(())
-    }
-
-    async fn previous(&self) -> fdo::Result<()> {
-        (self.command_cb)(MediaCommand::Previous);
-        Ok(())
-    }
-
-    async fn pause(&self) -> fdo::Result<()> {
-        (self.command_cb)(MediaCommand::Pause);
-        Ok(())
-    }
-
-    async fn play_pause(&self) -> fdo::Result<()> {
-        (self.command_cb)(MediaCommand::PlayPause);
-        Ok(())
-    }
-
-    async fn stop(&self) -> fdo::Result<()> {
-        (self.command_cb)(MediaCommand::Stop);
-        Ok(())
-    }
-
-    async fn play(&self) -> fdo::Result<()> {
-        (self.command_cb)(MediaCommand::Play);
-        Ok(())
-    }
-
-    async fn seek(&self, _offset: Time) -> fdo::Result<()> {
-        Ok(())
-    }
-
-    async fn set_position(&self, _track_id: TrackId, _position: Time) -> fdo::Result<()> {
-        Ok(())
-    }
-
-    async fn open_uri(&self, _uri: String) -> fdo::Result<()> {
-        Ok(())
-    }
+#[derive(Default)]
+struct InnerMpris {
+    state: MediaState,
+    connection: Option<gio::DBusConnection>,
+    registration_ids: Vec<gio::RegistrationId>,
+    owner_id: Option<gio::OwnerId>,
 }
 
 pub struct MprisController {
-    update_tx: tokio::sync::mpsc::UnboundedSender<MediaState>,
+    inner: Arc<Mutex<InnerMpris>>,
 }
 
 impl MprisController {
@@ -250,81 +132,36 @@ impl MprisController {
     where
         F: Fn(MediaCommand) + Send + Sync + 'static,
     {
-        let state = Arc::new(RwLock::new(MediaState::default()));
-        let (update_tx, mut update_rx) = tokio::sync::mpsc::unbounded_channel::<MediaState>();
-
-        let state_clone = Arc::clone(&state);
+        let inner = Arc::new(Mutex::new(InnerMpris::default()));
         let command_cb: MediaCommandCallback = Arc::new(on_command);
 
-        let handle = std::thread::Builder::new()
-            .name("takeweb-mpris".into())
-            .spawn(move || {
-                let rt = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(rt) => rt,
-                    Err(e) => {
-                        log::warn!("Failed to create tokio runtime for MPRIS: {e}");
-                        return;
+        let inner_acquired = Arc::clone(&inner);
+        let cmd_acquired = Arc::clone(&command_cb);
+        let inner_lost = Arc::clone(&inner);
+
+        let owner_id = gio::bus_own_name(
+            gio::BusType::Session,
+            MPRIS_BUS_NAME,
+            gio::BusNameOwnerFlags::NONE,
+            move |conn, _name| {
+                register_mpris_interfaces(&conn, &inner_acquired, &cmd_acquired);
+            },
+            |_conn, name| {
+                log::info!("Registered {name} on session D-Bus");
+            },
+            move |_conn, name| {
+                log::debug!("Lost or unavailable D-Bus name: {name}");
+                let mut guard = inner_lost.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(c) = guard.connection.take() {
+                    for id in guard.registration_ids.drain(..) {
+                        let _ = c.unregister_object(id);
                     }
-                };
+                }
+            },
+        );
 
-                rt.block_on(async move {
-                    let player = TakeMediaPlayer {
-                        state: Arc::clone(&state_clone),
-                        command_cb,
-                    };
-
-                    let server = match Server::new("takeweb", player).await {
-                        Ok(s) => {
-                            log::info!("Registered org.mpris.MediaPlayer2.takeweb on D-Bus");
-                            s
-                        }
-                        Err(e) => {
-                            log::warn!("Failed to register MPRIS server (D-Bus unavailable): {e}");
-                            return;
-                        }
-                    };
-
-                    while let Some(new_state) = update_rx.recv().await {
-                        let status_changed = {
-                            let mut lock = state_clone.write().await;
-                            let prev_status = lock.status;
-                            *lock = new_state.clone();
-                            prev_status != new_state.status
-                        };
-
-                        let mut m = Metadata::new();
-                        if let Ok(track_id) =
-                            TrackId::try_from("/org/mpris/MediaPlayer2/CurrentTrack")
-                        {
-                            m.set_trackid(Some(track_id));
-                        }
-                        if !new_state.title.is_empty() {
-                            m.set_title(Some(&new_state.title));
-                        }
-                        if !new_state.artist.is_empty() {
-                            m.set_artist(Some(vec![new_state.artist.as_str()]));
-                        }
-                        if !new_state.url.is_empty() {
-                            m.set_url(Some(&new_state.url));
-                        }
-
-                        let mut props = vec![Property::Metadata(m)];
-                        if status_changed {
-                            props.push(Property::PlaybackStatus(new_state.status));
-                        }
-
-                        let _ = server.properties_changed(props).await;
-                    }
-                });
-            });
-        if let Err(err) = handle {
-            log::warn!("failed to spawn mpris server thread: {err}");
-        }
-
-        Self { update_tx }
+        inner.lock().unwrap_or_else(|e| e.into_inner()).owner_id = Some(owner_id);
+        Self { inner }
     }
 
     pub fn update_playback(&self, status: PlaybackStatus, title: &str, artist: &str, url: &str) {
@@ -334,8 +171,156 @@ impl MprisController {
             artist: truncate_utf8(artist, 256),
             url: truncate_utf8(url, 2048),
         };
-        let _ = self.update_tx.send(new_state);
+
+        let (conn_opt, status_changed) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let prev_status = guard.state.status;
+            guard.state = new_state.clone();
+            (guard.connection.clone(), prev_status != new_state.status)
+        };
+
+        if let Some(conn) = conn_opt {
+            let mut changed: HashMap<&str, glib::Variant> = HashMap::new();
+            changed.insert("Metadata", build_metadata_variant(&new_state));
+            if status_changed {
+                changed.insert("PlaybackStatus", new_state.status.as_str().to_variant());
+            }
+            let invalidated: Vec<&str> = Vec::new();
+            let params = (MPRIS_PLAYER_IFACE, changed, invalidated).to_variant();
+            let _ = conn.emit_signal(
+                None,
+                MPRIS_OBJECT_PATH,
+                "org.freedesktop.DBus.Properties",
+                "PropertiesChanged",
+                Some(&params),
+            );
+        }
     }
+}
+
+impl Drop for MprisController {
+    fn drop(&mut self) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(conn) = guard.connection.take() {
+            for id in guard.registration_ids.drain(..) {
+                let _ = conn.unregister_object(id);
+            }
+        }
+        if let Some(owner_id) = guard.owner_id.take() {
+            gio::bus_unown_name(owner_id);
+        }
+    }
+}
+
+fn build_metadata_variant(state: &MediaState) -> glib::Variant {
+    let mut map: HashMap<&str, glib::Variant> = HashMap::new();
+    if let Ok(track_id) = ObjectPath::try_from("/org/mpris/MediaPlayer2/CurrentTrack") {
+        map.insert("mpris:trackid", track_id.to_variant());
+    }
+    if !state.title.is_empty() {
+        map.insert("xesam:title", state.title.as_str().to_variant());
+    }
+    if !state.artist.is_empty() {
+        map.insert("xesam:artist", vec![state.artist.as_str()].to_variant());
+    }
+    if !state.url.is_empty() {
+        map.insert("xesam:url", state.url.as_str().to_variant());
+    }
+    map.to_variant()
+}
+
+fn read_root_property(name: &str) -> glib::Variant {
+    match name {
+        "CanQuit" | "CanRaise" => true.to_variant(),
+        "CanSetFullscreen" | "HasTrackList" | "Fullscreen" => false.to_variant(),
+        "Identity" => "Take Web".to_variant(),
+        "DesktopEntry" => "takeweb".to_variant(),
+        "SupportedUriSchemes" => vec!["http", "https"].to_variant(),
+        "SupportedMimeTypes" => {
+            vec!["audio/mpeg", "audio/ogg", "video/mp4", "video/webm"].to_variant()
+        }
+        _ => "".to_variant(),
+    }
+}
+
+fn read_player_property(name: &str, state: &MediaState) -> glib::Variant {
+    match name {
+        "PlaybackStatus" => state.status.as_str().to_variant(),
+        "LoopStatus" => "None".to_variant(),
+        "Rate" | "Volume" | "MinimumRate" | "MaximumRate" => 1.0_f64.to_variant(),
+        "Shuffle" | "CanSeek" => false.to_variant(),
+        "CanGoNext" | "CanGoPrevious" | "CanPlay" | "CanPause" | "CanControl" => true.to_variant(),
+        "Position" => 0_i64.to_variant(),
+        "Metadata" => build_metadata_variant(state),
+        _ => "".to_variant(),
+    }
+}
+
+fn register_mpris_interfaces(
+    conn: &gio::DBusConnection,
+    inner: &Arc<Mutex<InnerMpris>>,
+    command_cb: &MediaCommandCallback,
+) {
+    let Ok(node_info) = gio::DBusNodeInfo::for_xml(MPRIS_INTROSPECTION_XML) else {
+        log::warn!("Failed to parse MPRIS introspection XML");
+        return;
+    };
+
+    let mut reg_ids = Vec::new();
+
+    if let Some(root_iface) = node_info.lookup_interface(MPRIS_ROOT_IFACE) {
+        let cb_method = Arc::clone(command_cb);
+        match conn
+            .register_object(MPRIS_OBJECT_PATH, &root_iface)
+            .method_call(move |_, _, _, _, method_name, _, invocation| {
+                match method_name {
+                    "Raise" => cb_method(MediaCommand::Raise),
+                    "Quit" => cb_method(MediaCommand::Quit),
+                    _ => {}
+                }
+                invocation.return_value(None);
+            })
+            .property(|_, _, _, _, prop_name| read_root_property(prop_name))
+            .set_property(|_, _, _, _, _, _| true)
+            .build()
+        {
+            Ok(id) => reg_ids.push(id),
+            Err(e) => log::warn!("Failed to register MPRIS root D-Bus interface: {e}"),
+        }
+    }
+
+    if let Some(player_iface) = node_info.lookup_interface(MPRIS_PLAYER_IFACE) {
+        let cb_method = Arc::clone(command_cb);
+        let state_prop = Arc::clone(inner);
+        match conn
+            .register_object(MPRIS_OBJECT_PATH, &player_iface)
+            .method_call(move |_, _, _, _, method_name, _, invocation| {
+                match method_name {
+                    "Next" => cb_method(MediaCommand::Next),
+                    "Previous" => cb_method(MediaCommand::Previous),
+                    "Pause" => cb_method(MediaCommand::Pause),
+                    "PlayPause" => cb_method(MediaCommand::PlayPause),
+                    "Stop" => cb_method(MediaCommand::Stop),
+                    "Play" => cb_method(MediaCommand::Play),
+                    _ => {}
+                }
+                invocation.return_value(None);
+            })
+            .property(move |_, _, _, _, prop_name| {
+                let guard = state_prop.lock().unwrap_or_else(|e| e.into_inner());
+                read_player_property(prop_name, &guard.state)
+            })
+            .set_property(|_, _, _, _, _, _| true)
+            .build()
+        {
+            Ok(id) => reg_ids.push(id),
+            Err(e) => log::warn!("Failed to register MPRIS player D-Bus interface: {e}"),
+        }
+    }
+
+    let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+    guard.connection = Some(conn.clone());
+    guard.registration_ids = reg_ids;
 }
 
 fn truncate_utf8(s: &str, max_chars: usize) -> String {
@@ -456,5 +441,26 @@ mod tests {
         let state = MediaState::default();
         assert_eq!(state.status, PlaybackStatus::Stopped);
         assert_eq!(state.title, "Take Web");
+    }
+
+    #[test]
+    fn test_mpris_introspection_and_metadata_variant() {
+        let node = gio::DBusNodeInfo::for_xml(MPRIS_INTROSPECTION_XML).expect("valid MPRIS XML");
+        assert!(node.lookup_interface(MPRIS_ROOT_IFACE).is_some());
+        assert!(node.lookup_interface(MPRIS_PLAYER_IFACE).is_some());
+
+        let state = MediaState {
+            status: PlaybackStatus::Playing,
+            title: "Track".into(),
+            artist: "Artist".into(),
+            url: "https://example.com".into(),
+        };
+        let meta = build_metadata_variant(&state);
+        assert_eq!(meta.type_(), "a{sv}");
+        assert_eq!(read_root_property("DesktopEntry").str(), Some("takeweb"));
+        assert_eq!(
+            read_player_property("PlaybackStatus", &state).str(),
+            Some("Playing")
+        );
     }
 }

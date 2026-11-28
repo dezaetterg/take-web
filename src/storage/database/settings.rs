@@ -220,7 +220,7 @@ impl BrowserDatabase {
     }
 
     /// Validates that an exception domain is at least a registrable domain with a valid TLD (domain.tld).
-    /// Forbids adding bare top-level domains like "com" or "org", which would disable protection globally (M6).
+    /// Forbids adding bare top-level domains like "com" or "org", which would disable protection globally.
     pub fn is_valid_exception_domain(norm: &str) -> bool {
         if !norm.contains('.') {
             return false;

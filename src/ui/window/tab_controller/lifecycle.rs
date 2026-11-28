@@ -326,7 +326,7 @@ impl Inner {
             return false;
         };
 
-        // Form loss protection (M4): Do not discard if user has unsaved form input, unless low memory
+        // Do not discard if user has unsaved form input, unless under low memory pressure.
         if tab.has_dirty_form.get() && !self.memory_manager.is_low_memory_mode() {
             log::debug!("Skipping discard for tab #{}: unsaved form input", tab.id);
             return false;

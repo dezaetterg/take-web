@@ -449,11 +449,9 @@ impl Inner {
                 || (target_uri.starts_with("file://") && !opener_uri.starts_with("file://"))
             {
                 if split_is_private {
-                    log::warn!("SECURITY ALERT: Blocked untrusted window.open in private split view");
+                    log::warn!("Blocked untrusted window.open in private split view");
                 } else {
-                    log::warn!(
-                        "SECURITY ALERT: Blocked untrusted window.open in split view from {opener_uri}"
-                    );
+                    log::warn!("Blocked untrusted window.open in split view from {opener_uri}");
                 }
             }
             None
@@ -524,9 +522,9 @@ impl Inner {
                                     && !current_view_uri.starts_with("file://")
                                 {
                                     if split_is_private {
-                                        log::warn!("SECURITY ALERT: Blocked private split-view navigation to file://");
+                                        log::warn!("Blocked private split-view navigation to file://");
                                     } else {
-                                        log::warn!("SECURITY ALERT: Blocked split-view navigation to file:// from {current_view_uri}");
+                                        log::warn!("Blocked split-view navigation to file:// from {current_view_uri}");
                                     }
                                     decision.ignore();
                                     return true;
@@ -539,9 +537,9 @@ impl Inner {
                                         || nav_type == Some(webkit6::NavigationType::Reload);
                                     if !is_allowed_internal {
                                         if split_is_private {
-                                            log::warn!("SECURITY ALERT: Blocked private split-view navigation to internal URI");
+                                            log::warn!("Blocked private split-view navigation to internal URI");
                                         } else {
-                                            log::warn!("SECURITY ALERT: Blocked split-view navigation to internal URI from {current_view_uri}");
+                                            log::warn!("Blocked split-view navigation to internal URI from {current_view_uri}");
                                         }
                                         decision.ignore();
                                         return true;

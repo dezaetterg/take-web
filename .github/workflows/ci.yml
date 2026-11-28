@@ -16,6 +16,6 @@ jobs:
           pacman -Syu --noconfirm base-devel git rust gtk4 libadwaita webkitgtk-6.0 libsoup3 sqlite xorg-server-xvfb mesa
           rustup --version >/dev/null 2>&1 || true
       - uses: actions/checkout@v4
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=llvmpipe cargo test
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=llvmpipe cargo test --workspace

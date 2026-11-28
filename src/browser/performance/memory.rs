@@ -341,7 +341,7 @@ pub fn should_reclaim_web_process_cache(
 }
 
 /// Coalesces and offloads Linux glibc `malloc_trim(0)` off the GTK UI thread to return
-/// free dynamic heap arenas to the kernel without stalling event processing (P2).
+/// free dynamic heap arenas to the kernel without stalling event processing.
 pub fn trim_process_memory() {
     #[cfg(target_os = "linux")]
     {

@@ -86,15 +86,52 @@ static EMBEDDED_ICONS: &[(&str, &str)] = &[
     ("zoom-out-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/zoom-out-symbolic.svg")),
 ];
 
+fn icon_theme_stamp() -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mix = |h: &mut u64, bytes: &[u8]| {
+        for &b in bytes {
+            *h ^= u64::from(b);
+            *h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    mix(&mut hash, TAKEWEB_INDEX_THEME.as_bytes());
+    for (name, content) in EMBEDDED_ICONS {
+        mix(&mut hash, name.as_bytes());
+        mix(&mut hash, &[0]);
+        mix(&mut hash, content.as_bytes());
+        mix(&mut hash, &[0xff]);
+    }
+    format!(
+        "{}:{}:{hash:016x}\n",
+        env!("CARGO_PKG_VERSION"),
+        EMBEDDED_ICONS.len()
+    )
+}
+
 /// Ensures all 64 symbolic icons are extracted to the user data directory
 /// if not already present, guaranteeing 100% standalone reliability on minimal systems.
 pub fn ensure_icon_theme_extracted() -> PathBuf {
     let user_icons = glib::user_data_dir().join("takeweb/icons");
     let takeweb_theme = user_icons.join("TakeWeb");
     let actions_dir = takeweb_theme.join("scalable/actions");
+    let index_path = takeweb_theme.join("index.theme");
+    let stamp_path = takeweb_theme.join(".stamp");
+    let expected_stamp = icon_theme_stamp();
+
+    if fs::read_to_string(&stamp_path).ok().as_deref() == Some(expected_stamp.as_str())
+        && index_path.is_file()
+        && EMBEDDED_ICONS
+            .first()
+            .is_some_and(|(n, _)| actions_dir.join(n).is_file())
+        && EMBEDDED_ICONS
+            .last()
+            .is_some_and(|(n, _)| actions_dir.join(n).is_file())
+    {
+        return user_icons;
+    }
 
     let _ = fs::create_dir_all(&actions_dir);
-    let _ = fs::write(takeweb_theme.join("index.theme"), TAKEWEB_INDEX_THEME);
+    let _ = fs::write(&index_path, TAKEWEB_INDEX_THEME);
 
     for (name, content) in EMBEDDED_ICONS {
         let target = actions_dir.join(name);
@@ -107,6 +144,7 @@ pub fn ensure_icon_theme_extracted() -> PathBuf {
         }
     }
 
+    let _ = fs::write(&stamp_path, expected_stamp);
     user_icons
 }
 
@@ -186,5 +224,8 @@ mod tests {
         assert!(path.join("TakeWeb/index.theme").exists());
         assert!(actions.join("sidebar-show-symbolic.svg").exists());
         assert!(actions.join("open-book-symbolic.svg").exists());
+        assert!(path.join("TakeWeb/.stamp").exists());
+        let second = ensure_icon_theme_extracted();
+        assert_eq!(second, path);
     }
 }

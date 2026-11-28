@@ -1,6 +1,11 @@
 use std::env;
+use std::sync::OnceLock;
 
 use super::profile::{is_arm_arch, painting_threads_for};
+
+static CACHED_GPUS: OnceLock<Vec<DetectedGpu>> = OnceLock::new();
+static CACHED_IS_VM: OnceLock<bool> = OnceLock::new();
+static CACHED_NVIDIA_PROC: OnceLock<bool> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuVendor {
@@ -116,33 +121,37 @@ pub fn resolve_active_gpu(gpus: &[DetectedGpu]) -> Option<DetectedGpu> {
 }
 
 pub(crate) fn detect_is_vm() -> bool {
-    // Primary path: /proc/cpuinfo containing hypervisor flag
-    if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
-        if is_vm_string(&cpuinfo) {
+    *CACHED_IS_VM.get_or_init(|| {
+        // Primary path: /proc/cpuinfo containing hypervisor flag
+        if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
+            if is_vm_string(&cpuinfo) {
+                return true;
+            }
+        }
+
+        // Secondary path: DMI product_name and sys_vendor
+        let dmi_product =
+            std::fs::read_to_string("/sys/class/dmi/id/product_name").unwrap_or_default();
+        if is_vm_string(&dmi_product) {
             return true;
         }
-    }
 
-    // Secondary path: DMI product_name and sys_vendor
-    let dmi_product = std::fs::read_to_string("/sys/class/dmi/id/product_name").unwrap_or_default();
-    if is_vm_string(&dmi_product) {
-        return true;
-    }
-
-    let dmi_vendor = std::fs::read_to_string("/sys/class/dmi/id/sys_vendor").unwrap_or_default();
-    if is_vm_string(&dmi_vendor) {
-        return true;
-    }
-
-    // Tertiary path: WSL environment
-    if let Ok(version) = std::fs::read_to_string("/proc/version") {
-        let lower = version.to_lowercase();
-        if lower.contains("microsoft") || lower.contains("wsl") {
+        let dmi_vendor =
+            std::fs::read_to_string("/sys/class/dmi/id/sys_vendor").unwrap_or_default();
+        if is_vm_string(&dmi_vendor) {
             return true;
         }
-    }
 
-    false
+        // Tertiary path: WSL environment
+        if let Ok(version) = std::fs::read_to_string("/proc/version") {
+            let lower = version.to_lowercase();
+            if lower.contains("microsoft") || lower.contains("wsl") {
+                return true;
+            }
+        }
+
+        false
+    })
 }
 
 pub(crate) fn detect_has_render_node() -> bool {
@@ -156,6 +165,10 @@ pub(crate) fn detect_has_render_node() -> bool {
 }
 
 pub fn detect_all_gpus() -> Vec<DetectedGpu> {
+    CACHED_GPUS.get_or_init(scan_all_gpus).clone()
+}
+
+fn scan_all_gpus() -> Vec<DetectedGpu> {
     let mut gpus = Vec::new();
     let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
         return gpus;
@@ -229,34 +242,11 @@ pub(crate) fn detect_gpu_vendor() -> Option<GpuVendor> {
         return Some(GpuVendor::Nvidia);
     }
 
-    if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
-        let mut fallback = None;
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if name_str.starts_with("card") && !name_str.contains('-') {
-                let dev_path = entry.path().join("device");
-                if let Ok(vendor_str) = std::fs::read_to_string(dev_path.join("vendor")) {
-                    if let Some(vendor) = vendor_from_id(&vendor_str) {
-                        let boot_vga = std::fs::read_to_string(dev_path.join("boot_vga"))
-                            .map(|s| s.trim() == "1")
-                            .unwrap_or(false);
-                        if boot_vga {
-                            return Some(vendor);
-                        }
-                        if fallback.is_none() {
-                            fallback = Some(vendor);
-                        }
-                    }
-                }
-            }
-        }
-        if fallback.is_some() {
-            return fallback;
-        }
-    }
-
-    None
+    all_gpus
+        .iter()
+        .find(|g| g.is_boot_vga && g.vendor.is_some())
+        .or_else(|| all_gpus.iter().find(|g| g.vendor.is_some()))
+        .and_then(|g| g.vendor)
 }
 
 /// Specifically searches DRM devices for Intel (0x8086) or AMD (0x1002) GPUs
@@ -267,24 +257,12 @@ pub(crate) fn detect_vaapi_vendor() -> Option<GpuVendor> {
         return vendor_from_id(&v);
     }
 
-    if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if name_str.starts_with("card") && !name_str.contains('-') {
-                let dev_path = entry.path().join("device");
-                if let Ok(vendor_str) = std::fs::read_to_string(dev_path.join("vendor")) {
-                    if let Some(vendor) = vendor_from_id(&vendor_str) {
-                        if matches!(vendor, GpuVendor::Intel | GpuVendor::Amd) {
-                            return Some(vendor);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    None
+    detect_all_gpus()
+        .into_iter()
+        .find_map(|gpu| match gpu.vendor {
+            Some(v @ (GpuVendor::Intel | GpuVendor::Amd)) => Some(v),
+            _ => None,
+        })
 }
 
 pub fn is_nvidia() -> bool {
@@ -292,7 +270,9 @@ pub fn is_nvidia() -> bool {
         return v == "1" || v.eq_ignore_ascii_case("true");
     }
 
-    if !std::path::Path::new("/proc/driver/nvidia/version").exists() {
+    let has_nvidia_proc = *CACHED_NVIDIA_PROC
+        .get_or_init(|| std::path::Path::new("/proc/driver/nvidia/version").exists());
+    if !has_nvidia_proc {
         return false;
     }
 
@@ -304,43 +284,25 @@ pub fn is_nvidia() -> bool {
         return true;
     }
 
-    // Check DRM sysfs to detect hybrid Optimus laptops where Intel/AMD iGPU is the primary boot display.
-    if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
-        let mut non_nvidia_boot_vga = false;
-        let mut nvidia_found = false;
-
-        for entry in entries.flatten() {
-            let file_name = entry.file_name();
-            let name = file_name.to_string_lossy();
-            if name.starts_with("card") && !name.contains('-') {
-                let dev_path = entry.path().join("device");
-                let vendor = std::fs::read_to_string(dev_path.join("vendor"))
-                    .unwrap_or_default()
-                    .trim()
-                    .to_lowercase();
-                let boot_vga = std::fs::read_to_string(dev_path.join("boot_vga"))
-                    .unwrap_or_default()
-                    .trim()
-                    == "1";
-
-                if vendor == "0x10de" {
-                    nvidia_found = true;
-                    if boot_vga {
-                        return true;
-                    }
-                } else if boot_vga {
-                    non_nvidia_boot_vga = true;
+    // Check cached DRM sysfs to detect hybrid Optimus laptops where Intel/AMD iGPU is primary boot display.
+    let gpus = detect_all_gpus();
+    let mut non_nvidia_boot_vga = false;
+    let mut nvidia_found = false;
+    for gpu in &gpus {
+        match gpu.vendor {
+            Some(GpuVendor::Nvidia) => {
+                nvidia_found = true;
+                if gpu.is_boot_vga {
+                    return true;
                 }
             }
-        }
-
-        // On hybrid Optimus systems where Intel/AMD drives the display and NVIDIA offload isn't set:
-        if non_nvidia_boot_vga && nvidia_found {
-            return false;
+            Some(_) if gpu.is_boot_vga => {
+                non_nvidia_boot_vga = true;
+            }
+            _ => {}
         }
     }
-
-    true
+    !(non_nvidia_boot_vga && nvidia_found)
 }
 
 pub fn is_wayland_session() -> bool {

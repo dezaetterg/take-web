@@ -195,7 +195,7 @@ impl MemoryManager {
             }
         };
 
-        // 3. Perform GTK and WebKit operations strictly outside self.tabs.borrow_mut() (M5)
+        // Perform GTK and WebKit operations strictly outside self.tabs.borrow_mut().
         if let Some((Some(view), prev_state, was_muted)) = to_resume {
             Self::apply_resume(&view, id, prev_state, was_muted);
         }

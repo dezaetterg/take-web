@@ -1,4 +1,5 @@
 pub mod adblock_updater;
+pub mod async_util;
 pub mod download_manager;
 pub mod engine;
 pub mod error_page;

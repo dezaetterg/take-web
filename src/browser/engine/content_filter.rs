@@ -213,7 +213,7 @@ impl BrowserEngine {
 
         let cache_dir = self.adblock_cache_dir.clone();
         let ctx = self.shared_extension_ctx();
-        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (tx, rx) = crate::browser::async_util::oneshot::channel();
         std::thread::spawn(move || {
             let lists_dir = lists_subdir(&cache_dir);
             let lists_opt = lists_dir.exists().then_some(lists_dir.as_path());
