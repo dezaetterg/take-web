@@ -1127,10 +1127,9 @@
     const ALLOWED_LINUX_FONTS = new Set([
         'liberation sans', 'liberation serif', 'liberation mono',
         'dejavu sans', 'dejavu serif', 'dejavu sans mono',
-        'noto sans', 'noto serif', 'noto mono', 'noto color emoji',
-        'cantarell', 'adwaita sans',
-        'arial', 'helvetica', 'times', 'times new roman',
-        'courier', 'courier new',
+        'noto color emoji',
+        'arial', 'helvetica', 'helvetica neue', 'times', 'times new roman',
+        'courier', 'courier new', 'georgia', 'verdana',
         'sans-serif', 'serif', 'monospace', 'system-ui',
         'ui-sans-serif', 'ui-serif', 'ui-monospace', 'ui-rounded', 'emoji', 'math', 'fangsong'
     ]);
@@ -1808,6 +1807,24 @@
             return origConvertToBlob.apply(target, arguments);
         };
         OffscreenCanvas.prototype.convertToBlob = registerNative(hookedConvertToBlob, 'convertToBlob', origConvertToBlob);
+    }
+
+    if (typeof window !== 'undefined' && typeof window.createImageBitmap === 'function') {
+        const origCreateImageBitmap = window.createImageBitmap;
+        const hookedCreateImageBitmap = function(image) {
+            const isCanvas = (typeof HTMLCanvasElement !== 'undefined' && image instanceof HTMLCanvasElement) ||
+                (typeof OffscreenCanvas !== 'undefined' && image instanceof OffscreenCanvas);
+            if (isCanvas && image.width > 4 && image.height > 4) {
+                const clone = createPerturbedCanvasClone(image);
+                if (clone) {
+                    const args = Array.prototype.slice.call(arguments);
+                    args[0] = clone;
+                    return origCreateImageBitmap.apply(this, args);
+                }
+            }
+            return origCreateImageBitmap.apply(this, arguments);
+        };
+        window.createImageBitmap = registerNative(hookedCreateImageBitmap, 'createImageBitmap', origCreateImageBitmap);
     }
 
     // --- 7. WebGL Spoofing & Readback Farbling ---
@@ -2707,7 +2724,11 @@
     (function() {
         if (typeof window === 'undefined' || !window.Worker) return;
 
-        const workerPrelude = `(function() {
+        const workerBaseHref = (typeof window !== 'undefined' && window.location && window.location.href)
+            ? window.location.href
+            : 'https://localhost/';
+
+        const workerPrelude = `(function __takeWorkerInit(BASE_HREF, DEPTH) {
             try {
                 const TARGET_UA = ${JSON.stringify(TARGET_UA)};
                 const TARGET_APP = ${JSON.stringify(TARGET_APP_VERSION)};
@@ -2826,8 +2847,108 @@
                         return res;
                     };
                 }
+
+                // Recursive protection for nested workers (resolving relative URLs against BASE_HREF + data: URLs)
+                if (typeof self !== 'undefined' && typeof self.Worker === 'function' && DEPTH < 4) {
+                    const OrigNestedWorker = self.Worker;
+                    const childInternalBlobs = new Set();
+                    const decodeChildData = function(u) {
+                        const m = /^data:([^,]*),(.*)$/is.exec(u);
+                        if (!m) return null;
+                        const meta = (m[1] || '').toLowerCase();
+                        const mime = meta.split(';')[0].trim();
+                        if (mime && mime !== 'application/javascript' && mime !== 'text/javascript' && mime !== 'application/ecmascript' && mime !== 'text/plain') {
+                            return null;
+                        }
+                        try {
+                            if (/(?:^|;)base64(?:$|;)/.test(meta)) {
+                                const bin = atob(m[2].replace(/\\s+/g, ''));
+                                const bytes = new Uint8Array(bin.length);
+                                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                                return typeof TextDecoder !== 'undefined' ? new TextDecoder().decode(bytes) : bin;
+                            }
+                            return decodeURIComponent(m[2]);
+                        } catch (_) {
+                            return null;
+                        }
+                    };
+                    const NestedWrapper = function(scriptURL, options) {
+                        if (!(this instanceof NestedWrapper)) {
+                            return new NestedWrapper(scriptURL, options);
+                        }
+                        const target = new.target || NestedWrapper;
+                        const uStr = typeof scriptURL === 'string'
+                            ? scriptURL
+                            : (scriptURL instanceof URL ? scriptURL.href : '');
+                        if (!uStr || childInternalBlobs.has(uStr)) {
+                            return Reflect.construct(OrigNestedWorker, [scriptURL, options], target);
+                        }
+                        const isData = /^data:/i.test(uStr);
+                        const isBlob = /^blob:/i.test(uStr);
+                        const isMod = Boolean(options && options.type === 'module');
+                        let childAbs = null;
+                        let childBase = BASE_HREF;
+                        if (!isData) {
+                            try {
+                                childAbs = new URL(uStr, BASE_HREF).href;
+                                const baseOrigin = new URL(BASE_HREF).origin;
+                                const childOrigin = isBlob ? baseOrigin : new URL(childAbs).origin;
+                                if (childOrigin !== baseOrigin) {
+                                    return Reflect.construct(OrigNestedWorker, [scriptURL, options], target);
+                                }
+                                if (!isBlob) childBase = childAbs;
+                            } catch (_) {
+                                return Reflect.construct(OrigNestedWorker, [scriptURL, options], target);
+                            }
+                        }
+                        const childPrelude = '(' + __takeWorkerInit.toString() + ')(' + JSON.stringify(childBase) + ', ' + (DEPTH + 1) + ');\\n';
+                        let createdBlob = null;
+                        let innerModBlob = null;
+                        try {
+                            let childBootstrap = null;
+                            if (isData) {
+                                const rawCode = decodeChildData(uStr);
+                                if (rawCode === null) {
+                                    return Reflect.construct(OrigNestedWorker, [scriptURL, options], target);
+                                }
+                                if (isMod) {
+                                    innerModBlob = URL.createObjectURL(new Blob([rawCode], { type: 'application/javascript' }));
+                                    childBootstrap = childPrelude + '(function(){const _p=[];const _eh=function(e){_p.push(e);};self.addEventListener("message",_eh);import(' + JSON.stringify(innerModBlob) + ').then(function(){self.removeEventListener("message",_eh);if(typeof self.onmessage==="function"){for(let i=0;i<_p.length;i++){try{self.onmessage(_p[i]);}catch(_){}}}});})();\\n';
+                                } else {
+                                    childBootstrap = childPrelude + '\\n' + rawCode + '\\n';
+                                }
+                            } else if (isMod) {
+                                childBootstrap = childPrelude + '(function(){const _p=[];const _eh=function(e){_p.push(e);};self.addEventListener("message",_eh);import(' + JSON.stringify(childAbs) + ').then(function(){self.removeEventListener("message",_eh);if(typeof self.onmessage==="function"){for(let i=0;i<_p.length;i++){try{self.onmessage(_p[i]);}catch(_){}}}});})();\\n';
+                            } else {
+                                childBootstrap = childPrelude + 'importScripts(' + JSON.stringify(childAbs) + ');\\n';
+                            }
+                            createdBlob = URL.createObjectURL(new Blob([childBootstrap], { type: 'application/javascript' }));
+                            childInternalBlobs.add(createdBlob);
+                            const inst = Reflect.construct(OrigNestedWorker, [createdBlob, options], target);
+                            setTimeout(function() {
+                                childInternalBlobs.delete(createdBlob);
+                                try { URL.revokeObjectURL(createdBlob); } catch (_) {}
+                                if (innerModBlob) { try { URL.revokeObjectURL(innerModBlob); } catch (_) {} }
+                            }, 5000);
+                            return inst;
+                        } catch (_) {
+                            if (createdBlob) {
+                                childInternalBlobs.delete(createdBlob);
+                                try { URL.revokeObjectURL(createdBlob); } catch (_) {}
+                            }
+                            if (innerModBlob) { try { URL.revokeObjectURL(innerModBlob); } catch (_) {} }
+                            return Reflect.construct(OrigNestedWorker, [scriptURL, options], target);
+                        }
+                    };
+                    try {
+                        NestedWrapper.prototype = OrigNestedWorker.prototype;
+                        Object.setPrototypeOf(NestedWrapper, OrigNestedWorker);
+                        Object.defineProperty(NestedWrapper, 'name', { value: 'Worker', configurable: true });
+                    } catch (_) {}
+                    self.Worker = NestedWrapper;
+                }
             } catch (_) {}
-        })();\n`;
+        })(typeof __takeBaseHref === 'string' ? __takeBaseHref : ${JSON.stringify(workerBaseHref)}, 0);\n`;
 
         let cspBlocksBlobWorkers = false;
         try {
@@ -2858,6 +2979,30 @@
             }, 'revokeObjectURL', origRevokeObjectURL);
         }
 
+        function decodeDataWorkerUrl(urlStr) {
+            if (typeof urlStr !== 'string') return null;
+            const m = /^data:([^,]*),(.*)$/is.exec(urlStr);
+            if (!m) return null;
+            const meta = (m[1] || '').toLowerCase();
+            const mime = meta.split(';')[0].trim();
+            if (mime && mime !== 'application/javascript' && mime !== 'text/javascript' &&
+                mime !== 'application/ecmascript' && mime !== 'text/plain') {
+                return null;
+            }
+            const isBase64 = /(?:^|;)base64(?:$|;)/.test(meta);
+            try {
+                if (isBase64) {
+                    const bin = atob(m[2].replace(/\s+/g, ''));
+                    const bytes = new Uint8Array(bin.length);
+                    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                    return typeof TextDecoder !== 'undefined' ? new TextDecoder().decode(bytes) : bin;
+                }
+                return decodeURIComponent(m[2]);
+            } catch (_) {
+                return null;
+            }
+        }
+
         function wrapWorkerConstructor(OrigClass, className) {
             if (!OrigClass) return;
             const Wrapper = function(scriptURL, options) {
@@ -2868,9 +3013,10 @@
                 const urlStr = typeof scriptURL === 'string'
                     ? scriptURL
                     : (scriptURL instanceof URL ? scriptURL.href : '');
+                const isDataUrl = /^data:/i.test(urlStr);
                 let resolvedAbs = null;
                 try {
-                    if (urlStr.length > 0 && typeof window.location === 'object' && window.location.href) {
+                    if (!isDataUrl && urlStr.length > 0 && typeof window.location === 'object' && window.location.href) {
                         resolvedAbs = new URL(urlStr, window.location.href);
                     }
                 } catch (_) {}
@@ -2880,10 +3026,9 @@
                 const isModule = Boolean(options && options.type === 'module');
                 const isInternalWrap = internalWorkerBlobUrls.has(urlStr);
                 const canWrap = !cspBlocksBlobWorkers
-                    && isSameOrigin
                     && !isInternalWrap
                     && urlStr.length > 0
-                    && !urlStr.startsWith('data:');
+                    && (isSameOrigin || isDataUrl);
 
                 if (!canWrap) {
                     return Reflect.construct(OrigClass, [scriptURL, options], target);
@@ -2891,32 +3036,63 @@
 
                 let workerUrl = scriptURL;
                 let createdBlobUrl = null;
+                let innerModuleBlobUrl = null;
                 const isExternalBlob = urlStr.startsWith('blob:');
                 try {
-                    const absUrl = isExternalBlob ? urlStr : resolvedAbs.href;
-                    if (isExternalBlob) {
-                        activeWorkerBlobTargets.add(absUrl);
+                    let bootstrap = null;
+                    if (isDataUrl) {
+                        const rawCode = decodeDataWorkerUrl(urlStr);
+                        if (rawCode === null) {
+                            return Reflect.construct(OrigClass, [scriptURL, options], target);
+                        }
+                        const prefix = 'var __takeBaseHref = ' + JSON.stringify(workerBaseHref) + ';\n' + workerPrelude;
+                        if (isModule) {
+                            innerModuleBlobUrl = URL.createObjectURL(new Blob([rawCode], { type: 'application/javascript' }));
+                            bootstrap = prefix + '\n(function() {\n' +
+                                '  const _pendingMsgs = [];\n' +
+                                '  const _earlyHandler = function(e) { _pendingMsgs.push(e); };\n' +
+                                '  self.addEventListener("message", _earlyHandler);\n' +
+                                '  import(' + JSON.stringify(innerModuleBlobUrl) + ').then(function() {\n' +
+                                '    self.removeEventListener("message", _earlyHandler);\n' +
+                                '    if (typeof self.onmessage === "function") {\n' +
+                                '      for (let i = 0; i < _pendingMsgs.length; i++) {\n' +
+                                '        try { self.onmessage(_pendingMsgs[i]); } catch (_) {}\n' +
+                                '      }\n' +
+                                '    }\n' +
+                                '  }).catch(function(err) { console.error("Worker module import error:", err); });\n' +
+                                '})();\n';
+                        } else {
+                            bootstrap = prefix + '\n' + rawCode + '\n';
+                        }
+                    } else {
+                        const absUrl = isExternalBlob ? urlStr : resolvedAbs.href;
+                        if (isExternalBlob) {
+                            activeWorkerBlobTargets.add(absUrl);
+                        }
+                        const baseHrefForWorker = isExternalBlob ? workerBaseHref : absUrl;
+                        const prefix = 'var __takeBaseHref = ' + JSON.stringify(baseHrefForWorker) + ';\n' + workerPrelude;
+                        bootstrap = isModule
+                            ? (prefix + '\n(function() {\n' +
+                                '  const _pendingMsgs = [];\n' +
+                                '  const _earlyHandler = function(e) { _pendingMsgs.push(e); };\n' +
+                                '  self.addEventListener("message", _earlyHandler);\n' +
+                                '  import(' + JSON.stringify(absUrl) + ').then(function() {\n' +
+                                '    self.removeEventListener("message", _earlyHandler);\n' +
+                                '    if (typeof self.onmessage === "function") {\n' +
+                                '      for (let i = 0; i < _pendingMsgs.length; i++) {\n' +
+                                '        try { self.onmessage(_pendingMsgs[i]); } catch (_) {}\n' +
+                                '      }\n' +
+                                '    }\n' +
+                                '  }).catch(function(err) { console.error("Worker module import error:", err); });\n' +
+                                '})();\n')
+                            : (prefix + 'importScripts(' + JSON.stringify(absUrl) + ');\n');
                     }
-                    const bootstrap = isModule
-                        ? (workerPrelude + '\n(function() {\n' +
-                            '  const _pendingMsgs = [];\n' +
-                            '  const _earlyHandler = function(e) { _pendingMsgs.push(e); };\n' +
-                            '  self.addEventListener("message", _earlyHandler);\n' +
-                            '  import(' + JSON.stringify(absUrl) + ').then(function() {\n' +
-                            '    self.removeEventListener("message", _earlyHandler);\n' +
-                            '    if (typeof self.onmessage === "function") {\n' +
-                            '      for (let i = 0; i < _pendingMsgs.length; i++) {\n' +
-                            '        try { self.onmessage(_pendingMsgs[i]); } catch (_) {}\n' +
-                            '      }\n' +
-                            '    }\n' +
-                            '  }).catch(function(err) { console.error("Worker module import error:", err); });\n' +
-                            '})();\n')
-                        : (workerPrelude + 'importScripts(' + JSON.stringify(absUrl) + ');\n');
                     const blob = new Blob([bootstrap], { type: 'application/javascript' });
                     workerUrl = URL.createObjectURL(blob);
                     createdBlobUrl = workerUrl;
                     internalWorkerBlobUrls.add(createdBlobUrl);
                 } catch (_) {
+                    if (innerModuleBlobUrl) { try { URL.revokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
                     return Reflect.construct(OrigClass, [scriptURL, options], target);
                 }
 
@@ -2926,6 +3102,7 @@
                         setTimeout(() => {
                             internalWorkerBlobUrls.delete(createdBlobUrl);
                             try { URL.revokeObjectURL(createdBlobUrl); } catch (_) {}
+                            if (innerModuleBlobUrl) { try { URL.revokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
                         }, 5000);
                     }
                     if (isExternalBlob) {
@@ -2942,6 +3119,7 @@
                     if (createdBlobUrl) {
                         internalWorkerBlobUrls.delete(createdBlobUrl);
                         try { URL.revokeObjectURL(createdBlobUrl); } catch (_) {}
+                        if (innerModuleBlobUrl) { try { URL.revokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
                     }
                     if (isExternalBlob) {
                         activeWorkerBlobTargets.delete(urlStr);

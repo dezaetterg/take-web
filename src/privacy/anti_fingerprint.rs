@@ -184,6 +184,8 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("measureText"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("bookman old style"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("bitstream vera sans mono"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("'adwaita sans'"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("'cantarell'"));
         // Heuristic Guessing that caused /fonts false-positive inflation must remain removed
         assert!(!ANTI_FINGERPRINT_SCRIPT.contains("lower.includes('mono')"));
     }
@@ -211,6 +213,7 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("getImageData"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("toDataURL"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("toBlob"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("createImageBitmap"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("createPrng"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("getDomainSeed"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("createPerturbedCanvasClone"));
@@ -345,6 +348,8 @@ mod tests {
         assert!(worker_prelude.contains("installDateAndIntlSpoof"));
         assert!(worker_prelude.contains("spoofWebGLParameter"));
         assert!(worker_prelude.contains("isBlockedWebGLExtension"));
+        assert!(worker_prelude.contains("__takeWorkerInit"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("decodeDataWorkerUrl"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("internalWorkerBlobUrls"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("revokeObjectURL"));
         assert!(!worker_prelude.contains("d[p + 3] = 1"));
