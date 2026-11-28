@@ -17,7 +17,7 @@ pub(crate) struct ClosedTab {
 
 impl Inner {
     pub(super) fn save_current_session(self: &Rc<Self>, clean_shutdown: bool) {
-        let Some(path) = self.session_path.as_ref() else {
+        let Some(path) = self.session.path.as_ref() else {
             return;
         };
 
@@ -52,25 +52,25 @@ impl Inner {
         };
 
         if clean_shutdown {
-            *self.pending_session_save.borrow_mut() = None;
+            *self.session.pending_save.borrow_mut() = None;
             if let Err(err) = SessionManager::save_session(path, &state) {
                 log::warn!("cannot save session to {}: {err}", path.display());
             }
             return;
         }
 
-        *self.pending_session_save.borrow_mut() = Some((path.clone(), state));
+        *self.session.pending_save.borrow_mut() = Some((path.clone(), state));
         self.flush_pending_session_async();
     }
 
     fn flush_pending_session_async(self: &Rc<Self>) {
-        if self.session_save_inflight.get() {
+        if self.session.save_inflight.get() {
             return;
         }
-        let Some((path, state)) = self.pending_session_save.borrow_mut().take() else {
+        let Some((path, state)) = self.session.pending_save.borrow_mut().take() else {
             return;
         };
-        self.session_save_inflight.set(true);
+        self.session.save_inflight.set(true);
         let weak = Rc::downgrade(self);
         gtk4::glib::spawn_future_local(async move {
             let log_path = path.clone();
@@ -87,8 +87,8 @@ impl Inner {
                 Ok(Ok(())) => {}
             }
             if let Some(this) = weak.upgrade() {
-                this.session_save_inflight.set(false);
-                if this.pending_session_save.borrow().is_some() {
+                this.session.save_inflight.set(false);
+                if this.session.pending_save.borrow().is_some() {
                     this.flush_pending_session_async();
                 }
             }

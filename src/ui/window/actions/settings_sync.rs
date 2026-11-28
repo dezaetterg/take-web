@@ -110,20 +110,20 @@ impl Inner {
         } else if tv_w > 0 {
             tv_w
         } else {
-            self.view_paned.width()
+            self.split.paned.width()
         };
         let avail_h = if ch > 0 {
             ch
         } else if tv_h > 0 {
             tv_h
         } else {
-            self.view_paned.height()
+            self.split.paned.height()
         };
         (avail_w, avail_h)
     }
 
     pub(crate) fn sync_letterboxing_for_tab(&self, tab: &BrowserTab, target_url: Option<&str>) {
-        let enabled = self.letterboxing_enabled.get();
+        let enabled = self.prefs.letterboxing_enabled.get();
         let (avail_w, avail_h) = self.effective_letterboxing_bounds(tab);
         let url = target_url
             .map(str::to_string)
@@ -136,13 +136,13 @@ impl Inner {
     }
 
     pub(crate) fn sync_letterboxing_for_all_tabs(&self) {
-        let enabled = self.letterboxing_enabled.get();
+        let enabled = self.prefs.letterboxing_enabled.get();
         let eng = self.engine.borrow();
         let tab_view = self.tab_view();
         let tv_w = tab_view.width();
         let tv_h = tab_view.height();
-        let paned_w = self.view_paned.width();
-        let paned_h = self.view_paned.height();
+        let paned_w = self.split.paned.width();
+        let paned_h = self.split.paned.height();
         for tab in self.tabs.borrow().iter() {
             let cw = tab.container.width();
             let ch = tab.container.height();
@@ -290,7 +290,7 @@ impl Inner {
             } else {
                 log::info!("Deleted Bergamot model {value} via settings");
                 self.evict_translator_host_models();
-                self.translate_popover.update_model_status_ui();
+                self.translator.popover.update_model_status_ui();
                 self.refresh_settings_pages();
                 self.toast(crate::i18n::tr("translate_model_deleted_toast"));
             }
@@ -303,7 +303,7 @@ impl Inner {
             } else {
                 log::info!("Deleted all Bergamot models via settings");
                 self.evict_translator_host_models();
-                self.translate_popover.update_model_status_ui();
+                self.translator.popover.update_model_status_ui();
                 self.refresh_settings_pages();
                 self.toast(crate::i18n::tr("translate_model_deleted_toast"));
             }
@@ -374,20 +374,20 @@ impl Inner {
             }
             "omnibox_suggestions" => {
                 let enabled = value != "false";
-                self.omnibox_suggestions_enabled.set(enabled);
+                self.prefs.omnibox_suggestions.set(enabled);
                 if !enabled {
                     self.omnibox_popup.close();
                 }
             }
             "open_tabs_related" => {
-                self.open_tabs_related.set(value != "false");
+                self.prefs.open_tabs_related.set(value != "false");
             }
             "close_window_with_last_tab" => {
-                self.close_window_with_last_tab.set(value != "false");
+                self.prefs.close_window_with_last_tab.set(value != "false");
             }
             "sidebar_default_visible" => {
                 let show = value != "false";
-                self.sidebar_default_visible.set(show);
+                self.prefs.sidebar_default_visible.set(show);
                 set_sidebar_visible(&self.split_view, show);
             }
             "download_dir" => {}
@@ -425,7 +425,7 @@ impl Inner {
                 self.reapply_tab_settings();
             }
             "shield_letterboxing" => {
-                self.letterboxing_enabled.set(value == "true");
+                self.prefs.letterboxing_enabled.set(value == "true");
                 self.sync_letterboxing_for_all_tabs();
             }
             "shield_standardize_language" => {

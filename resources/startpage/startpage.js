@@ -8,110 +8,6 @@ function sendTakeAction(payload) {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-    const searchForm = document.getElementById('search-form');
-    const searchInput = document.getElementById('search-input');
-    const enginePicker = document.getElementById('search-engine-picker');
-    const engineBtn = document.getElementById('search-engine-btn');
-    const engineDropdown = document.getElementById('search-engine-dropdown');
-    let oneOffEngine = null;
-
-    const ENGINE_URLS = {
-        google: (q) => 'https://www.google.com/search?q=' + q,
-        yandex: (q) => 'https://yandex.ru/search/?text=' + q,
-        duckduckgo: (q) => 'https://duckduckgo.com/?q=' + q,
-        bing: (q) => 'https://www.bing.com/search?q=' + q,
-        wikipedia: (q) => 'https://ru.wikipedia.org/wiki/Special:Search?search=' + q,
-        perplexity: (q) => 'https://www.perplexity.ai/search?q=' + q,
-        startpage: (q) => 'https://www.startpage.com/do/dsearch?q=' + q + '&cat=web&language=english',
-        brave: (q) => 'https://search.brave.com/search?q=' + q,
-        ecosia: (q) => 'https://www.ecosia.org/search?q=' + q
-    };
-
-    const ENGINE_NAMES = {
-        google: 'Google',
-        yandex: 'Яндекс',
-        duckduckgo: 'DuckDuckGo',
-        bing: 'Bing',
-        wikipedia: 'Википедии',
-        perplexity: 'Perplexity',
-        startpage: 'Startpage',
-        brave: 'Brave',
-        ecosia: 'Ecosia'
-    };
-
-    function toggleEngineDropdown(show) {
-        if (!engineDropdown) return;
-        const willShow = typeof show === 'boolean' ? show : engineDropdown.hidden;
-        engineDropdown.hidden = !willShow;
-        if (enginePicker) {
-            enginePicker.classList.toggle('open', willShow);
-        }
-    }
-
-    function executeSearch(query, explicitEngine) {
-        let target = query;
-        if (/^(https?:\/\/|take:\/\/|file:\/\/)/i.test(query)) {
-            target = query;
-        } else if ((query.includes('.') && !query.includes(' ')) || query.startsWith('localhost')) {
-            target = 'https://' + query;
-        } else {
-            const engine = explicitEngine || oneOffEngine || (localStorage.getItem('default_search_engine') || 'duckduckgo').toLowerCase();
-            const encoded = encodeURIComponent(query);
-            const builder = ENGINE_URLS[engine] || ENGINE_URLS.duckduckgo;
-            target = builder(encoded);
-        }
-        oneOffEngine = null;
-        if (searchInput) {
-            searchInput.placeholder = 'Введите запрос или адрес';
-        }
-        window.location.href = target;
-    }
-
-    if (engineBtn && engineDropdown) {
-        engineBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            toggleEngineDropdown();
-        });
-
-        document.addEventListener('click', (e) => {
-            if (enginePicker && !enginePicker.contains(e.target)) {
-                toggleEngineDropdown(false);
-            }
-        });
-
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && !engineDropdown.hidden) {
-                toggleEngineDropdown(false);
-            }
-        });
-
-        engineDropdown.querySelectorAll('.search-engine-item').forEach(item => {
-            item.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const eng = item.getAttribute('data-engine');
-                toggleEngineDropdown(false);
-
-                const query = searchInput ? searchInput.value.trim() : '';
-                if (query) {
-                    executeSearch(query, eng);
-                } else if (searchInput) {
-                    oneOffEngine = eng;
-                    searchInput.placeholder = `Поиск в ${ENGINE_NAMES[eng] || eng}...`;
-                    searchInput.focus();
-                }
-            });
-        });
-    }
-
-    if (searchForm && searchInput) {
-        searchForm.addEventListener('submit', (e) => {
-            e.preventDefault();
-            const query = searchInput.value.trim();
-            if (!query) return;
-            executeSearch(query, null);
-        });
-    }
-
     const privacyCard = document.getElementById('privacy-card');
     if (privacyCard) {
         privacyCard.addEventListener('click', () => {
@@ -430,7 +326,6 @@ function initCustomization() {
 
     // --- Section Toggles (Firefox Style) ---
     const sections = [
-        { id: 'section-search', toggleId: 'toggle-search', key: 'takeweb_show_search' },
         { id: 'section-favorites', toggleId: 'toggle-favorites', key: 'takeweb_show_favorites' },
         { id: 'section-privacy', toggleId: 'toggle-privacy', key: 'takeweb_show_privacy' },
         { id: 'section-reading', toggleId: 'toggle-reading', key: 'takeweb_show_reading' }

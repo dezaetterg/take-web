@@ -53,14 +53,14 @@ impl Inner {
                 });
             }
         }
-        if let Some(ref view) = *self.split_web_view.borrow() {
+        if let Some(ref view) = *self.split.web_view.borrow() {
             let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
             refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
                 page_id: view.page_id(),
                 origin: takeweb_privacy::ext_protocol::extract_http_origin(&uri),
             });
         }
-        if let Some(ref view) = *self.translator_view.borrow() {
+        if let Some(ref view) = *self.translator.view.borrow() {
             let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
             refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
                 page_id: view.page_id(),
@@ -192,13 +192,14 @@ impl Inner {
         if self.is_private_mode.get() {
             return;
         }
-        if self.is_split_view.get() {
+        if self.split.active.get() {
             self.close_split_view();
         }
         let was_open = self.tab_overview.borrow().is_open();
         self.is_private_mode.set(true);
         self.tab_bar.set_view(Some(&self.private_tab_view));
-        self.view_paned
+        self.split
+            .paned
             .set_start_child(Some(&self.private_tab_view));
 
         if self.private_tab_view.n_pages() == 0 {
@@ -237,7 +238,7 @@ impl Inner {
         if !self.is_private_mode.get() {
             return;
         }
-        if self.is_split_view.get() {
+        if self.split.active.get() {
             self.close_split_view();
         }
         self.session_guard.set_locked(true);
@@ -250,7 +251,9 @@ impl Inner {
         }
 
         self.tab_bar.set_view(Some(&self.normal_tab_view));
-        self.view_paned.set_start_child(Some(&self.normal_tab_view));
+        self.split
+            .paned
+            .set_start_child(Some(&self.normal_tab_view));
         self.rebuild_tab_overview(&self.normal_tab_view, was_open);
 
         // Put all background private browsing tabs to sleep (Warm Sleep)
@@ -280,7 +283,7 @@ impl Inner {
 
     pub(crate) fn wipe_private_session(self: &Rc<Self>) {
         self.session_guard.reset();
-        if self.is_split_view.get() {
+        if self.split.active.get() {
             self.close_split_view();
         }
         if self.is_private_mode.get() {

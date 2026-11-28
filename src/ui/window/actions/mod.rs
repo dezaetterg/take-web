@@ -34,8 +34,9 @@ impl Inner {
                 }
             }
             AppMenuAction::RestoreSession => {
-                let to_restore = self.last_crashed_session.borrow().clone().or_else(|| {
-                    self.session_path
+                let to_restore = self.session.last_crashed.borrow().clone().or_else(|| {
+                    self.session
+                        .path
                         .as_ref()
                         .and_then(|p| SessionManager::load_session(p).ok().flatten())
                 });
@@ -45,7 +46,7 @@ impl Inner {
                         self.restore_session(&session);
                         self.toast(crate::i18n::tr("app.session_restored"));
                         self.restore_banner.set_visible_revealed(false);
-                        let _ = self.last_crashed_session.borrow_mut().take();
+                        let _ = self.session.last_crashed.borrow_mut().take();
                     } else {
                         self.toast(crate::i18n::tr("app.session_empty"));
                     }
@@ -101,10 +102,11 @@ impl Inner {
             AppMenuAction::TranslatePage => {
                 if let Some(tab) = self.current_tab() {
                     let detected = tab.detected_lang.borrow().clone();
-                    self.translate_popover
+                    self.translator
+                        .popover
                         .set_detected_language(detected.as_deref());
                 }
-                self.translate_popover.popup();
+                self.translator.popover.popup();
             }
             AppMenuAction::ToggleReaderMode => {
                 self.toggle_reader_mode();
@@ -263,10 +265,11 @@ impl Inner {
             make("translate-page", |this| {
                 if let Some(tab) = this.current_tab() {
                     let detected = tab.detected_lang.borrow().clone();
-                    this.translate_popover
+                    this.translator
+                        .popover
                         .set_detected_language(detected.as_deref());
                 }
-                this.translate_popover.popup();
+                this.translator.popover.popup();
             }),
             make("toggle-fullscreen", |this| {
                 if this.window.is_fullscreen() {

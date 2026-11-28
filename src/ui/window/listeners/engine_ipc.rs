@@ -1,0 +1,425 @@
+use super::super::Inner;
+use crate::browser::BrowserEngine;
+use std::rc::Rc;
+use webkit6::prelude::*;
+
+pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
+    let weak_tracker = Rc::downgrade(inner);
+    inner
+        .engine
+        .borrow()
+        .setup_tracker_block_listener(move |domain, rule, is_private| {
+            if let Some(this) = weak_tracker.upgrade() {
+                this.record_tracker_blocked(domain, rule, is_private);
+                if !is_private {
+                    this.privacy_stats_changed();
+                }
+            }
+        });
+
+    let weak_fp = Rc::downgrade(inner);
+    inner
+        .engine
+        .borrow()
+        .setup_fingerprint_listener(move |vector, count, is_private| {
+            if let Some(this) = weak_fp.upgrade() {
+                this.record_fingerprint_defended(vector, count, is_private);
+                if !is_private {
+                    this.privacy_stats_changed();
+                }
+            }
+        });
+
+    let weak_settings = Rc::downgrade(inner);
+    inner
+        .engine
+        .borrow()
+        .setup_settings_change_listener(move |key, value| {
+            if let Some(this) = weak_settings.upgrade() {
+                this.on_setting_changed(key, value);
+            }
+        });
+
+    let weak_translate_ipc = Rc::downgrade(inner);
+    inner
+        .engine
+        .borrow()
+        .setup_translate_listener(move |json_str| {
+            let Some(this) = weak_translate_ipc.upgrade() else {
+                return;
+            };
+            let Ok(payload) = serde_json::from_str::<serde_json::Value>(json_str) else {
+                return;
+            };
+            let nonce = payload.get("nonce").and_then(|v| v.as_str()).unwrap_or("");
+            if nonce.is_empty() {
+                log::warn!("Blocked takeTranslate IPC without tab nonce");
+                return;
+            }
+            let verified_tab = {
+                let mut nonces = this.translator.nonces.borrow_mut();
+                nonces.retain(|_, weak| weak.strong_count() > 0);
+                nonces
+                    .get(nonce)
+                    .and_then(|weak| weak.upgrade())
+                    .filter(|t| this.tabs.borrow().iter().any(|live| Rc::ptr_eq(live, t)))
+            };
+            let Some(verified_tab) = verified_tab else {
+                log::warn!("Blocked takeTranslate IPC with unknown or stale tab nonce");
+                return;
+            };
+            let msg_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            match msg_type {
+                "ensureModels" => {
+                    let source_lang = payload
+                        .get("sourceLang")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("en")
+                        .to_string();
+                    let target_lang = payload
+                        .get("targetLang")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("ru")
+                        .to_string();
+                    let action = payload
+                        .get("action")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("page")
+                        .to_string();
+                    let request_id = payload
+                        .get("requestId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("req")
+                        .to_string();
+                    this.start_bergamot_translation_flow_for_tab(
+                        Some(verified_tab),
+                        &source_lang,
+                        &target_lang,
+                        &action,
+                        &request_id,
+                    );
+                }
+                "translateBatch" => {
+                    let request_id = payload
+                        .get("requestId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if request_id.is_empty() || request_id.len() > 64 {
+                        return;
+                    }
+                    let is_pivot = payload
+                        .get("isPivot")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let pairs: Vec<String> = payload
+                        .get("pairs")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if pairs.is_empty()
+                        || pairs.len() > 4
+                        || !pairs
+                            .iter()
+                            .all(|p| crate::browser::translator::find_model_spec(p).is_some())
+                    {
+                        log::warn!("Blocked translateBatch with invalid pairs");
+                        return;
+                    }
+                    let texts: Vec<String> = payload
+                        .get("texts")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let total_text_bytes: usize = texts.iter().map(|s| s.len()).sum();
+                    if texts.is_empty() || texts.len() > 64 || total_text_bytes > 65_536 {
+                        log::warn!(
+                            "Blocked translateBatch exceeding batch limits (count={}, bytes={})",
+                            texts.len(),
+                            total_text_bytes
+                        );
+                        return;
+                    }
+                    if let Some(view) = verified_tab.view() {
+                        this.translator
+                            .inflight_requests
+                            .borrow_mut()
+                            .insert(request_id.clone(), view);
+                        let js = crate::browser::translator::build_host_run_job_js(
+                            &request_id,
+                            &pairs,
+                            is_pivot,
+                            &texts,
+                        );
+                        this.dispatch_to_translator_host(js);
+                    }
+                }
+                "pageLanguageDetected" => {
+                    let lang = payload
+                        .get("lang")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("en")
+                        .to_string();
+                    let url = verified_tab.logical_url();
+                    *verified_tab.detected_lang.borrow_mut() = Some(lang.clone());
+                    this.maybe_trigger_auto_translate(&verified_tab, &lang, &url);
+                }
+                "translationFinished"
+                    if this
+                        .current_tab()
+                        .is_some_and(|cur| Rc::ptr_eq(&cur, &verified_tab)) =>
+                {
+                    this.translator.popover.mark_translated();
+                    this.toast(crate::i18n::tr("translate_status_done"));
+                }
+                _ => {}
+            }
+        });
+
+    let weak_host_ipc = Rc::downgrade(inner);
+    inner
+        .engine
+        .borrow()
+        .setup_translator_host_listener(move |json_str| {
+            let Some(this) = weak_host_ipc.upgrade() else {
+                return;
+            };
+            let Ok(payload) = serde_json::from_str::<serde_json::Value>(json_str) else {
+                return;
+            };
+            let msg_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            match msg_type {
+                "hostReady" => {
+                    this.translator.host_ready.set(true);
+                    let jobs: Vec<String> = this
+                        .translator
+                        .pending_jobs
+                        .borrow_mut()
+                        .drain(..)
+                        .collect();
+                    if let Some(ref view) = *this.translator.view.borrow() {
+                        for js in jobs {
+                            view.evaluate_javascript(
+                                &js,
+                                None,
+                                None,
+                                None::<&gio::Cancellable>,
+                                |_| {},
+                            );
+                        }
+                    }
+                }
+                "jobDone" => {
+                    let request_id = payload
+                        .get("requestId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let translations: Vec<String> = payload
+                        .get("translations")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if let Some(view) = this
+                        .translator
+                        .inflight_requests
+                        .borrow_mut()
+                        .remove(request_id)
+                    {
+                        let js = crate::browser::translator::build_batch_result_js(
+                            request_id,
+                            Some(&translations),
+                            None,
+                        );
+                        view.evaluate_javascript(
+                            &js,
+                            Some(crate::browser::engine::IPC_WORLD),
+                            None,
+                            None::<&gio::Cancellable>,
+                            |_| {},
+                        );
+                    }
+                }
+                "jobError" => {
+                    let request_id = payload
+                        .get("requestId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let err_msg = payload
+                        .get("error")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Bergamot WASM error");
+                    this.translator.popover.show_download_error(err_msg);
+                    if let Some(view) = this
+                        .translator
+                        .inflight_requests
+                        .borrow_mut()
+                        .remove(request_id)
+                    {
+                        let js = crate::browser::translator::build_batch_result_js(
+                            request_id,
+                            None,
+                            Some(err_msg),
+                        );
+                        view.evaluate_javascript(
+                            &js,
+                            Some(crate::browser::engine::IPC_WORLD),
+                            None,
+                            None::<&gio::Cancellable>,
+                            |_| {},
+                        );
+                    }
+                }
+                _ => {}
+            }
+        });
+
+    let weak_reader_ipc = Rc::downgrade(inner);
+    inner.engine.borrow().setup_reader_mode_listener(
+        move |active, url, theme, font_size, is_private| {
+            if let Some(this) = weak_reader_ipc.upgrade() {
+                this.on_reader_mode_changed(active, url, theme, font_size, is_private);
+            }
+        },
+    );
+
+    let weak_action_ipc = Rc::downgrade(inner);
+    inner
+        .engine
+        .borrow()
+        .setup_action_listener(move |json_str| {
+            let Some(this) = weak_action_ipc.upgrade() else {
+                return;
+            };
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) else {
+                return;
+            };
+            let action = val.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            if action == "add_favorite" {
+                let title = val
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if !title.is_empty() && !url.is_empty() {
+                    let full_url = if !url.contains("://") {
+                        format!("https://{url}")
+                    } else {
+                        url.to_string()
+                    };
+                    if crate::storage::database::BrowserDatabase::validate_http_url(&full_url)
+                        .is_none()
+                    {
+                        log::warn!("SECURITY: Rejected non-http/https favorite URL: {full_url}");
+                        return;
+                    }
+                    if let Err(err) = this.db.add_bookmark(
+                        title,
+                        &full_url,
+                        Some(crate::storage::database::FAVORITES_FOLDER),
+                    ) {
+                        log::warn!("failed to add favorite bookmark: {err}");
+                    } else {
+                        this.toast(crate::i18n::tr("app.bookmark_added"));
+                        this.library_changed();
+                    }
+                }
+            } else if action == "delete_favorite" {
+                let id = val.get("id").and_then(|v| v.as_i64());
+                let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                let mut deleted = false;
+                if let Some(bookmark_id) = id {
+                    if let Ok(count) = this.db.delete_favorite_bookmark(bookmark_id) {
+                        if count > 0 {
+                            deleted = true;
+                        }
+                    }
+                }
+                if !deleted && !url.is_empty() {
+                    let trimmed = url.trim_end_matches('/');
+                    let with_slash = format!("{trimmed}/");
+                    let c1 = this.db.delete_favorite_bookmark_by_url(url).unwrap_or(0);
+                    let c2 = this
+                        .db
+                        .delete_favorite_bookmark_by_url(trimmed)
+                        .unwrap_or(0);
+                    let c3 = this
+                        .db
+                        .delete_favorite_bookmark_by_url(&with_slash)
+                        .unwrap_or(0);
+                    if c1 > 0 || c2 > 0 || c3 > 0 {
+                        deleted = true;
+                    }
+                }
+                if deleted {
+                    this.toast(crate::i18n::tr("app.bookmark_deleted"));
+                    this.library_changed();
+                }
+            }
+        });
+
+    let weak_media_ipc = Rc::downgrade(inner);
+    inner.engine.borrow().setup_media_listener(
+        move |event, title, artist, url, position, dirty, is_private| {
+            if let Some(this) = weak_media_ipc.upgrade() {
+                if event == "form_state" {
+                    if let Some(is_dirty) = dirty {
+                        let logical_target = BrowserEngine::logical_url(url);
+                        let tabs = this.tabs.borrow();
+                        for tab in tabs.iter() {
+                            let tab_url = tab.logical_url();
+                            if tab_url == logical_target
+                                || tab.view().and_then(|v| v.uri()).as_deref() == Some(url)
+                            {
+                                tab.has_dirty_form.set(is_dirty);
+                                break;
+                            }
+                        }
+                    }
+                    return;
+                }
+
+                if let Some(pos) = position {
+                    if pos > 0.0 {
+                        let logical_target = BrowserEngine::logical_url(url);
+                        let tabs = this.tabs.borrow();
+                        for tab in tabs.iter() {
+                            let tab_url = tab.logical_url();
+                            if tab_url == logical_target
+                                || tab.view().and_then(|v| v.uri()).as_deref() == Some(url)
+                            {
+                                tab.last_media_position.set(Some(pos));
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if let Some(ref mpris) = *this.mpris_controller.borrow() {
+                    let status = match event {
+                        "play" => crate::browser::mpris::PlaybackStatus::Playing,
+                        "pause" => crate::browser::mpris::PlaybackStatus::Paused,
+                        _ => crate::browser::mpris::PlaybackStatus::Stopped,
+                    };
+                    if is_private || this.is_private_mode.get() {
+                        mpris.update_playback(status, "Private Media", "", "");
+                    } else {
+                        mpris.update_playback(status, title, artist, url);
+                    }
+                }
+            }
+        },
+    );
+}

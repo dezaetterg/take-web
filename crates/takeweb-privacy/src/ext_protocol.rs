@@ -81,6 +81,8 @@ pub struct ExtensionConfig {
     pub private_page_ids: Vec<u64>,
     pub adblock_dat_path: Option<String>,
     pub adblock_dat_version: u64,
+    #[serde(default)]
+    pub fontconfig_path: Option<String>,
 }
 
 impl Default for ExtensionConfig {
@@ -100,6 +102,7 @@ impl Default for ExtensionConfig {
             private_page_ids: Vec::new(),
             adblock_dat_path: None,
             adblock_dat_version: 0,
+            fontconfig_path: None,
         }
     }
 }

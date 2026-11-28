@@ -11,34 +11,6 @@
     <div class="wallpaper-background" id="wallpaper"></div>
 
     <div class="content-container">
-        <!-- Search Bar Section -->
-        <section class="search-section" id="section-search">
-            <form class="search-bar" id="search-form">
-                <div class="search-engine-picker" id="search-engine-picker">
-                    <button type="button" class="search-engine-btn" id="search-engine-btn" aria-label="{{startpage.choose_search_engine}}" title="{{startpage.choose_search_engine}}">
-                        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <circle cx="11" cy="11" r="8"></circle>
-                            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                        </svg>
-                    </button>
-                    <div class="search-engine-dropdown" id="search-engine-dropdown" hidden>
-                        <div class="search-engine-header">{{startpage.search_in}}</div>
-                        <div class="search-engine-list">
-                            <button type="button" class="search-engine-item" data-engine="google">Google</button>
-                            <button type="button" class="search-engine-item" data-engine="yandex">Яндекс</button>
-                            <button type="button" class="search-engine-item" data-engine="duckduckgo">DuckDuckGo</button>
-                            <button type="button" class="search-engine-item" data-engine="bing">Bing</button>
-                            <button type="button" class="search-engine-item" data-engine="wikipedia">Wikipedia</button>
-                            <button type="button" class="search-engine-item" data-engine="perplexity">Perplexity</button>
-                            <button type="button" class="search-engine-item" data-engine="startpage">Startpage</button>
-                            <button type="button" class="search-engine-item" data-engine="brave">Brave</button>
-                        </div>
-                    </div>
-                </div>
-                <input type="text" class="search-input" id="search-input" placeholder="{{startpage.search_placeholder}}" autocomplete="off" spellcheck="false">
-            </form>
-        </section>
-
         <!-- Favorites Section -->
         <section class="section" id="section-favorites">
             <h2 class="section-title">{{startpage.favorites}}</h2>
@@ -293,17 +265,6 @@
                 </div>
 
                 <div class="toggle-list">
-                    <label class="toggle-row" for="toggle-search">
-                        <div class="toggle-info">
-                            <span class="toggle-title">{{startpage.section_search_title}}</span>
-                            <span class="toggle-subtitle">{{startpage.section_search_sub}}</span>
-                        </div>
-                        <div class="switch">
-                            <input type="checkbox" id="toggle-search" checked>
-                            <span class="slider"></span>
-                        </div>
-                    </label>
-
                     <label class="toggle-row" for="toggle-favorites">
                         <div class="toggle-info">
                             <span class="toggle-title">{{startpage.section_favorites_title}}</span>

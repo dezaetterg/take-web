@@ -5,73 +5,7 @@ use gtk4::gdk::Key;
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, EventControllerKey, Label, Orientation, Popover, Separator};
 
-#[derive(Clone, Copy)]
-pub struct SearchEngineInfo {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub monogram: &'static str,
-    pub description_ru: &'static str,
-    pub description_en: &'static str,
-}
-
-pub const SEARCH_ENGINES: &[SearchEngineInfo] = &[
-    SearchEngineInfo {
-        id: "duckduckgo",
-        name: "DuckDuckGo",
-        monogram: "D",
-        description_ru: "Приватный поиск без слежки",
-        description_en: "Privacy search without tracking",
-    },
-    SearchEngineInfo {
-        id: "google",
-        name: "Google",
-        monogram: "G",
-        description_ru: "Мировой эталон полноты и точности",
-        description_en: "Global standard for search accuracy",
-    },
-    SearchEngineInfo {
-        id: "yandex",
-        name: "Яндекс",
-        monogram: "Я",
-        description_ru: "Поиск для рунета и локальных сервисов",
-        description_en: "Optimized for Russian language and services",
-    },
-    SearchEngineInfo {
-        id: "brave",
-        name: "Brave Search",
-        monogram: "B",
-        description_ru: "Собственный независимый веб-индекс",
-        description_en: "Independent privacy-preserving index",
-    },
-    SearchEngineInfo {
-        id: "startpage",
-        name: "Startpage",
-        monogram: "S",
-        description_ru: "Конфиденциальные результаты Google",
-        description_en: "Private Google search results",
-    },
-    SearchEngineInfo {
-        id: "bing",
-        name: "Microsoft Bing",
-        monogram: "M",
-        description_ru: "Интеллектуальный поиск Microsoft",
-        description_en: "Microsoft search engine",
-    },
-    SearchEngineInfo {
-        id: "ecosia",
-        name: "Ecosia",
-        monogram: "E",
-        description_ru: "Финансирует посадку деревьев",
-        description_en: "Plants trees with search queries",
-    },
-    SearchEngineInfo {
-        id: "qwant",
-        name: "Qwant",
-        monogram: "Q",
-        description_ru: "Европейский приватный поиск (GDPR)",
-        description_en: "European privacy search (GDPR)",
-    },
-];
+use crate::browser::search_engines::picker_engines;
 
 type SelectCallback = Rc<RefCell<Option<Box<dyn Fn(&str)>>>>;
 
@@ -151,7 +85,7 @@ impl SearchEnginePopover {
         let on_select = Rc::new(RefCell::new(None::<Box<dyn Fn(&str)>>));
         let mut badges = Vec::new();
 
-        for engine in SEARCH_ENGINES {
+        for engine in picker_engines() {
             let item_btn = Button::builder()
                 .css_classes(["flat", "take-engine-item"])
                 .build();
@@ -256,6 +190,7 @@ impl SearchEnginePopover {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::browser::search_engines::SEARCH_ENGINES;
 
     #[test]
     fn test_search_engines_definition() {
@@ -270,7 +205,7 @@ mod tests {
         assert!(ids.contains(&"ecosia"));
         assert!(ids.contains(&"qwant"));
 
-        for engine in SEARCH_ENGINES {
+        for engine in picker_engines() {
             assert!(!engine.name.is_empty());
             assert!(!engine.monogram.is_empty());
             assert!(!engine.description_ru.is_empty());

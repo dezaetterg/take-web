@@ -86,7 +86,6 @@ fn main() -> glib::ExitCode {
     // MUST run before GTK/WebKit init
     browser::performance::configure_graphics_environment();
     browser::performance::apply_tuning();
-    browser::engine::configure_isolated_fontconfig();
 
     // Initialize locale based on saved user preference or system environment
     let db_path = glib::user_data_dir().join("takeweb/browser.db");

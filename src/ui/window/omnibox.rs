@@ -37,7 +37,7 @@ impl Inner {
                 if this.suppress_omnibox_search.get() {
                     return;
                 }
-                if !this.omnibox_suggestions_enabled.get() {
+                if !this.prefs.omnibox_suggestions.get() {
                     this.omnibox_popup.close();
                     return;
                 }
@@ -138,8 +138,8 @@ impl Inner {
         let weak = Rc::downgrade(self);
         header.back_button.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
-                if this.is_split_view.get() && this.is_split_focused.get() {
-                    if let Some(ref view) = *this.split_web_view.borrow() {
+                if this.split.active.get() && this.split.focused.get() {
+                    if let Some(ref view) = *this.split.web_view.borrow() {
                         view.go_back();
                         return;
                     }
@@ -155,8 +155,8 @@ impl Inner {
         let weak = Rc::downgrade(self);
         header.forward_button.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
-                if this.is_split_view.get() && this.is_split_focused.get() {
-                    if let Some(ref view) = *this.split_web_view.borrow() {
+                if this.split.active.get() && this.split.focused.get() {
+                    if let Some(ref view) = *this.split.web_view.borrow() {
                         view.go_forward();
                         return;
                     }
@@ -199,8 +199,8 @@ impl Inner {
     }
 
     pub(super) fn sync_chrome(&self) {
-        if self.is_split_view.get() && self.is_split_focused.get() {
-            if let Some(ref split_view) = *self.split_web_view.borrow() {
+        if self.split.active.get() && self.split.focused.get() {
+            if let Some(ref split_view) = *self.split.web_view.borrow() {
                 if let Some(uri) = split_view.uri() {
                     if !uri.is_empty() && uri != "about:blank" {
                         let url = uri.to_string();
@@ -358,19 +358,7 @@ impl Inner {
             }
         } else {
             *self.one_off_search_engine.borrow_mut() = Some(engine.to_string());
-            let display_name = match engine {
-                "google" => "Google",
-                "yandex" => "Яндекс",
-                "duckduckgo" => "DuckDuckGo",
-                "bing" => "Bing",
-                "brave" => "Brave",
-                "startpage" => "Startpage",
-                "ecosia" => "Ecosia",
-                "qwant" => "Qwant",
-                "wikipedia" => "Wikipedia",
-                "perplexity" => "Perplexity",
-                other => other,
-            };
+            let display_name = crate::browser::search_engines::display_name(engine);
             let placeholder = match crate::i18n::current_language() {
                 crate::i18n::UiLanguage::Ru => format!("Поиск в {}...", display_name),
                 crate::i18n::UiLanguage::En => format!("Search with {}...", display_name),
@@ -411,8 +399,8 @@ impl Inner {
             self.current_search_engine()
         };
         let target = BrowserEngine::resolve_url_with_engine(&entry.text(), &engine);
-        if self.is_split_view.get() && self.is_split_focused.get() {
-            if let Some(ref view) = *self.split_web_view.borrow() {
+        if self.split.active.get() && self.split.focused.get() {
+            if let Some(ref view) = *self.split.web_view.borrow() {
                 self.engine.borrow().apply_settings_for_uri(view, &target);
                 view.load_uri(&target);
                 view.grab_focus();
@@ -432,8 +420,8 @@ impl Inner {
     }
 
     pub(super) fn toggle_reload(&self) {
-        if self.is_split_view.get() && self.is_split_focused.get() {
-            if let Some(ref view) = *self.split_web_view.borrow() {
+        if self.split.active.get() && self.split.focused.get() {
+            if let Some(ref view) = *self.split.web_view.borrow() {
                 if view.is_loading() {
                     view.stop_loading();
                 } else {
@@ -454,8 +442,8 @@ impl Inner {
     }
 
     pub(super) fn open_in_current_tab(self: &Rc<Self>, url: &str) {
-        if self.is_split_view.get() && self.is_split_focused.get() {
-            if let Some(ref view) = *self.split_web_view.borrow() {
+        if self.split.active.get() && self.split.focused.get() {
+            if let Some(ref view) = *self.split.web_view.borrow() {
                 self.engine.borrow().apply_settings_for_uri(view, url);
                 view.load_uri(url);
                 return;

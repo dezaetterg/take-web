@@ -1,7 +1,7 @@
 mod ffi;
 
 use std::collections::HashMap;
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
@@ -92,6 +92,79 @@ unsafe fn apply_process_timezone_and_locale(cfg: &ExtensionConfig) {
     if cfg.standardize_language {
         ffi::setenv(c"LC_ALL".as_ptr(), c"en_US.UTF-8".as_ptr(), 1);
         ffi::setenv(c"LANG".as_ptr(), c"en_US.UTF-8".as_ptr(), 1);
+    }
+}
+
+static FONTCONFIG_APPLIED: OnceLock<()> = OnceLock::new();
+
+unsafe fn apply_process_fontconfig(cfg: &ExtensionConfig) {
+    if !cfg.anti_fp_enabled {
+        return;
+    }
+    let Some(path) = cfg.fontconfig_path.as_deref().filter(|p| !p.is_empty()) else {
+        return;
+    };
+    let Ok(c_path) = CString::new(path) else {
+        return;
+    };
+    if FONTCONFIG_APPLIED.set(()).is_err() {
+        return;
+    }
+
+    // Confine FONTCONFIG_FILE strictly to the WebKitWebProcess so the GTK4 UI
+    // process keeps full access to ~/.local/share/fonts.
+    ffi::setenv(c"FONTCONFIG_FILE".as_ptr(), c_path.as_ptr(), 1);
+
+    let mut handle = ffi::dlopen(
+        c"libfontconfig.so.1".as_ptr(),
+        ffi::RTLD_LAZY | ffi::RTLD_NOLOAD,
+    );
+    if handle.is_null() {
+        handle = ffi::dlopen(c"libfontconfig.so.1".as_ptr(), ffi::RTLD_LAZY);
+    }
+    if handle.is_null() {
+        return;
+    }
+
+    let fc_init_ptr = ffi::dlsym(handle, c"FcInit".as_ptr());
+    let fc_create_ptr = ffi::dlsym(handle, c"FcConfigCreate".as_ptr());
+    let fc_parse_ptr = ffi::dlsym(handle, c"FcConfigParseAndLoad".as_ptr());
+    let fc_build_ptr = ffi::dlsym(handle, c"FcConfigBuildFonts".as_ptr());
+    let fc_set_current_ptr = ffi::dlsym(handle, c"FcConfigSetCurrent".as_ptr());
+    let fc_destroy_ptr = ffi::dlsym(handle, c"FcConfigDestroy".as_ptr());
+
+    if fc_init_ptr.is_null()
+        || fc_create_ptr.is_null()
+        || fc_parse_ptr.is_null()
+        || fc_build_ptr.is_null()
+        || fc_set_current_ptr.is_null()
+        || fc_destroy_ptr.is_null()
+    {
+        return;
+    }
+
+    let fc_init: unsafe extern "C" fn() -> c_int = std::mem::transmute(fc_init_ptr);
+    let fc_config_create: unsafe extern "C" fn() -> *mut c_void =
+        std::mem::transmute(fc_create_ptr);
+    let fc_config_parse_and_load: unsafe extern "C" fn(*mut c_void, *const c_char, c_int) -> c_int =
+        std::mem::transmute(fc_parse_ptr);
+    let fc_config_build_fonts: unsafe extern "C" fn(*mut c_void) -> c_int =
+        std::mem::transmute(fc_build_ptr);
+    let fc_config_set_current: unsafe extern "C" fn(*mut c_void) -> c_int =
+        std::mem::transmute(fc_set_current_ptr);
+    let fc_config_destroy: unsafe extern "C" fn(*mut c_void) = std::mem::transmute(fc_destroy_ptr);
+
+    let _ = fc_init();
+    let fc_cfg = fc_config_create();
+    if fc_cfg.is_null() {
+        return;
+    }
+
+    let loaded = fc_config_parse_and_load(fc_cfg, c_path.as_ptr(), 0) != 0
+        && fc_config_build_fonts(fc_cfg) != 0
+        && fc_config_set_current(fc_cfg) != 0;
+    if !loaded {
+        fc_config_destroy(fc_cfg);
     }
 }
 
@@ -515,12 +588,12 @@ pub unsafe extern "C" fn webkit_web_process_extension_initialize_with_user_data(
             let variant: glib::Variant = from_glib_none(user_data);
             if let Some(json) = variant.str() {
                 if let Ok(cfg) = serde_json::from_str::<ExtensionConfig>(json) {
-                    apply_process_timezone_and_locale(&cfg);
                     guard.config = cfg;
                 }
             }
         }
         apply_process_timezone_and_locale(&guard.config);
+        apply_process_fontconfig(&guard.config);
     }
 
     let page_sig = CString::new("page-created").expect("cstr");

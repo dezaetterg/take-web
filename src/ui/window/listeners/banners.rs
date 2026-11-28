@@ -1,0 +1,319 @@
+use super::super::Inner;
+use crate::privacy::session_guard::PrivateSessionGuard;
+use gtk4::gdk::Key;
+use gtk4::prelude::*;
+use gtk4::EventControllerKey;
+use std::rc::Rc;
+use webkit6::prelude::*;
+
+pub(super) fn connect_banners(inner: &Rc<Inner>) {
+    // Connect restore banner actions (restore or dismiss crashed session)
+    {
+        let weak_restore = Rc::downgrade(inner);
+        inner
+            .restore_banner
+            .primary_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_restore.upgrade() {
+                    this.restore_banner.set_visible_revealed(false);
+                    if let Some(session) = this.session.last_crashed.borrow_mut().take() {
+                        this.restore_session(&session);
+                        this.toast(crate::i18n::tr("app.session_restored"));
+                    }
+                }
+            });
+    }
+    {
+        let weak_dismiss = Rc::downgrade(inner);
+        inner
+            .restore_banner
+            .dismiss_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_dismiss.upgrade() {
+                    this.restore_banner.set_visible_revealed(false);
+                    let _ = this.session.last_crashed.borrow_mut().take();
+                    let has_tabs = !this.snapshot_open_tabs().is_empty();
+                    this.save_current_session(!has_tabs);
+                }
+            });
+    }
+
+    // Connect crash banner reload button
+    {
+        let weak_crash = Rc::downgrade(inner);
+        inner.crash_banner.connect_button_clicked(move |banner| {
+            if let Some(this) = weak_crash.upgrade() {
+                banner.set_revealed(false);
+                banner.set_visible(false);
+                if let Some(tab) = this.current_tab() {
+                    tab.clear_crashed();
+                    let logical = tab.logical_url();
+                    if !tab.is_private {
+                        log::info!("Reloading crashed tab #{} ({logical})", tab.id);
+                    } else {
+                        log::info!("Reloading crashed private tab #{}", tab.id);
+                    }
+                    if let Some(view) = tab.view() {
+                        this.engine.borrow().apply_settings_for_uri(&view, &logical);
+                        if view
+                            .uri()
+                            .as_deref()
+                            .is_none_or(|u| u.is_empty() || u == "about:blank")
+                            && !logical.is_empty()
+                        {
+                            tab.load_url(&logical);
+                        } else {
+                            view.reload();
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // Connect Facebook compatibility banner actions (disable anti-FP for facebook.com or dismiss)
+    {
+        let weak_fb = Rc::downgrade(inner);
+        inner
+            .fb_compat_banner
+            .primary_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_fb.upgrade() {
+                    this.fb_compat_banner.set_visible_revealed(false);
+                    let private = this.is_private_mode.get()
+                        || this.current_tab().is_some_and(|t| t.is_private);
+                    let view_weak = this
+                        .current_tab()
+                        .and_then(|t| t.view())
+                        .map(|v| v.downgrade());
+                    let logical_for_reload = this
+                        .current_tab()
+                        .map(|t| t.logical_url())
+                        .unwrap_or_default();
+
+                    if private {
+                        this.engine
+                            .borrow()
+                            .add_private_fp_exception("facebook.com");
+                        this.reapply_tab_settings();
+                        if let Some(vw) = view_weak {
+                            if let Some(view) = vw.upgrade() {
+                                if !logical_for_reload.is_empty()
+                                    && view
+                                        .uri()
+                                        .as_deref()
+                                        .is_none_or(|u| u.is_empty() || u == "about:blank")
+                                {
+                                    view.load_uri(&logical_for_reload);
+                                } else {
+                                    view.reload();
+                                }
+                            }
+                        }
+                        this.sync_chrome();
+                        this.toast(crate::i18n::tr("app.fb_fp_disabled_toast"));
+                    } else {
+                        let existing_disable_adblock = this
+                            .db
+                            .get_site_privacy_exception("facebook.com")
+                            .ok()
+                            .flatten()
+                            .map(|e| e.disable_adblock)
+                            .unwrap_or(false);
+                        if let Err(e) = this.db.set_site_privacy_exception(
+                            "facebook.com",
+                            existing_disable_adblock,
+                            true,
+                        ) {
+                            log::warn!("failed to add facebook.com fingerprint exception: {e}");
+                        }
+                        let weak_reload = Rc::downgrade(&this);
+                        this.sync_site_exceptions_to_engine(Some(move || {
+                            if let Some(inner_ref) = weak_reload.upgrade() {
+                                inner_ref.reapply_tab_settings();
+                                if let Some(vw) = view_weak {
+                                    if let Some(view) = vw.upgrade() {
+                                        if !logical_for_reload.is_empty()
+                                            && view
+                                                .uri()
+                                                .as_deref()
+                                                .is_none_or(|u| u.is_empty() || u == "about:blank")
+                                        {
+                                            view.load_uri(&logical_for_reload);
+                                        } else {
+                                            view.reload();
+                                        }
+                                    }
+                                }
+                                inner_ref.sync_chrome();
+                                inner_ref.toast(crate::i18n::tr("app.fb_fp_disabled_toast"));
+                            }
+                        }));
+                        this.refresh_settings_pages();
+                        this.sync_chrome();
+                    }
+                }
+            });
+    }
+    {
+        let weak_fb_dismiss = Rc::downgrade(inner);
+        inner
+            .fb_compat_banner
+            .dismiss_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_fb_dismiss.upgrade() {
+                    this.fb_compat_dismissed.set(true);
+                    this.fb_compat_banner.set_visible_revealed(false);
+                    if let Err(e) = this.db.set_setting("fb_compat_dismissed", "1") {
+                        log::warn!("failed to persist fb_compat_dismissed: {e}");
+                    }
+                }
+            });
+    }
+
+    // Setup system lock & sleep listener for private session and wake theme refresh
+    {
+        let weak_inner = Rc::downgrade(inner);
+        let guard = Rc::clone(&inner.session_guard);
+        let weak_wake = Rc::downgrade(inner);
+        PrivateSessionGuard::setup_system_lock_listener(
+            move || {
+                guard.set_locked(true);
+                if let Some(this) = weak_inner.upgrade() {
+                    if this.is_private_mode.get() && guard.has_password() {
+                        log::info!("System locked or sleeping: auto-exiting private mode");
+                        this.exit_private_browsing();
+                    }
+                }
+            },
+            move || {
+                if let Some(this) = weak_wake.upgrade() {
+                    let saved = this
+                        .db
+                        .get_setting("theme")
+                        .ok()
+                        .flatten()
+                        .unwrap_or_else(|| "dark".to_string());
+                    this.apply_theme_setting_with_persist(&saved, false);
+                    this.window.queue_draw();
+                }
+            },
+        );
+    }
+
+    // Connect Tab Overview & Floating Dock
+    {
+        inner.wire_tab_overview_signals(&inner.tab_overview.borrow());
+
+        let weak_normal = Rc::downgrade(inner);
+        inner
+            .overview_dock
+            .normal_tabs_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_normal.upgrade() {
+                    this.exit_private_browsing();
+                }
+            });
+
+        let weak_priv = Rc::downgrade(inner);
+        inner
+            .overview_dock
+            .private_tabs_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_priv.upgrade() {
+                    this.enter_private_browsing();
+                }
+            });
+    }
+
+    // Window-level key events (Escape for fullscreen, Alt/Super to dismiss open popovers on switch)
+    let win_key_ctrl = EventControllerKey::new();
+    win_key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let weak = Rc::downgrade(inner);
+    win_key_ctrl.connect_key_pressed(move |_, keyval, _, modifiers| {
+        let Some(this) = weak.upgrade() else {
+            return glib::Propagation::Proceed;
+        };
+        if (keyval == Key::Tab && modifiers.contains(gtk4::gdk::ModifierType::ALT_MASK))
+            || keyval == Key::Super_L
+            || keyval == Key::Super_R
+        {
+            this.close_all_popovers();
+        }
+
+        if keyval == Key::Escape {
+            this.close_all_popovers();
+            if this.window.is_fullscreen() {
+                this.leave_fullscreen();
+                if let Some(tab) = this.current_tab() {
+                    if let Some(view) = tab.view() {
+                        view.evaluate_javascript(
+                            "if (document.fullscreenElement) { document.exitFullscreen(); }",
+                            None::<&str>,
+                            None::<&str>,
+                            None::<&gio::Cancellable>,
+                            |_| (),
+                        );
+                    }
+                }
+                return glib::Propagation::Stop;
+            }
+        }
+        glib::Propagation::Proceed
+    });
+    inner.window.add_controller(win_key_ctrl);
+
+    let weak_unmap = Rc::downgrade(inner);
+    inner.window.connect_unmap(move |_| {
+        if let Some(this) = weak_unmap.upgrade() {
+            this.close_all_popovers();
+        }
+    });
+
+    // Window sizing & sidebar notifications
+    {
+        let weak_max = Rc::downgrade(inner);
+        inner.window.connect_maximized_notify(move |_| {
+            if let Some(this) = weak_max.upgrade() {
+                this.notify_active_webview_resized();
+            }
+        });
+
+        let weak_fs = Rc::downgrade(inner);
+        inner.window.connect_fullscreened_notify(move |_| {
+            if let Some(this) = weak_fs.upgrade() {
+                this.notify_active_webview_resized();
+            }
+        });
+
+        let weak_w = Rc::downgrade(inner);
+        inner.window.connect_default_width_notify(move |_| {
+            let w = weak_w.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(this) = w.upgrade() {
+                    this.sync_letterboxing_for_all_tabs();
+                }
+            });
+        });
+
+        let weak_h = Rc::downgrade(inner);
+        inner.window.connect_default_height_notify(move |_| {
+            let w = weak_h.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(this) = w.upgrade() {
+                    this.sync_letterboxing_for_all_tabs();
+                }
+            });
+        });
+
+        let weak_sb = Rc::downgrade(inner);
+        inner.split_view.connect_show_sidebar_notify(move |_| {
+            let w = weak_sb.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(this) = w.upgrade() {
+                    this.sync_letterboxing_for_all_tabs();
+                }
+            });
+        });
+    }
+}

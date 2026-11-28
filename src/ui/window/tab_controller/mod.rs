@@ -18,6 +18,7 @@ thread_local! {
 
 mod groups;
 mod lifecycle;
+mod policy;
 mod signals;
 
 impl Inner {
@@ -32,7 +33,7 @@ impl Inner {
         let active_tab = self.current_tab();
         let effective_parent = match parent {
             Some(p) => Some(p),
-            None if self.open_tabs_related.get() => active_tab.as_ref().map(|t| &t.page),
+            None if self.prefs.open_tabs_related.get() => active_tab.as_ref().map(|t| &t.page),
             None => None,
         };
         if !select {
@@ -190,7 +191,7 @@ impl Inner {
             && self.normal_tab_view.n_pages() <= 1
             && !self.is_private_mode.get()
         {
-            if self.close_window_with_last_tab.get() {
+            if self.prefs.close_window_with_last_tab.get() {
                 self.normal_tab_view.close_page_finish(page, false);
                 self.window.close();
                 return;
@@ -296,7 +297,7 @@ impl Inner {
 
             if was_tracked {
                 if !is_priv && this.normal_tab_view.n_pages() == 0 && !this.is_private_mode.get() {
-                    if this.close_window_with_last_tab.get() {
+                    if this.prefs.close_window_with_last_tab.get() {
                         this.window.close();
                     } else {
                         this.open_tab(START_URL, None, true);
@@ -500,6 +501,7 @@ impl Inner {
 
         let active = self.active_group.borrow().clone();
         let group_entries: Vec<GroupEntry> = self
+            .library
             .cached_group_counts
             .borrow()
             .iter()

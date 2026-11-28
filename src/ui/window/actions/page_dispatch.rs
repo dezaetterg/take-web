@@ -79,7 +79,7 @@ impl Inner {
 
     /// Last theme applied to the UI (no database or StyleManager round-trip).
     pub(crate) fn is_dark(&self) -> bool {
-        self.theme_dark.get()
+        self.prefs.theme_dark.get()
     }
 
     pub(crate) fn apply_theme_setting(&self, theme: &str) {
@@ -116,7 +116,7 @@ impl Inner {
     }
 
     pub(crate) fn sync_theme_classes(&self, is_dark: bool) {
-        self.theme_dark.set(is_dark);
+        self.prefs.theme_dark.set(is_dark);
 
         let set_widget_theme = |w: &gtk4::Widget| {
             if is_dark {
@@ -150,7 +150,7 @@ impl Inner {
         set_popover_theme(self.omnibox_popup.popover());
         set_popover_theme(self.shield_popover.popover());
         set_popover_theme(self.search_engine_popover.popover());
-        set_popover_theme(self.translate_popover.popover());
+        set_popover_theme(self.translator.popover.popover());
 
         let js = self.current_data_theme_js();
         for tab in self.tabs.borrow().iter() {
@@ -174,7 +174,7 @@ impl Inner {
     pub(crate) fn close_all_popovers(&self) {
         self.shield_popover.popdown();
         self.search_engine_popover.popdown();
-        self.translate_popover.popdown();
+        self.translator.popover.popdown();
         self.downloads_popover.popdown();
         if let Some(h) = self.history_popover.borrow().as_ref() {
             h.popdown();
@@ -212,7 +212,7 @@ impl Inner {
                 dismiss_child_popovers(view.upcast_ref());
             }
         }
-        if let Some(ref view) = *self.split_web_view.borrow() {
+        if let Some(ref view) = *self.split.web_view.borrow() {
             dismiss_child_popovers(view.upcast_ref());
         }
     }
@@ -394,7 +394,8 @@ impl Inner {
         if domain_lower.is_empty() {
             return;
         }
-        self.domain_zooms
+        self.library
+            .domain_zooms
             .borrow_mut()
             .insert(domain_lower.clone(), zoom);
         if self.async_db.is_enabled() {
@@ -406,21 +407,21 @@ impl Inner {
 
     pub(crate) fn invalidate_tab_group_cache(&self) {
         match self.db.get_tab_group_counts() {
-            Ok(counts) => *self.cached_group_counts.borrow_mut() = counts,
+            Ok(counts) => *self.library.cached_group_counts.borrow_mut() = counts,
             Err(err) => log::warn!("cannot load tab groups: {err}"),
         }
     }
 
     pub(crate) fn has_auto_translate_enabled(&self) -> bool {
-        self.auto_translate_enabled.get() || !self.auto_translate_languages.borrow().is_empty()
+        self.translator.auto_enabled.get() || !self.translator.auto_languages.borrow().is_empty()
     }
 
     pub(crate) fn auto_translate_target_for(&self, source_lang: &str) -> Option<String> {
-        let global_target = self.auto_translate_target.borrow();
-        if self.auto_translate_enabled.get() && source_lang != global_target.as_str() {
+        let global_target = self.translator.auto_target.borrow();
+        if self.translator.auto_enabled.get() && source_lang != global_target.as_str() {
             return Some(global_target.clone());
         }
-        let langs = self.auto_translate_languages.borrow();
+        let langs = self.translator.auto_languages.borrow();
         if let Some(target) = langs.get(source_lang) {
             if source_lang != target {
                 return Some(target.clone());
@@ -590,7 +591,7 @@ impl Inner {
             }
         }
 
-        let target_lang = self.auto_translate_target.borrow().clone();
+        let target_lang = self.translator.auto_target.borrow().clone();
 
         let detected = tab.detected_lang.borrow().clone();
 

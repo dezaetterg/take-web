@@ -94,4 +94,9 @@ extern "C" {
     pub fn tzset();
     pub fn malloc_trim(pad: usize) -> c_int;
     pub fn _exit(status: c_int) -> !;
+    pub fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+    pub fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
+
+pub const RTLD_LAZY: c_int = 1;
+pub const RTLD_NOLOAD: c_int = 4;

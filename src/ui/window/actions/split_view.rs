@@ -2,26 +2,22 @@ use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, Entry, Orientation};
 use std::rc::Rc;
 use webkit6::prelude::*;
-use webkit6::{NavigationPolicyDecision, PolicyDecisionType, ResponsePolicyDecision};
 
 use super::super::{Inner, START_URL};
-use crate::browser::permissions::{self, PermissionType};
-use crate::browser::NetworkManager;
-use crate::privacy::url_cleaner::UrlCleaner;
 use crate::ui::tab::BrowserTab;
 
 impl Inner {
     pub(crate) fn set_split_pane_focused(&self, right_focused: bool) {
-        self.is_split_focused.set(right_focused);
-        if let Some(ref split_box) = *self.split_container.borrow() {
+        self.split.focused.set(right_focused);
+        if let Some(ref split_box) = *self.split.container.borrow() {
             if right_focused {
                 split_box.add_css_class("take-split-active-pane");
             } else {
                 split_box.remove_css_class("take-split-active-pane");
             }
         }
-        if let Some(start_widget) = self.view_paned.start_child() {
-            if !right_focused && self.is_split_view.get() {
+        if let Some(start_widget) = self.split.paned.start_child() {
+            if !right_focused && self.split.active.get() {
                 start_widget.add_css_class("take-split-active-pane");
             } else {
                 start_widget.remove_css_class("take-split-active-pane");
@@ -31,7 +27,7 @@ impl Inner {
     }
 
     pub(crate) fn toggle_split_view(self: &Rc<Self>) {
-        if self.is_split_view.get() {
+        if self.split.active.get() {
             self.close_split_view();
         } else {
             self.open_split_view(None);
@@ -39,15 +35,15 @@ impl Inner {
     }
 
     pub(crate) fn close_split_view(self: &Rc<Self>) {
-        self.is_split_view.set(false);
-        self.is_split_focused.set(false);
-        if let Some(start_widget) = self.view_paned.start_child() {
+        self.split.active.set(false);
+        self.split.focused.set(false);
+        if let Some(start_widget) = self.split.paned.start_child() {
             start_widget.remove_css_class("take-split-active-pane");
             start_widget.remove_css_class("take-split-left-pane");
         }
-        self.view_paned.set_end_child(None::<&gtk4::Widget>);
-        *self.split_container.borrow_mut() = None;
-        if let Some(old_view) = self.split_web_view.borrow_mut().take() {
+        self.split.paned.set_end_child(None::<&gtk4::Widget>);
+        *self.split.container.borrow_mut() = None;
+        if let Some(old_view) = self.split.web_view.borrow_mut().take() {
             self.schedule_view_process_cleanup(old_view, true);
         }
         self.sync_chrome();
@@ -60,7 +56,7 @@ impl Inner {
         split_box.add_css_class("take-split-box");
         split_box.add_css_class("take-split-active-pane");
 
-        if let Some(start_widget) = self.view_paned.start_child() {
+        if let Some(start_widget) = self.split.paned.start_child() {
             start_widget.add_css_class("take-split-left-pane");
             start_widget.remove_css_class("take-split-active-pane");
         }
@@ -73,7 +69,7 @@ impl Inner {
             let weak_right = Rc::downgrade(self);
             click_right.connect_pressed(move |_, _, _, _| {
                 if let Some(this) = weak_right.upgrade() {
-                    if this.is_split_view.get() && !this.is_split_focused.get() {
+                    if this.split.active.get() && !this.split.focused.get() {
                         this.set_split_pane_focused(true);
                     }
                 }
@@ -99,6 +95,12 @@ impl Inner {
         };
         web_view.set_hexpand(true);
         web_view.set_vexpand(true);
+        let bg = if libadwaita::StyleManager::default().is_dark() {
+            gtk4::gdk::RGBA::new(0.055, 0.063, 0.078, 1.0)
+        } else {
+            gtk4::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0)
+        };
+        web_view.set_background_color(&bg);
         BrowserTab::attach_ctrl_scroll_zoom(&web_view);
         self.attach_split_view_security_signals(&web_view, split_is_private);
 
@@ -366,12 +368,12 @@ impl Inner {
             });
         }
 
-        // Sync top omnibox when split_web_view loads or changes URI
+        // Sync top omnibox when split web view loads or changes URI
         {
             let weak_self = Rc::downgrade(self);
             web_view.connect_load_changed(move |_, _| {
                 if let Some(this) = weak_self.upgrade() {
-                    if this.is_split_view.get() && this.is_split_focused.get() {
+                    if this.split.active.get() && this.split.focused.get() {
                         this.sync_chrome();
                     }
                 }
@@ -381,7 +383,7 @@ impl Inner {
             let weak_self = Rc::downgrade(self);
             web_view.connect_uri_notify(move |_| {
                 if let Some(this) = weak_self.upgrade() {
-                    if this.is_split_view.get() && this.is_split_focused.get() {
+                    if this.split.active.get() && this.split.focused.get() {
                         this.sync_chrome();
                     }
                 }
@@ -401,25 +403,25 @@ impl Inner {
         split_overlay.add_overlay(&floating_bar);
         split_box.append(&split_overlay);
 
-        self.view_paned.set_end_child(Some(&split_box));
+        self.split.paned.set_end_child(Some(&split_box));
 
-        // Strictly divide 50/50 using view_paned's actual width (excluding sidebar)
-        let paned_w = self.view_paned.width();
+        // Strictly divide 50/50 using split.paned's actual width (excluding sidebar)
+        let paned_w = self.split.paned.width();
         let half = if paned_w > 100 {
             paned_w / 2
         } else {
             (self.window.width() / 2).max(400)
         };
-        self.view_paned.set_position(half);
+        self.split.paned.set_position(half);
 
-        let paned_idle = self.view_paned.clone();
+        let paned_idle = self.split.paned.clone();
         glib::idle_add_local_once(move || {
             let w = paned_idle.width();
             if w > 100 {
                 paned_idle.set_position(w / 2);
             }
         });
-        let paned_delayed = self.view_paned.clone();
+        let paned_delayed = self.split.paned.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(30), move || {
             let w = paned_delayed.width();
             if w > 100 {
@@ -427,10 +429,10 @@ impl Inner {
             }
         });
 
-        *self.split_container.borrow_mut() = Some(split_box);
-        *self.split_web_view.borrow_mut() = Some(web_view);
-        self.is_split_view.set(true);
-        self.is_split_focused.set(true);
+        *self.split.container.borrow_mut() = Some(split_box);
+        *self.split.web_view.borrow_mut() = Some(web_view);
+        self.split.active.set(true);
+        self.split.focused.set(true);
     }
 
     fn attach_split_view_security_signals(
@@ -468,221 +470,6 @@ impl Inner {
             true
         });
 
-        let weak_policy = Rc::downgrade(self);
-        view.connect_decide_policy(move |view, decision, decision_type| {
-            match decision_type {
-                PolicyDecisionType::Response => {
-                    if let Some(resp_decision) = decision.downcast_ref::<ResponsePolicyDecision>() {
-                        if !resp_decision.is_mime_type_supported() {
-                            decision.download();
-                            return true;
-                        }
-                    }
-                    false
-                }
-                PolicyDecisionType::NavigationAction => {
-                    if let Some(nav_decision) = decision.downcast_ref::<NavigationPolicyDecision>()
-                    {
-                        let nav_action = nav_decision.navigation_action();
-                        let is_redirect = nav_action
-                            .as_ref()
-                            .map(|a| a.is_redirect())
-                            .unwrap_or(false);
-                        let frame_target_top = nav_action
-                            .as_ref()
-                            .and_then(|a| a.frame_name())
-                            .map(|f| f.is_empty() || f == "_self" || f == "_top" || f == "_main")
-                            .unwrap_or(true);
-                        if let Some(req) = nav_action.as_ref().and_then(|a| a.request()) {
-                            if let Some(uri) = req.uri() {
-                                let current_view_uri =
-                                    view.uri().map(|u| u.to_string()).unwrap_or_default();
-                                let is_from_internal_page = current_view_uri.starts_with("take://");
-                                let nav_type = nav_action.as_ref().map(|a| a.navigation_type());
-                                let is_user_gesture = nav_action
-                                    .as_ref()
-                                    .map(|a| a.is_user_gesture())
-                                    .unwrap_or(false);
-                                let is_main_frame = frame_target_top
-                                    && (current_view_uri.is_empty()
-                                        || current_view_uri == "about:blank"
-                                        || is_from_internal_page
-                                        || is_user_gesture
-                                        || nav_type == Some(webkit6::NavigationType::LinkClicked)
-                                        || nav_type == Some(webkit6::NavigationType::BackForward)
-                                        || nav_type == Some(webkit6::NavigationType::Reload));
-                                let is_get_method = req
-                                    .http_method()
-                                    .as_deref()
-                                    .map(|m| m.eq_ignore_ascii_case("GET"))
-                                    .unwrap_or(true);
-
-                                if uri.starts_with("file://")
-                                    && !current_view_uri.is_empty()
-                                    && !current_view_uri.starts_with("file://")
-                                {
-                                    if split_is_private {
-                                        log::warn!("Blocked private split-view navigation to file://");
-                                    } else {
-                                        log::warn!("Blocked split-view navigation to file:// from {current_view_uri}");
-                                    }
-                                    decision.ignore();
-                                    return true;
-                                }
-
-                                if uri.starts_with("take://") {
-                                    let is_allowed_internal = is_from_internal_page
-                                        || current_view_uri.is_empty()
-                                        || nav_type == Some(webkit6::NavigationType::BackForward)
-                                        || nav_type == Some(webkit6::NavigationType::Reload);
-                                    if !is_allowed_internal {
-                                        if split_is_private {
-                                            log::warn!("Blocked private split-view navigation to internal URI");
-                                        } else {
-                                            log::warn!("Blocked split-view navigation to internal URI from {current_view_uri}");
-                                        }
-                                        decision.ignore();
-                                        return true;
-                                    }
-                                }
-
-                                let https_only = weak_policy
-                                    .upgrade()
-                                    .is_none_or(|this| this.engine.borrow().is_https_only());
-                                let effective_uri = if https_only
-                                    && (is_main_frame || is_from_internal_page)
-                                    && is_get_method
-                                {
-                                    NetworkManager::enforce_https_upgrade(&uri)
-                                        .unwrap_or_else(|| uri.to_string())
-                                } else {
-                                    uri.to_string()
-                                };
-
-                                let is_oauth_or_auth =
-                                    UrlCleaner::is_auth_or_oauth_url(uri.as_str())
-                                        || UrlCleaner::is_auth_or_oauth_url(&effective_uri);
-                                let can_rewrite_navigation = !is_redirect
-                                    && !is_oauth_or_auth
-                                    && (nav_type == Some(webkit6::NavigationType::LinkClicked)
-                                        || is_from_internal_page);
-
-                                if let Some(this) = weak_policy.upgrade() {
-                                    let is_priv = split_is_private || this.is_private_mode.get();
-                                    let current_page_adblock_off = !current_view_uri.is_empty()
-                                        && this
-                                            .engine
-                                            .borrow()
-                                            .is_adblock_disabled_for_url_with_privacy(
-                                                &current_view_uri,
-                                                is_priv,
-                                            );
-                                    let is_hardened = this
-                                        .engine
-                                        .borrow()
-                                        .current_profile()
-                                        .enables_url_tracking_protection()
-                                        && !this
-                                            .engine
-                                            .borrow()
-                                            .is_adblock_disabled_for_url_with_privacy(
-                                                &effective_uri,
-                                                is_priv,
-                                            )
-                                        && !current_page_adblock_off;
-                                    let cleaned_uri = if is_hardened
-                                        && !is_oauth_or_auth
-                                        && can_rewrite_navigation
-                                        && is_get_method
-                                    {
-                                        UrlCleaner::clean_url(&effective_uri)
-                                    } else {
-                                        None
-                                    };
-                                    let final_target = cleaned_uri.unwrap_or(effective_uri);
-                                    if is_main_frame || is_from_internal_page {
-                                        this.engine
-                                            .borrow()
-                                            .apply_settings_for_uri(view, &final_target);
-                                    }
-                                    if can_rewrite_navigation
-                                        && (is_main_frame || is_from_internal_page)
-                                        && is_get_method
-                                        && final_target != uri.as_str()
-                                        && !UrlCleaner::is_auth_or_oauth_url(&final_target)
-                                    {
-                                        decision.ignore();
-                                        view.load_uri(&final_target);
-                                        return true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    false
-                }
-                _ => false,
-            }
-        });
-
-        let weak_perm = Rc::downgrade(self);
-        view.connect_permission_request(move |view, request| {
-            let Some(this) = weak_perm.upgrade() else {
-                request.deny();
-                return true;
-            };
-            let (perm_type, extra_details) = permissions::inspect_request(request);
-            if perm_type == PermissionType::Unknown {
-                request.deny();
-                return true;
-            }
-            let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
-            let origin = permissions::extract_origin_from_uri(&uri);
-            let perm_key = perm_type.as_str();
-
-            if !split_is_private && !this.is_private_mode.get() {
-                if let Ok(Some(saved_state)) = this.db.get_site_permission(&origin, perm_key) {
-                    if saved_state == "allow" {
-                        request.allow();
-                        return true;
-                    } else if saved_state == "deny" {
-                        request.deny();
-                        return true;
-                    }
-                }
-            }
-
-            let req_clone = request.clone();
-            let weak_inner = Rc::downgrade(&this);
-            let origin_clone = origin.clone();
-            let info = permissions::PermissionRequestInfo {
-                origin,
-                permission_type: perm_type,
-                description: perm_type.description().to_string(),
-                icon_name: perm_type.icon_name(),
-                extra_details,
-            };
-            this.permission_bar.prompt(info, move |allowed, remember| {
-                if allowed {
-                    req_clone.allow();
-                } else {
-                    req_clone.deny();
-                }
-                if remember && !split_is_private {
-                    if let Some(inner) = weak_inner.upgrade() {
-                        if !inner.is_private_mode.get() {
-                            let state = if allowed { "allow" } else { "deny" };
-                            let _ = inner.db.set_site_permission(&origin_clone, perm_key, state);
-                            if inner.async_db.is_enabled() {
-                                inner
-                                    .async_db
-                                    .set_site_permission(&origin_clone, perm_key, state);
-                            }
-                        }
-                    }
-                }
-            });
-            true
-        });
+        self.attach_shared_security_signals(view, None, split_is_private);
     }
 }

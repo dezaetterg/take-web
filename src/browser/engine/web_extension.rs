@@ -148,6 +148,8 @@ impl SharedExtensionContext {
             private_page_ids: self.private_page_ids.borrow().clone(),
             adblock_dat_path: self.adblock_dat_path.borrow().clone(),
             adblock_dat_version: self.adblock_dat_version.get(),
+            fontconfig_path: crate::browser::engine::fontconfig::ensure_isolated_fontconfig_file()
+                .map(|p| p.to_string_lossy().into_owned()),
         }
     }
 

@@ -12,6 +12,7 @@ pub mod permissions;
 pub mod profile;
 pub mod reader;
 pub mod scheme_handler;
+pub mod search_engines;
 pub mod session_manager;
 pub mod translator;
 pub mod updater;

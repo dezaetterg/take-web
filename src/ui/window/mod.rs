@@ -119,6 +119,53 @@ impl ActionBanner {
     }
 }
 
+pub(super) struct SplitPaneState {
+    pub(super) active: Cell<bool>,
+    pub(super) focused: Cell<bool>,
+    pub(super) paned: Paned,
+    pub(super) container: RefCell<Option<GtkBox>>,
+    pub(super) web_view: RefCell<Option<webkit6::WebView>>,
+}
+
+pub(super) struct TranslatorState {
+    pub(super) popover: Rc<TranslatePopover>,
+    pub(super) download_cancellable: RefCell<Option<gio::Cancellable>>,
+    pub(super) view: RefCell<Option<webkit6::WebView>>,
+    pub(super) idle_source: RefCell<Option<glib::SourceId>>,
+    pub(super) host_ready: Cell<bool>,
+    pub(super) pending_jobs: RefCell<Vec<String>>,
+    pub(super) inflight_requests: RefCell<std::collections::HashMap<String, webkit6::WebView>>,
+    pub(super) nonces: RefCell<std::collections::HashMap<String, std::rc::Weak<BrowserTab>>>,
+    pub(super) auto_enabled: Cell<bool>,
+    pub(super) auto_target: RefCell<String>,
+    pub(super) auto_languages: RefCell<std::collections::HashMap<String, String>>,
+}
+
+pub(super) struct SessionPersistence {
+    pub(super) path: Option<std::path::PathBuf>,
+    pub(super) pending_save: RefCell<Option<(std::path::PathBuf, SessionState)>>,
+    pub(super) save_inflight: Cell<bool>,
+    pub(super) last_crashed: RefCell<Option<SessionState>>,
+}
+
+pub(super) struct LibraryCache {
+    pub(super) bookmark_urls: RefCell<std::collections::HashSet<String>>,
+    pub(super) reading_list_domains: RefCell<std::collections::HashSet<String>>,
+    pub(super) synced_favicon_domains: RefCell<std::collections::HashSet<String>>,
+    pub(super) domain_zooms: RefCell<std::collections::HashMap<String, f64>>,
+    pub(super) cached_group_counts: RefCell<Vec<(String, String, usize)>>,
+}
+
+pub(super) struct WindowPrefs {
+    pub(super) omnibox_suggestions: Cell<bool>,
+    pub(super) open_tabs_related: Cell<bool>,
+    pub(super) sidebar_default_visible: Cell<bool>,
+    pub(super) close_window_with_last_tab: Cell<bool>,
+    pub(super) letterboxing_enabled: Cell<bool>,
+    pub(super) theme_dark: Cell<bool>,
+    pub(super) gtk_theme_mode: RefCell<String>,
+}
+
 pub(crate) struct Inner {
     pub(super) window: adw::ApplicationWindow,
     pub(super) is_test_suite: bool,
@@ -144,32 +191,17 @@ pub(crate) struct Inner {
     pub(super) restore_banner: ActionBanner,
     pub(super) fb_compat_banner: ActionBanner,
     pub(super) fb_compat_dismissed: Cell<bool>,
-    pub(super) session_path: Option<std::path::PathBuf>,
-    pub(super) pending_session_save: RefCell<Option<(std::path::PathBuf, SessionState)>>,
-    pub(super) session_save_inflight: Cell<bool>,
-    pub(super) last_crashed_session: RefCell<Option<SessionState>>,
+    pub(super) session: SessionPersistence,
     pub(super) download_manager: Rc<DownloadManager>,
     pub(super) downloads_popover: Rc<DownloadsPopover>,
     pub(super) shield_popover: Rc<ShieldPopover>,
     pub(super) search_engine_popover: Rc<SearchEnginePopover>,
     pub(super) one_off_search_engine: RefCell<Option<String>>,
-    pub(super) translate_popover: Rc<TranslatePopover>,
-    pub(super) translate_download_cancellable: RefCell<Option<gio::Cancellable>>,
-    pub(super) translator_view: RefCell<Option<webkit6::WebView>>,
-    pub(super) translator_idle_source: RefCell<Option<glib::SourceId>>,
-    pub(super) translator_host_ready: Cell<bool>,
-    pub(super) translator_pending_jobs: RefCell<Vec<String>>,
-    pub(super) translator_inflight_requests:
-        RefCell<std::collections::HashMap<String, webkit6::WebView>>,
-    pub(super) translator_nonces:
-        RefCell<std::collections::HashMap<String, std::rc::Weak<BrowserTab>>>,
+    pub(super) translator: TranslatorState,
     pub(super) history_popover: RefCell<Option<Rc<HistoryPopover>>>,
     pub(super) app_menu: RefCell<Option<Rc<AppMenu>>>,
     pub(super) omnibox_popup: Rc<OmniboxPopup>,
-    pub(super) omnibox_suggestions_enabled: Cell<bool>,
-    pub(super) open_tabs_related: Cell<bool>,
-    pub(super) sidebar_default_visible: Cell<bool>,
-    pub(super) close_window_with_last_tab: Cell<bool>,
+    pub(super) prefs: WindowPrefs,
     pub(super) suppress_omnibox_search: Cell<bool>,
     pub(super) fullscreen_prev_sidebar: Cell<bool>,
     pub(super) engine: RefCell<BrowserEngine>,
@@ -187,26 +219,12 @@ pub(crate) struct Inner {
     pub(super) sync_chrome_pending: Cell<bool>,
     pub(super) reclaim_source: RefCell<Option<glib::SourceId>>,
     pub(super) last_webprocess_reclaim: Cell<Option<std::time::Instant>>,
-    pub(super) bookmark_urls: RefCell<std::collections::HashSet<String>>,
-    pub(super) reading_list_domains: RefCell<std::collections::HashSet<String>>,
-    pub(super) synced_favicon_domains: RefCell<std::collections::HashSet<String>>,
-    pub(super) domain_zooms: RefCell<std::collections::HashMap<String, f64>>,
-    pub(super) cached_group_counts: RefCell<Vec<(String, String, usize)>>,
-    pub(super) letterboxing_enabled: Cell<bool>,
-    pub(super) auto_translate_enabled: Cell<bool>,
-    pub(super) auto_translate_target: RefCell<String>,
-    pub(super) auto_translate_languages: RefCell<std::collections::HashMap<String, String>>,
-    pub(super) theme_dark: Cell<bool>,
+    pub(super) library: LibraryCache,
     pub(super) is_app_mode: Cell<bool>,
-    pub(super) is_split_view: Cell<bool>,
-    pub(super) is_split_focused: Cell<bool>,
-    pub(super) view_paned: Paned,
-    pub(super) split_container: RefCell<Option<GtkBox>>,
-    pub(super) split_web_view: RefCell<Option<webkit6::WebView>>,
+    pub(super) split: SplitPaneState,
     pub(super) is_reader_active: Cell<bool>,
     pub(super) mpris_controller: RefCell<Option<Arc<crate::browser::mpris::MprisController>>>,
     pub(super) latest_update: RefCell<Option<crate::browser::updater::ReleaseUpdateInfo>>,
-    pub(super) gtk_theme_mode: RefCell<String>,
 }
 
 pub struct BrowserWindow {
@@ -620,30 +638,42 @@ impl BrowserWindow {
             restore_banner,
             fb_compat_banner,
             fb_compat_dismissed: Cell::new(fb_compat_dismissed),
-            session_path,
-            pending_session_save: RefCell::new(None),
-            session_save_inflight: Cell::new(false),
-            last_crashed_session: RefCell::new(last_crashed_session),
+            session: SessionPersistence {
+                path: session_path,
+                pending_save: RefCell::new(None),
+                save_inflight: Cell::new(false),
+                last_crashed: RefCell::new(last_crashed_session),
+            },
             download_manager,
             downloads_popover,
             shield_popover: Rc::clone(&shield_popover),
             search_engine_popover: Rc::clone(&search_engine_popover),
             one_off_search_engine: RefCell::new(None),
-            translate_popover: Rc::clone(&translate_popover),
-            translate_download_cancellable: RefCell::new(None),
-            translator_view: RefCell::new(None),
-            translator_idle_source: RefCell::new(None),
-            translator_host_ready: Cell::new(false),
-            translator_pending_jobs: RefCell::new(Vec::new()),
-            translator_inflight_requests: RefCell::new(std::collections::HashMap::new()),
-            translator_nonces: RefCell::new(std::collections::HashMap::new()),
+            translator: TranslatorState {
+                popover: Rc::clone(&translate_popover),
+                download_cancellable: RefCell::new(None),
+                view: RefCell::new(None),
+                idle_source: RefCell::new(None),
+                host_ready: Cell::new(false),
+                pending_jobs: RefCell::new(Vec::new()),
+                inflight_requests: RefCell::new(std::collections::HashMap::new()),
+                nonces: RefCell::new(std::collections::HashMap::new()),
+                auto_enabled: Cell::new(auto_translate_enabled),
+                auto_target: RefCell::new(auto_translate_target),
+                auto_languages: RefCell::new(auto_translate_languages),
+            },
             history_popover: RefCell::new(None),
             app_menu: RefCell::new(None),
             omnibox_popup,
-            omnibox_suggestions_enabled: Cell::new(true),
-            open_tabs_related: Cell::new(true),
-            sidebar_default_visible: Cell::new(true),
-            close_window_with_last_tab: Cell::new(true),
+            prefs: WindowPrefs {
+                omnibox_suggestions: Cell::new(true),
+                open_tabs_related: Cell::new(true),
+                sidebar_default_visible: Cell::new(true),
+                close_window_with_last_tab: Cell::new(true),
+                letterboxing_enabled: Cell::new(letterboxing_enabled),
+                theme_dark: Cell::new(true),
+                gtk_theme_mode: RefCell::new(gtk_theme_mode),
+            },
             suppress_omnibox_search: Cell::new(false),
             fullscreen_prev_sidebar: Cell::new(true),
             engine: RefCell::new(engine),
@@ -661,26 +691,24 @@ impl BrowserWindow {
             sync_chrome_pending: Cell::new(false),
             reclaim_source: RefCell::new(None),
             last_webprocess_reclaim: Cell::new(None),
-            bookmark_urls: RefCell::new(bookmark_urls),
-            reading_list_domains: RefCell::new(std::collections::HashSet::new()),
-            synced_favicon_domains: RefCell::new(std::collections::HashSet::new()),
-            domain_zooms: RefCell::new(domain_zooms),
-            cached_group_counts: RefCell::new(cached_group_counts),
-            letterboxing_enabled: Cell::new(letterboxing_enabled),
-            auto_translate_enabled: Cell::new(auto_translate_enabled),
-            auto_translate_target: RefCell::new(auto_translate_target),
-            auto_translate_languages: RefCell::new(auto_translate_languages),
-            theme_dark: Cell::new(true),
+            library: LibraryCache {
+                bookmark_urls: RefCell::new(bookmark_urls),
+                reading_list_domains: RefCell::new(std::collections::HashSet::new()),
+                synced_favicon_domains: RefCell::new(std::collections::HashSet::new()),
+                domain_zooms: RefCell::new(domain_zooms),
+                cached_group_counts: RefCell::new(cached_group_counts),
+            },
             is_app_mode: Cell::new(is_app_mode),
-            is_split_view: Cell::new(false),
-            is_split_focused: Cell::new(false),
-            view_paned,
-            split_container: RefCell::new(None),
-            split_web_view: RefCell::new(None),
+            split: SplitPaneState {
+                active: Cell::new(false),
+                focused: Cell::new(false),
+                paned: view_paned,
+                container: RefCell::new(None),
+                web_view: RefCell::new(None),
+            },
             is_reader_active: Cell::new(false),
             mpris_controller: RefCell::new(None),
             latest_update: RefCell::new(None),
-            gtk_theme_mode: RefCell::new(gtk_theme_mode),
         });
 
         // Connect dynamic memory pressure tuning to the engine
@@ -723,7 +751,7 @@ impl BrowserWindow {
             let weak_left = Rc::downgrade(&inner);
             click_left.connect_pressed(move |_, _, _, _| {
                 if let Some(this) = weak_left.upgrade() {
-                    if this.is_split_view.get() && this.is_split_focused.get() {
+                    if this.split.active.get() && this.split.focused.get() {
                         this.set_split_pane_focused(false);
                     }
                 }
@@ -963,7 +991,7 @@ impl Inner {
             "takeweb"
         };
         BrowserWindow::apply_gtk_theme_mode_static(normalized);
-        *self.gtk_theme_mode.borrow_mut() = normalized.to_string();
+        *self.prefs.gtk_theme_mode.borrow_mut() = normalized.to_string();
         if normalized == "system" {
             self.window.remove_css_class("takeweb-standalone");
             self.window.add_css_class("takeweb-system-theme");

@@ -1,0 +1,402 @@
+use std::rc::Rc;
+
+use webkit6::prelude::*;
+use webkit6::{NavigationPolicyDecision, PolicyDecisionType, ResponsePolicyDecision};
+
+use super::super::Inner;
+use crate::browser::permissions::{self, PermissionType};
+use crate::browser::NetworkManager;
+use crate::privacy::url_cleaner::UrlCleaner;
+use crate::ui::tab::BrowserTab;
+
+impl Inner {
+    /// Connects shared navigation policy filtering (HTTPS-Only, URL tracker cleaning,
+    /// internal scheme isolation, file:// blocking) and permission prompts for either
+    /// a regular `BrowserTab` or the right-hand Split View pane (`tab = None`).
+    pub(crate) fn attach_shared_security_signals(
+        self: &Rc<Self>,
+        view: &webkit6::WebView,
+        tab: Option<&Rc<BrowserTab>>,
+        pane_is_private: bool,
+    ) {
+        let weak_policy = Rc::downgrade(self);
+        let tab_policy = tab.map(Rc::downgrade);
+        view.connect_decide_policy(move |view, decision, decision_type| {
+            let tab_ref = match &tab_policy {
+                Some(w) => match w.upgrade() {
+                    Some(t) => Some(t),
+                    None => return false,
+                },
+                None => None,
+            };
+
+            match decision_type {
+                PolicyDecisionType::Response => {
+                    if let Some(resp_decision) = decision.downcast_ref::<ResponsePolicyDecision>() {
+                        if !resp_decision.is_mime_type_supported() {
+                            log::info!(
+                                "DecidePolicy: unsupported response MIME type, downloading"
+                            );
+                            decision.download();
+                            return true;
+                        }
+                    }
+                    false
+                }
+                PolicyDecisionType::NavigationAction => {
+                    let Some(nav_decision) = decision.downcast_ref::<NavigationPolicyDecision>()
+                    else {
+                        return false;
+                    };
+                    let nav_action = nav_decision.navigation_action();
+                    let is_redirect = nav_action
+                        .as_ref()
+                        .map(|a| a.is_redirect())
+                        .unwrap_or(false);
+                    let is_middle_click = nav_action
+                        .as_ref()
+                        .map(|a| a.mouse_button() == 2)
+                        .unwrap_or(false);
+                    let frame_target_top = nav_action
+                        .as_ref()
+                        .and_then(|a| a.frame_name())
+                        .map(|f| f.is_empty() || f == "_self" || f == "_top" || f == "_main")
+                        .unwrap_or(true);
+                    let Some(req) = nav_action.as_ref().and_then(|a| a.request()) else {
+                        return false;
+                    };
+                    let Some(uri) = req.uri() else {
+                        return false;
+                    };
+
+                    if is_middle_click {
+                        if let Some(ref t) = tab_ref {
+                            if let Some(this) = weak_policy.upgrade() {
+                                this.open_tab(&uri, Some(&t.page), false);
+                            }
+                            decision.ignore();
+                            return true;
+                        }
+                    }
+
+                    let current_view_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+                    let is_from_internal_page = current_view_uri.starts_with("take://");
+                    let nav_type = nav_action.as_ref().map(|a| a.navigation_type());
+                    let is_user_gesture = nav_action
+                        .as_ref()
+                        .map(|a| a.is_user_gesture())
+                        .unwrap_or(false);
+                    let logical_target = crate::browser::BrowserEngine::logical_url(&uri);
+
+                    let is_explicit_tab_request = if let Some(ref t) = tab_ref {
+                        let req_url_current = t.requested_url();
+                        let logical_url_current = t.logical_url();
+                        (!req_url_current.is_empty()
+                            && (req_url_current == uri.as_str()
+                                || req_url_current == logical_target.as_str()
+                                || NetworkManager::enforce_https_upgrade(&req_url_current)
+                                    .as_deref()
+                                    == Some(uri.as_str())))
+                            || (!logical_url_current.is_empty()
+                                && (logical_url_current == uri.as_str()
+                                    || logical_url_current == logical_target.as_str()
+                                    || NetworkManager::enforce_https_upgrade(&logical_url_current)
+                                        .as_deref()
+                                        == Some(uri.as_str())))
+                    } else {
+                        false
+                    };
+
+                    let is_main_frame = frame_target_top
+                        && (current_view_uri.is_empty()
+                            || current_view_uri == "about:blank"
+                            || is_from_internal_page
+                            || is_explicit_tab_request
+                            || is_user_gesture
+                            || nav_type == Some(webkit6::NavigationType::LinkClicked)
+                            || nav_type == Some(webkit6::NavigationType::BackForward)
+                            || nav_type == Some(webkit6::NavigationType::Reload));
+                    let is_get_method = req
+                        .http_method()
+                        .as_deref()
+                        .map(|m| m.eq_ignore_ascii_case("GET"))
+                        .unwrap_or(true);
+
+                    let is_priv_nav = pane_is_private
+                        || weak_policy
+                            .upgrade()
+                            .is_some_and(|w| w.is_private_mode.get());
+
+                    if uri.starts_with("file://")
+                        && !current_view_uri.is_empty()
+                        && !current_view_uri.starts_with("file://")
+                    {
+                        if is_priv_nav {
+                            log::warn!(
+                                "Blocked untrusted cross-origin navigation to file:// from private view"
+                            );
+                        } else {
+                            log::warn!(
+                                "Blocked untrusted cross-origin navigation to file://: {uri} from {current_view_uri}"
+                            );
+                        }
+                        decision.ignore();
+                        return true;
+                    }
+
+                    if tab_ref.is_some() && uri.starts_with("take://action/") {
+                        if !is_from_internal_page {
+                            if is_priv_nav {
+                                log::warn!("Blocked unauthorized action request from private tab");
+                            } else {
+                                log::warn!(
+                                    "Blocked unauthorized action request from non-internal origin ({current_view_uri}): {uri}"
+                                );
+                            }
+                            decision.ignore();
+                            return true;
+                        }
+                        let action_path = uri.trim_start_matches("take://action/");
+                        if action_path == "clear-trackers" {
+                            if let Some(this) = weak_policy.upgrade() {
+                                this.clear_tracker_stats();
+                                this.refresh_privacy_pages();
+                            }
+                        } else if action_path.starts_with("set-privacy") {
+                            if let Some(this) = weak_policy.upgrade() {
+                                if let Ok(parsed) = url::Url::parse(&uri) {
+                                    for (k, v) in parsed.query_pairs() {
+                                        if k == "level" {
+                                            let _ = this.db.set_setting("privacy_level", &v);
+                                        }
+                                    }
+                                    this.refresh_privacy_pages();
+                                }
+                            }
+                        }
+                        decision.ignore();
+                        return true;
+                    }
+
+                    if uri.starts_with("take://") {
+                        let is_allowed_internal = is_from_internal_page
+                            || is_explicit_tab_request
+                            || current_view_uri.is_empty()
+                            || nav_type == Some(webkit6::NavigationType::BackForward)
+                            || nav_type == Some(webkit6::NavigationType::Reload);
+                        if !is_allowed_internal {
+                            if is_priv_nav {
+                                log::warn!(
+                                    "Blocked untrusted external navigation to internal URI from private view"
+                                );
+                            } else {
+                                log::warn!(
+                                    "Blocked untrusted external navigation to internal URI: {uri} from {current_view_uri}"
+                                );
+                            }
+                            decision.ignore();
+                            return true;
+                        }
+                    }
+
+                    let https_only = weak_policy
+                        .upgrade()
+                        .is_none_or(|this| this.engine.borrow().is_https_only());
+                    let effective_uri = if https_only
+                        && (is_main_frame || is_from_internal_page)
+                        && is_get_method
+                    {
+                        NetworkManager::enforce_https_upgrade(&uri)
+                            .unwrap_or_else(|| uri.to_string())
+                    } else {
+                        uri.to_string()
+                    };
+
+                    let is_oauth_or_auth = UrlCleaner::is_auth_or_oauth_url(uri.as_str())
+                        || UrlCleaner::is_auth_or_oauth_url(&effective_uri);
+                    let can_rewrite_navigation = !is_redirect
+                        && !is_oauth_or_auth
+                        && (nav_type == Some(webkit6::NavigationType::LinkClicked)
+                            || is_from_internal_page);
+
+                    if let Some(this) = weak_policy.upgrade() {
+                        let is_priv = pane_is_private || this.is_private_mode.get();
+                        let current_page_adblock_off = !current_view_uri.is_empty()
+                            && this
+                                .engine
+                                .borrow()
+                                .is_adblock_disabled_for_url_with_privacy(
+                                    &current_view_uri,
+                                    is_priv,
+                                );
+                        let is_hardened = this
+                            .engine
+                            .borrow()
+                            .current_profile()
+                            .enables_url_tracking_protection()
+                            && !this
+                                .engine
+                                .borrow()
+                                .is_adblock_disabled_for_url_with_privacy(
+                                    &effective_uri,
+                                    is_priv,
+                                )
+                            && !current_page_adblock_off;
+                        let cleaned_uri = if is_hardened
+                            && !is_oauth_or_auth
+                            && can_rewrite_navigation
+                            && is_get_method
+                        {
+                            let cleaned = UrlCleaner::clean_url(&effective_uri);
+                            if cleaned.is_some() && tab_ref.is_some() {
+                                if let Ok(parsed_u) = url::Url::parse(&effective_uri) {
+                                    if let Some(h) = parsed_u.host_str() {
+                                        this.record_tracker_blocked(
+                                            h,
+                                            "URL Tracking Protection",
+                                            is_priv,
+                                        );
+                                        if !is_priv {
+                                            this.refresh_privacy_pages();
+                                        }
+                                    }
+                                }
+                            }
+                            cleaned
+                        } else {
+                            None
+                        };
+
+                        let final_target = cleaned_uri.unwrap_or(effective_uri);
+                        if is_main_frame || is_from_internal_page {
+                            if let Some(ref t) = tab_ref {
+                                if !final_target.starts_with("javascript:")
+                                    && final_target != "about:blank"
+                                {
+                                    t.set_requested_url(&final_target);
+                                }
+                            }
+                            this.engine
+                                .borrow()
+                                .apply_settings_for_uri(view, &final_target);
+                        }
+                        if can_rewrite_navigation
+                            && (is_main_frame || is_from_internal_page)
+                            && is_get_method
+                            && final_target != uri.as_str()
+                            && !UrlCleaner::is_auth_or_oauth_url(&final_target)
+                        {
+                            if !is_priv {
+                                log::debug!(
+                                    "Navigation policy rewrite: {uri} -> {final_target}"
+                                );
+                            }
+                            decision.ignore();
+                            view.load_uri(&final_target);
+                            return true;
+                        }
+                    } else if can_rewrite_navigation
+                        && (is_main_frame || is_from_internal_page)
+                        && is_get_method
+                        && effective_uri != uri.as_str()
+                    {
+                        if let Some(ref t) = tab_ref {
+                            if !t.is_private {
+                                log::debug!(
+                                    "HTTPS-Only: upgrading in-flight navigation from {uri} to {effective_uri}"
+                                );
+                            }
+                            t.set_requested_url(&effective_uri);
+                        }
+                        decision.ignore();
+                        view.load_uri(&effective_uri);
+                        return true;
+                    }
+                    false
+                }
+                _ => false,
+            }
+        });
+
+        let weak_perm = Rc::downgrade(self);
+        view.connect_permission_request(move |view, request| {
+            let Some(this) = weak_perm.upgrade() else {
+                request.deny();
+                return true;
+            };
+
+            let (perm_type, extra_details) = permissions::inspect_request(request);
+            if perm_type == PermissionType::Unknown {
+                log::warn!("Unhandled WebKit permission request type from view; strictly denying");
+                request.deny();
+                return true;
+            }
+
+            let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+            let origin = permissions::extract_origin_from_uri(&uri);
+            let perm_key = perm_type.as_str();
+
+            // Never inherit persistent SQLite permission decisions inside Private Mode.
+            if !pane_is_private && !this.is_private_mode.get() {
+                if let Ok(Some(saved_state)) = this.db.get_site_permission(&origin, perm_key) {
+                    if saved_state == "allow" {
+                        log::debug!("Permission auto-allowed from DB: {origin} -> {perm_key}");
+                        request.allow();
+                        return true;
+                    } else if saved_state == "deny" {
+                        log::debug!("Permission auto-denied from DB: {origin} -> {perm_key}");
+                        request.deny();
+                        return true;
+                    }
+                }
+            }
+
+            let req_clone = request.clone();
+            let weak_inner = Rc::downgrade(&this);
+            let origin_clone = origin.clone();
+
+            let info = permissions::PermissionRequestInfo {
+                origin,
+                permission_type: perm_type,
+                description: perm_type.description().to_string(),
+                icon_name: perm_type.icon_name(),
+                extra_details,
+            };
+
+            this.permission_bar.prompt(info, move |allowed, remember| {
+                if allowed {
+                    if !pane_is_private {
+                        log::debug!(
+                            "Permission granted by user: {origin_clone} -> {perm_key} (remember: {remember})"
+                        );
+                    }
+                    req_clone.allow();
+                } else {
+                    if !pane_is_private {
+                        log::debug!(
+                            "Permission denied by user: {origin_clone} -> {perm_key} (remember: {remember})"
+                        );
+                    }
+                    req_clone.deny();
+                }
+
+                if remember && !pane_is_private {
+                    if let Some(inner) = weak_inner.upgrade() {
+                        if !inner.is_private_mode.get() {
+                            let state = if allowed { "allow" } else { "deny" };
+                            if inner.async_db.is_enabled() {
+                                inner
+                                    .async_db
+                                    .set_site_permission(&origin_clone, perm_key, state);
+                            } else {
+                                let _ = inner.db.set_site_permission(&origin_clone, perm_key, state);
+                            }
+                        }
+                    }
+                }
+            });
+
+            true
+        });
+    }
+}

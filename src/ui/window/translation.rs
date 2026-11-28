@@ -6,7 +6,7 @@ use webkit6::prelude::*;
 
 impl Inner {
     pub(super) fn ensure_translator_view(&self) {
-        if self.translator_view.borrow().is_some() {
+        if self.translator.view.borrow().is_some() {
             return;
         }
         let view = self.engine.borrow().create_translator_view();
@@ -17,50 +17,50 @@ impl Inner {
         view.set_can_target(false);
         view.set_can_focus(false);
         self.content_overlay.add_overlay(&view);
-        *self.translator_view.borrow_mut() = Some(view);
+        *self.translator.view.borrow_mut() = Some(view);
     }
 
     pub(super) fn unload_translator_view(&self) {
-        if let Some(src) = self.translator_idle_source.borrow_mut().take() {
+        if let Some(src) = self.translator.idle_source.borrow_mut().take() {
             src.remove();
         }
-        self.translator_host_ready.set(false);
-        self.translator_pending_jobs.borrow_mut().clear();
-        if let Some(view) = self.translator_view.borrow_mut().take() {
+        self.translator.host_ready.set(false);
+        self.translator.pending_jobs.borrow_mut().clear();
+        if let Some(view) = self.translator.view.borrow_mut().take() {
             self.content_overlay.remove_overlay(&view);
             view.terminate_web_process();
         }
     }
 
     pub(super) fn touch_translator_idle_timer(self: &Rc<Self>) {
-        if let Some(prev) = self.translator_idle_source.borrow_mut().take() {
+        if let Some(prev) = self.translator.idle_source.borrow_mut().take() {
             prev.remove();
         }
         let weak = Rc::downgrade(self);
         let source_id = glib::timeout_add_seconds_local_once(300, move || {
             if let Some(this) = weak.upgrade() {
-                *this.translator_idle_source.borrow_mut() = None;
+                *this.translator.idle_source.borrow_mut() = None;
                 this.unload_translator_view();
                 log::info!("Unloaded idle translator WebView to reclaim RAM");
             }
         });
-        *self.translator_idle_source.borrow_mut() = Some(source_id);
+        *self.translator.idle_source.borrow_mut() = Some(source_id);
     }
 
     pub(super) fn dispatch_to_translator_host(self: &Rc<Self>, js: String) {
         self.ensure_translator_view();
         self.touch_translator_idle_timer();
-        if self.translator_host_ready.get() {
-            if let Some(ref view) = *self.translator_view.borrow() {
+        if self.translator.host_ready.get() {
+            if let Some(ref view) = *self.translator.view.borrow() {
                 view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
             }
         } else {
-            self.translator_pending_jobs.borrow_mut().push(js);
+            self.translator.pending_jobs.borrow_mut().push(js);
         }
     }
 
     pub(super) fn evict_translator_host_models(&self) {
-        if let Some(ref view) = *self.translator_view.borrow() {
+        if let Some(ref view) = *self.translator.view.borrow() {
             view.evaluate_javascript(
                 "if (window.__bergamotHost && window.__bergamotHost.evictModels) { window.__bergamotHost.evictModels(); }",
                 None,
@@ -76,7 +76,7 @@ impl Inner {
         tab: &Rc<BrowserTab>,
         web_view: &webkit6::WebView,
     ) {
-        let mut nonces = self.translator_nonces.borrow_mut();
+        let mut nonces = self.translator.nonces.borrow_mut();
         nonces.retain(|_, weak| weak.strong_count() > 0);
         let existing_nonce = nonces.iter().find_map(|(k, weak)| {
             weak.upgrade()
@@ -123,11 +123,11 @@ impl Inner {
             return;
         };
 
-        if let Some(prev) = self.translate_download_cancellable.borrow_mut().take() {
+        if let Some(prev) = self.translator.download_cancellable.borrow_mut().take() {
             prev.cancel();
         }
         let cancellable = gio::Cancellable::new();
-        *self.translate_download_cancellable.borrow_mut() = Some(cancellable.clone());
+        *self.translator.download_cancellable.borrow_mut() = Some(cancellable.clone());
 
         let weak_this = Rc::downgrade(self);
         let Some(web_view) = tab.view() else {
@@ -147,7 +147,7 @@ impl Inner {
                 &cancellable,
                 move |progress| {
                     if let Some(win) = weak_progress.upgrade() {
-                        win.translate_popover.show_download_progress(&progress);
+                        win.translator.popover.show_download_progress(&progress);
                     }
                     let js = crate::browser::translator::build_download_progress_js(&progress);
                     view_progress.evaluate_javascript(
@@ -168,7 +168,7 @@ impl Inner {
             match res {
                 Ok(()) => {
                     win.ensure_translator_view();
-                    win.translate_popover.mark_loading_wasm();
+                    win.translator.popover.mark_loading_wasm();
                     win.refresh_settings_pages();
                     let js = crate::browser::translator::build_models_ready_js(
                         &plan,
@@ -186,7 +186,7 @@ impl Inner {
                 }
                 Err(err) => {
                     let msg = err.to_string();
-                    win.translate_popover.show_download_error(&msg);
+                    win.translator.popover.show_download_error(&msg);
                     win.toast(&msg);
                     let js = crate::browser::translator::build_download_error_js(&msg);
                     web_view.evaluate_javascript(

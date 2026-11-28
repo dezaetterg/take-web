@@ -49,53 +49,11 @@ pub fn resolve_url_with_engine(input: &str, engine: &str) -> String {
     }
 
     let encoded = urlencoding::encode(trimmed);
-    if engine.contains("%s") {
-        return engine.replace("%s", &encoded);
-    }
-    if engine.starts_with("http://") || engine.starts_with("https://") {
-        if engine.ends_with('=') || engine.ends_with('?') || engine.ends_with('/') {
-            return format!("{}{}", engine, encoded);
-        } else {
-            return format!("{}?q={}", engine, encoded);
-        }
-    }
-
-    let lang = crate::i18n::current_language();
-    let (google_hl, startpage_lang, bing_lang, ddg_kl) = match lang {
-        crate::i18n::UiLanguage::Ru => ("ru", "russian", "ru", "ru-ru"),
-        crate::i18n::UiLanguage::En => ("en", "english", "en", "us-en"),
-    };
-
-    match engine.to_lowercase().as_str() {
-        "google" => format!(
-            "https://www.google.com/search?q={}&hl={}",
-            encoded, google_hl
-        ),
-        "startpage" => format!(
-            "https://www.startpage.com/do/dsearch?q={}&cat=web&language={}",
-            encoded, startpage_lang
-        ),
-        "yandex" => format!("https://yandex.ru/search/?text={}", encoded),
-        "bing" => format!(
-            "https://www.bing.com/search?q={}&setlang={}",
-            encoded, bing_lang
-        ),
-        "brave" => format!("https://search.brave.com/search?q={}", encoded),
-        "ecosia" => format!("https://www.ecosia.org/search?q={}", encoded),
-        "qwant" => format!("https://www.qwant.com/?q={}", encoded),
-        "wikipedia" => {
-            let wp_sub = match lang {
-                crate::i18n::UiLanguage::Ru => "ru",
-                crate::i18n::UiLanguage::En => "en",
-            };
-            format!(
-                "https://{}.wikipedia.org/wiki/Special:Search?search={}",
-                wp_sub, encoded
-            )
-        }
-        "perplexity" => format!("https://www.perplexity.ai/search?q={}", encoded),
-        _ => format!("https://duckduckgo.com/?q={}&kl={}", encoded, ddg_kl),
-    }
+    crate::browser::search_engines::build_search_url(
+        engine,
+        &encoded,
+        crate::i18n::current_language(),
+    )
 }
 
 /// Maps the real location of bundled pages back to their take:// address.

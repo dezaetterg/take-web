@@ -71,16 +71,3 @@ pub fn ensure_isolated_fontconfig_file() -> Option<std::path::PathBuf> {
     }
     Some(conf_path)
 }
-
-/// Configures `FONTCONFIG_FILE` before GTK/WebKit initialization when not explicitly overridden.
-pub fn configure_isolated_fontconfig() {
-    if let Some(conf_path) = ensure_isolated_fontconfig_file() {
-        if std::env::var_os("FONTCONFIG_FILE").is_none() {
-            std::env::set_var("FONTCONFIG_FILE", &conf_path);
-            log::info!(
-                "fontconfig: isolated profile active at {}",
-                conf_path.display()
-            );
-        }
-    }
-}
