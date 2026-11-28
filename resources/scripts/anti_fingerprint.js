@@ -258,10 +258,10 @@
         return hash >>> 0;
     }
 
-    // --- 1. User-Agent & Platform Spoofing (Coherent macOS Safari 18.6 WebKit persona across Balanced & Strict) ---
-    const TARGET_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
-    const TARGET_APP_VERSION = "5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
-    const TARGET_PLATFORM = 'MacIntel';
+    // --- 1. User-Agent & Platform Spoofing (Coherent native Linux WebKitGTK Version/60.5 persona across Balanced & Strict) ---
+    const TARGET_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15";
+    const TARGET_APP_VERSION = "5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15";
+    const TARGET_PLATFORM = 'Linux x86_64';
     const TARGET_VENDOR = 'Apple Computer, Inc.';
     const HW_CORE_POOL = [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32];
     const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getDomainSeed() % HW_CORE_POOL.length];
@@ -2728,7 +2728,7 @@
                 if (typeof WorkerNavigator !== 'undefined') {
                     defStealth(WorkerNavigator.prototype, 'userAgent', TARGET_UA);
                     defStealth(WorkerNavigator.prototype, 'appVersion', TARGET_APP);
-                    defStealth(WorkerNavigator.prototype, 'platform', 'MacIntel');
+                    defStealth(WorkerNavigator.prototype, 'platform', 'Linux x86_64');
                     defStealth(WorkerNavigator.prototype, 'vendor', 'Apple Computer, Inc.');
                     defStealth(WorkerNavigator.prototype, 'globalPrivacyControl', true);
                     try { delete WorkerNavigator.prototype.deviceMemory; } catch (_) {}

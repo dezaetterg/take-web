@@ -117,22 +117,24 @@ mod tests {
     fn test_user_agent_and_platform_spoofing() {
         let balanced = build_script_with_options("secret", &[], &[], false, false);
         assert!(balanced.contains("const STRICT_FP_MODE = false;"));
-        assert!(balanced.contains("Macintosh; Intel Mac OS X 10_15_7"));
+        assert!(balanced.contains("X11; Linux x86_64"));
         assert!(balanced
-            .contains("AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15"));
-        assert!(!balanced.contains("X11; Linux x86_64"));
-        assert!(!balanced.contains("Version/60.5"));
-        assert!(balanced.contains("const TARGET_PLATFORM = 'MacIntel';"));
+            .contains("AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15"));
+        assert!(!balanced.contains("Macintosh"));
+        assert!(!balanced.contains("MacIntel"));
+        assert!(balanced.contains("const TARGET_PLATFORM = 'Linux x86_64';"));
         assert!(balanced.contains("const TARGET_VENDOR = 'Apple Computer, Inc.';"));
         assert!(balanced.contains("globalPrivacyControl"));
 
         let strict = build_script_with_options("secret", &[], &[], true, true);
         assert!(strict.contains("const STRICT_FP_MODE = true;"));
         assert!(strict.contains(
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15"
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15"
         ));
-        assert!(!strict.contains("X11; Linux x86_64"));
-        assert!(strict.contains("const TARGET_PLATFORM = 'MacIntel';"));
+        assert!(!strict.contains("Macintosh"));
+        assert!(!strict.contains("MacIntel"));
+        assert!(strict.contains("const TARGET_PLATFORM = 'Linux x86_64';"));
+        assert!(strict.contains("const TARGET_VENDOR = 'Apple Computer, Inc.';"));
         assert!(strict.contains("'en-US'"));
         assert!(strict.contains("['en-US']"));
     }
@@ -328,10 +330,10 @@ mod tests {
         let (worker_prelude, _) = worker_section
             .split_once("let cspBlocksBlobWorkers")
             .expect("workerPrelude end");
-        assert!(worker_prelude.contains("MacIntel"));
+        assert!(worker_prelude.contains("Linux x86_64"));
+        assert!(!worker_prelude.contains("MacIntel"));
         assert!(worker_prelude.contains("Apple Computer, Inc."));
         assert!(worker_prelude.contains("globalPrivacyControl"));
-        assert!(!worker_prelude.contains("Linux x86_64"));
         assert!(worker_prelude.contains("Apple Inc."));
         assert!(worker_prelude.contains("Apple GPU"));
         assert!(!worker_prelude.contains("Mesa Intel(R) UHD Graphics 620"));

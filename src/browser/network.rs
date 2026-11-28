@@ -17,9 +17,9 @@ pub const HARDENED_ACCEPT_HEADER: &str =
 /// Standard Accept-Encoding header
 #[allow(dead_code)]
 pub const HARDENED_ACCEPT_ENCODING_HEADER: &str = "gzip, deflate, br";
-/// Standardized macOS Safari 18.6 WebKit User-Agent for Hardened profile (mass-market bucket + matches native JSC & Apple vendor)
+/// Standardized native Linux WebKitGTK User-Agent for Hardened profile (matches host OS, JSC stack, GnuTLS, and upstream GNOME Web/Epiphany default)
 pub const HARDENED_USER_AGENT: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15";
 
 pub const HARDENED_TLS_PRIORITY: &str = "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2";
 
@@ -546,12 +546,11 @@ mod tests {
     }
 
     #[test]
-    fn test_hardened_user_agent_is_safari_macos() {
-        assert!(HARDENED_USER_AGENT.contains("Macintosh; Intel Mac OS X 10_15_7"));
+    fn test_hardened_user_agent_is_native_linux_webkit() {
+        assert!(HARDENED_USER_AGENT.contains("X11; Linux x86_64"));
         assert!(HARDENED_USER_AGENT
-            .contains("AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15"));
-        assert!(!HARDENED_USER_AGENT.contains("Linux x86_64"));
-        assert!(!HARDENED_USER_AGENT.contains("Version/60.5"));
+            .contains("AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15"));
+        assert!(!HARDENED_USER_AGENT.contains("Macintosh"));
         assert_eq!(
             NetworkManager::parse_cookie_policy("always"),
             CookieAcceptPolicy::Always
