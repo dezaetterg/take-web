@@ -78,6 +78,36 @@ async function runAllStressTests() {
             }
         }
 
+        // Test tiny 4x4 standalone canvas & 4x200 strip (no <=4 dimension bypass)
+        const tiny4 = document.createElement('canvas');
+        tiny4.width = 4; tiny4.height = 4;
+        const tinyCtx = tiny4.getContext('2d');
+        tinyCtx.fillStyle = '#808080';
+        tinyCtx.fillRect(0, 0, 4, 4);
+        const tinyPx = tinyCtx.getImageData(0, 0, 4, 4).data;
+        let tiny4Modified = false;
+        for (let i = 0; i < tinyPx.length; i += 4) {
+            if (tinyPx[i] !== 128 || tinyPx[i + 1] !== 128 || tinyPx[i + 2] !== 128) {
+                tiny4Modified = true;
+                break;
+            }
+        }
+
+        const strip = document.createElement('canvas');
+        strip.width = 4; strip.height = 200;
+        const stripCtx = strip.getContext('2d');
+        stripCtx.fillStyle = '#4080c0';
+        stripCtx.fillRect(0, 0, 4, 200);
+        const stripUrl = strip.toDataURL();
+        const stripPx = stripCtx.getImageData(0, 0, 4, 200).data;
+        let stripModified = false;
+        for (let i = 0; i < stripPx.length; i += 4) {
+            if (stripPx[i] !== 0x40 || stripPx[i + 1] !== 0x80 || stripPx[i + 2] !== 0xc0) {
+                stripModified = true;
+                break;
+            }
+        }
+
         // Test rapid burst of 1x1 reads (probing attack)
         let burstModified = false;
         for (let k = 0; k < 10; k++) {
@@ -91,23 +121,27 @@ async function runAllStressTests() {
         results.canvas_micro_tile_bypass = {
             tile_4x4_bytes: tile4.length,
             tile_4x4_has_noise: tile4Modified,
+            standalone_4x4_has_noise: tiny4Modified,
+            strip_4x200_has_noise: stripModified && stripUrl.startsWith('data:image/png;base64,'),
             burst_1x1_has_noise: burstModified,
-            vulnerable: !tile4Modified || !burstModified
+            vulnerable: !tile4Modified || !tiny4Modified || !stripModified || !burstModified
         };
     } catch (e) {
         results.canvas_micro_tile_bypass = { error: String(e) };
     }
 
     // -------------------------------------------------------------
-    // 2. Canvas: isPointInPath Subpixel Hardware Winding Leak
+    // 2. Canvas: isPointInPath / isPointInStroke & Path2D Winding
     // -------------------------------------------------------------
     try {
         const c = document.createElement('canvas');
         const ctx = c.getContext('2d');
-        const isHooked = Boolean(ctx.isPointInPath && ctx.isPointInStroke);
+        const path = new Path2D();
+        path.rect(10, 10, 20, 20);
+        const pathWorks = Boolean(ctx.isPointInPath && ctx.isPointInStroke && ctx.isPointInPath(path, 15, 15));
         results.canvas_is_point_in_path = {
-            is_hooked: isHooked,
-            vulnerable: !isHooked
+            is_hooked: pathWorks,
+            vulnerable: !pathWorks
         };
     } catch (e) {
         results.canvas_is_point_in_path = { error: String(e) };
@@ -149,6 +183,13 @@ async function runAllStressTests() {
     // -------------------------------------------------------------
     try {
         const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const analyser = audioCtx.createAnalyser();
+        const td = new Float32Array(32);
+        analyser.getFloatTimeDomainData(td);
+        let allBinsPerturbed = 0;
+        for (let i = 1; i < 10; i++) {
+            if (td[i] !== 0) allBinsPerturbed++;
+        }
         if (typeof AudioProcessingEvent !== 'undefined') {
             const rawIn = audioCtx.createBuffer(1, 100, 44100);
             const rawOut = audioCtx.createBuffer(1, 100, 44100);
@@ -170,10 +211,15 @@ async function runAllStressTests() {
             results.audio_streaming_bypass = {
                 script_processor_present: true,
                 noise_injected: hasNoise,
-                vulnerable: !hasNoise
+                analyser_non_mod10_bins: allBinsPerturbed,
+                vulnerable: !hasNoise || allBinsPerturbed < 9
             };
         } else {
-            results.audio_streaming_bypass = { script_processor_present: false, vulnerable: false };
+            results.audio_streaming_bypass = {
+                script_processor_present: false,
+                analyser_non_mod10_bins: allBinsPerturbed,
+                vulnerable: allBinsPerturbed < 9
+            };
         }
         await audioCtx.close();
     } catch (e) {
@@ -242,7 +288,7 @@ async function runAllStressTests() {
     }
 
     // -------------------------------------------------------------
-    // 8. WebGL: 1x1 readPixels Noise Bypass
+    // 8. WebGL: 1x1 & 4x4 readPixels Noise Bypass
     // -------------------------------------------------------------
     try {
         const c = document.createElement('canvas');
@@ -254,11 +300,29 @@ async function runAllStressTests() {
             const px1 = new Uint8Array(4);
             gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1);
             // Original unperturbed: 0.2*255=51, 0.4*255=102, 0.6*255=153, 255
-            const hasNoise = (px1[0] !== 51 || px1[1] !== 102 || px1[2] !== 153);
+            const hasNoise1 = (px1[0] !== 51 || px1[1] !== 102 || px1[2] !== 153);
+
+            const c4 = document.createElement('canvas');
+            c4.width = 4; c4.height = 4;
+            const gl4 = c4.getContext('webgl');
+            let hasNoise4 = false;
+            if (gl4) {
+                gl4.clearColor(0.2, 0.4, 0.6, 1.0);
+                gl4.clear(gl4.COLOR_BUFFER_BIT);
+                const px4 = new Uint8Array(4 * 4 * 4);
+                gl4.readPixels(0, 0, 4, 4, gl4.RGBA, gl4.UNSIGNED_BYTE, px4);
+                for (let i = 0; i < px4.length; i += 4) {
+                    if (px4[i] !== 51 || px4[i + 1] !== 102 || px4[i + 2] !== 153) {
+                        hasNoise4 = true;
+                        break;
+                    }
+                }
+            }
             results.webgl_readpixels_1x1_bypass = {
                 bytes: Array.from(px1),
-                has_noise: hasNoise,
-                vulnerable: !hasNoise
+                has_noise: hasNoise1,
+                tiny_4x4_has_noise: hasNoise4,
+                vulnerable: !hasNoise1 || !hasNoise4
             };
         }
     } catch (e) {
@@ -266,7 +330,7 @@ async function runAllStressTests() {
     }
 
     // -------------------------------------------------------------
-    // 9. Stealth: Cross-Realm Function Decompilation
+    // 9. Stealth: Cross-Realm & Synchronous srcdoc Iframe Protection
     // -------------------------------------------------------------
     try {
         const ifr = document.createElement('iframe');
@@ -276,12 +340,25 @@ async function runAllStressTests() {
         const perfSource = foreignToString.call(performance.now);
         const leaksCode = !canvasSource.includes('[native code]');
 
+        const srcdocIfr = document.createElement('iframe');
+        srcdocIfr.srcdoc = '<!doctype html><script>window.__p = 1;<' + '/script>';
+        document.body.appendChild(srcdocIfr);
+        const sw = srcdocIfr.contentWindow;
+        const srcdocCores = sw.navigator.hardwareConcurrency;
+        const srcdocTz = sw.Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const expectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const srcdocNative = sw.Function.prototype.toString.call(sw.Date.parse).includes('[native code]');
+
         results.cross_realm_decompilation = {
             canvas_toDataURL_source_snippet: canvasSource.slice(0, 70).replace(/\\s+/g, ' '),
             perf_now_source_snippet: perfSource.slice(0, 70).replace(/\\s+/g, ' '),
-            vulnerable: leaksCode
+            srcdoc_cores_match: srcdocCores === navigator.hardwareConcurrency,
+            srcdoc_tz_match: srcdocTz === expectedTz,
+            srcdoc_native_toString: srcdocNative,
+            vulnerable: leaksCode || srcdocCores !== navigator.hardwareConcurrency || srcdocTz !== expectedTz || !srcdocNative
         };
         document.body.removeChild(ifr);
+        document.body.removeChild(srcdocIfr);
     } catch (e) {
         results.cross_realm_decompilation = { error: String(e) };
     }
@@ -329,7 +406,9 @@ async function runAllStressTests() {
                         ua: navigator.userAgent,
                         platform: navigator.platform,
                         cores: navigator.hardwareConcurrency,
-                        tz: (typeof Intl !== 'undefined' && Intl.DateTimeFormat().resolvedOptions().timeZone) || ''
+                        tz: (typeof Intl !== 'undefined' && Intl.DateTimeFormat().resolvedOptions().timeZone) || '',
+                        tsResolvedNative: typeof Intl !== 'undefined' && Function.prototype.toString.call(Intl.DateTimeFormat().resolvedOptions).includes('[native code]'),
+                        tsCoresNative: Function.prototype.toString.call(Object.getOwnPropertyDescriptor(WorkerNavigator.prototype, 'hardwareConcurrency').get).includes('[native code]')
                     });
                 };
             `;
@@ -359,7 +438,9 @@ async function runAllStressTests() {
                     workerData.ua !== navigator.userAgent ||
                     workerData.platform !== navigator.platform ||
                     workerData.cores !== navigator.hardwareConcurrency ||
-                    workerData.tz !== expectedTz
+                    workerData.tz !== expectedTz ||
+                    !workerData.tsResolvedNative ||
+                    !workerData.tsCoresNative
                 )
             };
         }
@@ -463,6 +544,113 @@ def run_audit(strict_mode=False):
     return final_results
 
 
+def run_worker_http_and_csp_audit():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    js_raw = load_anti_fingerprint_script()
+    secret = "f0e1d2c3b4a59687f0e1d2c3b4a59687f0e1d2c3b4a59687f0e1d2c3b4a59687"
+    script = (
+        js_raw.replace("/*__TAKE_SESSION_SECRET__*/", secret)
+        .replace("/*__TAKE_STRICT_FP_MODE__*/", "true")
+        .replace("/*__TAKE_NAV_LANG__*/", "en-US")
+        .replace("/*__TAKE_NAV_LANGS__*/", "['en-US', 'en']")
+        .replace("/*__TAKE_FP_DISABLED_DOMAINS__*/[]", "[]")
+        .replace("/*__TAKE_ADBLOCK_DISABLED_DOMAINS__*/[]", "[]")
+    )
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path == "/w.js":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript")
+                self.end_headers()
+                self.wfile.write(
+                    b"self.onmessage = e => self.postMessage({echo: e.data, href: self.location.href});"
+                )
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                if self.path == "/csp":
+                    self.send_header(
+                        "Content-Security-Policy",
+                        "default-src 'self' 'unsafe-inline'; worker-src 'self'",
+                    )
+                self.end_headers()
+                self.wfile.write(
+                    b"""<!doctype html><body><script>
+                    (async () => {
+                        const out = await new Promise((res, rej) => {
+                            const t = setTimeout(() => rej('timeout'), 3000);
+                            const w = new Worker('/w.js');
+                            w.onmessage = e => { clearTimeout(t); w.terminate(); res(e.data); };
+                            w.onerror = e => { clearTimeout(t); w.terminate(); rej(String(e)); };
+                            w.postMessage('ok');
+                        });
+                        window.webkit.messageHandlers.auditResults.postMessage(out);
+                    })().catch(err => window.webkit.messageHandlers.auditResults.postMessage({error: String(err)}));
+                    </script></body>"""
+                )
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def load_path(path):
+        ucm = WebKit.UserContentManager()
+        ucm.add_script(
+            WebKit.UserScript.new(
+                script,
+                WebKit.UserContentInjectedFrames.ALL_FRAMES,
+                WebKit.UserScriptInjectionTime.START,
+                [],
+                [],
+            )
+        )
+        loop = GLib.MainLoop()
+        res = {"error": "timeout"}
+
+        def on_msg(_, js_val):
+            try:
+                res.clear()
+                res.update(json.loads(js_val.to_json(0)))
+            except Exception as exc:
+                res["error"] = str(exc)
+            finally:
+                loop.quit()
+
+        ucm.register_script_message_handler("auditResults")
+        ucm.connect("script-message-received::auditResults", on_msg)
+        GLib.timeout_add_seconds(5, lambda: loop.quit() or False)
+        view = WebKit.WebView(user_content_manager=ucm)
+        view.load_uri(f"http://127.0.0.1:{port}{path}")
+        loop.run()
+        return res
+
+    try:
+        http_res = load_path("/")
+        csp_res = load_path("/csp")
+    finally:
+        srv.shutdown()
+
+    expected_href = f"http://127.0.0.1:{port}/w.js"
+    return {
+        "worker_location_masked": {
+            "href": http_res.get("href"),
+            "expected": expected_href,
+            "vulnerable": http_res.get("href") != expected_href or "error" in http_res,
+        },
+        "worker_strict_csp_fallback": {
+            "csp_echo": csp_res.get("echo"),
+            "csp_href": csp_res.get("href"),
+            "vulnerable": csp_res.get("echo") != "ok" or "error" in csp_res,
+        },
+    }
+
+
 def has_failures(results):
     if not isinstance(results, dict) or not results:
         return True
@@ -481,5 +669,13 @@ if __name__ == '__main__':
     strict_results = run_audit(strict_mode=True)
     print(json.dumps(strict_results, indent=2))
 
-    if has_failures(balanced_results) or has_failures(strict_results):
+    print("\nRunning TakeWeb HTTP Worker & Strict CSP Audit...")
+    worker_csp_results = run_worker_http_and_csp_audit()
+    print(json.dumps(worker_csp_results, indent=2))
+
+    if (
+        has_failures(balanced_results)
+        or has_failures(strict_results)
+        or has_failures(worker_csp_results)
+    ):
         sys.exit(1)

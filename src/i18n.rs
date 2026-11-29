@@ -26,7 +26,7 @@ impl UiLanguage {
 
     pub fn webkit_preferred_languages(self) -> &'static [&'static str] {
         match self {
-            Self::En => &["en-US"],
+            Self::En => &["en-US", "en"],
             Self::Ru => &["ru-RU", "ru", "en-US", "en"],
         }
     }

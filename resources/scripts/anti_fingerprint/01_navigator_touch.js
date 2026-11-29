@@ -82,14 +82,13 @@
                 }
 
                 const origList = origPluginsDesc.get.call(navObj);
-                const entries = [];
-                if (origList && typeof origList.length === 'number') {
-                    for (let i = 0; i < origList.length; i++) {
-                        entries.push(origList[i]);
-                    }
+                if (origList && typeof origList.length === 'number' && origList.length > 0) {
+                    pluginArrayCache.set(hostname, origList);
+                    return origList;
                 }
+                const entries = [];
 
-                // Expose standard W3C PDF viewer plugins
+                // Expose standard W3C PDF viewer plugins when native list is empty
                 if (entries.length === 0) {
                     const standardNames = [
                         'PDF Viewer',

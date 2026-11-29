@@ -19,6 +19,27 @@ use takeweb_privacy::headers::{
 use takeweb_privacy::tracker_classify::classify_tracker;
 use takeweb_privacy::url_cleaner::UrlCleaner;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProcessEnvProfile {
+    strict_tz: bool,
+    std_lang: bool,
+    isolated_fc: bool,
+}
+
+impl ProcessEnvProfile {
+    fn from_config(cfg: &ExtensionConfig) -> Self {
+        Self {
+            strict_tz: cfg.anti_fp_enabled && cfg.strict_fp_enabled,
+            std_lang: cfg.anti_fp_enabled && cfg.standardize_language,
+            isolated_fc: cfg.anti_fp_enabled
+                && cfg
+                    .fontconfig_path
+                    .as_deref()
+                    .is_some_and(|p| !p.is_empty()),
+        }
+    }
+}
+
 struct ExtensionState {
     config: ExtensionConfig,
     engine: Option<AdblockEngine>,
@@ -26,11 +47,13 @@ struct ExtensionState {
     loaded_dat_version: u64,
     extension_ptr: usize,
     ever_hosted_page: bool,
+    stale_process_env: bool,
     live_pages: HashMap<usize, u64>,
     page_origins: HashMap<u64, String>,
 }
 
 static STATE: OnceLock<Mutex<ExtensionState>> = OnceLock::new();
+static APPLIED_ENV_PROFILE: OnceLock<ProcessEnvProfile> = OnceLock::new();
 
 fn state() -> &'static Mutex<ExtensionState> {
     STATE.get_or_init(|| {
@@ -41,6 +64,7 @@ fn state() -> &'static Mutex<ExtensionState> {
             loaded_dat_version: 0,
             extension_ptr: 0,
             ever_hosted_page: false,
+            stale_process_env: false,
             live_pages: HashMap::new(),
             page_origins: HashMap::new(),
         })
@@ -494,12 +518,18 @@ unsafe extern "C" fn on_page_finalized(
     _data: ffi::gpointer,
     where_the_object_was: *mut std::ffi::c_void,
 ) {
-    if let Ok(mut guard) = state().lock() {
+    let exit_stale = if let Ok(mut guard) = state().lock() {
         if let Some(pid) = guard.live_pages.remove(&(where_the_object_was as usize)) {
             if !guard.live_pages.values().any(|&v| v == pid) {
                 guard.page_origins.remove(&pid);
             }
         }
+        guard.stale_process_env && guard.live_pages.is_empty()
+    } else {
+        false
+    };
+    if exit_stale {
+        ffi::_exit(0);
     }
 }
 
@@ -566,6 +596,7 @@ unsafe extern "C" fn on_user_message_received(
     if name == MSG_CONFIG_UPDATE {
         if let Ok(new_cfg) = serde_json::from_str::<ExtensionConfig>(json) {
             let mut trimmed = false;
+            let mut exit_idle_stale = false;
             if let Ok(mut guard) = state().lock() {
                 let version_changed = guard.loaded_dat_version != new_cfg.adblock_dat_version
                     || guard.loaded_dat_path != new_cfg.adblock_dat_path;
@@ -578,7 +609,24 @@ unsafe extern "C" fn on_user_message_received(
                     guard.loaded_dat_path = None;
                     trimmed = true;
                 }
+                let next_profile = ProcessEnvProfile::from_config(&new_cfg);
+                if let Some(&applied) = APPLIED_ENV_PROFILE.get() {
+                    if applied != next_profile {
+                        if guard.live_pages.is_empty() {
+                            exit_idle_stale = true;
+                        } else {
+                            guard.stale_process_env = true;
+                        }
+                    } else {
+                        guard.stale_process_env = false;
+                    }
+                }
                 guard.config = new_cfg;
+            }
+            if exit_idle_stale {
+                // Exit idle/prewarmed WebProcess safely so the next navigation spawns
+                // with updated TZ/LC_ALL/FONTCONFIG_FILE without calling setenv after spawn.
+                ffi::_exit(0);
             }
             if trimmed {
                 ffi::malloc_trim(0);
@@ -588,7 +636,7 @@ unsafe extern "C" fn on_user_message_received(
         let Ok(req) = serde_json::from_str::<ReapIdleRequest>(json) else {
             return;
         };
-        let (ever_hosted, hosted_pages) = {
+        let (ever_hosted, stale_env, hosted_pages) = {
             let Ok(guard) = state().lock() else {
                 return;
             };
@@ -605,10 +653,12 @@ unsafe extern "C" fn on_user_message_received(
                 };
                 hosted.push((pid, eff_origin));
             }
-            (guard.ever_hosted_page, hosted)
+            (guard.ever_hosted_page, guard.stale_process_env, hosted)
         };
 
-        if should_reap_web_process(ever_hosted, &hosted_pages, &req.active_pages) {
+        if (stale_env && hosted_pages.is_empty())
+            || should_reap_web_process(ever_hosted, &hosted_pages, &req.active_pages)
+        {
             ffi::_exit(0);
         } else if req.trim_memory {
             ffi::malloc_trim(0);
@@ -640,6 +690,7 @@ pub unsafe extern "C" fn webkit_web_process_extension_initialize_with_user_data(
                 }
             }
         }
+        let _ = APPLIED_ENV_PROFILE.set(ProcessEnvProfile::from_config(&guard.config));
         apply_process_timezone_and_locale(&guard.config);
         apply_process_fontconfig(&guard.config);
     }
@@ -773,6 +824,50 @@ mod tests {
         assert_eq!(
             evaluate_fp_header_exceptions(&cfg, false, true, doc_url, doc_url, None),
             (true, true)
+        );
+    }
+
+    #[test]
+    fn process_env_profile_tracks_runtime_strict_and_locale_toggles() {
+        let balanced = ExtensionConfig {
+            anti_fp_enabled: true,
+            strict_fp_enabled: false,
+            standardize_language: false,
+            fontconfig_path: Some("/tmp/takeweb-fonts.conf".to_string()),
+            ..ExtensionConfig::default()
+        };
+        let strict = ExtensionConfig {
+            strict_fp_enabled: true,
+            standardize_language: true,
+            ..balanced.clone()
+        };
+        let disabled = ExtensionConfig {
+            anti_fp_enabled: false,
+            ..strict.clone()
+        };
+        assert_eq!(
+            ProcessEnvProfile::from_config(&balanced),
+            ProcessEnvProfile {
+                strict_tz: false,
+                std_lang: false,
+                isolated_fc: true,
+            }
+        );
+        assert_eq!(
+            ProcessEnvProfile::from_config(&strict),
+            ProcessEnvProfile {
+                strict_tz: true,
+                std_lang: true,
+                isolated_fc: true,
+            }
+        );
+        assert_eq!(
+            ProcessEnvProfile::from_config(&disabled),
+            ProcessEnvProfile {
+                strict_tz: false,
+                std_lang: false,
+                isolated_fc: false,
+            }
         );
     }
 }
