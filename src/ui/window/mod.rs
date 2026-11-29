@@ -813,12 +813,7 @@ impl BrowserWindow {
                 .unwrap_or_else(|| "startpage".to_string());
 
             if start_private {
-                let normal_fallback = match startup_action.as_str() {
-                    "blank" => "about:blank".to_string(),
-                    _ => inner.effective_start_url(),
-                };
-                inner.open_tab(&normal_fallback, None, true);
-
+                inner.session_guard.set_has_prompted(true);
                 let private_urls: Vec<String> = if !start_urls.is_empty() {
                     start_urls
                         .iter()
@@ -885,18 +880,21 @@ impl BrowserWindow {
                 });
             }
 
-            if target.is_none() && !is_test_suite && startup_action == "restore" {
+            if !start_private && target.is_none() && !is_test_suite && startup_action == "restore" {
                 let session_path = SessionManager::default_session_path();
                 if let Ok(Some(session)) = SessionManager::load_session(&session_path) {
                     inner.restore_session(&session);
                 }
-            } else if had_crash && target.is_none() && !is_test_suite {
+            } else if !start_private && had_crash && target.is_none() && !is_test_suite {
                 inner.restore_banner.set_visible_revealed(true);
             }
 
-            inner.save_current_session(false);
+            if !start_private {
+                inner.save_current_session(false);
+            }
         } else {
             if start_private {
+                inner.session_guard.set_has_prompted(true);
                 inner.enter_private_browsing();
             }
             inner.refresh_library();

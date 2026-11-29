@@ -67,6 +67,10 @@ impl Inner {
         let Some(tab) = self.current_tab() else {
             return;
         };
+        if self.is_private_mode.get() || tab.is_private {
+            self.toast(crate::i18n::tr("app.bookmarks_disabled_in_private"));
+            return;
+        }
         let url = tab.logical_url();
         if !is_web_url(&url) {
             self.toast(crate::i18n::tr("app.cannot_bookmark_page"));
@@ -177,6 +181,10 @@ impl Inner {
         let Some(tab) = self.current_tab() else {
             return;
         };
+        if self.is_private_mode.get() || tab.is_private {
+            self.toast(crate::i18n::tr("app.cannot_add_reading_list"));
+            return;
+        }
         let url = tab.logical_url();
         if !is_web_url(&url) {
             self.toast(crate::i18n::tr("app.cannot_add_reading_list"));

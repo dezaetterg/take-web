@@ -174,6 +174,9 @@ impl Inner {
         }
         if !urls.is_empty() {
             self.pending_private_urls.borrow_mut().extend(urls);
+            if !self.session_guard.has_password() {
+                self.session_guard.set_has_prompted(true);
+            }
         }
         self.enter_private_browsing();
     }
