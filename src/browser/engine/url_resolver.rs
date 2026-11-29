@@ -30,9 +30,15 @@ pub fn resolve_url_with_engine(input: &str, engine: &str) -> String {
         return trimmed.replacen("take://privacy", "take://trackers", 1);
     }
 
-    if trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("file://")
+    if trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+        || trimmed
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+        || trimmed
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
     {
         let candidate = if let Some(upgraded) = NetworkManager::enforce_https_upgrade(trimmed) {
             upgraded

@@ -385,7 +385,13 @@ impl UrlCleaner {
         let trimmed = raw_url.trim();
 
         // Only clean standard web URLs (http / https)
-        if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        if !trimmed
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+            && !trimmed
+                .get(..8)
+                .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+        {
             return (trimmed.to_string(), 0);
         }
 
@@ -676,6 +682,12 @@ mod tests {
         assert_eq!(
             UrlCleaner::clean_url(spa_frag_clean).as_deref(),
             Some("https://example.com/app/#/dashboard")
+        );
+
+        let uppercase_scheme = "HTTP://example.com/?utm_source=x&q=1";
+        assert_eq!(
+            UrlCleaner::clean_url(uppercase_scheme).as_deref(),
+            Some("http://example.com/?q=1")
         );
     }
 }

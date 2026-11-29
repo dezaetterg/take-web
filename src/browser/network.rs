@@ -177,7 +177,13 @@ impl NetworkManager {
     /// are spared while lookalike domains such as `localhost.evil.com` are still upgraded.
     pub fn enforce_https_upgrade(url: &str) -> Option<String> {
         let trimmed = url.trim();
-        let rest = trimmed.strip_prefix("http://")?;
+        if !trimmed
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+        {
+            return None;
+        }
+        let rest = &trimmed[7..];
         let parsed = url::Url::parse(trimmed).ok()?;
         if parsed.scheme() != "http" {
             return None;
@@ -436,6 +442,10 @@ mod tests {
         assert_eq!(
             NetworkManager::enforce_https_upgrade("http://[fe80::1]/"),
             None
+        );
+        assert_eq!(
+            NetworkManager::enforce_https_upgrade("HTTP://EXAMPLE.COM/login?next=1").as_deref(),
+            Some("https://EXAMPLE.COM/login?next=1")
         );
         // Already https or custom schemes
         assert_eq!(

@@ -209,15 +209,25 @@ impl Inner {
                     let https_only = weak_policy
                         .upgrade()
                         .is_none_or(|this| this.engine.borrow().is_https_only());
-                    let effective_uri = if https_only
-                        && (is_main_frame || is_from_internal_page)
-                        && is_get_method
-                    {
+                    let https_upgraded = if https_only {
                         NetworkManager::enforce_https_upgrade(&uri)
-                            .unwrap_or_else(|| uri.to_string())
                     } else {
-                        uri.to_string()
+                        None
                     };
+                    if https_upgraded.is_some() && (!is_get_method || !frame_target_top) {
+                        if is_priv_nav {
+                            log::warn!(
+                                "HTTPS-Only: blocked insecure non-GET or subframe http:// request from private view"
+                            );
+                        } else {
+                            log::warn!(
+                                "HTTPS-Only: blocked insecure non-GET or subframe http:// request to {uri}"
+                            );
+                        }
+                        decision.ignore();
+                        return true;
+                    }
+                    let effective_uri = https_upgraded.clone().unwrap_or_else(|| uri.to_string());
 
                     let is_oauth_or_auth = UrlCleaner::is_auth_or_oauth_url(uri.as_str())
                         || UrlCleaner::is_auth_or_oauth_url(&effective_uri);
@@ -276,7 +286,7 @@ impl Inner {
                         };
 
                         let final_target = cleaned_uri.unwrap_or(effective_uri);
-                        if is_main_frame || is_from_internal_page {
+                        if is_main_frame || is_from_internal_page || is_redirect {
                             if let Some(ref t) = tab_ref {
                                 if !final_target.starts_with("javascript:")
                                     && final_target != "about:blank"
@@ -288,12 +298,13 @@ impl Inner {
                                 .borrow()
                                 .apply_settings_for_uri(view, &final_target);
                         }
-                        if can_rewrite_navigation
-                            && (is_main_frame || is_from_internal_page)
-                            && is_get_method
-                            && final_target != uri.as_str()
-                            && !UrlCleaner::is_auth_or_oauth_url(&final_target)
-                        {
+                        let should_rewrite = https_upgraded.is_some()
+                            || (can_rewrite_navigation
+                                && (is_main_frame || is_from_internal_page)
+                                && is_get_method
+                                && final_target != uri.as_str()
+                                && !UrlCleaner::is_auth_or_oauth_url(&final_target));
+                        if should_rewrite {
                             if !is_priv {
                                 log::debug!(
                                     "Navigation policy rewrite: {uri} -> {final_target}"
@@ -303,11 +314,7 @@ impl Inner {
                             view.load_uri(&final_target);
                             return true;
                         }
-                    } else if can_rewrite_navigation
-                        && (is_main_frame || is_from_internal_page)
-                        && is_get_method
-                        && effective_uri != uri.as_str()
-                    {
+                    } else if https_upgraded.is_some() {
                         if let Some(ref t) = tab_ref {
                             if !t.is_private {
                                 log::debug!(
