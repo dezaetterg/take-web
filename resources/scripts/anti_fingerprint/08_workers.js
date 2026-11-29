@@ -6,7 +6,7 @@
             ? window.location.href
             : 'https://localhost/';
 
-        const workerPrelude = `(function __takeWorkerInit(BASE_HREF, DEPTH) {
+        const workerPrelude = `(function __takeWorkerInit(BASE_HREF, SCRIPT_HREF, DEPTH) {
             try {
                 const TARGET_UA = ${JSON.stringify(TARGET_UA)};
                 const TARGET_APP = ${JSON.stringify(TARGET_APP_VERSION)};
@@ -28,11 +28,135 @@
                 const nativeRound = Math.round;
                 const nativeReflectConstruct = Reflect.construct;
 
+                const wOverridden = new WeakMap();
+                const wOrigToString = Function.prototype.toString;
+                const wNativeTpl = wOrigToString.call(wOrigToString);
+                const wStrReplace = String.prototype.replace;
+                const wFmt = function(name) { return wStrReplace.call(wNativeTpl, 'toString', name); };
+
+                function wRegNative(fn, name, origFn) {
+                    const targetLen = origFn && typeof origFn.length === 'number' ? origFn.length : fn.length;
+                    const wrapper = targetLen === 0
+                        ? { [name]() { return arguments.length === 0 ? fn.call(this) : fn.apply(this, arguments); } }[name]
+                        : targetLen === 1
+                        ? { [name](a0) { return arguments.length === 0 ? fn.call(this) : arguments.length === 1 ? fn.call(this, a0) : fn.apply(this, arguments); } }[name]
+                        : targetLen === 2
+                        ? { [name](a0, a1) { return arguments.length === 0 ? fn.call(this) : arguments.length === 1 ? fn.call(this, a0) : arguments.length === 2 ? fn.call(this, a0, a1) : fn.apply(this, arguments); } }[name]
+                        : { [name]() { return fn.apply(this, arguments); } }[name];
+                    if (wrapper.length !== targetLen) {
+                        try { Object.defineProperty(wrapper, 'length', { value: targetLen, configurable: true }); } catch (_) {}
+                    }
+                    const nativeStr = wFmt(name);
+                    wOverridden.set(wrapper, nativeStr);
+                    wOverridden.set(fn, nativeStr);
+                    return wrapper;
+                }
+
+                function wRegCtor(ctorProxy, name) {
+                    wOverridden.set(ctorProxy, wFmt(name));
+                    return ctorProxy;
+                }
+
+                const wStealthToString = {
+                    toString() {
+                        if (typeof this !== 'function') {
+                            throw new TypeError("Function.prototype.toString requires that 'this' be a Function");
+                        }
+                        if (wOverridden.has(this)) {
+                            return wOverridden.get(this);
+                        }
+                        return wOrigToString.apply(this, arguments);
+                    }
+                }.toString;
+                wOverridden.set(wStealthToString, wFmt('toString'));
+                try {
+                    Object.defineProperty(Function.prototype, 'toString', {
+                        value: wStealthToString,
+                        writable: true,
+                        enumerable: false,
+                        configurable: true
+                    });
+                } catch (_) {}
+
                 function defStealth(obj, prop, val) {
                     try {
+                        const origDesc = Object.getOwnPropertyDescriptor(obj, prop);
+                        const origG = origDesc && origDesc.get;
                         const gname = 'get ' + prop;
-                        const g = { [gname]() { return val; } }[gname];
-                        Object.defineProperty(obj, prop, { get: g, enumerable: true, configurable: true });
+                        const g = {
+                            [gname]() {
+                                if (origG) {
+                                    origG.call(this);
+                                } else if (typeof WorkerNavigator !== 'undefined' && obj === WorkerNavigator.prototype && !(this instanceof WorkerNavigator)) {
+                                    throw new TypeError('Illegal invocation');
+                                }
+                                return val;
+                            }
+                        }[gname];
+                        Object.defineProperty(obj, prop, {
+                            get: wRegNative(g, gname, origG),
+                            enumerable: origDesc ? origDesc.enumerable : true,
+                            configurable: true
+                        });
+                    } catch (_) {}
+                }
+
+                if (typeof SCRIPT_HREF === 'string' && /^https?:/i.test(SCRIPT_HREF) && OrigURL) {
+                    try {
+                        if (typeof WorkerLocation !== 'undefined' && WorkerLocation.prototype) {
+                            const parsedLoc = new OrigURL(SCRIPT_HREF);
+                            const locProto = WorkerLocation.prototype;
+                            const locProps = ['href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash'];
+                            for (let li = 0; li < locProps.length; li++) {
+                                const lk = locProps[li];
+                                const lVal = parsedLoc[lk];
+                                const lDesc = Object.getOwnPropertyDescriptor(locProto, lk);
+                                if (lDesc && lDesc.configurable) {
+                                    const gname = 'get ' + lk;
+                                    const origG = lDesc.get;
+                                    const g = {
+                                        [gname]() {
+                                            if (origG) origG.call(this);
+                                            return lVal;
+                                        }
+                                    }[gname];
+                                    Object.defineProperty(locProto, lk, {
+                                        get: wRegNative(g, gname, origG),
+                                        enumerable: lDesc.enumerable !== undefined ? lDesc.enumerable : true,
+                                        configurable: true
+                                    });
+                                }
+                            }
+                            if (typeof locProto.toString === 'function') {
+                                const origLocToString = locProto.toString;
+                                Object.defineProperty(locProto, 'toString', {
+                                    value: wRegNative(function() {
+                                        origLocToString.call(this);
+                                        return parsedLoc.href;
+                                    }, 'toString', origLocToString),
+                                    writable: true,
+                                    configurable: true,
+                                    enumerable: true
+                                });
+                            }
+                        }
+                    } catch (_) {}
+                    try {
+                        if (typeof self.importScripts === 'function') {
+                            const origImportScripts = self.importScripts;
+                            self.importScripts = wRegNative(function() {
+                                const resolved = [];
+                                for (let ii = 0; ii < arguments.length; ii++) {
+                                    const arg = arguments[ii];
+                                    try {
+                                        resolved.push(new OrigURL(String(arg), SCRIPT_HREF).href);
+                                    } catch (_) {
+                                        resolved.push(arg);
+                                    }
+                                }
+                                return origImportScripts.apply(this, resolved);
+                            }, 'importScripts', origImportScripts);
+                        }
                     } catch (_) {}
                 }
 
@@ -52,13 +176,13 @@
                 ${tzOffsetMinutes.toString()}
                 ${utcWall.toString()}
                 ${installDateAndIntlSpoof.toString()}
-                installDateAndIntlSpoof(typeof self !== 'undefined' ? self : globalThis, ${JSON.stringify(SPOOFED_TIMEZONE)}, ${JSON.stringify(SAFE_DEFAULT_LOCALE)}, null);
+                installDateAndIntlSpoof(typeof self !== 'undefined' ? self : globalThis, ${JSON.stringify(SPOOFED_TIMEZONE)}, ${JSON.stringify(SAFE_DEFAULT_LOCALE)}, wRegNative, wRegCtor);
 
                 if (typeof Performance !== 'undefined' && Performance.prototype && Performance.prototype.now) {
                     const origPerfNow = Performance.prototype.now;
-                    Performance.prototype.now = function() {
+                    Performance.prototype.now = wRegNative(function() {
                         return nativeFloor(origPerfNow.call(this) / TIMER_MS) * TIMER_MS;
-                    };
+                    }, 'now', origPerfNow);
                 }
 
                 ${createPrng.toString()}
@@ -74,25 +198,25 @@
                     const emptyExtSet = new Set();
                     if (proto.getParameter) {
                         const origGetParam = proto.getParameter;
-                        proto.getParameter = function(pname) {
+                        proto.getParameter = wRegNative(function(pname) {
                             if (arguments.length === 0) return origGetParam.apply(this, arguments);
                             origGetParam.call(this, 0x1F00);
                             const exts = ctxEnabledExts.get(this) || emptyExtSet;
                             const spoofed = spoofWebGLParameter(pname, workerVendor, workerRenderer, isWebGL2, exts);
                             if (spoofed !== undefined) return spoofed;
                             return origGetParam.apply(this, arguments);
-                        };
+                        }, 'getParameter', origGetParam);
                     }
                     if (proto.getSupportedExtensions) {
                         const origExts = proto.getSupportedExtensions;
-                        proto.getSupportedExtensions = function() {
+                        proto.getSupportedExtensions = wRegNative(function() {
                             const exts = origExts.apply(this, arguments);
                             return Array.isArray(exts) ? exts.filter(function(e) { return !isBlockedWebGLExtension(e); }) : exts;
-                        };
+                        }, 'getSupportedExtensions', origExts);
                     }
                     if (proto.getExtension) {
                         const origExt = proto.getExtension;
-                        proto.getExtension = function(name) {
+                        proto.getExtension = wRegNative(function(name) {
                             if (isBlockedWebGLExtension(name)) return null;
                             const res = origExt.apply(this, arguments);
                             if (res && typeof name === 'string') {
@@ -104,11 +228,11 @@
                                 set.add(name.toLowerCase());
                             }
                             return res;
-                        };
+                        }, 'getExtension', origExt);
                     }
                     if (proto.getShaderPrecisionFormat) {
                         const origPrec = proto.getShaderPrecisionFormat;
-                        proto.getShaderPrecisionFormat = function(shaderType, precisionType) {
+                        proto.getShaderPrecisionFormat = wRegNative(function(shaderType, precisionType) {
                             const res = origPrec.apply(this, arguments);
                             if (!res) return res;
                             const isFloat = (precisionType === 0x8DF0 || precisionType === 0x8DF1 || precisionType === 0x8DF2);
@@ -125,15 +249,15 @@
                                 precision: { value: prec, enumerable: false, configurable: true }
                             });
                             return wrapped;
-                        };
+                        }, 'getShaderPrecisionFormat', origPrec);
                     }
                     if (proto.readPixels) {
                         const origReadPixels = proto.readPixels;
-                        proto.readPixels = function(x, y, width, height, format, type, pixels) {
+                        proto.readPixels = wRegNative(function(x, y, width, height, format, type, pixels) {
                             origReadPixels.apply(this, arguments);
                             try {
                                 const isByteBuffer = (pixels instanceof Uint8Array) || (pixels instanceof Uint8ClampedArray);
-                                const isTiny = (this.drawingBufferWidth <= 4 && this.drawingBufferHeight <= 4);
+                                const isTiny = (this.drawingBufferWidth <= 0 || this.drawingBufferHeight <= 0);
                                 if (isByteBuffer && pixels.length >= 4 && !isTiny) {
                                     const seed = (DOMAIN_SEED ^ nativeImul(x | 0, 19) ^ nativeImul(y | 0, 43) ^ nativeImul(width | 0, 109) ^ nativeImul(height | 0, 307)) >>> 0;
                                     if (format === 0x1908) {
@@ -148,7 +272,7 @@
                                     }
                                 }
                             } catch (_) {}
-                        };
+                        }, 'readPixels', origReadPixels);
                     }
                 };
                 if (typeof WebGLRenderingContext !== 'undefined') hookWorkerWebGL(WebGLRenderingContext.prototype, false);
@@ -157,22 +281,22 @@
                 if (typeof OffscreenCanvasRenderingContext2D !== 'undefined') {
                     const origOffGetImg = OffscreenCanvasRenderingContext2D.prototype.getImageData;
                     const origOffPutImg = OffscreenCanvasRenderingContext2D.prototype.putImageData;
-                    OffscreenCanvasRenderingContext2D.prototype.getImageData = function(sx, sy, sw, sh) {
+                    OffscreenCanvasRenderingContext2D.prototype.getImageData = wRegNative(function(sx, sy, sw, sh) {
                         const res = origOffGetImg.apply(this, arguments);
                         try {
                             const d = res && res.data;
-                            if (d && d.length >= 4 && (sw > 4 || sh > 4)) {
+                            if (d && d.length >= 4) {
                                 const seed = (DOMAIN_SEED ^ nativeImul(sx | 0, 17) ^ nativeImul(sy | 0, 37) ^ nativeImul(sw | 0, 131) ^ nativeImul(sh | 0, 7919)) >>> 0;
                                 applyRgbaPixelNoise(d, seed);
                             }
                         } catch (_) {}
                         return res;
-                    };
+                    }, 'getImageData', origOffGetImg);
                     if (typeof OffscreenCanvas !== 'undefined' && OffscreenCanvas.prototype.convertToBlob) {
                         const origConvToBlob = OffscreenCanvas.prototype.convertToBlob;
-                        OffscreenCanvas.prototype.convertToBlob = function() {
+                        OffscreenCanvas.prototype.convertToBlob = wRegNative(function() {
                             try {
-                                if (this.width > 4 && this.height > 4) {
+                                if (this.width > 0 && this.height > 0) {
                                     const clone = new OffscreenCanvas(this.width, this.height);
                                     const cctx = clone.getContext('2d');
                                     if (cctx) {
@@ -188,15 +312,15 @@
                                 }
                             } catch (_) {}
                             return origConvToBlob.apply(this, arguments);
-                        };
+                        }, 'convertToBlob', origConvToBlob);
                     }
                 }
 
                 if (typeof self !== 'undefined' && typeof self.Worker === 'function') {
                     if (DEPTH >= 8) {
-                        self.Worker = function() {
+                        self.Worker = wRegCtor(function() {
                             throw new DOMException('Worker nesting limit exceeded', 'SecurityError');
-                        };
+                        }, 'Worker');
                     } else {
                         const OrigNestedWorker = self.Worker;
                         const childInternalBlobs = new Set();
@@ -236,6 +360,7 @@
                             const isMod = Boolean(options && options.type === 'module');
                             let childAbs = null;
                             let childBase = BASE_HREF;
+                            let childScriptHref = '';
                             if (!isData) {
                                 try {
                                     childAbs = new OrigURL(uStr, BASE_HREF).href;
@@ -244,12 +369,15 @@
                                     if (childOrigin !== baseOrigin) {
                                         return nativeReflectConstruct(OrigNestedWorker, [scriptURL, options], target);
                                     }
-                                    if (!isBlob) childBase = childAbs;
+                                    if (!isBlob) {
+                                        childBase = childAbs;
+                                        childScriptHref = childAbs;
+                                    }
                                 } catch (_) {
                                     return nativeReflectConstruct(OrigNestedWorker, [scriptURL, options], target);
                                 }
                             }
-                            const childPrelude = '(' + __takeWorkerInit.toString() + ')(' + JSON.stringify(childBase) + ', ' + (DEPTH + 1) + ');\\n';
+                            const childPrelude = '(' + __takeWorkerInit.toString() + ')(' + JSON.stringify(childBase) + ', ' + JSON.stringify(childScriptHref) + ', ' + (DEPTH + 1) + ');\\n';
                             let createdBlob = null;
                             let innerModBlob = null;
                             try {
@@ -297,12 +425,14 @@
                             });
                             Object.setPrototypeOf(NestedWrapper, OrigNestedWorker);
                             Object.defineProperty(NestedWrapper, 'name', { value: 'Worker', configurable: true });
+                            const nestedLen = typeof OrigNestedWorker.length === 'number' ? OrigNestedWorker.length : 1;
+                            Object.defineProperty(NestedWrapper, 'length', { value: nestedLen, configurable: true });
                         } catch (_) {}
-                        self.Worker = NestedWrapper;
+                        self.Worker = wRegCtor(NestedWrapper, 'Worker');
                     }
                 }
             } catch (_) {}
-        })(typeof __takeBaseHref === 'string' ? __takeBaseHref : ${JSON.stringify(workerBaseHref)}, 0);\n`;
+        })(typeof __takeBaseHref === 'string' ? __takeBaseHref : ${JSON.stringify(workerBaseHref)}, typeof __takeScriptHref === 'string' ? __takeScriptHref : '', 0);\n`;
 
         let cspBlocksBlobWorkers = false;
         try {
@@ -399,7 +529,7 @@
                         if (rawCode === null) {
                             return nativeReflectConstruct(OrigClass, [scriptURL, options], target);
                         }
-                        const prefix = 'var __takeBaseHref = ' + JSON.stringify(workerBaseHref) + ';\n' + workerPrelude;
+                        const prefix = 'var __takeBaseHref = ' + JSON.stringify(workerBaseHref) + '; var __takeScriptHref = "";\n' + workerPrelude;
                         if (isModule) {
                             innerModuleBlobUrl = nativeCreateObjectURL(new NativeBlob([rawCode], { type: 'application/javascript' }));
                             bootstrap = prefix + '\n(function() {\n' +
@@ -424,7 +554,8 @@
                             activeWorkerBlobTargets.add(absUrl);
                         }
                         const baseHrefForWorker = isExternalBlob ? workerBaseHref : absUrl;
-                        const prefix = 'var __takeBaseHref = ' + JSON.stringify(baseHrefForWorker) + ';\n' + workerPrelude;
+                        const scriptHrefForWorker = isExternalBlob ? '' : absUrl;
+                        const prefix = 'var __takeBaseHref = ' + JSON.stringify(baseHrefForWorker) + '; var __takeScriptHref = ' + JSON.stringify(scriptHrefForWorker) + ';\n' + workerPrelude;
                         bootstrap = isModule
                             ? (prefix + '\n(function() {\n' +
                                 '  const _pendingMsgs = [];\n' +
@@ -468,7 +599,147 @@
                             }
                         }, 2000);
                     }
-                    return instance;
+                    if (className !== 'Worker' || isDataUrl || isExternalBlob) {
+                        return instance;
+                    }
+
+                    let active = instance;
+                    let settled = false;
+                    let switched = false;
+                    let onMsg = null;
+                    let onErr = null;
+                    let onMsgErr = null;
+                    const pendingPosts = [];
+                    const pendingListeners = [];
+                    const listenerWrappers = new WeakMap();
+                    let proxy = null;
+
+                    const clearPending = function() {
+                        settled = true;
+                        pendingPosts.length = 0;
+                        pendingListeners.length = 0;
+                    };
+                    nativeSetTimeout(clearPending, 1500);
+                    instance.addEventListener('message', clearPending, { once: true });
+                    instance.addEventListener('error', function(ev) {
+                        if (cspBlocksBlobWorkers && !switched) {
+                            switched = true;
+                            settled = true;
+                            if (ev && typeof ev.stopImmediatePropagation === 'function') {
+                                ev.stopImmediatePropagation();
+                            }
+                            if (ev && typeof ev.preventDefault === 'function') {
+                                ev.preventDefault();
+                            }
+                            if (createdBlobUrl) {
+                                internalWorkerBlobUrls.delete(createdBlobUrl);
+                                try { nativeRevokeObjectURL(createdBlobUrl); } catch (_) {}
+                            }
+                            try { instance.terminate(); } catch (_) {}
+                            try {
+                                const fallback = nativeReflectConstruct(OrigClass, [scriptURL, options], target);
+                                if (onMsg) fallback.onmessage = onMsg;
+                                if (onErr) fallback.onerror = onErr;
+                                if (onMsgErr) fallback.onmessageerror = onMsgErr;
+                                for (let li = 0; li < pendingListeners.length; li++) {
+                                    const entry = pendingListeners[li];
+                                    try { fallback.addEventListener(entry[0], entry[1], entry[2]); } catch (_) {}
+                                }
+                                active = fallback;
+                                for (let pi = 0; pi < pendingPosts.length; pi++) {
+                                    try { fallback.postMessage.apply(fallback, pendingPosts[pi]); } catch (_) {}
+                                }
+                                pendingPosts.length = 0;
+                                pendingListeners.length = 0;
+                            } catch (_) {}
+                            return;
+                        }
+                        settled = true;
+                        if (typeof onErr === 'function') {
+                            return onErr.call(proxy || active, ev);
+                        }
+                    });
+
+                    const wrapErrorListener = function(fn) {
+                        if (!fn) return fn;
+                        let wrapped = listenerWrappers.get(fn);
+                        if (!wrapped) {
+                            wrapped = typeof fn === 'function'
+                                ? function(ev) {
+                                    if (!switched && cspBlocksBlobWorkers) return;
+                                    return fn.apply(this, arguments);
+                                }
+                                : {
+                                    handleEvent(ev) {
+                                        if (!switched && cspBlocksBlobWorkers) return;
+                                        return fn.handleEvent(ev);
+                                    }
+                                };
+                            listenerWrappers.set(fn, wrapped);
+                        }
+                        return wrapped;
+                    };
+
+                    proxy = new Proxy(instance, {
+                        get(_, prop) {
+                            if (prop === 'onmessage') return onMsg;
+                            if (prop === 'onerror') return onErr;
+                            if (prop === 'onmessageerror') return onMsgErr;
+                            if (prop === 'postMessage') {
+                                return function() {
+                                    if (!settled && pendingPosts.length < 64 && (arguments.length < 2 || !arguments[1])) {
+                                        pendingPosts.push(Array.prototype.slice.call(arguments));
+                                    }
+                                    return active.postMessage.apply(active, arguments);
+                                };
+                            }
+                            if (prop === 'addEventListener') {
+                                return function(type, listener, opts) {
+                                    if (!settled && listener) {
+                                        pendingListeners.push([type, listener, opts]);
+                                    }
+                                    const targetListener = (type === 'error' && !switched && listener)
+                                        ? wrapErrorListener(listener)
+                                        : listener;
+                                    return active.addEventListener(type, targetListener, opts);
+                                };
+                            }
+                            if (prop === 'removeEventListener') {
+                                return function(type, listener, opts) {
+                                    for (let li = pendingListeners.length - 1; li >= 0; li--) {
+                                        if (pendingListeners[li][0] === type && pendingListeners[li][1] === listener) {
+                                            pendingListeners.splice(li, 1);
+                                        }
+                                    }
+                                    const targetListener = (type === 'error' && listener && listenerWrappers.has(listener))
+                                        ? listenerWrappers.get(listener)
+                                        : listener;
+                                    return active.removeEventListener(type, targetListener, opts);
+                                };
+                            }
+                            const val = Reflect.get(active, prop, active);
+                            return typeof val === 'function' ? val.bind(active) : val;
+                        },
+                        set(_, prop, value) {
+                            if (prop === 'onmessage') {
+                                onMsg = typeof value === 'function' ? value : null;
+                                active.onmessage = value;
+                                return true;
+                            }
+                            if (prop === 'onerror') {
+                                onErr = typeof value === 'function' ? value : null;
+                                if (switched) active.onerror = value;
+                                return true;
+                            }
+                            if (prop === 'onmessageerror') {
+                                onMsgErr = typeof value === 'function' ? value : null;
+                                active.onmessageerror = value;
+                                return true;
+                            }
+                            return Reflect.set(active, prop, value, active);
+                        }
+                    });
+                    return proxy;
                 } catch (err) {
                     if (createdBlobUrl) {
                         internalWorkerBlobUrls.delete(createdBlobUrl);

@@ -209,40 +209,69 @@
         Function.prototype.toString = stealthToString;
     }
 
+    const protectedRealms = new WeakSet();
+    protectedRealms.add(Function.prototype);
+    const realmPatchers = [];
+
     function protectRealm(w) {
-        if (!w || !w.Function || !w.Function.prototype) return;
+        if (!w || typeof w !== 'object') return;
+        let wFnProto = null;
         try {
-            const wOrig = w.Function.prototype.toString;
-            if (typeof wOrig !== 'function' || overriddenFns.has(wOrig)) return;
-            const WTypeError = w.TypeError || TypeError;
-            const wStealth = {
-                toString() {
-                    if (typeof this !== 'function') {
-                        throw new WTypeError("Function.prototype.toString requires that 'this' be a Function");
+            wFnProto = w.Function && w.Function.prototype;
+        } catch (_) {
+            return;
+        }
+        if (!wFnProto || protectedRealms.has(wFnProto)) return;
+        protectedRealms.add(wFnProto);
+        try {
+            const wOrig = wFnProto.toString;
+            if (typeof wOrig === 'function' && !overriddenFns.has(wOrig)) {
+                const WTypeError = w.TypeError || TypeError;
+                const wStealth = {
+                    toString() {
+                        if (typeof this !== 'function') {
+                            throw new WTypeError("Function.prototype.toString requires that 'this' be a Function");
+                        }
+                        if (overriddenFns.has(this)) {
+                            return overriddenFns.get(this);
+                        }
+                        return wOrig.apply(this, arguments);
                     }
-                    if (overriddenFns.has(this)) {
-                        return overriddenFns.get(this);
-                    }
-                    return wOrig.apply(this, arguments);
+                }.toString;
+                overriddenFns.set(wStealth, formatNativeFn('toString'));
+                overriddenFns.set(wOrig, formatNativeFn('toString'));
+                nativeDefineProperty(wFnProto, 'toString', {
+                    value: wStealth,
+                    writable: true,
+                    enumerable: false,
+                    configurable: true
+                });
+            }
+        } catch (_) {}
+        try {
+            let hasOwnScript = false;
+            try {
+                hasOwnScript = Boolean(w.navigator && w.navigator.globalPrivacyControl === true);
+            } catch (_) {
+                return;
+            }
+            if (!hasOwnScript) {
+                for (let i = 0; i < realmPatchers.length; i++) {
+                    try {
+                        realmPatchers[i](w);
+                    } catch (_) {}
                 }
-            }.toString;
-            overriddenFns.set(wStealth, formatNativeFn('toString'));
-            overriddenFns.set(wOrig, formatNativeFn('toString'));
-            nativeDefineProperty(w.Function.prototype, 'toString', {
-                value: wStealth,
-                writable: true,
-                enumerable: false,
-                configurable: true
-            });
+            }
         } catch (_) {}
     }
 
-    if (typeof HTMLIFrameElement !== 'undefined' && HTMLIFrameElement.prototype) {
+    function hookFrameRealmGetters(FrameCtor) {
+        if (!FrameCtor || !FrameCtor.prototype) return;
         try {
-            const iframeContentWindowDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
+            const iframeContentWindowDesc = Object.getOwnPropertyDescriptor(FrameCtor.prototype, 'contentWindow');
             if (iframeContentWindowDesc && iframeContentWindowDesc.get) {
                 const origGetContentWindow = iframeContentWindowDesc.get;
-                Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+                Object.defineProperty(FrameCtor.prototype, 'contentWindow', {
                     get: registerNative(function() {
                         const win = origGetContentWindow.call(this);
                         if (win) protectRealm(win);
@@ -252,10 +281,10 @@
                     configurable: iframeContentWindowDesc.configurable
                 });
             }
-            const iframeContentDocumentDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentDocument');
+            const iframeContentDocumentDesc = Object.getOwnPropertyDescriptor(FrameCtor.prototype, 'contentDocument');
             if (iframeContentDocumentDesc && iframeContentDocumentDesc.get) {
                 const origGetContentDocument = iframeContentDocumentDesc.get;
-                Object.defineProperty(HTMLIFrameElement.prototype, 'contentDocument', {
+                Object.defineProperty(FrameCtor.prototype, 'contentDocument', {
                     get: registerNative(function() {
                         const doc = origGetContentDocument.call(this);
                         if (doc && doc.defaultView) protectRealm(doc.defaultView);
@@ -268,7 +297,24 @@
         } catch (_) {}
     }
 
-    function definePropertyStealth(obj, prop, value) {
+    if (typeof HTMLIFrameElement !== 'undefined' && HTMLIFrameElement.prototype) {
+        hookFrameRealmGetters(HTMLIFrameElement);
+    }
+    if (typeof HTMLFrameElement !== 'undefined' && HTMLFrameElement.prototype) {
+        hookFrameRealmGetters(HTMLFrameElement);
+    }
+    if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        try {
+            const origWindowOpen = window.open;
+            window.open = registerNative(function() {
+                const popupWin = origWindowOpen.apply(this, arguments);
+                if (popupWin) protectRealm(popupWin);
+                return popupWin;
+            }, 'open', origWindowOpen);
+        } catch (_) {}
+    }
+
+    function definePropertyStealth(obj, prop, value, expectedCtor) {
         try {
             const origDesc = nativeGetOwnPropertyDescriptor(obj, prop);
             const origGetter = origDesc && origDesc.get;
@@ -277,6 +323,10 @@
                 [gname]() {
                     if (origGetter) {
                         origGetter.call(this);
+                    } else if (expectedCtor) {
+                        if (!(this instanceof expectedCtor)) {
+                            throw new TypeError('Illegal invocation');
+                        }
                     } else if (typeof Navigator !== 'undefined' && obj === Navigator.prototype && !(this instanceof Navigator)) {
                         throw new TypeError('Illegal invocation');
                     } else if (typeof Screen !== 'undefined' && obj === Screen.prototype && !(this instanceof Screen)) {

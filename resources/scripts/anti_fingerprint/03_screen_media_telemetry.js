@@ -1,3 +1,22 @@
+    function applyScreenPatch(w) {
+        try {
+            const ScrCtor = w && w.Screen;
+            const scrProto = ScrCtor && ScrCtor.prototype;
+            if (scrProto) {
+                definePropertyStealth(scrProto, 'width', 1920, ScrCtor);
+                definePropertyStealth(scrProto, 'height', 1080, ScrCtor);
+                definePropertyStealth(scrProto, 'availWidth', 1920, ScrCtor);
+                definePropertyStealth(scrProto, 'availHeight', 1055, ScrCtor);
+                definePropertyStealth(scrProto, 'colorDepth', 24, ScrCtor);
+                definePropertyStealth(scrProto, 'pixelDepth', 24, ScrCtor);
+            }
+            if (w) {
+                definePropertyStealth(w, 'devicePixelRatio', 1);
+            }
+        } catch (_) {}
+    }
+    realmPatchers.push(applyScreenPatch);
+
     // --- 4. Screen Size & Display Geometry (Standard 1920x1080 @ 24-bit) ---
     if (typeof Screen !== 'undefined') {
         definePropertyStealth(Screen.prototype, 'width', 1920);

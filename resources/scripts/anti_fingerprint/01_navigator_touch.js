@@ -6,6 +6,36 @@
     const HW_CORE_POOL = [4, 6, 8, 12, 16];
     const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getDomainSeed() % HW_CORE_POOL.length];
 
+    const TARGET_NAV_LANG = window.__TAKE_LANG__ || '/*__TAKE_NAV_LANG__*/' || 'en-US';
+    const TARGET_NAV_LANGS = Object.freeze(window.__TAKE_LANGS__ || /*__TAKE_NAV_LANGS__*/);
+
+    function applyNavigatorPatch(win) {
+        const NavCtor = win && win.Navigator;
+        const navProto = NavCtor && NavCtor.prototype;
+        if (navProto) {
+            definePropertyStealth(navProto, 'userAgent', TARGET_UA, NavCtor);
+            definePropertyStealth(navProto, 'appVersion', TARGET_APP_VERSION, NavCtor);
+            definePropertyStealth(navProto, 'platform', TARGET_PLATFORM, NavCtor);
+            definePropertyStealth(navProto, 'vendor', TARGET_VENDOR, NavCtor);
+            try { delete navProto.deviceMemory; } catch (_) {}
+            definePropertyStealth(navProto, 'hardwareConcurrency', TARGET_HW_CONCURRENCY, NavCtor);
+            definePropertyStealth(navProto, 'maxTouchPoints', 0, NavCtor);
+            definePropertyStealth(navProto, 'globalPrivacyControl', true, NavCtor);
+            definePropertyStealth(navProto, 'language', TARGET_NAV_LANG, NavCtor);
+            definePropertyStealth(navProto, 'languages', TARGET_NAV_LANGS, NavCtor);
+        }
+        const navInst = win && win.navigator;
+        if (navInst) {
+            try { delete navInst.deviceMemory; } catch (_) {}
+            if (Object.prototype.hasOwnProperty.call(navInst, 'hardwareConcurrency')) {
+                definePropertyStealth(navInst, 'hardwareConcurrency', TARGET_HW_CONCURRENCY);
+            }
+            if (Object.prototype.hasOwnProperty.call(navInst, 'maxTouchPoints')) {
+                definePropertyStealth(navInst, 'maxTouchPoints', 0);
+            }
+        }
+    }
+
     if (typeof Navigator !== 'undefined') {
         definePropertyStealth(Navigator.prototype, 'userAgent', TARGET_UA);
         definePropertyStealth(Navigator.prototype, 'appVersion', TARGET_APP_VERSION);
@@ -17,8 +47,8 @@
         definePropertyStealth(Navigator.prototype, 'hardwareConcurrency', TARGET_HW_CONCURRENCY);
         definePropertyStealth(Navigator.prototype, 'maxTouchPoints', 0);
         definePropertyStealth(Navigator.prototype, 'globalPrivacyControl', true);
-        definePropertyStealth(Navigator.prototype, 'language', window.__TAKE_LANG__ || '/*__TAKE_NAV_LANG__*/' || 'en-US');
-        definePropertyStealth(Navigator.prototype, 'languages', Object.freeze(window.__TAKE_LANGS__ || /*__TAKE_NAV_LANGS__*/));
+        definePropertyStealth(Navigator.prototype, 'language', TARGET_NAV_LANG);
+        definePropertyStealth(Navigator.prototype, 'languages', TARGET_NAV_LANGS);
     }
 
     if (typeof navigator !== 'undefined') {
@@ -30,6 +60,8 @@
             definePropertyStealth(navigator, 'maxTouchPoints', 0);
         }
     }
+
+    realmPatchers.push(applyNavigatorPatch);
 
     // Per-domain farbling for navigator.plugins (preserves real PDF plugins + appends 1 seeded entry)
     try {

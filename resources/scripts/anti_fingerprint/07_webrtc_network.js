@@ -10,10 +10,15 @@
             return nativeRegExpTest.call(PRIV_V4_RE, str) || nativeRegExpTest.call(PRIV_V6_RE, str) || nativeRegExpTest.call(MDNS_RE, str);
         }
 
+        function isHostIceCandidateObj(c) {
+            if (!c) return false;
+            return c.type === 'host' || (typeof c.candidate === 'string' && /\btyp\s+host\b/i.test(c.candidate));
+        }
+
         function shouldDropIceEvent(event) {
             const c = event && event.candidate;
             if (!c) return false;
-            if (isSensitiveIceText(c.candidate) || isSensitiveIceText(c.address)) {
+            if ((STRICT_FP_MODE && isHostIceCandidateObj(c)) || isSensitiveIceText(c.candidate) || isSensitiveIceText(c.address)) {
                 recordDefense('webrtc', 1);
                 return true;
             }
@@ -29,7 +34,7 @@
 
             for (let i = 0; i < lines.length; i++) {
                 const line = lines[i];
-                if (nativeRegExpTest.call(/^a=candidate:/i, line) && isSensitiveIceText(line)) {
+                if (nativeRegExpTest.call(/^a=candidate:/i, line) && (isSensitiveIceText(line) || (STRICT_FP_MODE && /\btyp\s+host\b/i.test(line)))) {
                     changed = true;
                     continue;
                 }
@@ -190,7 +195,7 @@
                         const sanitized = new Map();
                         report.forEach(function(stat, id) {
                             if (stat && (stat.type === 'local-candidate' || stat.type === 'remote-candidate')) {
-                                if (isSensitiveIceText(stat.ip) || isSensitiveIceText(stat.address) || isSensitiveIceText(stat.url)) {
+                                if ((STRICT_FP_MODE && stat.candidateType === 'host') || isSensitiveIceText(stat.ip) || isSensitiveIceText(stat.address) || isSensitiveIceText(stat.url)) {
                                     redacted = true;
                                     return;
                                 }

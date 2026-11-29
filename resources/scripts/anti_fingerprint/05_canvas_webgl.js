@@ -41,24 +41,18 @@
 
     function wrapGetImageData(origFn) {
         let singlePixelReads = 0;
-        let lastSinglePixelTime = 0;
         return function(sx, sy, sw, sh, settings) {
             const imgData = origFn.apply(this, arguments);
             try {
                 const data = imgData && imgData.data;
                 const canvasEl = this.canvas;
-                const isTinyCanary = canvasEl && canvasEl.width <= 4 && canvasEl.height <= 4;
+                const isTinyCanary = Boolean(canvasEl && (canvasEl.width <= 0 || canvasEl.height <= 0));
                 if (data && !isTinyCanary) {
-                    const isSingleProbe = (data.length <= 4 && (sw <= 1 && sh <= 1));
+                    const isSingleProbe = (data.length <= 4 && sw === 1 && sh === 1);
                     if (isSingleProbe) {
-                        const now = Date.now();
-                        if (now - lastSinglePixelTime > 300) {
-                            singlePixelReads = 0;
-                        }
-                        lastSinglePixelTime = now;
                         singlePixelReads++;
-                        // Allow isolated 1x1 eyedropper clicks through untouched
-                        if (singlePixelReads <= 4) {
+                        // Allow at most 1 isolated 1x1 eyedropper sample per page load (no timer reset)
+                        if (singlePixelReads <= 1) {
                             return imgData;
                         }
                     }
@@ -78,17 +72,34 @@
         const hookedGetImageData = wrapGetImageData(origGetImageData);
         CanvasRenderingContext2D.prototype.getImageData = registerNative(hookedGetImageData, 'getImageData', origGetImageData);
 
+        function computeSubpixelJitter(x, y, salt) {
+            if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) {
+                return null;
+            }
+            const hasSubpixel = (nativeAbs(x - nativeRound(x)) > 0.0001) || (nativeAbs(y - nativeRound(y)) > 0.0001);
+            if (!hasSubpixel) return null;
+            const prng = createPrng((getDomainSeed() ^ salt) >>> 0);
+            return [(prng() - 0.5) * 0.0005, (prng() - 0.5) * 0.0005];
+        }
+
+        const hasPath2D = typeof Path2D !== 'undefined';
+
         if (CanvasRenderingContext2D.prototype.isPointInPath) {
             const origPointInPath = CanvasRenderingContext2D.prototype.isPointInPath;
-            const hookedPointInPath = function(x, y, fillRule) {
-                if (arguments.length >= 2 && typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
-                    const hasSubpixel = (nativeAbs(x - nativeRound(x)) > 0.0001) || (nativeAbs(y - nativeRound(y)) > 0.0001);
-                    if (hasSubpixel) {
-                        const seed = (getDomainSeed() ^ 0x50415448) >>> 0;
-                        const prng = createPrng(seed);
-                        const dx = (prng() - 0.5) * 0.0005;
-                        const dy = (prng() - 0.5) * 0.0005;
-                        return origPointInPath.call(this, x + dx, y + dy, fillRule);
+            const hookedPointInPath = function(firstArg, yArg, thirdArg, fourthArg) {
+                if (hasPath2D && firstArg instanceof Path2D && arguments.length >= 3) {
+                    const jitter = computeSubpixelJitter(yArg, thirdArg, 0x50415448);
+                    if (jitter) {
+                        return arguments.length >= 4
+                            ? origPointInPath.call(this, firstArg, yArg + jitter[0], thirdArg + jitter[1], fourthArg)
+                            : origPointInPath.call(this, firstArg, yArg + jitter[0], thirdArg + jitter[1]);
+                    }
+                } else if (arguments.length >= 2) {
+                    const jitter = computeSubpixelJitter(firstArg, yArg, 0x50415448);
+                    if (jitter) {
+                        return arguments.length >= 3
+                            ? origPointInPath.call(this, firstArg + jitter[0], yArg + jitter[1], thirdArg)
+                            : origPointInPath.call(this, firstArg + jitter[0], yArg + jitter[1]);
                     }
                 }
                 return origPointInPath.apply(this, arguments);
@@ -98,15 +109,16 @@
 
         if (CanvasRenderingContext2D.prototype.isPointInStroke) {
             const origPointInStroke = CanvasRenderingContext2D.prototype.isPointInStroke;
-            const hookedPointInStroke = function(x, y) {
-                if (arguments.length >= 2 && typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
-                    const hasSubpixel = (nativeAbs(x - nativeRound(x)) > 0.0001) || (nativeAbs(y - nativeRound(y)) > 0.0001);
-                    if (hasSubpixel) {
-                        const seed = (getDomainSeed() ^ 0x5354524B) >>> 0;
-                        const prng = createPrng(seed);
-                        const dx = (prng() - 0.5) * 0.0005;
-                        const dy = (prng() - 0.5) * 0.0005;
-                        return origPointInStroke.call(this, x + dx, y + dy);
+            const hookedPointInStroke = function(firstArg, yArg, thirdArg) {
+                if (hasPath2D && firstArg instanceof Path2D && arguments.length >= 3) {
+                    const jitter = computeSubpixelJitter(yArg, thirdArg, 0x5354524B);
+                    if (jitter) {
+                        return origPointInStroke.call(this, firstArg, yArg + jitter[0], thirdArg + jitter[1]);
+                    }
+                } else if (arguments.length >= 2) {
+                    const jitter = computeSubpixelJitter(firstArg, yArg, 0x5354524B);
+                    if (jitter) {
+                        return origPointInStroke.call(this, firstArg + jitter[0], yArg + jitter[1]);
                     }
                 }
                 return origPointInStroke.apply(this, arguments);
@@ -123,7 +135,7 @@
     }
 
     function createPerturbedCanvasClone(sourceCanvas) {
-        if (!sourceCanvas || sourceCanvas.width <= 4 || sourceCanvas.height <= 4) return null;
+        if (!sourceCanvas || sourceCanvas.width <= 0 || sourceCanvas.height <= 0) return null;
         if (!origGetImageData) return null;
         try {
             const isOffscreen = Boolean(NativeOffscreenCanvas && sourceCanvas instanceof NativeOffscreenCanvas);
@@ -185,8 +197,9 @@
     if (typeof HTMLCanvasElement !== 'undefined') {
         const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
         const hookedToDataURL = function(type) {
-            const target = (this.width > 4 && this.height > 4 && createPerturbedCanvasClone(this)) || this;
-            if (type && typeof type === 'string' && nativeStrToLower.call(type) === 'image/webp' && this.width <= 2 && this.height <= 2) {
+            const isWebpProbe = type && typeof type === 'string' && nativeStrToLower.call(type) === 'image/webp' && this.width <= 2 && this.height <= 2;
+            const target = (!isWebpProbe && this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this)) || this;
+            if (isWebpProbe) {
                 const res = origToDataURL.apply(target, arguments);
                 if (res && res.startsWith('data:image/webp')) {
                     return res;
@@ -199,8 +212,9 @@
 
         const origToBlob = HTMLCanvasElement.prototype.toBlob;
         const hookedToBlob = function(callback, type) {
-            const target = (this.width > 4 && this.height > 4 && createPerturbedCanvasClone(this)) || this;
-            if (typeof callback === 'function' && type && typeof type === 'string' && nativeStrToLower.call(type) === 'image/webp' && this.width <= 2 && this.height <= 2) {
+            const isWebpProbe = typeof callback === 'function' && type && typeof type === 'string' && nativeStrToLower.call(type) === 'image/webp' && this.width <= 2 && this.height <= 2;
+            const target = (!isWebpProbe && this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this)) || this;
+            if (isWebpProbe) {
                 const args = Array.prototype.slice.call(arguments);
                 args[0] = function(blob) {
                     if (blob && blob.type === 'image/webp') {
@@ -226,7 +240,7 @@
     if (typeof OffscreenCanvas !== 'undefined' && OffscreenCanvas.prototype.convertToBlob) {
         const origConvertToBlob = OffscreenCanvas.prototype.convertToBlob;
         const hookedConvertToBlob = function() {
-            const target = (this.width > 4 && this.height > 4 && createPerturbedCanvasClone(this)) || this;
+            const target = (this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this)) || this;
             return origConvertToBlob.apply(target, arguments);
         };
         OffscreenCanvas.prototype.convertToBlob = registerNative(hookedConvertToBlob, 'convertToBlob', origConvertToBlob);
@@ -237,7 +251,7 @@
         const hookedCreateImageBitmap = function(image) {
             const isCanvas = (typeof HTMLCanvasElement !== 'undefined' && image instanceof HTMLCanvasElement) ||
                 (typeof OffscreenCanvas !== 'undefined' && image instanceof OffscreenCanvas);
-            if (isCanvas && image.width > 4 && image.height > 4) {
+            if (isCanvas && image.width > 0 && image.height > 0) {
                 const clone = createPerturbedCanvasClone(image);
                 if (clone) {
                     const args = Array.prototype.slice.call(arguments);
@@ -442,7 +456,7 @@
             origReadPixels.apply(this, arguments);
             try {
                 const isByteBuffer = (pixels instanceof NativeUint8Array) || (pixels instanceof Uint8ClampedArray);
-                const isCanvasTiny = (this.drawingBufferWidth <= 4 && this.drawingBufferHeight <= 4);
+                const isCanvasTiny = (this.drawingBufferWidth <= 0 || this.drawingBufferHeight <= 0);
                 if (isByteBuffer && pixels.length >= 4 && !isCanvasTiny) {
                     const seed = (getDomainSeed() ^ nativeImul(x | 0, 19) ^ nativeImul(y | 0, 43) ^ nativeImul(width | 0, 109) ^ nativeImul(height | 0, 307)) >>> 0;
                     if (format === RGBA) {

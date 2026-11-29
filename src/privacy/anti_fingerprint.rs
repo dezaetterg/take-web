@@ -540,8 +540,17 @@ mod tests {
 
         // Cross-realm iframe hooks
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("protectRealm"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("realmPatchers"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("HTMLIFrameElement.prototype"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("iframeContentWindowDesc.get"));
+
+        // P1 2.1 hardening: tiny canvas & Path2D, worker toString/location/CSP fallback, all-bin audio FFT
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("computeSubpixelJitter"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("Path2D"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("wStealthToString"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("WorkerLocation"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("<= 4 && canvasEl.height <= 4"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("i += 10"));
     }
 
     #[test]

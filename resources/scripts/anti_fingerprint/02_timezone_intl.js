@@ -353,4 +353,7 @@
     }
 
     installDateAndIntlSpoof(typeof globalThis !== 'undefined' ? globalThis : window, SPOOFED_TIMEZONE, SAFE_DEFAULT_LOCALE, registerNative, registerNativeCtor);
+    realmPatchers.push(function(w) {
+        installDateAndIntlSpoof(w, SPOOFED_TIMEZONE, SAFE_DEFAULT_LOCALE, registerNative, registerNativeCtor);
+    });
 

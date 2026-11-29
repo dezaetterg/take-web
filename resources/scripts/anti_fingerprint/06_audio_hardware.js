@@ -234,13 +234,13 @@
                     recordDefense('audio', 1);
                     const seed = (getDomainSeed() ^ 0x5A5A5A5A) >>> 0;
                     const prng = createPrng(seed);
-                    for (let i = 0; i < array.length; i += 10) {
+                    for (let i = 0; i < array.length; i++) {
                         array[i] += (prng() - 0.5) * 1e-3;
                     }
                 }
             } catch (_) {}
         };
-        AnalyserNode.prototype.getFloatFrequencyData = registerNative(hookedGetFloatFreq, 'getFloatFrequencyData');
+        AnalyserNode.prototype.getFloatFrequencyData = registerNative(hookedGetFloatFreq, 'getFloatFrequencyData', origGetFloatFreq);
 
         const origGetByteFreq = AnalyserNode.prototype.getByteFrequencyData;
         const hookedGetByteFreq = function(array) {
@@ -250,13 +250,13 @@
                     recordDefense('audio', 1);
                     const seed = (getDomainSeed() ^ 0xC3C3C3C3) >>> 0;
                     const prng = createPrng(seed);
-                    for (let i = 0; i < array.length; i += 10) {
+                    for (let i = 0; i < array.length; i++) {
                         array[i] = nativeMax(0, nativeMin(255, array[i] + (prng() < 0.5 ? 1 : -1)));
                     }
                 }
             } catch (_) {}
         };
-        AnalyserNode.prototype.getByteFrequencyData = registerNative(hookedGetByteFreq, 'getByteFrequencyData');
+        AnalyserNode.prototype.getByteFrequencyData = registerNative(hookedGetByteFreq, 'getByteFrequencyData', origGetByteFreq);
 
         if (AnalyserNode.prototype.getFloatTimeDomainData) {
             const origGetFloatTime = AnalyserNode.prototype.getFloatTimeDomainData;
@@ -267,13 +267,13 @@
                         recordDefense('audio', 1);
                         const seed = (getDomainSeed() ^ 0x3C3C3C3C) >>> 0;
                         const prng = createPrng(seed);
-                        for (let i = 0; i < array.length; i += 10) {
+                        for (let i = 0; i < array.length; i++) {
                             array[i] += (prng() - 0.5) * 1e-5;
                         }
                     }
                 } catch (_) {}
             };
-            AnalyserNode.prototype.getFloatTimeDomainData = registerNative(hookedGetFloatTime, 'getFloatTimeDomainData');
+            AnalyserNode.prototype.getFloatTimeDomainData = registerNative(hookedGetFloatTime, 'getFloatTimeDomainData', origGetFloatTime);
         }
     }
 
@@ -317,6 +317,17 @@
         };
         performance.now = registerNative(hookedPerfNow, 'now', origPerfNow);
     }
+
+    realmPatchers.push(function(w) {
+        try {
+            if (w && w.Performance && w.Performance.prototype && w.Performance.prototype.now) {
+                const origWPerfNow = w.Performance.prototype.now;
+                w.Performance.prototype.now = registerNative(function() {
+                    return nativeFloor(origWPerfNow.call(this) / TIMER_RESOLUTION_MS) * TIMER_RESOLUTION_MS;
+                }, 'now', origWPerfNow);
+            }
+        } catch (_) {}
+    });
 
     if (typeof MediaDevices !== 'undefined' && MediaDevices.prototype.enumerateDevices) {
         const origEnumerateDevices = MediaDevices.prototype.enumerateDevices;
