@@ -69,6 +69,40 @@ impl Inner {
                         return false;
                     };
 
+                    let current_view_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+                    let current_view_lower = current_view_uri.to_ascii_lowercase();
+                    let uri_lower = uri.to_ascii_lowercase();
+                    let is_from_internal_page = current_view_lower.starts_with("take://");
+                    let tab_opened_by_web = tab_ref.as_ref().is_some_and(|t| t.opened_by_web.get());
+                    let is_priv_nav = pane_is_private
+                        || weak_policy
+                            .upgrade()
+                            .is_some_and(|w| w.is_private_mode.get());
+
+                    if uri_lower.starts_with("file://")
+                        && (tab_opened_by_web
+                            || (!current_view_lower.is_empty()
+                                && !current_view_lower.starts_with("file://")))
+                    {
+                        if is_priv_nav {
+                            log::warn!(
+                                "Blocked untrusted cross-origin navigation to file:// from private view"
+                            );
+                        } else {
+                            log::warn!(
+                                "Blocked untrusted cross-origin navigation to file://: {uri} from {current_view_uri}"
+                            );
+                        }
+                        decision.ignore();
+                        return true;
+                    }
+
+                    if uri_lower.starts_with("take://") && is_middle_click && !is_from_internal_page {
+                        log::warn!("Blocked middle-click navigation to internal URI from {current_view_uri}");
+                        decision.ignore();
+                        return true;
+                    }
+
                     if is_middle_click {
                         if let Some(this) = weak_policy.upgrade() {
                             let parent_page = tab_ref.as_ref().map(|t| &t.page);
@@ -78,8 +112,6 @@ impl Inner {
                         return true;
                     }
 
-                    let current_view_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
-                    let is_from_internal_page = current_view_uri.starts_with("take://");
                     let nav_type = nav_action.as_ref().map(|a| a.navigation_type());
                     let is_user_gesture = nav_action
                         .as_ref()
@@ -129,29 +161,7 @@ impl Inner {
                         .map(|m| m.eq_ignore_ascii_case("GET"))
                         .unwrap_or(true);
 
-                    let is_priv_nav = pane_is_private
-                        || weak_policy
-                            .upgrade()
-                            .is_some_and(|w| w.is_private_mode.get());
-
-                    if uri.starts_with("file://")
-                        && !current_view_uri.is_empty()
-                        && !current_view_uri.starts_with("file://")
-                    {
-                        if is_priv_nav {
-                            log::warn!(
-                                "Blocked untrusted cross-origin navigation to file:// from private view"
-                            );
-                        } else {
-                            log::warn!(
-                                "Blocked untrusted cross-origin navigation to file://: {uri} from {current_view_uri}"
-                            );
-                        }
-                        decision.ignore();
-                        return true;
-                    }
-
-                    if uri.starts_with("take://action/") {
+                    if uri_lower.starts_with("take://action/") {
                         if !is_from_internal_page {
                             if is_priv_nav {
                                 log::warn!("Blocked unauthorized action request from private tab");
@@ -185,10 +195,10 @@ impl Inner {
                         return true;
                     }
 
-                    if uri.starts_with("take://") {
+                    if uri_lower.starts_with("take://") {
                         let is_allowed_internal = is_from_internal_page
                             || is_explicit_tab_request
-                            || current_view_uri.is_empty()
+                            || (current_view_uri.is_empty() && !tab_opened_by_web)
                             || nav_type == Some(webkit6::NavigationType::BackForward)
                             || nav_type == Some(webkit6::NavigationType::Reload);
                         if !is_allowed_internal {

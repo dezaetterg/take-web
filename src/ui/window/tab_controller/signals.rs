@@ -451,8 +451,10 @@ impl Inner {
                 .and_then(|r| r.uri())
                 .map(|u| u.to_string())
                 .unwrap_or_default();
-            if (target_uri.starts_with("take://") && !opener_uri.starts_with("take://"))
-                || (target_uri.starts_with("file://") && !opener_uri.starts_with("file://"))
+            let opener_lower = opener_uri.to_ascii_lowercase();
+            let target_lower = target_uri.to_ascii_lowercase();
+            if (target_lower.starts_with("take://") && !opener_lower.starts_with("take://"))
+                || (target_lower.starts_with("file://") && !opener_lower.starts_with("file://"))
             {
                 log::warn!("Blocked untrusted window.open({target_uri}) from {opener_uri}");
                 return None;
@@ -476,6 +478,9 @@ impl Inner {
             } else {
                 BrowserTab::from_web_view(web_view.clone(), target_view, parent.as_ref())
             });
+            if !opener_lower.starts_with("take://") && !opener_lower.starts_with("file://") {
+                tab.opened_by_web.set(true);
+            }
             if let Some(parent_tab) = parent.as_ref().and_then(|p| this.tab_for_page(p)) {
                 tab.web_process_group
                     .set(parent_tab.web_process_group.get());
@@ -539,20 +544,31 @@ impl Inner {
                         menu.remove(&item);
                     }
 
-                    let weak_act = Rc::downgrade(&this);
-                    let link_for_tab = link_str.clone();
-                    let new_tab_action = gio::SimpleAction::new("open-in-new-tab", None);
-                    new_tab_action.connect_activate(move |_, _| {
-                        if let Some(w) = weak_act.upgrade() {
-                            w.open_tab(&link_for_tab, None, true);
-                        }
-                    });
-                    let new_tab_item = ContextMenuItem::from_gaction(
-                        &new_tab_action,
-                        crate::i18n::tr("tab.open_in_new_tab"),
-                        None,
-                    );
-                    menu.prepend(&new_tab_item);
+                    let current_uri_lower = view
+                        .uri()
+                        .map(|u| u.to_string().to_ascii_lowercase())
+                        .unwrap_or_default();
+                    let link_lower = link_str.to_ascii_lowercase();
+                    let allow_new_tab = !(link_lower.starts_with("file://")
+                        && !current_uri_lower.starts_with("file://"))
+                        && !(link_lower.starts_with("take://")
+                            && !current_uri_lower.starts_with("take://"));
+                    if allow_new_tab {
+                        let weak_act = Rc::downgrade(&this);
+                        let link_for_tab = link_str.clone();
+                        let new_tab_action = gio::SimpleAction::new("open-in-new-tab", None);
+                        new_tab_action.connect_activate(move |_, _| {
+                            if let Some(w) = weak_act.upgrade() {
+                                w.open_tab(&link_for_tab, None, true);
+                            }
+                        });
+                        let new_tab_item = ContextMenuItem::from_gaction(
+                            &new_tab_action,
+                            crate::i18n::tr("tab.open_in_new_tab"),
+                            None,
+                        );
+                        menu.prepend(&new_tab_item);
+                    }
 
                     let weak_copy = Rc::downgrade(&this);
                     let link_for_copy = link_str;

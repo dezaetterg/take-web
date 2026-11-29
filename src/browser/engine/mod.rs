@@ -200,7 +200,7 @@ impl BrowserEngine {
         web_context.set_cache_model(CacheModel::DocumentBrowser);
 
         // Internal pages are served from memory over `take://`; no file:// access needed.
-        scheme_handler::register(&web_context);
+        scheme_handler::register(&web_context, test_mode);
 
         // Set WebKit preferred languages according to configured UI or English standardization
         let preferred = if config.standardize_language_enabled {

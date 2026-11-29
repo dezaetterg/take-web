@@ -8,6 +8,7 @@
 //! filesystem path to traverse.
 
 use gtk4::gio;
+use webkit6::prelude::WebViewExt;
 use webkit6::{soup, SecurityManager, URISchemeRequest, URISchemeResponse, WebContext};
 
 pub const SCHEME: &str = "take";
@@ -55,8 +56,19 @@ const JSON: &str = "application/json; charset=utf-8";
 const PNG: &str = "image/png";
 const WEBP: &str = "image/webp";
 
+static TEST_SUITE_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Maps `take://<host>/<path>` onto an embedded resource.
 fn lookup(host: &str, path: &str) -> Option<Asset> {
+    lookup_with_test_mode(
+        host,
+        path,
+        TEST_SUITE_ENABLED.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
+fn lookup_with_test_mode(host: &str, path: &str, test_mode: bool) -> Option<Asset> {
     let path = path.trim_start_matches('/');
     match (host, path) {
         ("start", "" | "index.html") => asset!(HTML, "startpage/index.html"),
@@ -92,7 +104,7 @@ fn lookup(host: &str, path: &str) -> Option<Asset> {
             csp: INTERNAL_CSP,
         }),
 
-        ("test-suite", "" | "index.html") => Some(Asset {
+        ("test-suite", "" | "index.html") if test_mode => Some(Asset {
             mime: HTML,
             body: include_bytes!("../../resources/test-suite/index.html"),
             csp: TEST_SUITE_CSP,
@@ -127,6 +139,7 @@ fn respond(
     headers.append("Content-Security-Policy", csp);
     headers.append("X-Content-Type-Options", "nosniff");
     headers.append("Referrer-Policy", "no-referrer");
+    headers.append("Cross-Origin-Resource-Policy", "same-origin");
     // Cache static embedded assets (CSS, JS, PNG) to make opening new tabs instant,
     // while ensuring HTML pages revalidate with no-cache so dynamic state is fresh.
     if mime == PNG || mime == WEBP || mime == CSS || mime == JS {
@@ -158,6 +171,7 @@ fn respond_owned(
     headers.append("Content-Security-Policy", csp);
     headers.append("X-Content-Type-Options", "nosniff");
     headers.append("Referrer-Policy", "no-referrer");
+    headers.append("Cross-Origin-Resource-Policy", "same-origin");
     if mime == PNG || mime == WEBP || mime == CSS || mime == JS {
         headers.append("Cache-Control", "public, max-age=86400");
     } else {
@@ -426,6 +440,40 @@ pub fn resolve_bergamot_file(uri: &str) -> Option<(std::path::PathBuf, &'static 
 }
 
 fn handle_bergamot(request: &URISchemeRequest) {
+    if let Some(view) = request.web_view() {
+        if let Some(view_uri) = view.uri() {
+            if !view_uri.starts_with("take://translator") {
+                respond(
+                    request,
+                    403,
+                    "Forbidden",
+                    "text/plain; charset=utf-8",
+                    INTERNAL_CSP,
+                    b"403 Forbidden",
+                );
+                return;
+            }
+        }
+    } else if let Some(headers) = request.http_headers() {
+        let bad_origin = headers
+            .one("Origin")
+            .is_some_and(|o| !o.starts_with("take://translator"));
+        let bad_referer = headers
+            .one("Referer")
+            .is_some_and(|r| !r.starts_with("take://translator"));
+        if bad_origin || bad_referer {
+            respond(
+                request,
+                403,
+                "Forbidden",
+                "text/plain; charset=utf-8",
+                INTERNAL_CSP,
+                b"403 Forbidden",
+            );
+            return;
+        }
+    }
+
     let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
     let method = request
         .http_method()
@@ -470,8 +518,8 @@ fn handle_bergamot(request: &URISchemeRequest) {
 
                 let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
                 headers.append("Content-Type", mime);
-                headers.append("Access-Control-Allow-Origin", "*");
-                headers.append("Cross-Origin-Resource-Policy", "cross-origin");
+                headers.append("Access-Control-Allow-Origin", "take://translator");
+                headers.append("Cross-Origin-Resource-Policy", "same-site");
                 headers.append("X-Content-Type-Options", "nosniff");
                 headers.append("Cache-Control", "no-store");
                 response.set_http_headers(headers);
@@ -505,7 +553,10 @@ fn handle_bergamot(request: &URISchemeRequest) {
 }
 
 /// Registers `take://` and `take-bergamot://` and marks them as secure schemes.
-pub fn register(context: &WebContext) {
+pub fn register(context: &WebContext, test_mode: bool) {
+    if test_mode {
+        TEST_SUITE_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     context.register_uri_scheme(SCHEME, handle);
     context.register_uri_scheme(crate::browser::translator::BERGAMOT_SCHEME, handle_bergamot);
 
@@ -516,8 +567,10 @@ pub fn register(context: &WebContext) {
 
 fn register_security(security: &SecurityManager) {
     security.register_uri_scheme_as_secure(SCHEME);
-    // Note: `take://` is not registered as CORS-enabled to prevent
-    // any cross-origin requests from web pages into internal UI resources.
+    security.register_uri_scheme_as_display_isolated(SCHEME);
+    security.register_uri_scheme_as_local(SCHEME);
+    // Note: `take://` is display-isolated and local to prevent any cross-origin
+    // requests or subresource probes from web pages into internal UI resources.
     // `take-bergamot://` is a separate read-only allowlisted scheme for local WASM & model weights.
     security.register_uri_scheme_as_secure(crate::browser::translator::BERGAMOT_SCHEME);
     security.register_uri_scheme_as_cors_enabled(crate::browser::translator::BERGAMOT_SCHEME);
@@ -563,6 +616,8 @@ mod tests {
         assert!(lookup("start", "/../settings/settings.js").is_none());
         assert!(lookup("start", "/settings.js").is_none());
         assert!(lookup("evil", "/").is_none());
+        assert!(lookup_with_test_mode("test-suite", "/", false).is_none());
+        assert!(lookup_with_test_mode("test-suite", "/", true).is_some());
     }
 
     #[test]
