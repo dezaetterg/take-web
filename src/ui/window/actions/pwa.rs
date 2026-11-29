@@ -31,10 +31,10 @@ pub(crate) fn escape_desktop_exec_arg(arg: &str) -> String {
             continue;
         }
         match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '`' => out.push_str("\\`"),
-            '$' => out.push_str("\\$"),
+            '\\' => out.push_str("\\\\\\\\"),
+            '"' => out.push_str("\\\\\""),
+            '`' => out.push_str("\\\\`"),
+            '$' => out.push_str("\\\\$"),
             '%' => out.push_str("%%"),
             _ => out.push(ch),
         }
@@ -223,8 +223,8 @@ mod tests {
         assert_eq!(entry.lines().filter(|l| l.starts_with("Exec=")).count(), 1);
         assert!(!entry.lines().any(|l| l.starts_with("Hidden=")));
         assert!(entry.contains("%%u"));
-        assert!(entry.contains("\\$(id)"));
-        assert!(entry.contains("\\`uname\\`"));
+        assert!(entry.contains("\\\\$(id)"));
+        assert!(entry.contains("\\\\`uname\\\\`"));
     }
 
     #[test]

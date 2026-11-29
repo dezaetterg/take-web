@@ -1,7 +1,19 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-const PBKDF2_ITERATIONS: u32 = 100_000;
+#[cfg(not(test))]
+const PBKDF2_ITERATIONS: u32 = 600_000;
+#[cfg(test)]
+const PBKDF2_ITERATIONS: u32 = 10_000;
+
+fn zeroize_bytes(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        // SAFETY: `b` is a valid, aligned mutable reference to initialized stack/heap memory.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
 
 /// Minimal zero-allocation FIPS 180-4 SHA-256 implementation for PBKDF2-HMAC-SHA256.
 fn sha256_bytes(chunks: &[&[u8]]) -> [u8; 32] {
@@ -147,6 +159,10 @@ fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32]
             *d ^= *b;
         }
     }
+    zeroize_bytes(&mut key_block);
+    zeroize_bytes(&mut ipad);
+    zeroize_bytes(&mut opad);
+    zeroize_bytes(&mut u);
     dk
 }
 
@@ -163,6 +179,14 @@ pub struct PrivateSessionGuard {
     salt: RefCell<Option<[u8; 16]>>,
     is_locked: Cell<bool>,
     has_prompted_for_setup: Cell<bool>,
+    failed_attempts: Cell<u32>,
+    locked_until: Cell<Option<Instant>>,
+}
+
+impl Drop for PrivateSessionGuard {
+    fn drop(&mut self) {
+        self.clear_secrets();
+    }
 }
 
 impl PrivateSessionGuard {
@@ -172,7 +196,26 @@ impl PrivateSessionGuard {
             salt: RefCell::new(None),
             is_locked: Cell::new(false),
             has_prompted_for_setup: Cell::new(false),
+            failed_attempts: Cell::new(0),
+            locked_until: Cell::new(None),
         }
+    }
+
+    fn clear_secrets(&self) {
+        if let Some(ref mut hash) = *self.password_hash.borrow_mut() {
+            zeroize_bytes(hash);
+        }
+        *self.password_hash.borrow_mut() = None;
+        if let Some(ref mut salt) = *self.salt.borrow_mut() {
+            zeroize_bytes(salt);
+        }
+        *self.salt.borrow_mut() = None;
+    }
+
+    pub fn is_rate_limited(&self) -> bool {
+        self.locked_until
+            .get()
+            .is_some_and(|until| Instant::now() < until)
     }
 
     pub fn has_password(&self) -> bool {
@@ -196,10 +239,11 @@ impl PrivateSessionGuard {
     }
 
     pub fn set_password(&self, password: &str) {
+        self.clear_secrets();
+        self.failed_attempts.set(0);
+        self.locked_until.set(None);
         let trimmed = password.trim();
         if trimmed.is_empty() {
-            *self.password_hash.borrow_mut() = None;
-            *self.salt.borrow_mut() = None;
             return;
         }
 
@@ -217,9 +261,25 @@ impl PrivateSessionGuard {
 
         match (hash_guard.as_ref(), salt_guard.as_ref()) {
             (Some(expected_hash), Some(salt)) => {
-                let actual_hash =
+                if self.is_rate_limited() {
+                    return false;
+                }
+                let mut actual_hash =
                     pbkdf2_hmac_sha256(password.trim().as_bytes(), salt, PBKDF2_ITERATIONS);
-                constant_time_eq(&actual_hash, expected_hash)
+                let ok = constant_time_eq(&actual_hash, expected_hash);
+                zeroize_bytes(&mut actual_hash);
+                if ok {
+                    self.failed_attempts.set(0);
+                    self.locked_until.set(None);
+                } else {
+                    let fails = self.failed_attempts.get().saturating_add(1);
+                    self.failed_attempts.set(fails);
+                    if fails >= 3 {
+                        let secs = (1u64 << (fails - 3).min(5)).min(30);
+                        self.locked_until.set(Some(Instant::now() + Duration::from_secs(secs)));
+                    }
+                }
+                ok
             }
             (None, _) => true,
             _ => false,
@@ -227,8 +287,9 @@ impl PrivateSessionGuard {
     }
 
     pub fn reset(&self) {
-        *self.password_hash.borrow_mut() = None;
-        *self.salt.borrow_mut() = None;
+        self.clear_secrets();
+        self.failed_attempts.set(0);
+        self.locked_until.set(None);
         self.is_locked.set(false);
         self.has_prompted_for_setup.set(false);
     }
@@ -310,33 +371,58 @@ impl PrivateSessionGuard {
                 gio::Cancellable::NONE,
                 move |res| match res {
                     Ok(ses_bus) => {
-                        let _ = ses_bus.subscribe_to_signal(
-                            None,
-                            None,
-                            Some("ActiveChanged"),
-                            None,
-                            None,
-                            gio::DBusSignalFlags::NONE,
-                            move |signal| {
-                                if let Some(is_active) =
-                                    signal.parameters.child_value(0).get::<bool>()
-                                {
-                                    if is_active {
-                                        log::info!(
-                                            "Screen lock detected - locking private session"
-                                        );
-                                        let cb = Rc::clone(&cb_lock);
-                                        glib::idle_add_local_once(move || cb());
-                                    } else {
-                                        log::info!(
-                                            "Screen unlock detected - refreshing theme and rendering"
-                                        );
-                                        let cb = Rc::clone(&cb_wake);
-                                        glib::idle_add_local_once(move || cb());
+                        for (bus_name, object_path, iface) in [
+                            (
+                                "org.freedesktop.ScreenSaver",
+                                "/org/freedesktop/ScreenSaver",
+                                "org.freedesktop.ScreenSaver",
+                            ),
+                            (
+                                "org.gnome.ScreenSaver",
+                                "/org/gnome/ScreenSaver",
+                                "org.gnome.ScreenSaver",
+                            ),
+                            (
+                                "org.cinnamon.ScreenSaver",
+                                "/org/cinnamon/ScreenSaver",
+                                "org.cinnamon.ScreenSaver",
+                            ),
+                            (
+                                "org.mate.ScreenSaver",
+                                "/org/mate/ScreenSaver",
+                                "org.mate.ScreenSaver",
+                            ),
+                        ] {
+                            let cb_l = Rc::clone(&cb_lock);
+                            let cb_w = Rc::clone(&cb_wake);
+                            let _ = ses_bus.subscribe_to_signal(
+                                Some(bus_name),
+                                Some(iface),
+                                Some("ActiveChanged"),
+                                Some(object_path),
+                                None,
+                                gio::DBusSignalFlags::NONE,
+                                move |signal| {
+                                    if let Some(is_active) =
+                                        signal.parameters.child_value(0).get::<bool>()
+                                    {
+                                        if is_active {
+                                            log::info!(
+                                                "Screen lock detected - locking private session"
+                                            );
+                                            let cb = Rc::clone(&cb_l);
+                                            glib::idle_add_local_once(move || cb());
+                                        } else {
+                                            log::info!(
+                                                "Screen unlock detected - refreshing theme and rendering"
+                                            );
+                                            let cb = Rc::clone(&cb_w);
+                                            glib::idle_add_local_once(move || cb());
+                                        }
                                     }
-                                }
-                            },
-                        );
+                                },
+                            );
+                        }
                     }
                     Err(err) => {
                         log::debug!("Session D-Bus unavailable for screen-lock listener: {err}");
@@ -409,5 +495,24 @@ mod tests {
         assert!(!guard.has_password());
         assert!(!guard.is_locked());
         assert!(!guard.has_prompted());
+        assert!(!guard.is_rate_limited());
+    }
+
+    #[test]
+    fn test_guard_lockout_backoff_and_zeroize() {
+        let guard = PrivateSessionGuard::new();
+        guard.set_password("right-pass");
+        assert!(!guard.is_rate_limited());
+
+        assert!(!guard.check_password("bad1"));
+        assert!(!guard.check_password("bad2"));
+        assert!(!guard.is_rate_limited());
+        assert!(!guard.check_password("bad3"));
+        assert!(guard.is_rate_limited());
+        assert!(!guard.check_password("right-pass"));
+
+        guard.reset();
+        assert!(!guard.is_rate_limited());
+        assert!(!guard.has_password());
     }
 }

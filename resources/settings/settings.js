@@ -125,9 +125,8 @@
         });
     });
 
-    // Check initial hash
     const initialHash = (window.location.hash || '').replace('#', '');
-    if (initialHash && document.querySelector(`.nav-item[data-tab="${initialHash}"]`)) {
+    if (/^[a-z0-9_-]+$/i.test(initialHash) && Array.from(navItems).some(el => el.dataset.tab === initialHash)) {
         switchTab(initialHash);
     }
 
