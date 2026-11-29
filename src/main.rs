@@ -213,11 +213,12 @@ fn main() -> glib::ExitCode {
             .collect();
         let mut slot = browser_open.borrow_mut();
         if let Some(existing) = slot.as_ref() {
-            for (i, uri) in uris.iter().enumerate() {
-                existing.open_tab(uri, i == 0);
-            }
             if is_private {
-                existing.enter_private_mode();
+                existing.open_private_tabs(&uris);
+            } else {
+                for (i, uri) in uris.iter().enumerate() {
+                    existing.open_tab(uri, i == 0);
+                }
             }
             existing.present();
             return;

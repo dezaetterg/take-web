@@ -143,6 +143,19 @@ impl Inner {
         });
     }
 
+    pub(crate) fn enter_private_browsing_with_urls(self: &Rc<Self>, urls: Vec<String>) {
+        if self.is_private_mode.get() {
+            for (i, url) in urls.iter().enumerate() {
+                self.open_tab(url, None, i == 0);
+            }
+            return;
+        }
+        if !urls.is_empty() {
+            self.pending_private_urls.borrow_mut().extend(urls);
+        }
+        self.enter_private_browsing();
+    }
+
     pub(crate) fn enter_private_browsing(self: &Rc<Self>) {
         if self.is_private_mode.get() {
             return;
@@ -202,7 +215,12 @@ impl Inner {
             .paned
             .set_start_child(Some(&self.private_tab_view));
 
-        if self.private_tab_view.n_pages() == 0 {
+        let queued_urls: Vec<String> = self.pending_private_urls.borrow_mut().drain(..).collect();
+        if !queued_urls.is_empty() {
+            for (i, url) in queued_urls.iter().enumerate() {
+                self.open_tab(url, None, i == 0);
+            }
+        } else if self.private_tab_view.n_pages() == 0 {
             self.open_tab(START_URL, None, true);
         }
 
@@ -282,6 +300,7 @@ impl Inner {
     }
 
     pub(crate) fn wipe_private_session(self: &Rc<Self>) {
+        self.pending_private_urls.borrow_mut().clear();
         self.session_guard.reset();
         if self.split.active.get() {
             self.close_split_view();

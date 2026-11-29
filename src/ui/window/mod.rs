@@ -177,6 +177,7 @@ pub(crate) struct Inner {
     pub(super) private_tab_view: adw::TabView,
     pub(super) content_overlay: Overlay,
     pub(super) is_private_mode: Cell<bool>,
+    pub(super) pending_private_urls: RefCell<Vec<String>>,
     pub(super) session_guard: Rc<PrivateSessionGuard>,
     pub(super) tab_bar: adw::TabBar,
     pub(super) toolbar_view: adw::ToolbarView,
@@ -687,6 +688,7 @@ impl BrowserWindow {
             async_db,
             tabs: RefCell::new(Vec::new()),
             closed_tabs: RefCell::new(Vec::new()),
+            pending_private_urls: RefCell::new(Vec::new()),
             active_group: RefCell::new(None),
             ungrouped_snapshot: RefCell::new(Vec::new()),
             context_page: RefCell::new(None),
@@ -800,32 +802,48 @@ impl BrowserWindow {
         listeners::setup_window_listeners(&inner, &tab_bar, app);
         if !is_empty {
             let test_url = std::env::var("TAKEWEB_TEST_URL").ok();
-            let target = start_urls.first().cloned().or(test_url);
+            let target = start_urls.first().cloned().or(test_url.clone());
             let startup_action = inner
                 .db
                 .get_setting("startup_action")
                 .unwrap_or(None)
                 .unwrap_or_else(|| "startpage".to_string());
 
-            let initial_url = match (target.as_deref(), is_test_suite) {
-                (Some(url), _) => BrowserEngine::resolve_url(url),
-                (None, true) => "take://test-suite".to_string(),
-                (None, false) => match startup_action.as_str() {
+            if start_private {
+                let normal_fallback = match startup_action.as_str() {
                     "blank" => "about:blank".to_string(),
                     _ => inner.effective_start_url(),
-                },
-            };
-            inner.open_tab(&initial_url, None, true);
+                };
+                inner.open_tab(&normal_fallback, None, true);
 
-            if start_urls.len() > 1 {
-                for extra_url in &start_urls[1..] {
-                    let resolved = BrowserEngine::resolve_url(extra_url);
-                    inner.open_tab(&resolved, None, false);
+                let private_urls: Vec<String> = if !start_urls.is_empty() {
+                    start_urls
+                        .iter()
+                        .map(|u| BrowserEngine::resolve_url(u))
+                        .collect()
+                } else if let Some(ref url) = test_url {
+                    vec![BrowserEngine::resolve_url(url)]
+                } else {
+                    Vec::new()
+                };
+                inner.enter_private_browsing_with_urls(private_urls);
+            } else {
+                let initial_url = match (target.as_deref(), is_test_suite) {
+                    (Some(url), _) => BrowserEngine::resolve_url(url),
+                    (None, true) => "take://test-suite".to_string(),
+                    (None, false) => match startup_action.as_str() {
+                        "blank" => "about:blank".to_string(),
+                        _ => inner.effective_start_url(),
+                    },
+                };
+                inner.open_tab(&initial_url, None, true);
+
+                if start_urls.len() > 1 {
+                    for extra_url in &start_urls[1..] {
+                        let resolved = BrowserEngine::resolve_url(extra_url);
+                        inner.open_tab(&resolved, None, false);
+                    }
                 }
-            }
-
-            if start_private {
-                inner.enter_private_browsing();
             }
 
             inner.refresh_library();
@@ -962,6 +980,11 @@ impl BrowserWindow {
 
     pub fn enter_private_mode(&self) {
         self.inner.enter_private_browsing();
+    }
+
+    pub fn open_private_tabs(&self, urls: &[String]) {
+        let resolved: Vec<String> = urls.iter().map(|u| BrowserEngine::resolve_url(u)).collect();
+        self.inner.enter_private_browsing_with_urls(resolved);
     }
 }
 
