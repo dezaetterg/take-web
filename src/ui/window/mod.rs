@@ -12,10 +12,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gtk4::gdk::Display;
 use gtk4::gio;
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, CssProvider, Label, Orientation, Overlay, Paned};
+use gtk4::{Box as GtkBox, Label, Orientation, Overlay, Paned};
 use libadwaita as adw;
 use webkit6::prelude::*;
 use webkit6::WebProcessTerminationReason;
@@ -234,7 +233,6 @@ pub struct BrowserWindow {
 
 thread_local! {
     static MPRIS_ACTIVE_WINDOW: std::cell::RefCell<Option<std::rc::Weak<Inner>>> = const { std::cell::RefCell::new(None) };
-    static ACTIVE_STYLE_PROVIDER: std::cell::RefCell<Option<CssProvider>> = const { std::cell::RefCell::new(None) };
 }
 
 impl BrowserWindow {
@@ -275,12 +273,15 @@ impl BrowserWindow {
         let (db, db_path) = Self::open_database(is_test_suite);
         let async_db = AsyncDb::open(db_path.as_deref());
 
+        let initial_is_dark = crate::ui::styles::resolve_initial_is_dark(
+            db.get_setting("theme").ok().flatten().as_deref(),
+        );
         let gtk_theme_mode = db
             .get_setting("gtk_theme_mode")
             .ok()
             .flatten()
             .unwrap_or_else(|| "takeweb".to_string());
-        Self::apply_gtk_theme_mode_static(&gtk_theme_mode);
+        crate::ui::styles::apply_style(&gtk_theme_mode, initial_is_dark);
 
         let header = BrowserHeaderBar::new();
         let sidebar = BrowserSidebar::new();
@@ -905,32 +906,6 @@ impl BrowserWindow {
         Self { inner }
     }
 
-    pub(crate) fn apply_gtk_theme_mode_static(mode: &str) {
-        let Some(display) = Display::default() else {
-            return;
-        };
-
-        ACTIVE_STYLE_PROVIDER.with(|cell| {
-            if let Some(old_provider) = cell.borrow_mut().take() {
-                gtk4::style_context_remove_provider_for_display(&display, &old_provider);
-            }
-
-            let provider = CssProvider::new();
-            provider.load_from_string(include_str!("../../../resources/css/browser.css"));
-
-            let priority = if mode == "system" {
-                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION
-            } else {
-                gtk4::STYLE_PROVIDER_PRIORITY_USER + 50
-            };
-
-            gtk4::style_context_add_provider_for_display(&display, &provider, priority);
-            *cell.borrow_mut() = Some(provider);
-
-            crate::ui::icons::apply_icon_theme_mode(&display, mode);
-        });
-    }
-
     fn open_database(is_test_suite: bool) -> (BrowserDatabase, Option<std::path::PathBuf>) {
         let persistent = if is_test_suite {
             None
@@ -992,7 +967,7 @@ impl Inner {
         } else {
             "takeweb"
         };
-        BrowserWindow::apply_gtk_theme_mode_static(normalized);
+        crate::ui::styles::apply_style(normalized, self.prefs.theme_dark.get());
         *self.prefs.gtk_theme_mode.borrow_mut() = normalized.to_string();
         if normalized == "system" {
             self.window.remove_css_class("takeweb-standalone");

@@ -1,0 +1,881 @@
+/* TakeWeb — Popovers: App Menu, History, Downloads, Omnibox, Search Engine, Shield, Translate & Sleeping Tabs */
+
+.take-context-menu {
+    padding: 4px;
+    min-width: 200px;
+}
+
+.take-menu-item {
+    padding: 7px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+}
+
+.take-menu-item.destructive {
+    color: @take_danger;
+}
+
+/* Unified Floating Popovers */
+popover.take-app-menu-popover,
+popover.take-history-popover,
+popover.take-downloads-popover {
+    background: transparent;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+}
+
+popover.take-app-menu-popover > arrow,
+popover.take-history-popover > arrow,
+popover.take-downloads-popover > arrow {
+    background: @take_bg_popover;
+    background-color: @take_bg_popover;
+    border: 1px solid @take_border_medium;
+}
+
+popover.take-app-menu-popover > contents,
+popover.take-history-popover > contents,
+popover.take-downloads-popover > contents {
+    background: @take_bg_popover;
+    background-color: @take_bg_popover;
+    color: @take_text_primary;
+    border: 1px solid @take_border_medium;
+    border-radius: 14px;
+    box-shadow: 0 16px 36px @take_popover_shadow;
+    padding: 0;
+    margin: 0;
+}
+
+popover.take-app-menu-popover scrolledwindow,
+popover.take-app-menu-popover viewport,
+popover.take-app-menu-popover listview,
+popover.take-app-menu-popover list,
+popover.take-history-popover scrolledwindow,
+popover.take-history-popover viewport,
+popover.take-history-popover listview,
+popover.take-history-popover list,
+popover.take-downloads-popover scrolledwindow,
+popover.take-downloads-popover viewport,
+popover.take-downloads-popover listview,
+popover.take-downloads-popover list {
+    background: transparent;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+/* Context & WebKit native popover menus */
+popover.menu > contents,
+.take-web-view popover > contents {
+    background: @take_bg_popover;
+    background-color: @take_bg_popover;
+    border: 1px solid @take_border_medium;
+    box-shadow: 0 10px 30px @take_popover_shadow_soft;
+    color: @take_text_primary;
+}
+
+popover.menu modelbutton,
+.take-web-view popover modelbutton {
+    color: @take_text_primary;
+    background-color: transparent;
+    border-radius: 6px;
+    padding: 6px 10px;
+}
+
+popover.menu modelbutton:hover,
+.take-web-view popover modelbutton:hover {
+    background-color: @take_surface_hover_strong;
+    color: @take_text_primary;
+}
+
+popover.menu separator,
+.take-web-view popover separator {
+    background-color: @take_border_subtle;
+}
+
+/* Downloads Popover */
+.take-downloads-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: @take_text_primary;
+    letter-spacing: -0.2px;
+}
+
+.take-open-folder-btn {
+    border-radius: 8px;
+    padding: 4px 8px;
+    background: transparent;
+    border: 1px solid @take_border_subtle;
+    color: @take_text_secondary;
+}
+
+.take-open-folder-btn:hover {
+    background-color: @take_surface_hover_strong;
+    color: @take_text_primary;
+}
+
+.take-download-card {
+    background-color: @take_surface_subtle;
+    border: 1px solid @take_border_faint;
+    border-radius: 10px;
+    padding: 10px 12px;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.take-download-card:hover {
+    background-color: @take_download_card_hover;
+    border-color: @take_border_medium;
+}
+
+.take-download-filename {
+    font-size: 13px;
+    font-weight: 600;
+    color: @take_text_primary;
+}
+
+.take-download-progress trough {
+    min-height: 4px;
+    border-radius: 2px;
+    background-color: @take_download_trough;
+}
+
+.take-download-progress progress {
+    min-height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, #2f81f7, #a371f7);
+}
+
+.take-download-status {
+    font-size: 11px;
+    color: @take_text_secondary;
+}
+
+.take-download-action-btn {
+    border-radius: 6px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 4px;
+    color: @take_text_secondary;
+    background: transparent;
+    border: none;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.take-download-action-btn:hover {
+    background-color: @take_surface_hover_strong;
+    color: @take_text_primary;
+}
+
+/* History Popover */
+.take-history-popover-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: @take_text_primary;
+    letter-spacing: -0.2px;
+}
+
+.take-clear-history-button {
+    border-radius: 8px;
+    padding: 4px 10px;
+    background-color: @take_clear_history_bg;
+    border: 1px solid @take_clear_history_border;
+    color: @take_danger_alt;
+    font-size: 12px;
+    font-weight: 600;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.take-clear-history-button:hover {
+    background-color: @take_clear_history_hover_bg;
+    border-color: @take_clear_history_hover_border;
+    color: @take_danger_light;
+}
+
+.take-history-search-entry,
+.take-history-search-entry text {
+    border-radius: 8px;
+    background: @take_search_entry_bg;
+    background-color: @take_search_entry_bg;
+    border: 1px solid @take_border_medium;
+    color: @take_text_primary;
+    padding: 6px 10px;
+    font-size: 13px;
+    margin-bottom: 4px;
+    box-shadow: none;
+}
+
+.take-history-search-entry:focus,
+.take-history-search-entry:focus-within {
+    border-color: @take_search_entry_focus;
+    background: @take_search_entry_bg;
+    background-color: @take_search_entry_bg;
+}
+
+.take-history-row {
+    background-color: transparent;
+    border-radius: 8px;
+    padding: 6px 10px;
+    transition: background-color 120ms ease;
+}
+
+.take-history-row:hover {
+    background-color: @take_surface_hover_strong;
+}
+
+.take-history-icon {
+    color: @take_text_secondary;
+    margin-top: 2px;
+}
+
+.take-history-item-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: @take_text_primary;
+}
+
+.take-history-item-url {
+    font-size: 11px;
+    color: @take_text_secondary;
+}
+
+.take-history-item-time {
+    font-size: 11px;
+    color: @take_history_time;
+    margin-left: 8px;
+}
+
+.take-history-empty-label {
+    font-size: 13px;
+    color: @take_text_secondary;
+}
+
+/* App Menu */
+.take-burger-button {
+    margin-left: 2px;
+}
+
+.take-app-menu-row {
+    min-height: 28px;
+    border-radius: 8px;
+    padding: 4px 10px;
+    margin: 0 2px;
+    background-color: transparent;
+    transition: background-color 100ms ease;
+}
+
+.take-app-menu-row:hover {
+    background-color: @take_surface_hover;
+}
+
+.take-menu-icon {
+    -gtk-icon-size: 16px;
+    color: @take_text_secondary;
+}
+
+.take-app-menu-row:hover .take-menu-icon {
+    color: @take_text_primary;
+}
+
+.take-menu-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: @take_text_primary;
+}
+
+.take-menu-accel {
+    font-size: 11.5px;
+    color: @take_text_dim;
+    font-weight: 400;
+}
+
+.take-menu-separator {
+    background-color: @take_border_subtle;
+    min-height: 1px;
+}
+
+.take-menu-zoom-row {
+    padding: 2px 4px;
+}
+
+.take-menu-zoom-btn,
+.take-menu-fullscreen-btn {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 3px;
+    border-radius: 6px;
+    color: @take_text_secondary;
+}
+
+.take-menu-zoom-btn:hover,
+.take-menu-fullscreen-btn:hover {
+    background-color: @take_surface_hover_strong;
+    color: @take_text_primary;
+}
+
+.take-menu-zoom-reset-btn {
+    padding: 4px 8px;
+    border-radius: 6px;
+}
+
+.take-menu-zoom-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: @take_text_primary;
+}
+
+/* Address Omnibox Suggestions */
+popover.take-omnibox-popover {
+    background: transparent;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+}
+
+popover.take-omnibox-popover > arrow {
+    background: transparent;
+    border: none;
+}
+
+popover.take-omnibox-popover > contents {
+    background-color: @take_bg_capsule_attached;
+    border: 1px solid @take_accent;
+    border-top: none;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+    box-shadow: 0 16px 32px @take_popover_shadow;
+    padding: 6px 0;
+    margin: 0;
+}
+
+popover.take-omnibox-popover scrolledwindow,
+popover.take-omnibox-popover viewport {
+    background: transparent;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.take-omnibox-row {
+    border-radius: 8px;
+    margin: 2px 8px;
+    padding: 7px 12px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    transition: background-color 100ms ease, border-color 100ms ease;
+}
+
+.take-omnibox-row:hover {
+    background-color: @take_surface_hover;
+    border-color: @take_border_subtle;
+}
+
+.take-omnibox-row.selected {
+    background-color: @take_omnibox_sel_bg;
+    border-color: @take_omnibox_sel_border;
+}
+
+.take-omnibox-icon-bookmark {
+    color: @take_omnibox_bookmark_icon;
+    margin-right: 2px;
+}
+
+.take-omnibox-icon-history {
+    color: @take_text_secondary;
+    margin-right: 2px;
+}
+
+.take-omnibox-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: @take_text_primary;
+}
+
+.take-omnibox-row.selected .take-omnibox-title {
+    color: @take_omnibox_sel_fg;
+}
+
+.take-omnibox-url {
+    font-size: 11.5px;
+    color: @take_omnibox_url;
+}
+
+.take-omnibox-row.selected .take-omnibox-url {
+    color: @take_omnibox_sel_url;
+}
+
+.take-omnibox-badge {
+    font-size: 9.5px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+}
+
+.take-omnibox-badge.bookmark {
+    background-color: @take_omnibox_bookmark_badge_bg;
+    color: @take_omnibox_bookmark_badge_fg;
+    border: 1px solid @take_omnibox_bookmark_badge_border;
+}
+
+.take-omnibox-badge.history {
+    background-color: @take_omnibox_hist_badge_bg;
+    color: @take_omnibox_hist_badge_fg;
+    border: 1px solid @take_border_medium;
+}
+
+/* Sleeping Tabs Popover */
+popover.take-sleeping-tabs-popover > contents {
+    background-color: @take_bg_popover_alt;
+    border: 1px solid @take_border_strong;
+    border-radius: 16px;
+    box-shadow: 0 16px 36px @take_popover_shadow_deep;
+    padding: 14px;
+}
+
+.take-sleeping-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: @take_text_primary;
+}
+
+.take-sleeping-description {
+    font-size: 12px;
+    color: @take_text_secondary;
+    line-height: 1.4;
+}
+
+.take-sleeping-empty {
+    font-size: 12px;
+    color: @take_text_dim;
+    font-style: italic;
+}
+
+.take-sleeping-row {
+    background-color: @take_surface_subtle;
+    border-radius: 8px;
+    padding: 8px 10px;
+    border: 1px solid @take_border_faint;
+}
+
+.take-sleeping-row:hover {
+    background-color: @take_surface_hover_strong;
+}
+
+.take-sleeping-item-title {
+    font-weight: 500;
+    color: @take_text_primary;
+    font-size: 13px;
+}
+
+.take-sleeping-item-url {
+    font-size: 11px;
+    color: @take_text_dim;
+}
+
+.take-wake-btn {
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    background-color: @take_omnibox_sel_bg;
+    color: @take_accent_bright;
+    border: 1px solid @take_omnibox_sel_border;
+}
+
+.take-wake-btn:hover {
+    background-color: @take_reader_active_hover;
+}
+
+/* One-Off Search Engine Popover */
+popover.take-search-engine-popover {
+    background: transparent;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+}
+
+popover.take-search-engine-popover > arrow {
+    background: @take_bg_popover;
+    background-color: @take_bg_popover;
+    border: 1px solid @take_border_medium;
+}
+
+popover.take-search-engine-popover > contents {
+    background: @take_bg_popover;
+    background-color: @take_bg_popover;
+    color: @take_engine_text;
+    border: 1px solid @take_border_medium;
+    border-radius: 14px;
+    box-shadow: 0 16px 36px @take_popover_shadow;
+    padding: 8px;
+    margin: 0;
+    min-width: 320px;
+}
+
+popover.take-search-engine-popover box,
+popover.take-search-engine-popover scrolledwindow,
+popover.take-search-engine-popover viewport,
+popover.take-search-engine-popover list {
+    background: transparent;
+    background-color: transparent;
+    border: none;
+}
+
+.take-search-engine-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: @take_engine_text;
+    margin-bottom: 2px;
+}
+
+.take-search-engine-subtitle {
+    font-size: 11.5px;
+    color: @take_engine_subtext;
+    margin-bottom: 4px;
+}
+
+.take-engine-item {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 8px;
+    padding: 6px 8px;
+    margin: 1px 0;
+    transition: background-color 150ms ease;
+}
+
+.take-engine-item:hover {
+    background-color: @take_surface_hover_strong;
+}
+
+.take-engine-item:active {
+    background-color: @take_border_strong;
+}
+
+.take-engine-avatar {
+    font-size: 12px;
+    font-weight: 700;
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 6px;
+    background-color: @take_engine_avatar_bg;
+    color: @take_engine_accent;
+}
+
+.take-engine-item-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: @take_engine_text;
+}
+
+.take-engine-item-desc {
+    font-size: 11px;
+    color: @take_engine_subtext;
+}
+
+.take-engine-badge {
+    background-color: @take_engine_badge_bg;
+    color: @take_engine_accent;
+    border: 1px solid @take_engine_badge_border;
+    border-radius: 6px;
+    padding: 2px 6px;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+/* Take Shield Popover */
+popover.take-shield-popover > contents {
+    min-width: 380px;
+    padding: 16px;
+    border-radius: 16px;
+    background-color: @take_bg_popover_alt;
+    border: 1px solid @take_border_medium;
+    box-shadow: 0 16px 36px @take_popover_shadow;
+    color: @take_text_primary;
+}
+
+.take-shield-header-row {
+    padding-bottom: 2px;
+}
+
+.take-shield-domain-label {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.take-shield-connection-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: @take_text_secondary;
+}
+
+.take-shield-connection-icon.secure {
+    color: @take_ok;
+}
+
+.take-shield-connection-icon.insecure {
+    color: @take_danger;
+}
+
+.take-shield-chevron {
+    opacity: 0.45;
+}
+
+.take-shield-banner {
+    background: linear-gradient(135deg, @take_shield_grad_start 0%, @take_shield_grad_end 100%);
+    border: 1px solid @take_shield_banner_border;
+    border-radius: 14px;
+    padding: 14px 16px;
+    margin: 4px 0 6px 0;
+}
+
+.take-shield-banner-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: @take_shield_banner_title;
+}
+
+.take-shield-banner-desc {
+    font-size: 12px;
+    line-height: 1.4;
+    color: @take_shield_banner_desc;
+}
+
+.take-shield-art-icon {
+    color: @take_shield_art_icon;
+}
+
+.take-shield-protection-section {
+    padding: 4px 2px;
+}
+
+.take-shield-switch-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.take-shield-switch-title.dimmed {
+    opacity: 0.6;
+}
+
+.take-shield-subtext {
+    font-size: 12px;
+    color: @take_shield_subtext;
+    line-height: 1.35;
+}
+
+switch.take-shield-switch:checked {
+    background-color: @take_ok;
+}
+
+.take-shield-action-btn,
+button.take-shield-action-btn {
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    background: transparent;
+    background-color: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+}
+
+.take-shield-action-btn:hover,
+button.take-shield-action-btn:hover {
+    background-color: @take_surface_hover;
+}
+
+.take-shield-link-btn,
+button.take-shield-link-btn {
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 13px;
+    color: @take_accent_bright;
+    background: transparent;
+    background-color: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+}
+
+.take-shield-link-btn:hover,
+button.take-shield-link-btn:hover {
+    background-color: @take_shield_link_hover;
+}
+
+.take-shield-trackers-box {
+    background-color: @take_shield_trackers_bg;
+    border: 1px solid @take_border_subtle;
+    border-radius: 10px;
+    padding: 8px 10px;
+    margin: 2px 0 4px 0;
+}
+
+.take-shield-trackers-header {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: @take_text_secondary;
+    margin-bottom: 4px;
+}
+
+.take-shield-tracker-item {
+    font-size: 12px;
+    color: @take_text_primary;
+    padding: 2px 0;
+}
+
+.take-shield-tracker-icon {
+    color: @take_ok;
+    margin-right: 6px;
+}
+
+.take-shield-tracker-badge {
+    background-color: @take_offline_bg;
+    color: @take_ok;
+    border-radius: 6px;
+    padding: 1px 6px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+/* Take Translate Popover */
+popover.take-translate-popover > contents {
+    min-width: 275px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background-color: @take_bg_popover_alt;
+    border: 1px solid @take_border_medium;
+    box-shadow: 0 12px 32px @take_popover_shadow_soft;
+    color: @take_text_primary;
+}
+
+.take-translate-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: @take_text_primary;
+}
+
+.take-translate-subtitle {
+    font-size: 11px;
+    color: @take_text_secondary;
+}
+
+.take-translate-badge {
+    background-color: @take_offline_bg;
+    border: 1px solid @take_offline_border;
+    color: @take_ok;
+    border-radius: 999px;
+    padding: 3px 8px;
+}
+
+.take-translate-badge-label {
+    font-size: 10.5px;
+    font-weight: 700;
+}
+
+.take-translate-banner {
+    background: linear-gradient(135deg, @take_translate_grad_start 0%, @take_translate_grad_end 100%);
+    border: 1px solid @take_translate_banner_border;
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+
+.take-translate-banner-icon {
+    color: @take_accent_bright;
+}
+
+.take-translate-banner-desc {
+    font-size: 11.5px;
+    color: @take_translate_banner_desc;
+}
+
+.take-translate-field-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: @take_text_secondary;
+}
+
+.take-translate-status-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: @take_ok;
+}
+
+.take-translate-hint-label {
+    font-size: 11.5px;
+    color: @take_text_dim;
+}
+
+.take-translate-primary-btn {
+    background-color: @take_accent;
+    color: @take_text_on_accent;
+    font-weight: 600;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+}
+
+.take-translate-primary-btn:hover {
+    background-color: @take_accent_bright;
+}
+
+.take-translate-secondary-btn {
+    background-color: @take_translate_secondary_bg;
+    border: 1px solid @take_border_medium;
+    color: @take_text_primary;
+    font-weight: 600;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+}
+
+.take-translate-auto-label {
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+.take-translate-model-row {
+    background-color: @take_surface_subtle;
+    border: 1px solid @take_border_subtle;
+    border-radius: 10px;
+    padding: 6px 10px;
+}
+
+.take-translate-delete-btn {
+    color: @take_danger;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 2px;
+}
+
+.take-translate-delete-btn:hover {
+    background-color: @take_crash_bg;
+}
+
+.take-translate-download-box {
+    background-color: @take_translate_dl_bg;
+    border: 1px solid @take_translate_dl_border;
+    border-radius: 10px;
+    padding: 8px 10px;
+}
+
+.take-translate-progress-bar trough {
+    min-height: 6px;
+    border-radius: 999px;
+}
+
+.take-translate-progress-bar progress {
+    min-height: 6px;
+    border-radius: 999px;
+    background-color: @take_accent;
+}

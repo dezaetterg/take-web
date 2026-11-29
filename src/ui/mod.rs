@@ -10,6 +10,7 @@ pub mod private_lock_dialog;
 pub mod search_engine_popover;
 pub mod shield_popover;
 pub mod sidebar;
+pub(crate) mod styles;
 pub mod tab;
 pub mod tab_overview_dock;
 pub mod translate_popover;

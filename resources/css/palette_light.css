@@ -1,0 +1,245 @@
+/* TakeWeb — Light Palette Tokens
+ * Exact key-for-key parity with palette_dark.css. */
+
+/* Libadwaita shell retinting */
+@define-color window_bg_color #f6f8fa;
+@define-color window_fg_color #1f2328;
+@define-color view_bg_color #f6f8fa;
+@define-color headerbar_bg_color #f0f2f5;
+@define-color headerbar_fg_color #1f2328;
+@define-color headerbar_backdrop_color #f0f2f5;
+@define-color popover_bg_color #ffffff;
+@define-color popover_fg_color #1f2328;
+@define-color dialog_bg_color #ffffff;
+@define-color sidebar_bg_color #f6f8fa;
+@define-color sidebar_backdrop_color #f6f8fa;
+@define-color accent_bg_color #007aff;
+@define-color accent_color #0969da;
+
+/* Core surfaces & typography */
+@define-color take_bg_base #f6f8fa;
+@define-color take_bg_header #f0f2f5;
+@define-color take_bg_header_top #ffffff;
+@define-color take_bg_header_deep #e8ecf0;
+@define-color take_bg_sidebar #f6f8fa;
+@define-color take_bg_raised #ffffff;
+@define-color take_bg_tabview #ffffff;
+@define-color take_bg_popover #ffffff;
+@define-color take_bg_popover_alt #ffffff;
+@define-color take_bg_dock #ffffff;
+@define-color take_bg_capsule_attached #ffffff;
+
+@define-color take_accent #007aff;
+@define-color take_accent_bright #0066cc;
+@define-color take_accent_link #0969da;
+@define-color take_accent_soft rgba(0, 122, 255, 0.12);
+@define-color take_accent_hover #0969da;
+@define-color take_accent_focus_ring rgba(0, 122, 255, 0.20);
+
+@define-color take_text_primary #1f2328;
+@define-color take_text_strong #1f2328;
+@define-color take_text_secondary #57606a;
+@define-color take_text_dim #656d76;
+@define-color take_text_placeholder #8c959f;
+@define-color take_text_on_accent #ffffff;
+
+@define-color take_ok #2da44e;
+@define-color take_warn #ff9f0a;
+@define-color take_warn_hover #ffb340;
+@define-color take_danger #cf222e;
+@define-color take_danger_hover #e03126;
+@define-color take_danger_alt #cf222e;
+@define-color take_danger_light #e03126;
+@define-color take_danger_soft_text #cf222e;
+
+/* Borders & interactive fills */
+@define-color take_border_subtle rgba(0, 0, 0, 0.08);
+@define-color take_border_faint rgba(0, 0, 0, 0.06);
+@define-color take_border_medium rgba(0, 0, 0, 0.12);
+@define-color take_border_strong rgba(0, 0, 0, 0.14);
+@define-color take_border_capsule rgba(0, 0, 0, 0.14);
+@define-color take_border_capsule_hover rgba(0, 0, 0, 0.22);
+
+@define-color take_surface_subtle rgba(0, 0, 0, 0.03);
+@define-color take_surface_card #ffffff;
+@define-color take_surface_card_border rgba(0, 0, 0, 0.08);
+@define-color take_surface_card_hover #ffffff;
+@define-color take_surface_card_hover_border rgba(0, 122, 255, 0.35);
+@define-color take_surface_hover rgba(0, 0, 0, 0.05);
+@define-color take_surface_hover_strong rgba(0, 0, 0, 0.06);
+@define-color take_surface_hover_nav rgba(0, 0, 0, 0.06);
+@define-color take_surface_active rgba(0, 0, 0, 0.10);
+@define-color take_surface_pill rgba(0, 0, 0, 0.06);
+@define-color take_surface_capsule #ffffff;
+@define-color take_surface_capsule_hover #ffffff;
+@define-color take_surface_capsule_focus #ffffff;
+@define-color take_surface_capsule_btn_hover rgba(0, 0, 0, 0.06);
+
+/* Header tabs & progress */
+@define-color take_tab_bg_selected #ffffff;
+@define-color take_tab_bg_hover rgba(0, 0, 0, 0.05);
+@define-color take_tab_shadow rgba(0, 0, 0, 0.08);
+@define-color take_tab_close_hover rgba(0, 0, 0, 0.10);
+@define-color take_progress_end #5ac8fa;
+@define-color take_progress_glow rgba(10, 132, 255, 0.45);
+
+/* Sidebar & reading cards */
+@define-color take_sidebar_hover rgba(0, 0, 0, 0.05);
+@define-color take_sidebar_active_bg rgba(0, 122, 255, 0.12);
+@define-color take_sidebar_active_fg #0969da;
+@define-color take_dup_bg rgba(0, 122, 255, 0.12);
+@define-color take_dup_fg #0969da;
+@define-color take_dup_border rgba(0, 122, 255, 0.25);
+@define-color take_reading_hover_border rgba(0, 122, 255, 0.35);
+@define-color take_reading_shadow rgba(0, 0, 0, 0.04);
+@define-color take_reading_hover_shadow rgba(0, 0, 0, 0.06);
+@define-color take_folder_hover rgba(0, 0, 0, 0.04);
+@define-color take_folder_border rgba(0, 0, 0, 0.08);
+@define-color take_offline_bg rgba(48, 209, 88, 0.15);
+@define-color take_offline_border rgba(48, 209, 88, 0.35);
+@define-color take_avatar_grad_a rgba(10, 132, 255, 0.65);
+@define-color take_avatar_grad_b rgba(94, 92, 230, 0.65);
+
+/* Profile pills */
+@define-color take_profile_bg rgba(45, 164, 78, 0.12);
+@define-color take_profile_border rgba(45, 164, 78, 0.30);
+@define-color take_profile_hover rgba(45, 164, 78, 0.20);
+@define-color take_work_bg rgba(0, 122, 255, 0.10);
+@define-color take_work_border rgba(0, 122, 255, 0.28);
+@define-color take_work_fg #0969da;
+@define-color take_work_hover rgba(0, 122, 255, 0.18);
+
+/* Popovers, omnibox & menus */
+@define-color take_popover_shadow rgba(0, 0, 0, 0.15);
+@define-color take_popover_shadow_soft rgba(0, 0, 0, 0.12);
+@define-color take_popover_shadow_deep rgba(0, 0, 0, 0.16);
+@define-color take_search_entry_bg #f6f8fa;
+@define-color take_search_entry_focus rgba(0, 122, 255, 0.45);
+@define-color take_clear_history_bg rgba(248, 81, 73, 0.10);
+@define-color take_clear_history_border rgba(248, 81, 73, 0.25);
+@define-color take_clear_history_hover_bg rgba(248, 81, 73, 0.20);
+@define-color take_clear_history_hover_border rgba(248, 81, 73, 0.40);
+@define-color take_history_time #8c959f;
+@define-color take_download_trough rgba(0, 0, 0, 0.08);
+@define-color take_download_card_hover #f0f2f5;
+@define-color take_omnibox_sel_bg rgba(0, 122, 255, 0.14);
+@define-color take_omnibox_sel_border rgba(0, 122, 255, 0.40);
+@define-color take_omnibox_sel_fg #0969da;
+@define-color take_omnibox_url #57606a;
+@define-color take_omnibox_sel_url #0969da;
+@define-color take_omnibox_hist_badge_bg rgba(0, 0, 0, 0.06);
+@define-color take_omnibox_hist_badge_fg #57606a;
+@define-color take_omnibox_bookmark_icon #d4a100;
+@define-color take_omnibox_bookmark_badge_fg #9a6700;
+@define-color take_omnibox_bookmark_badge_bg rgba(245, 194, 17, 0.18);
+@define-color take_omnibox_bookmark_badge_border rgba(245, 194, 17, 0.40);
+
+/* Find bar, status pill, permission & banners */
+@define-color take_find_bg rgba(255, 255, 255, 0.90);
+@define-color take_find_border rgba(0, 0, 0, 0.12);
+@define-color take_find_shadow rgba(0, 0, 0, 0.12);
+@define-color take_find_shadow_focus rgba(0, 0, 0, 0.15);
+@define-color take_find_inset_highlight rgba(0, 0, 0, 0.04);
+@define-color take_find_focus_border rgba(0, 122, 255, 0.60);
+@define-color take_find_focus_ring rgba(0, 122, 255, 0.22);
+@define-color take_find_icon rgba(0, 0, 0, 0.45);
+@define-color take_find_placeholder rgba(0, 0, 0, 0.40);
+@define-color take_find_btn_hover rgba(0, 0, 0, 0.06);
+@define-color take_find_btn_active rgba(0, 0, 0, 0.10);
+@define-color take_find_close_hover rgba(255, 69, 58, 0.15);
+@define-color take_find_close_fg #cf222e;
+
+@define-color take_status_bg rgba(255, 255, 255, 0.94);
+@define-color take_status_shadow rgba(0, 0, 0, 0.10);
+@define-color take_permission_bg rgba(255, 255, 255, 0.96);
+@define-color take_permission_border rgba(0, 0, 0, 0.12);
+@define-color take_crash_bg rgba(255, 59, 48, 0.12);
+@define-color take_restore_bg rgba(0, 122, 255, 0.10);
+@define-color take_compat_bg rgba(255, 159, 10, 0.14);
+@define-color take_compat_btn_fg #111111;
+
+/* Dock & private session buttons */
+@define-color take_dock_inset transparent;
+@define-color take_dock_btn_fg #57606a;
+@define-color take_dock_btn_hover rgba(0, 0, 0, 0.05);
+@define-color take_dock_active_bg #ffffff;
+@define-color take_dock_active_border rgba(0, 0, 0, 0.10);
+@define-color take_dock_active_shadow rgba(0, 0, 0, 0.08);
+@define-color take_private_btn_bg rgba(248, 81, 73, 0.10);
+@define-color take_private_btn_border rgba(248, 81, 73, 0.22);
+@define-color take_private_btn_hover_bg rgba(248, 81, 73, 0.18);
+@define-color take_private_btn_hover_border rgba(248, 81, 73, 0.40);
+@define-color take_private_btn_shadow rgba(248, 81, 73, 0.12);
+@define-color take_dock_private_bg rgba(248, 81, 73, 0.12);
+@define-color take_dock_private_border rgba(248, 81, 73, 0.30);
+@define-color take_dock_private_hover_bg rgba(248, 81, 73, 0.22);
+@define-color take_dock_private_hover_border rgba(248, 81, 73, 0.50);
+@define-color take_dock_private_shadow rgba(248, 81, 73, 0.18);
+
+/* Search engine popover */
+@define-color take_engine_text #111827;
+@define-color take_engine_subtext #4b5563;
+@define-color take_engine_accent #0066cc;
+@define-color take_engine_avatar_bg rgba(0, 102, 204, 0.10);
+@define-color take_engine_badge_bg rgba(0, 102, 204, 0.12);
+@define-color take_engine_badge_border rgba(0, 102, 204, 0.30);
+
+/* Shield popover */
+@define-color take_shield_grad_start #ede7f6;
+@define-color take_shield_grad_end #e1d6fa;
+@define-color take_shield_banner_border rgba(124, 58, 237, 0.22);
+@define-color take_shield_banner_title #3b1464;
+@define-color take_shield_banner_desc #4c1d95;
+@define-color take_shield_art_icon #7c3aed;
+@define-color take_shield_subtext #656d76;
+@define-color take_shield_trackers_bg #f6f8fa;
+@define-color take_shield_link_hover rgba(41, 151, 255, 0.10);
+
+/* Translate popover */
+@define-color take_translate_grad_start rgba(0, 122, 255, 0.08);
+@define-color take_translate_grad_end rgba(94, 92, 230, 0.08);
+@define-color take_translate_banner_border rgba(0, 122, 255, 0.20);
+@define-color take_translate_banner_desc #32383f;
+@define-color take_translate_secondary_bg rgba(0, 0, 0, 0.05);
+@define-color take_translate_dl_bg rgba(0, 122, 255, 0.08);
+@define-color take_translate_dl_border rgba(0, 122, 255, 0.22);
+
+/* Split view */
+@define-color take_split_bg #f6f8fa;
+@define-color take_split_sep #e1e4e8;
+@define-color take_split_border #d0d7de;
+@define-color take_split_active #2da44e;
+@define-color take_split_picker_bg #f3f4f6;
+@define-color take_split_picker_center #ffffff;
+@define-color take_split_picker_edge #eaedf2;
+@define-color take_split_picker_title #24292f;
+@define-color take_split_entry_bg #ffffff;
+@define-color take_split_entry_border rgba(0, 0, 0, 0.16);
+@define-color take_split_card_bg #ffffff;
+@define-color take_split_tab_fg #1f2328;
+@define-color take_split_shadow rgba(0, 0, 0, 0.10);
+
+/* Dialogs & menus */
+@define-color take_dialog_bg #ffffff;
+@define-color take_dialog_fg #1f2328;
+@define-color take_dialog_border rgba(0, 0, 0, 0.10);
+@define-color take_dialog_shadow rgba(0, 0, 0, 0.16);
+@define-color take_dialog_entry_bg #f1f3f5;
+@define-color take_dialog_btn_bg #f1f3f5;
+@define-color take_dialog_btn_hover #e4e7eb;
+@define-color take_dialog_btn_active #dbe0e6;
+@define-color take_dialog_suggested_bg #ffffff;
+@define-color take_dialog_suggested_border rgba(0, 0, 0, 0.16);
+@define-color take_dialog_suggested_hover #f7f9fa;
+@define-color take_dialog_suggested_active #ebedef;
+@define-color take_dialog_suggested_fg #1f2328;
+@define-color take_dialog_destructive_bg #ff3b30;
+@define-color take_dialog_destructive_hover #e03126;
+
+/* Shadows / misc helpers */
+@define-color take_shadow_subtle rgba(0, 0, 0, 0.04);
+@define-color take_shadow_capsule rgba(0, 0, 0, 0.04);
+@define-color take_bookmark_star #ffd60a;
+@define-color take_reader_active_bg rgba(10, 132, 255, 0.16);
+@define-color take_reader_active_hover rgba(10, 132, 255, 0.24);
+@define-color take_reader_active_fg #0969da;

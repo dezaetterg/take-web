@@ -117,6 +117,7 @@ impl Inner {
 
     pub(crate) fn sync_theme_classes(&self, is_dark: bool) {
         self.prefs.theme_dark.set(is_dark);
+        crate::ui::styles::apply_style(&self.prefs.gtk_theme_mode.borrow(), is_dark);
 
         let set_widget_theme = |w: &gtk4::Widget| {
             if is_dark {

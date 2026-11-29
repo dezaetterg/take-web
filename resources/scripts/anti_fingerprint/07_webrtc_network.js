@@ -1,0 +1,374 @@
+    // --- 12. WebRTC Local IP & Host ICE Candidate Masking ---
+    // Strips private LAN IPv4/IPv6 and .local mDNS addresses across SDP methods, descriptions, and ICE events.
+    if (typeof RTCPeerConnection !== 'undefined') {
+        const PRIV_V4_RE = /(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/g;
+        const PRIV_V6_RE = /(?:^|[\s:])(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+|(?:^|[\s:])::1(?=$|[\s:])/i;
+        const MDNS_RE = /[a-z0-9-]+\.local\b/i;
+
+        function isSensitiveIceText(str) {
+            if (!str || typeof str !== 'string') return false;
+            PRIV_V4_RE.lastIndex = 0;
+            if (PRIV_V4_RE.test(str)) {
+                PRIV_V4_RE.lastIndex = 0;
+                return true;
+            }
+            return PRIV_V6_RE.test(str) || MDNS_RE.test(str);
+        }
+
+        function shouldDropIceEvent(event) {
+            const c = event && event.candidate;
+            if (!c) return false;
+            if (isSensitiveIceText(c.candidate) || isSensitiveIceText(c.address)) {
+                recordDefense('webrtc', 1);
+                return true;
+            }
+            return false;
+        }
+
+        function sanitizeSdp(sdp) {
+            if (!sdp || typeof sdp !== 'string') return sdp;
+            const sep = sdp.includes('\r\n') ? '\r\n' : '\n';
+            const lines = sdp.split(sep);
+            const kept = [];
+            let changed = false;
+
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                if (/^a=candidate:/i.test(line) && isSensitiveIceText(line)) {
+                    changed = true;
+                    continue;
+                }
+                let updated = line.replace(
+                    /(^|[\s:])(IP4\s+)(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/g,
+                    '$1$20.0.0.0'
+                );
+                updated = updated.replace(/(^|[\s:])(IP6\s+)(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+/ig, '$1$2::');
+                updated = updated.replace(/(^|[\s:])(IP6\s+)::1(?=$|[\s:])/ig, '$1$2::');
+                updated = updated.replace(/[a-z0-9-]+\.local\b/ig, '0.0.0.0');
+                if (updated !== line) changed = true;
+                kept.push(updated);
+            }
+
+            if (changed) {
+                recordDefense('webrtc', 1);
+                return kept.join(sep);
+            }
+            return sdp;
+        }
+
+        function sanitizeSessionDesc(desc) {
+            if (!desc || !desc.sdp) return desc;
+            const cleanSdp = sanitizeSdp(desc.sdp);
+            if (cleanSdp === desc.sdp) return desc;
+            try {
+                if (typeof RTCSessionDescription !== 'undefined') {
+                    return new RTCSessionDescription({ type: desc.type, sdp: cleanSdp });
+                }
+            } catch (_) {}
+            return {
+                type: desc.type,
+                sdp: cleanSdp,
+                toJSON: function() { return { type: this.type, sdp: this.sdp }; }
+            };
+        }
+
+        function wrapSdpMethod(proto, methodName) {
+            const origMethod = proto[methodName];
+            if (!origMethod) return;
+            const hookedMethod = function(firstArg) {
+                if (typeof firstArg === 'function') {
+                    const args = Array.prototype.slice.call(arguments);
+                    const origSuccess = args[0];
+                    args[0] = function(desc) {
+                        return origSuccess.call(this, sanitizeSessionDesc(desc));
+                    };
+                    return origMethod.apply(this, args);
+                }
+                const ret = origMethod.apply(this, arguments);
+                if (ret && typeof ret.then === 'function') {
+                    return ret.then(sanitizeSessionDesc);
+                }
+                return ret;
+            };
+            proto[methodName] = registerNative(hookedMethod, methodName, origMethod);
+        }
+
+        wrapSdpMethod(RTCPeerConnection.prototype, 'createOffer');
+        wrapSdpMethod(RTCPeerConnection.prototype, 'createAnswer');
+
+        const sdpProps = ['localDescription', 'currentLocalDescription', 'pendingLocalDescription'];
+        for (let i = 0; i < sdpProps.length; i++) {
+            const propName = sdpProps[i];
+            const desc = Object.getOwnPropertyDescriptor(RTCPeerConnection.prototype, propName);
+            if (desc && desc.get) {
+                const origGet = desc.get;
+                Object.defineProperty(RTCPeerConnection.prototype, propName, {
+                    get: registerNative(function() {
+                        return sanitizeSessionDesc(origGet.call(this));
+                    }, 'get ' + propName),
+                    enumerable: desc.enumerable,
+                    configurable: desc.configurable
+                });
+            }
+        }
+
+        const iceCandidateDesc = Object.getOwnPropertyDescriptor(RTCPeerConnection.prototype, 'onicecandidate');
+        if (iceCandidateDesc && iceCandidateDesc.set) {
+            const origSetIceCandidate = iceCandidateDesc.set;
+            const hookedSetIceCandidate = function(handler) {
+                if (typeof handler === 'function') {
+                    const wrappedHandler = function(event) {
+                        if (shouldDropIceEvent(event)) return;
+                        return handler.apply(this, arguments);
+                    };
+                    return origSetIceCandidate.call(this, wrappedHandler);
+                }
+                return origSetIceCandidate.call(this, handler);
+            };
+            Object.defineProperty(RTCPeerConnection.prototype, 'onicecandidate', {
+                get: iceCandidateDesc.get,
+                set: registerNative(hookedSetIceCandidate, 'set onicecandidate'),
+                enumerable: iceCandidateDesc.enumerable,
+                configurable: iceCandidateDesc.configurable
+            });
+        }
+
+        const origPcAddEventListener = RTCPeerConnection.prototype.addEventListener;
+        const origPcRemoveEventListener = RTCPeerConnection.prototype.removeEventListener;
+        const iceListenerWrappers = new WeakMap();
+
+        if (origPcAddEventListener) {
+            const hookedAddEventListener = function(type, listener, options) {
+                if (type === 'icecandidate' && listener && (typeof listener === 'function' || typeof listener.handleEvent === 'function')) {
+                    let wrapped = iceListenerWrappers.get(listener);
+                    if (!wrapped) {
+                        wrapped = typeof listener === 'function'
+                            ? function(event) {
+                                if (shouldDropIceEvent(event)) return;
+                                return listener.apply(this, arguments);
+                            }
+                            : {
+                                handleEvent: function(event) {
+                                    if (shouldDropIceEvent(event)) return;
+                                    return listener.handleEvent(event);
+                                }
+                            };
+                        iceListenerWrappers.set(listener, wrapped);
+                    }
+                    return origPcAddEventListener.call(this, type, wrapped, options);
+                }
+                return origPcAddEventListener.apply(this, arguments);
+            };
+            RTCPeerConnection.prototype.addEventListener = registerNative(hookedAddEventListener, 'addEventListener', origPcAddEventListener);
+        }
+
+        if (origPcRemoveEventListener) {
+            const hookedRemoveEventListener = function(type, listener, options) {
+                if (type === 'icecandidate' && listener) {
+                    const wrapped = iceListenerWrappers.get(listener);
+                    if (wrapped) {
+                        return origPcRemoveEventListener.call(this, type, wrapped, options);
+                    }
+                }
+                return origPcRemoveEventListener.apply(this, arguments);
+            };
+            RTCPeerConnection.prototype.removeEventListener = registerNative(hookedRemoveEventListener, 'removeEventListener', origPcRemoveEventListener);
+        }
+
+        if (RTCPeerConnection.prototype.getStats) {
+            const origGetStats = RTCPeerConnection.prototype.getStats;
+            const hookedGetStats = function() {
+                const ret = origGetStats.apply(this, arguments);
+                if (ret && typeof ret.then === 'function') {
+                    return ret.then(function(report) {
+                        if (!report || typeof report.forEach !== 'function') return report;
+                        let redacted = false;
+                        const sanitized = new Map();
+                        report.forEach(function(stat, id) {
+                            if (stat && (stat.type === 'local-candidate' || stat.type === 'remote-candidate')) {
+                                if (isSensitiveIceText(stat.ip) || isSensitiveIceText(stat.address) || isSensitiveIceText(stat.url)) {
+                                    redacted = true;
+                                    return;
+                                }
+                            }
+                            sanitized.set(id, stat);
+                        });
+                        if (redacted) {
+                            recordDefense('webrtc', 1);
+                            return sanitized;
+                        }
+                        return report;
+                    });
+                }
+                return ret;
+            };
+            RTCPeerConnection.prototype.getStats = registerNative(hookedGetStats, 'getStats', origGetStats);
+        }
+    }
+
+    // --- 12b. Gamepad & SpeechSynthesis Enumeration Neutralization ---
+    try {
+        if (typeof Navigator !== 'undefined' && Navigator.prototype.getGamepads) {
+            Navigator.prototype.getGamepads = registerNative(function() {
+                return [null, null, null, null];
+            }, 'getGamepads', Navigator.prototype.getGamepads);
+        }
+        if (typeof navigator !== 'undefined' && Object.prototype.hasOwnProperty.call(navigator, 'getGamepads')) {
+            navigator.getGamepads = registerNative(function() {
+                return [null, null, null, null];
+            }, 'getGamepads', navigator.getGamepads);
+        }
+    } catch (_) {}
+
+    try {
+        if (typeof speechSynthesis !== 'undefined' && speechSynthesis && typeof speechSynthesis.getVoices === 'function') {
+            speechSynthesis.getVoices = registerNative(function() {
+                return [];
+            }, 'getVoices', speechSynthesis.getVoices);
+        }
+    } catch (_) {}
+
+    // --- 13. Client Hints (Sec-CH-UA) Suppression ---
+    // Ensure Client Hints cannot leak Chromium internals under standard Linux WebKit persona
+    try {
+        delete Navigator.prototype.userAgentData;
+        delete navigator.userAgentData;
+    } catch (_) {}
+
+    // --- 14. Network Header Alignment Safeguard (Client-side XHR / Fetch) ---
+    // Normal HTTP header normalization runs in the WebKit WebProcess Extension; here we retain
+    // client-side telemetry detection on fetch/XHR.
+    if (typeof window !== 'undefined' && window.fetch) {
+        const origFetch = window.fetch;
+        window.fetch = registerNative(function(input) {
+            const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+            if (url && (url.includes('gen_204') || url.includes('client_204'))) {
+                checkAndReportTracker(url, 'Telemetry Intercept');
+            }
+            return origFetch.apply(this, arguments).catch(err => {
+                checkAndReportTracker(url, 'Blocked Network Fetch');
+                throw err;
+            });
+        }, 'fetch', origFetch);
+    }
+
+    // --- 15. Real-Time Tracker Detection & Reporting ---
+    const KNOWN_TRACKER_DOMAINS = [
+        'google-analytics.com', 'googletagmanager.com', 'doubleclick.net',
+        'googleadservices.com', 'googlesyndication.com', 'googletagservices.com',
+        '2mdn.net', 'admob.com', 'ogads-pa.clients6.google.com',
+        'facebook.net', 'connect.facebook.net', 'pixel.facebook.com',
+        'mc.yandex.ru', 'mc.yandex.com', 'an.yandex.ru', 'awaps.yandex.net',
+        'hotjar.com', 'hotjar.io', 'fullstory.com', 'logrocket.io', 'logrocket.com',
+        'mouseflow.com', 'crazyegg.com', 'smartlook.com', 'clarity.ms',
+        'criteo.com', 'criteo.net', 'scorecardresearch.com', 'comscore.com',
+        'adnxs.com', 'appnexus.com', 'rubiconproject.com', 'pubmatic.com',
+        'openx.net', 'casalemedia.com', 'smartadserver.com', 'adform.net',
+        'teads.tv', '3lift.com', 'sharethrough.com', 'taboola.com', 'outbrain.com',
+        'amazon-adsystem.com', 'adroll.com', 'quantserve.com',
+        'segment.io', 'segment.com', 'mixpanel.com', 'amplitude.com', 'posthog.com',
+        'heapanalytics.com', 'braze.com', 'appsflyer.com', 'adjust.com', 'branch.io',
+        'chartbeat.com', 'chartbeat.net', 'parsely.com', 'optimizely.com', 'abtasty.com',
+        'bat.bing.com', 'analytics.twitter.com', 'ads-twitter.com',
+        'top-fwz1.mail.ru', 'analytics.tiktok.com',
+        'newrelic.com', 'nr-data.net', 'bugsnag.com', 'browser-intake-datadoghq.com', 'sentry.io'
+    ];
+
+    function matchesTrackerDomain(host, domain) {
+        return host === domain || (host.length > domain.length && host.endsWith('.' + domain));
+    }
+
+    function checkAndReportTracker(rawUrl, source) {
+        if (!rawUrl || typeof rawUrl !== 'string') return false;
+        if (isCurrentDomainExcepted(ADBLOCK_DISABLED_DOMAINS)) return false;
+        try {
+            const base = (typeof window !== 'undefined' && window.location && window.location.href) || 'https://localhost/';
+            const parsed = new URL(rawUrl, base);
+            const host = (parsed.hostname || '').toLowerCase();
+            const path = (parsed.pathname || '').toLowerCase();
+            if ((/(^|\.)google\.[a-z.]+$/i.test(host) || rawUrl.charCodeAt(0) === 47) &&
+                (path.includes('/gen_204') || path.includes('/client_204'))) {
+                sendInternalIpc('trackerBlocked', { url: rawUrl, rule: source || 'Telemetry Intercept' });
+                return true;
+            }
+            if (/^play\.google\./i.test(host) && path.includes('/log')) {
+                sendInternalIpc('trackerBlocked', { url: rawUrl, rule: source || 'Telemetry Intercept' });
+                return true;
+            }
+            for (let i = 0; i < KNOWN_TRACKER_DOMAINS.length; i++) {
+                if (matchesTrackerDomain(host, KNOWN_TRACKER_DOMAINS[i])) {
+                    sendInternalIpc('trackerBlocked', {
+                        url: rawUrl,
+                        rule: source || 'Content Filter'
+                    });
+                    return true;
+                }
+            }
+        } catch (_) {}
+        return false;
+    }
+
+    // Capture element load failures (blocked by WebKit UserContentFilter)
+    if (typeof window !== 'undefined') {
+        window.addEventListener('error', function(event) {
+            const target = event && event.target;
+            if (target) {
+                const src = target.src || target.href;
+                if (src) {
+                    checkAndReportTracker(src, 'WebKit Content Filter');
+                }
+            }
+        }, true);
+    }
+
+    // Intercept navigator.sendBeacon
+    if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
+        const origSendBeacon = navigator.sendBeacon;
+        navigator.sendBeacon = registerNative(function(url, data) {
+            const isTracker = checkAndReportTracker(url, 'Beacon Telemetry');
+            if (isTracker) {
+                return true; // Intercepted and counted by Take Shield
+            }
+            return origSendBeacon.apply(this, arguments);
+        }, 'sendBeacon');
+    }
+
+    // Intercept XMLHttpRequest for telemetry endpoints
+    if (typeof window !== 'undefined' && window.XMLHttpRequest) {
+        const origOpen = window.XMLHttpRequest.prototype.open;
+        window.XMLHttpRequest.prototype.open = registerNative(function(method, url) {
+            if (url && typeof url === 'string' && (url.includes('gen_204') || url.includes('client_204'))) {
+                checkAndReportTracker(url, 'Telemetry Intercept');
+            }
+            return origOpen.apply(this, arguments);
+        }, 'open');
+    }
+
+    // --- 16. Cross-Origin Referrer Trimming ---
+    try {
+        if (typeof document !== 'undefined' && document.referrer) {
+            const currentOrigin = window.location.origin;
+            if (document.referrer && !document.referrer.startsWith(currentOrigin)) {
+                try {
+                    const parsed = new URL(document.referrer);
+                    const trimmedReferrer = parsed.origin + '/';
+                    Object.defineProperty(document, 'referrer', {
+                        get: registerNative(function() { return trimmedReferrer; }, 'get referrer'),
+                        configurable: true
+                    });
+                } catch (_) {}
+            }
+        }
+    } catch (_) {}
+
+    // --- 17. Mask window.webkit on standard web pages ---
+    try {
+        const isTakePage = (typeof window !== 'undefined' && window.location && window.location.protocol === 'take:');
+        if (!isTakePage && typeof window !== 'undefined') {
+            try {
+                delete window.webkit;
+                delete Window.prototype.webkit;
+            } catch (_) {}
+        }
+    } catch (_) {}
+

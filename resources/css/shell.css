@@ -1,0 +1,632 @@
+/* TakeWeb — Shell, Headerbar, Address Capsule, Tabs, Split View & App Mode */
+
+* {
+    font-family: "Inter", "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+window.take-browser-window,
+window.take-browser-window.background,
+window.take-browser-window > .background,
+window.take-browser-window > contents {
+    background-color: @take_bg_base;
+    background-image: none;
+    color: @take_text_primary;
+    font-family: "Inter", "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Standalone theme (default): crisp Inter font and TakeWeb colors. */
+window.take-browser-window.takeweb-standalone,
+window.take-browser-window.takeweb-standalone.background,
+window.take-browser-window.takeweb-standalone > .background,
+window.take-browser-window.takeweb-standalone > contents {
+    background-color: @take_bg_base;
+    background-image: none;
+    color: @take_text_primary;
+}
+
+/* System theme mode: let KDE/GNOME font and window backdrop inherit natively. */
+window.take-browser-window.takeweb-system-theme,
+window.take-browser-window.takeweb-system-theme.background,
+window.take-browser-window.takeweb-system-theme > .background,
+window.take-browser-window.takeweb-system-theme > contents {
+    font-family: inherit;
+}
+
+/* Tab Overview (AdwTabOverview) */
+.take-overview-overlay,
+.take-tab-overview,
+taboverview,
+taboverview scrolledwindow,
+taboverview .overview {
+    background-color: @take_bg_base;
+    background-image: none;
+    transition: background-color 200ms ease;
+}
+
+taboverview .overview {
+    transition: opacity 200ms ease;
+}
+
+tabthumbnail {
+    transition: transform 220ms cubic-bezier(0.25, 1, 0.5, 1), opacity 200ms ease;
+}
+
+toolbarview,
+toastoverlay {
+    background-color: @take_bg_base;
+}
+
+toolbarview undershoot.top,
+toolbarview undershoot.bottom {
+    background: none;
+    border: none;
+    box-shadow: none;
+}
+
+.take-letterbox-container {
+    background-color: @take_bg_base;
+}
+
+/* Headerbar */
+headerbar.take-headerbar {
+    background-color: @take_bg_header;
+    background-image: linear-gradient(to bottom, @take_bg_header_top, @take_bg_header);
+    box-shadow: none;
+    border: none;
+    border-bottom: none;
+    min-height: 50px;
+    padding: 0 8px;
+}
+
+window.take-browser-window.takeweb-system-theme headerbar.take-headerbar {
+    background-image: none;
+    background-color: transparent;
+}
+
+.take-nav-cluster {
+    margin-left: 4px;
+}
+
+.take-nav-button,
+menubutton.take-nav-button > button,
+menubutton.take-burger-button > button,
+menubutton.take-downloads-button > button {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    margin: 0 1px;
+    color: @take_text_secondary;
+    box-shadow: none;
+    -gtk-icon-size: 16px;
+    transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.take-nav-button image,
+menubutton.take-nav-button > button image,
+menubutton.take-burger-button > button image,
+menubutton.take-downloads-button > button image {
+    -gtk-icon-size: 16px;
+    min-width: 16px;
+    min-height: 16px;
+    padding: 0;
+    margin: 0;
+}
+
+.take-nav-button:hover,
+menubutton.take-nav-button > button:hover,
+menubutton.take-burger-button > button:hover,
+menubutton.take-downloads-button > button:hover {
+    background-color: @take_surface_hover_nav;
+    color: @take_text_primary;
+}
+
+.take-nav-button:active,
+.take-nav-button:checked,
+menubutton.take-nav-button > button:active,
+menubutton.take-nav-button > button:checked,
+menubutton.take-burger-button > button:active,
+menubutton.take-burger-button > button:checked,
+menubutton.take-downloads-button > button:active,
+menubutton.take-downloads-button > button:checked {
+    background-color: @take_surface_active;
+    color: @take_text_primary;
+}
+
+.take-nav-button:disabled,
+menubutton.take-nav-button > button:disabled,
+menubutton.take-burger-button > button:disabled,
+menubutton.take-downloads-button > button:disabled {
+    opacity: 0.32;
+    background: transparent;
+}
+
+/* Address Bar Capsule */
+.take-address-capsule {
+    background-color: @take_surface_capsule;
+    border: 1px solid @take_border_capsule;
+    border-radius: 11px;
+    padding: 0 4px 0 4px;
+    min-height: 34px;
+    min-width: 220px;
+    box-shadow: inset 0 1px 2px @take_shadow_capsule;
+    transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.take-address-capsule:hover {
+    background-color: @take_surface_capsule_hover;
+    border-color: @take_border_capsule_hover;
+}
+
+.take-address-capsule:focus-within {
+    background-color: @take_surface_capsule_focus;
+    border-color: @take_accent;
+    box-shadow: 0 0 0 3px @take_accent_focus_ring;
+}
+
+.take-address-capsule.take-capsule-attached {
+    background-color: @take_bg_capsule_attached;
+    border-color: @take_accent;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    border-bottom: none;
+    box-shadow: none;
+}
+
+/* Suppress GtkEntry native focus border/box-shadow inside capsule */
+.take-address-entry,
+.take-address-entry:focus,
+.take-address-entry:focus-within,
+.take-address-entry text,
+.take-address-entry text:focus,
+.take-address-entry text:focus-within,
+.take-omnibox-entry,
+.take-omnibox-entry text {
+    background: none;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    outline-width: 0;
+    color: @take_text_primary;
+    font-size: 13.5px;
+    font-weight: 500;
+    caret-color: @take_accent;
+    padding: 0 4px;
+    min-height: 30px;
+}
+
+.take-address-entry placeholder,
+.take-omnibox-entry placeholder {
+    color: @take_text_placeholder;
+    font-weight: 400;
+}
+
+.take-security-badge {
+    color: @take_ok;
+    -gtk-icon-size: 14px;
+}
+
+.take-security-badge.insecure {
+    color: @take_warn;
+}
+
+.take-security-badge.neutral {
+    color: @take_text_dim;
+}
+
+.take-capsule-button,
+menubutton.take-capsule-button > button {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 8px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    margin: 0;
+    color: @take_text_secondary;
+    -gtk-icon-size: 16px;
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+.take-capsule-button image,
+menubutton.take-capsule-button > button image {
+    -gtk-icon-size: 16px;
+    min-width: 16px;
+    min-height: 16px;
+    padding: 0;
+    margin: 0;
+}
+
+.take-capsule-button:hover,
+menubutton.take-capsule-button > button:hover {
+    background-color: @take_surface_capsule_btn_hover;
+    color: @take_text_primary;
+}
+
+.take-capsule-button.active,
+menubutton.take-capsule-button.active > button {
+    color: @take_bookmark_star;
+}
+
+.take-reader-button.active {
+    background-color: @take_reader_active_bg;
+    color: @take_reader_active_fg;
+}
+
+.take-reader-button.active:hover {
+    background-color: @take_reader_active_hover;
+}
+
+/* Unified styling for buttons & security indicator inside the capsule */
+.take-address-capsule button,
+.take-address-capsule menubutton,
+.take-address-capsule menubutton > button,
+headerbar .take-address-capsule button,
+headerbar .take-address-capsule menubutton > button,
+.take-security-button,
+menubutton.take-security-button,
+menubutton.take-security-button > button,
+.take-security-inner {
+    background: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+    padding: 2px 4px;
+    margin: 0;
+    min-width: 26px;
+    min-height: 26px;
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+.take-address-capsule button:hover,
+.take-address-capsule menubutton > button:hover,
+headerbar .take-address-capsule button:hover,
+headerbar .take-address-capsule menubutton > button:hover,
+.take-security-button:hover,
+menubutton.take-security-button > button:hover,
+.take-security-inner:hover {
+    background-color: @take_surface_hover_strong;
+    background-image: none;
+    box-shadow: none;
+    border-radius: 6px;
+}
+
+.take-address-capsule button:active,
+.take-address-capsule button:checked,
+.take-address-capsule menubutton > button:active,
+.take-address-capsule menubutton > button:checked,
+headerbar .take-address-capsule button:active,
+headerbar .take-address-capsule menubutton > button:active,
+.take-security-button:active,
+.take-security-button:checked,
+menubutton.take-security-button > button:active,
+menubutton.take-security-button > button:checked,
+.take-security-inner:active,
+.take-security-inner:checked {
+    background-color: @take_border_strong;
+    background-image: none;
+    box-shadow: none;
+    border-radius: 6px;
+}
+
+.take-security-button.insecure,
+menubutton.take-security-button.insecure > button {
+    color: @take_danger;
+}
+
+/* Profile badge pill */
+menubutton.take-profile-button > button {
+    background-color: @take_profile_bg;
+    border: 1px solid @take_profile_border;
+    color: @take_ok;
+    border-radius: 9px;
+    min-height: 30px;
+    padding: 0 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    box-shadow: none;
+    transition: background-color 160ms ease;
+}
+
+menubutton.take-profile-button > button:hover {
+    background-color: @take_profile_hover;
+}
+
+menubutton.take-profile-button.work > button {
+    background-color: @take_work_bg;
+    border-color: @take_work_border;
+    color: @take_work_fg;
+}
+
+menubutton.take-profile-button.work > button:hover {
+    background-color: @take_work_hover;
+}
+
+.take-profile-menu {
+    padding: 4px;
+    min-width: 260px;
+}
+
+.take-profile-choice {
+    padding: 8px 12px;
+    border-radius: 9px;
+}
+
+.take-profile-choice-title {
+    font-weight: 600;
+    font-size: 13.5px;
+}
+
+.take-profile-choice-subtitle {
+    color: @take_text_secondary;
+    font-size: 12px;
+}
+
+/* Tab bar (AdwTabBar) */
+tabbar.take-tab-bar,
+tabbar.take-tab-bar > revealer,
+tabbar.take-tab-bar > revealer > box {
+    background-color: @take_bg_header;
+    box-shadow: none;
+    border: none;
+    border-bottom: none;
+    border-top: none;
+    border-left: none;
+    border-right: none;
+    outline: none;
+    margin: 0;
+}
+
+tabbar.take-tab-bar > revealer > box {
+    border-bottom: none;
+    padding: 4px 8px 6px 8px;
+    min-height: 38px;
+    margin: 0;
+}
+
+toolbarview > .top-bar,
+toolbarview > top-bar {
+    background-color: @take_bg_header;
+    border: none;
+    border-bottom: none;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+}
+
+tabview,
+tabview > stack,
+tabview > stack > * {
+    background-color: @take_bg_tabview;
+}
+
+tabbar.take-tab-bar scrolledwindow,
+tabbar.take-tab-bar tabbox,
+tabbar.take-tab-bar tabboxchild {
+    background-color: transparent;
+    background: transparent;
+    border: none;
+    outline: none;
+    box-shadow: none;
+}
+
+tabbar.take-tab-bar tab {
+    background-color: transparent;
+    border: none;
+    outline: none;
+    box-shadow: none;
+    border-radius: 9px;
+    margin: 0 2px;
+    padding: 0 8px;
+    min-height: 34px;
+    min-width: 140px;
+    color: @take_text_secondary;
+    font-size: 13px;
+    font-weight: 500;
+    transition: background-color 160ms ease, color 160ms ease;
+}
+
+tabbar.take-tab-bar tab:hover {
+    background-color: @take_tab_bg_hover;
+    color: @take_text_primary;
+}
+
+tabbar.take-tab-bar tab:selected {
+    background-color: @take_tab_bg_selected;
+    border: none;
+    outline: none;
+    box-shadow: 0 1px 3px @take_tab_shadow;
+    color: @take_text_primary;
+    font-weight: 600;
+}
+
+tabbar.take-tab-bar tab button.close-button,
+tabbar.take-tab-bar tab button.close {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+    margin: 0;
+    color: @take_text_secondary;
+    opacity: 0.75;
+    -gtk-icon-size: 14px;
+    transition: opacity 140ms ease, background-color 140ms ease;
+}
+
+tabbar.take-tab-bar tab button.close-button image,
+tabbar.take-tab-bar tab button.close image {
+    -gtk-icon-size: 14px;
+    min-width: 14px;
+    min-height: 14px;
+    padding: 0;
+    margin: 0;
+}
+
+tabbar.take-tab-bar tab button.close-button:hover,
+tabbar.take-tab-bar tab button.close:hover {
+    opacity: 1;
+    background-color: @take_tab_close_hover;
+}
+
+tabbar.take-tab-bar .start-action,
+tabbar.take-tab-bar .end-action {
+    padding: 0 4px;
+}
+
+/* Web canvas & progress bar */
+.take-web-view {
+    background-color: #ffffff;
+}
+
+progressbar.take-progress {
+    background: transparent;
+}
+
+progressbar.take-progress trough {
+    background: transparent;
+    min-height: 3px;
+    border: none;
+}
+
+progressbar.take-progress progress {
+    background-image: linear-gradient(to right, @take_accent, @take_progress_end);
+    min-height: 3px;
+    border-radius: 0 2px 2px 0;
+    box-shadow: 0 0 8px @take_progress_glow;
+}
+
+/* Split View & Tab Picker */
+.take-view-paned {
+    background-color: @take_bg_tabview;
+    background-image: none;
+}
+
+.take-view-paned > separator {
+    min-width: 2px;
+    min-height: 2px;
+    background-color: @take_split_sep;
+    background-image: none;
+    border: none;
+    transition: background-color 150ms ease;
+}
+
+.take-view-paned > separator:hover {
+    background-color: @take_split_active;
+}
+
+.take-split-left-pane {
+    background-color: @take_bg_tabview;
+    border: 2px solid @take_split_border;
+    border-radius: 8px;
+}
+
+.take-split-box {
+    background-color: @take_split_bg;
+    border: 2px solid @take_split_border;
+    border-radius: 8px;
+}
+
+.take-split-active-pane {
+    border-color: @take_split_active;
+}
+
+.take-split-picker {
+    background-color: @take_split_picker_bg;
+    background-image: radial-gradient(circle at 50% 45%, @take_split_picker_center 0%, @take_split_picker_edge 75%);
+}
+
+.take-split-picker-title {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: @take_split_picker_title;
+    margin-bottom: 2px;
+}
+
+.take-split-search-entry {
+    min-height: 32px;
+    border-radius: 999px;
+    background-color: @take_split_entry_bg;
+    border: 1px solid @take_split_entry_border;
+    padding: 2px 12px;
+    font-size: 12.5px;
+    color: @take_text_primary;
+    box-shadow: none;
+}
+
+.take-split-search-entry:focus {
+    border-color: @take_accent;
+    box-shadow: 0 0 0 2px @take_find_focus_ring;
+}
+
+.take-split-tabs-card {
+    background-color: @take_split_card_bg;
+    border: 1px solid @take_border_subtle;
+    border-radius: 12px;
+    padding: 6px;
+    box-shadow: 0 8px 24px @take_split_shadow;
+}
+
+.take-split-tab-item {
+    border-radius: 8px;
+    padding: 7px 10px;
+    background: transparent;
+    border: none;
+    color: @take_split_tab_fg;
+}
+
+.take-split-tab-item:hover {
+    background-color: @take_surface_hover;
+}
+
+.take-split-tab-label {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: @take_split_tab_fg;
+}
+
+.take-split-floating-bar {
+    background-color: @take_bg_dock;
+    border: 1px solid @take_border_strong;
+    border-radius: 999px;
+    padding: 2px 4px;
+    box-shadow: 0 4px 12px @take_split_shadow;
+}
+
+.take-split-float-btn,
+.take-split-close-btn {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 2px;
+    border-radius: 999px;
+    color: @take_text_secondary;
+}
+
+.take-split-float-btn:hover {
+    color: @take_text_primary;
+    background-color: @take_surface_capsule_hover;
+}
+
+.take-split-close-btn:hover {
+    color: @take_danger;
+    background-color: @take_crash_bg;
+}
+
+/* PWA App Mode Window */
+.take-app-mode-window headerbar {
+    border-bottom: 1px solid @take_border_faint;
+}
+
+.take-app-mode-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: @take_text_primary;
+}

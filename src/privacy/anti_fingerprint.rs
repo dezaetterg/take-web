@@ -8,8 +8,17 @@
 use webkit6::{UserContentInjectedFrames, UserScript, UserScriptInjectionTime};
 
 /// Embedded stealth JavaScript payload that neutralizes fingerprinting vectors.
-pub const ANTI_FINGERPRINT_SCRIPT: &str =
-    include_str!("../../resources/scripts/anti_fingerprint.js");
+pub const ANTI_FINGERPRINT_SCRIPT: &str = concat!(
+    include_str!("../../resources/scripts/anti_fingerprint/00_core_stealth.js"),
+    include_str!("../../resources/scripts/anti_fingerprint/01_navigator_touch.js"),
+    include_str!("../../resources/scripts/anti_fingerprint/02_timezone_intl.js"),
+    include_str!("../../resources/scripts/anti_fingerprint/03_screen_media_telemetry.js"),
+    include_str!("../../resources/scripts/anti_fingerprint/04_fonts_rects.js"),
+    include_str!("../../resources/scripts/anti_fingerprint/05_canvas_webgl.js"),
+    include_str!("../../resources/scripts/anti_fingerprint/06_audio_hardware.js"),
+    include_str!("../../resources/scripts/anti_fingerprint/07_webrtc_network.js"),
+    include_str!("../../resources/scripts/anti_fingerprint/08_workers.js"),
+);
 
 /// Generates a 256-bit cryptographically secure random session secret from /dev/urandom.
 pub fn generate_session_secret() -> String {

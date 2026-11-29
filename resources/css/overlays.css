@@ -1,0 +1,397 @@
+/* TakeWeb — Overlays: Status Pill, Find Bar, Permission Bar, Banners, Overview Dock & Dialogs */
+
+/* Hovered Link Status Pill */
+.take-status-pill {
+    background-color: @take_status_bg;
+    color: @take_text_primary;
+    border: 1px solid @take_border_medium;
+    border-radius: 8px;
+    padding: 4px 10px;
+    margin: 0 0 8px 8px;
+    font-size: 12px;
+    box-shadow: 0 4px 14px @take_status_shadow;
+}
+
+/* Floating Find-in-page Bar */
+.take-find-bar {
+    background-color: @take_find_bg;
+    border: 1px solid @take_find_border;
+    border-radius: 9999px;
+    padding: 4px 6px 4px 12px;
+    box-shadow: 0 10px 30px @take_find_shadow, inset 0 1px 0 @take_find_inset_highlight;
+    transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.take-find-bar:focus-within {
+    border-color: @take_find_focus_border;
+    box-shadow: 0 10px 32px @take_find_shadow_focus, 0 0 0 2px @take_find_focus_ring;
+}
+
+.take-find-icon {
+    color: @take_find_icon;
+    margin-right: 2px;
+    -gtk-icon-size: 14px;
+}
+
+.take-find-entry,
+.take-find-entry:focus,
+.take-find-entry:focus-within,
+.take-find-entry text,
+.take-find-entry text:focus,
+.take-find-entry text:focus-within {
+    background: transparent;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    outline-width: 0;
+    color: @take_text_primary;
+    font-size: 13px;
+    font-weight: 500;
+    caret-color: @take_accent;
+    padding: 0 4px;
+    min-height: 28px;
+}
+
+.take-find-entry placeholder {
+    color: @take_find_placeholder;
+    font-weight: 400;
+}
+
+.take-find-counter {
+    font-size: 11px;
+    font-weight: 600;
+    color: @take_text_secondary;
+    padding: 0 6px 0 2px;
+}
+
+.take-find-btn {
+    border-radius: 9999px;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+    color: @take_text_secondary;
+    background: transparent;
+    border: none;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.take-find-btn:hover {
+    background-color: @take_find_btn_hover;
+    color: @take_text_primary;
+}
+
+.take-find-btn:active {
+    background-color: @take_find_btn_active;
+    color: @take_text_strong;
+}
+
+.take-find-close:hover {
+    background-color: @take_find_close_hover;
+    color: @take_find_close_fg;
+}
+
+/* Floating Site Permission Bar */
+.take-permission-bar {
+    background-color: @take_permission_bg;
+    border: 1px solid @take_permission_border;
+    border-radius: 12px;
+    padding: 8px 14px;
+    box-shadow: 0 12px 32px @take_popover_shadow;
+    margin-top: 8px;
+    margin-bottom: 4px;
+}
+
+.take-permission-icon {
+    color: @take_accent;
+    margin-right: 4px;
+}
+
+.take-permission-label {
+    font-size: 13px;
+    color: @take_text_primary;
+}
+
+.take-permission-check {
+    font-size: 12px;
+    color: @take_text_secondary;
+    margin-left: 8px;
+    margin-right: 6px;
+}
+
+.take-permission-allow-btn,
+.take-permission-deny-btn {
+    border-radius: 6px;
+    font-weight: 600;
+    padding: 4px 12px;
+}
+
+/* Banners */
+banner.take-crash-banner {
+    background-color: @take_crash_bg;
+    border: none;
+    color: @take_text_primary;
+}
+
+banner.take-crash-banner button {
+    background-color: @take_danger;
+    color: @take_text_on_accent;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 4px 14px;
+}
+
+banner.take-crash-banner button:hover {
+    background-color: @take_danger_hover;
+}
+
+.take-restore-banner,
+.take-compat-banner {
+    border: none;
+    color: @take_text_primary;
+    padding: 6px 12px;
+    min-height: 36px;
+}
+
+.take-restore-banner {
+    background-color: @take_restore_bg;
+}
+
+.take-restore-label,
+.take-compat-label {
+    font-weight: 700;
+    color: @take_text_primary;
+}
+
+.take-restore-confirm-btn {
+    background-color: @take_accent;
+    color: @take_text_on_accent;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 4px 14px;
+    border: none;
+}
+
+.take-restore-confirm-btn:hover {
+    background-color: @take_accent_hover;
+}
+
+.take-restore-dismiss-btn {
+    background-color: @take_surface_capsule_hover;
+    color: @take_text_primary;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 4px 12px;
+    border: 1px solid @take_border_medium;
+}
+
+.take-restore-dismiss-btn:hover {
+    background-color: @take_find_btn_active;
+}
+
+.take-compat-banner {
+    background-color: @take_compat_bg;
+}
+
+.take-compat-confirm-btn {
+    background-color: @take_warn;
+    color: @take_compat_btn_fg;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 4px 14px;
+    border: none;
+}
+
+.take-compat-confirm-btn:hover {
+    background-color: @take_warn_hover;
+}
+
+/* Tab Overview Floating Action Dock */
+.take-overview-dock,
+box.take-overview-dock.linked {
+    background-color: @take_bg_dock;
+    border: 1px solid @take_border_strong;
+    border-radius: 9999px;
+    padding: 4px;
+    box-shadow: 0 16px 36px @take_popover_shadow, inset 0 1px 0 @take_dock_inset;
+}
+
+.take-dock-btn,
+.take-overview-dock button.take-dock-btn,
+.take-overview-dock.linked > button.take-dock-btn {
+    border-radius: 9999px;
+    padding: 6px 18px;
+    font-size: 13px;
+    font-weight: 500;
+    color: @take_dock_btn_fg;
+    background: transparent;
+    background-color: transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+    transition: all 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.take-dock-btn image,
+.take-overview-dock button.take-dock-btn image {
+    -gtk-icon-size: 16px;
+    min-width: 16px;
+    min-height: 16px;
+    margin-right: 2px;
+}
+
+.take-dock-btn:hover,
+.take-overview-dock button.take-dock-btn:hover,
+.take-overview-dock.linked > button.take-dock-btn:hover {
+    color: @take_text_primary;
+    background-color: @take_dock_btn_hover;
+}
+
+.take-dock-btn.take-dock-active,
+.take-overview-dock button.take-dock-btn.take-dock-active,
+.take-overview-dock.linked > button.take-dock-btn.take-dock-active {
+    color: @take_text_primary;
+    background-color: @take_dock_active_bg;
+    border: 1px solid @take_dock_active_border;
+    box-shadow: 0 4px 12px @take_dock_active_shadow;
+    font-weight: 600;
+}
+
+.take-dock-close-private {
+    background-color: @take_dock_private_bg;
+    color: @take_danger_light;
+    border: 1px solid @take_dock_private_border;
+}
+
+.take-dock-close-private:hover {
+    background-color: @take_dock_private_hover_bg;
+    border-color: @take_dock_private_hover_border;
+    box-shadow: 0 4px 14px @take_dock_private_shadow;
+}
+
+/* Dialogs & Sheets */
+dialog,
+dialog sheet,
+dialog sheet.background,
+dialog .dialog-contents,
+dialog .body-scrolled-window,
+dialog .message-area,
+dialog .response-area,
+dialog.take-password-dialog sheet.background,
+dialog.take-password-dialog .response-area {
+    background-color: @take_dialog_bg;
+    color: @take_dialog_fg;
+}
+
+dialog sheet.background {
+    background-color: @take_dialog_bg;
+    border: 1px solid @take_dialog_border;
+    border-radius: 16px;
+    box-shadow: 0 16px 48px @take_dialog_shadow, 0 2px 8px @take_reading_shadow;
+}
+
+dialog label,
+dialog .heading-bin label,
+dialog label.title-2,
+dialog label.title-4,
+dialog label.body {
+    color: @take_dialog_fg;
+}
+
+dialog entry,
+dialog passwordentry {
+    background-color: @take_dialog_entry_bg;
+    border: 1px solid @take_border_medium;
+    border-radius: 10px;
+    color: @take_dialog_fg;
+    min-height: 38px;
+    padding: 0 10px;
+}
+
+dialog entry text,
+dialog passwordentry text {
+    color: @take_dialog_fg;
+}
+
+dialog entry placeholder,
+dialog passwordentry placeholder {
+    color: @take_text_placeholder;
+}
+
+dialog .response-area {
+    background-color: @take_dialog_bg;
+    border-top: 1px solid @take_border_subtle;
+    padding: 8px 12px 12px 12px;
+}
+
+dialog .response-area button.text-button {
+    background-color: @take_dialog_btn_bg;
+    border: 1px solid @take_border_subtle;
+    border-radius: 10px;
+    color: @take_dialog_fg;
+    font-weight: 500;
+    min-height: 38px;
+    padding: 0 16px;
+    margin: 3px 0;
+    box-shadow: none;
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+dialog .response-area button.text-button:hover {
+    background-color: @take_dialog_btn_hover;
+    color: @take_text_strong;
+}
+
+dialog .response-area button.text-button:active {
+    background-color: @take_dialog_btn_active;
+    color: @take_text_strong;
+}
+
+dialog .response-area button.suggested-action,
+dialog button.suggested-action,
+alertdialog .response-area button.suggested-action,
+alertdialog button.suggested-action,
+.take-password-dialog button.suggested-action,
+.take-password-dialog .response-area button.suggested-action {
+    background-color: @take_dialog_suggested_bg;
+    border: 1px solid @take_dialog_suggested_border;
+    border-radius: 10px;
+    color: @take_dialog_suggested_fg;
+    font-weight: 600;
+    box-shadow: 0 1px 3px @take_reading_shadow;
+}
+
+dialog .response-area button.suggested-action:hover,
+dialog button.suggested-action:hover,
+alertdialog .response-area button.suggested-action:hover,
+alertdialog button.suggested-action:hover,
+.take-password-dialog button.suggested-action:hover,
+.take-password-dialog .response-area button.suggested-action:hover {
+    background-color: @take_dialog_suggested_hover;
+    border-color: @take_border_capsule_hover;
+    color: @take_text_strong;
+}
+
+dialog .response-area button.suggested-action:active,
+dialog button.suggested-action:active,
+alertdialog .response-area button.suggested-action:active,
+alertdialog button.suggested-action:active,
+.take-password-dialog button.suggested-action:active,
+.take-password-dialog .response-area button.suggested-action:active {
+    background-color: @take_dialog_suggested_active;
+    border-color: @take_border_capsule_hover;
+    color: @take_text_strong;
+}
+
+dialog .response-area button.destructive-action {
+    background-color: @take_dialog_destructive_bg;
+    border: 1px solid @take_dialog_destructive_bg;
+    border-radius: 10px;
+    color: @take_text_on_accent;
+    font-weight: 600;
+}
+
+dialog .response-area button.destructive-action:hover {
+    background-color: @take_dialog_destructive_hover;
+    border-color: @take_dialog_destructive_hover;
+    color: @take_text_on_accent;
+}

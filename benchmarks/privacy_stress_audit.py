@@ -21,6 +21,7 @@ Tests cover:
 
 import os
 import sys
+import glob
 import json
 import time
 
@@ -34,7 +35,18 @@ except ImportError as e:
     sys.exit(1)
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPT_PATH = os.path.join(ROOT_DIR, "resources", "scripts", "anti_fingerprint.js")
+SCRIPT_DIR = os.path.join(ROOT_DIR, "resources", "scripts", "anti_fingerprint")
+
+
+def load_anti_fingerprint_script():
+    parts = sorted(glob.glob(os.path.join(SCRIPT_DIR, "*.js")))
+    if not parts:
+        raise FileNotFoundError(f"No script modules found in {SCRIPT_DIR}")
+    chunks = []
+    for path in parts:
+        with open(path, 'r', encoding='utf-8') as f:
+            chunks.append(f.read())
+    return "".join(chunks)
 
 AUDIT_HTML = """<!DOCTYPE html>
 <html>
@@ -362,12 +374,11 @@ async function runAllStressTests() {
 """
 
 def run_audit(strict_mode=False):
-    if not os.path.exists(SCRIPT_PATH):
-        print(f"Error: Script not found at {SCRIPT_PATH}", file=sys.stderr)
+    try:
+        js_raw = load_anti_fingerprint_script()
+    except OSError as e:
+        print(f"Error loading anti_fingerprint modules: {e}", file=sys.stderr)
         return None
-
-    with open(SCRIPT_PATH, 'r', encoding='utf-8') as f:
-        js_raw = f.read()
 
     secret = "f0e1d2c3b4a59687f0e1d2c3b4a59687f0e1d2c3b4a59687f0e1d2c3b4a59687"
     script = js_raw.replace("/*__TAKE_SESSION_SECRET__*/", secret)

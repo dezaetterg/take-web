@@ -10,6 +10,7 @@ Tests:
 6. Live website load test on 4 real external web properties.
 """
 
+import glob
 import os
 import sys
 import json
@@ -25,7 +26,18 @@ except ImportError as e:
     sys.exit(1)
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPT_PATH = os.path.join(ROOT_DIR, "resources", "scripts", "anti_fingerprint.js")
+SCRIPT_DIR = os.path.join(ROOT_DIR, "resources", "scripts", "anti_fingerprint")
+
+
+def load_anti_fingerprint_script():
+    parts = sorted(glob.glob(os.path.join(SCRIPT_DIR, "*.js")))
+    if not parts:
+        raise FileNotFoundError(f"No anti-fingerprint modules found in {SCRIPT_DIR}")
+    chunks = []
+    for part in parts:
+        with open(part, "r", encoding="utf-8") as f:
+            chunks.append(f.read())
+    return "".join(chunks)
 
 COMPREHENSIVE_HTML = """<!DOCTYPE html>
 <html>
@@ -288,8 +300,7 @@ async function runAllTests() {
 """
 
 def build_user_script():
-    with open(SCRIPT_PATH, 'r', encoding='utf-8') as f:
-        js_raw = f.read()
+    js_raw = load_anti_fingerprint_script()
 
     secret = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
     script = js_raw.replace("/*__TAKE_SESSION_SECRET__*/", secret)
