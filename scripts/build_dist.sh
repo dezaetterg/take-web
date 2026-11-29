@@ -3,42 +3,45 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist"
-VERSION="0.1.2"
-APP_NAME="takeweb"
-BIN_SRC="${ROOT_DIR}/target/release/takeweb"
-
-if [ ! -f "${BIN_SRC}" ]; then
-    echo "Error: ${BIN_SRC} does not exist. Run 'cargo build --release' first." >&2
+VERSION="$(grep -m1 '^version = ' "${ROOT_DIR}/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/')"
+if [ -z "${VERSION}" ]; then
+    echo "Error: could not read version from ${ROOT_DIR}/Cargo.toml." >&2
     exit 1
 fi
 
-echo "=== Packaging TakeWeb v${VERSION} for multiple distributions ==="
+BIN_SRC="${ROOT_DIR}/target/release/takeweb"
+EXT_SRC="${ROOT_DIR}/target/release/libtakeweb_web_extension.so"
+
+if [ ! -f "${BIN_SRC}" ] || [ ! -f "${EXT_SRC}" ]; then
+    echo "Error: missing release artifacts (${BIN_SRC} or ${EXT_SRC})." >&2
+    echo "Run 'cargo build --release --workspace' first." >&2
+    exit 1
+fi
+
+echo "=== Packaging TakeWeb v${VERSION} for Linux distributions ==="
 rm -rf "${DIST_DIR}"
 mkdir -p "${DIST_DIR}"
-
-# Update ~/.local/bin/takeweb for local testing and desktop entry execution
-mkdir -p "${HOME}/.local/bin"
-install -m 755 "${BIN_SRC}" "${HOME}/.local/bin/takeweb"
-echo "-> Updated ${HOME}/.local/bin/takeweb"
 
 # ---------------------------------------------------------------------------
 # 1. Debian / Ubuntu package (.deb)
 # ---------------------------------------------------------------------------
-echo "-> Building Debian package (.deb)..."
-DEB_DIR=$(mktemp -d /tmp/takeweb-deb-XXXXXX)
-mkdir -p "${DEB_DIR}/DEBIAN"
-mkdir -p "${DEB_DIR}/usr/bin"
-mkdir -p "${DEB_DIR}/usr/share/applications"
-mkdir -p "${DEB_DIR}/usr/share/pixmaps"
+if command -v dpkg-deb >/dev/null 2>&1; then
+    echo "-> Building Debian package (.deb)..."
+    DEB_DIR=$(mktemp -d /tmp/takeweb-deb-XXXXXX)
+    mkdir -p "${DEB_DIR}/DEBIAN"
+    mkdir -p "${DEB_DIR}/usr/bin"
+    mkdir -p "${DEB_DIR}/usr/lib/takeweb/extensions"
+    mkdir -p "${DEB_DIR}/usr/share/applications"
+    mkdir -p "${DEB_DIR}/usr/share/pixmaps"
+    mkdir -p "${DEB_DIR}/usr/share/icons/hicolor/scalable/apps"
 
-# Control file
-cat <<EOF > "${DEB_DIR}/DEBIAN/control"
+    cat <<EOF > "${DEB_DIR}/DEBIAN/control"
 Package: takeweb
 Version: ${VERSION}
 Section: web
 Priority: optional
 Architecture: amd64
-Depends: libgtk-4-1 (>= 4.12.0), libadwaita-1-0 (>= 1.5.0), libwebkitgtk-6.0-4 (>= 2.52.0), libsoup-3.0-0, libsqlite3-0
+Depends: libgtk-4-1 (>= 4.12.0), libadwaita-1-0 (>= 1.5.0), libwebkitgtk-6.0-4 (>= 2.52.0), libsoup-3.0-0, libsqlite3-0, bubblewrap
 Maintainer: TakeWeb <dezaetterg@users.noreply.github.com>
 Description: TakeWeb - Privacy-first, zero-cloud lightweight web browser
  TakeWeb is a modern Linux browser built with Rust, GTK4, Libadwaita, and WebKitGTK.
@@ -46,123 +49,42 @@ Description: TakeWeb - Privacy-first, zero-cloud lightweight web browser
  customizable search & start page, and tab management.
 EOF
 
-install -m 755 "${BIN_SRC}" "${DEB_DIR}/usr/bin/takeweb"
+    install -m 755 "${BIN_SRC}" "${DEB_DIR}/usr/bin/takeweb"
+    install -m 755 "${EXT_SRC}" "${DEB_DIR}/usr/lib/takeweb/extensions/libtakeweb_web_extension.so"
+    install -m 644 "${ROOT_DIR}/takeweb.desktop" "${DEB_DIR}/usr/share/applications/io.github.dezaetterg.TakeWeb.desktop"
 
-# System desktop file
-cat <<EOF > "${DEB_DIR}/usr/share/applications/io.github.dezaetterg.TakeWeb.desktop"
-[Desktop Entry]
-Name=Take Web
-GenericName=Web Browser
-GenericName[ru]=Веб-браузер
-Comment=Privacy-first, zero-cloud web browser
-Comment[ru]=Конфиденциальный браузер без облачной телеметрии
-Exec=takeweb %U
-Icon=takeweb
-Terminal=false
-Type=Application
-Categories=Network;WebBrowser;
-MimeType=text/html;text/xml;application/xhtml_xml;x-scheme-handler/http;x-scheme-handler/https;
-StartupNotify=true
-StartupWMClass=takeweb
-EOF
+    for size in 16 22 24 32 48 64 96 128 256 512; do
+        icon_src="${ROOT_DIR}/resources/icons/takeweb_${size}.png"
+        if [ -f "${icon_src}" ]; then
+            icon_dest="${DEB_DIR}/usr/share/icons/hicolor/${size}x${size}/apps"
+            mkdir -p "${icon_dest}"
+            install -m 644 "${icon_src}" "${icon_dest}/takeweb.png"
+        fi
+    done
+    install -m 644 "${ROOT_DIR}/resources/icons/takeweb.svg" "${DEB_DIR}/usr/share/icons/hicolor/scalable/apps/takeweb.svg"
+    install -m 644 "${ROOT_DIR}/resources/icons/takeweb_128.png" "${DEB_DIR}/usr/share/pixmaps/takeweb.png"
 
-# Icons
-for size in 16 22 24 32 48 64 96 128 256 512; do
-    icon_src="${ROOT_DIR}/resources/icons/takeweb_${size}.png"
-    if [ -f "${icon_src}" ]; then
-        icon_dest="${DEB_DIR}/usr/share/icons/hicolor/${size}x${size}/apps"
-        mkdir -p "${icon_dest}"
-        install -m 644 "${icon_src}" "${icon_dest}/takeweb.png"
-    fi
-done
-install -m 644 "${ROOT_DIR}/resources/icons/takeweb_128.png" "${DEB_DIR}/usr/share/pixmaps/takeweb.png"
-
-# TakeWeb built-in symbolic icon theme (ensures identical GNOME-style icons across all DE/WM)
-mkdir -p "${DEB_DIR}/usr/share/takeweb/icons" "${DEB_DIR}/usr/share/icons"
-cp -rf "${ROOT_DIR}/resources/icons/TakeWeb" "${DEB_DIR}/usr/share/takeweb/icons/"
-cp -rf "${ROOT_DIR}/resources/icons/TakeWeb" "${DEB_DIR}/usr/share/icons/"
-
-dpkg-deb --build --root-owner-group "${DEB_DIR}" "${DIST_DIR}/takeweb_${VERSION}_amd64.deb"
-rm -rf "${DEB_DIR}"
-echo "   Created: dist/takeweb_${VERSION}_amd64.deb"
-
-# ---------------------------------------------------------------------------
-# 2. Universal Linux AppImage (.AppImage)
-# ---------------------------------------------------------------------------
-echo "-> Building AppImage..."
-APPDIR=$(mktemp -d /tmp/takeweb-appdir-XXXXXX)
-mkdir -p "${APPDIR}/usr/bin"
-mkdir -p "${APPDIR}/usr/share/applications"
-mkdir -p "${APPDIR}/usr/share/icons/hicolor/scalable/apps"
-mkdir -p "${APPDIR}/usr/share/icons/hicolor/128x128/apps"
-
-install -m 755 "${BIN_SRC}" "${APPDIR}/usr/bin/takeweb"
-install -m 644 "${ROOT_DIR}/resources/icons/takeweb.svg" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/takeweb.svg"
-install -m 644 "${ROOT_DIR}/resources/icons/takeweb_128.png" "${APPDIR}/usr/share/icons/hicolor/128x128/apps/takeweb.png"
-install -m 644 "${ROOT_DIR}/resources/icons/takeweb_128.png" "${APPDIR}/takeweb.png"
-install -m 644 "${ROOT_DIR}/resources/icons/takeweb.svg" "${APPDIR}/.DirIcon"
-
-# TakeWeb built-in symbolic icon theme (ensures identical GNOME-style icons across all DE/WM)
-mkdir -p "${APPDIR}/usr/share/takeweb/icons" "${APPDIR}/usr/share/icons"
-cp -rf "${ROOT_DIR}/resources/icons/TakeWeb" "${APPDIR}/usr/share/takeweb/icons/"
-cp -rf "${ROOT_DIR}/resources/icons/TakeWeb" "${APPDIR}/usr/share/icons/"
-
-cat <<EOF > "${APPDIR}/takeweb.desktop"
-[Desktop Entry]
-Name=Take Web
-GenericName=Web Browser
-GenericName[ru]=Веб-браузер
-Comment=Privacy-first, zero-cloud web browser
-Comment[ru]=Конфиденциальный браузер без облачной телеметрии
-Exec=takeweb %U
-Icon=takeweb
-Terminal=false
-Type=Application
-Categories=Network;WebBrowser;
-MimeType=text/html;text/xml;application/xhtml_xml;x-scheme-handler/http;x-scheme-handler/https;
-StartupNotify=true
-StartupWMClass=takeweb
-EOF
-
-# AppRun launcher script
-cat <<'EOF' > "${APPDIR}/AppRun"
-#!/bin/sh
-SELF=$(readlink -f "$0")
-HERE=${SELF%/*}
-export PATH="${HERE}/usr/bin:${PATH}"
-export XDG_DATA_DIRS="${HERE}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-exec "${HERE}/usr/bin/takeweb" "$@"
-EOF
-chmod +x "${APPDIR}/AppRun"
-
-APPIMAGETOOL="${HOME}/.local/bin/appimagetool"
-if [ ! -x "${APPIMAGETOOL}" ]; then
-    APPIMAGETOOL="$(which appimagetool 2>/dev/null || true)"
-fi
-
-if [ -n "${APPIMAGETOOL}" ] && [ -x "${APPIMAGETOOL}" ]; then
-    ARCH=x86_64 "${APPIMAGETOOL}" --appimage-extract-and-run "${APPDIR}" "${DIST_DIR}/TakeWeb-${VERSION}-x86_64.AppImage" 2>&1 | tail -n 5 || \
-    ARCH=x86_64 "${APPIMAGETOOL}" "${APPDIR}" "${DIST_DIR}/TakeWeb-${VERSION}-x86_64.AppImage"
-    echo "   Created: dist/TakeWeb-${VERSION}-x86_64.AppImage"
+    dpkg-deb --build --root-owner-group "${DEB_DIR}" "${DIST_DIR}/takeweb_${VERSION}_amd64.deb"
+    rm -rf "${DEB_DIR}"
+    echo "   Created: dist/takeweb_${VERSION}_amd64.deb"
 else
-    echo "   Warning: appimagetool not found, skipping AppImage."
+    echo "   Warning: dpkg-deb not found, skipping .deb package."
 fi
-rm -rf "${APPDIR}"
 
 # ---------------------------------------------------------------------------
-# 3. Universal Portable tar.gz Bundle
+# 2. Universal Portable tar.gz Bundle
 # ---------------------------------------------------------------------------
 echo "-> Building Portable tar.gz bundle..."
 PORTABLE_DIR=$(mktemp -d /tmp/takeweb-portable-XXXXXX)
 PKG_NAME="takeweb-${VERSION}-linux-x86_64"
 TARGET_DIR="${PORTABLE_DIR}/${PKG_NAME}"
-mkdir -p "${TARGET_DIR}/bin"
+mkdir -p "${TARGET_DIR}/bin/extensions"
 mkdir -p "${TARGET_DIR}/share/applications"
-mkdir -p "${TARGET_DIR}/share/icons/hicolor"
+mkdir -p "${TARGET_DIR}/share/icons/hicolor/scalable/apps"
 
 install -m 755 "${BIN_SRC}" "${TARGET_DIR}/bin/takeweb"
+install -m 755 "${EXT_SRC}" "${TARGET_DIR}/bin/extensions/libtakeweb_web_extension.so"
 install -m 644 "${ROOT_DIR}/takeweb.desktop" "${TARGET_DIR}/share/applications/takeweb.desktop"
-install -m 755 "${ROOT_DIR}/install.sh" "${TARGET_DIR}/install.sh"
 install -m 755 "${ROOT_DIR}/uninstall.sh" "${TARGET_DIR}/uninstall.sh"
 
 for size in 16 22 24 32 48 64 96 128 256 512; do
@@ -173,13 +95,48 @@ for size in 16 22 24 32 48 64 96 128 256 512; do
         install -m 644 "${icon_src}" "${dest}/takeweb.png"
     fi
 done
-mkdir -p "${TARGET_DIR}/share/icons/hicolor/scalable/apps"
 install -m 644 "${ROOT_DIR}/resources/icons/takeweb.svg" "${TARGET_DIR}/share/icons/hicolor/scalable/apps/takeweb.svg"
 
-# TakeWeb built-in symbolic icon theme
-mkdir -p "${TARGET_DIR}/share/takeweb/icons" "${TARGET_DIR}/share/icons"
-cp -rf "${ROOT_DIR}/resources/icons/TakeWeb" "${TARGET_DIR}/share/takeweb/icons/"
-cp -rf "${ROOT_DIR}/resources/icons/TakeWeb" "${TARGET_DIR}/share/icons/"
+cat <<'EOF' > "${TARGET_DIR}/install.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+
+BUNDLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+INSTALL_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+DESKTOP_DIR="${DATA_DIR}/applications"
+ICON_DIR="${DATA_DIR}/icons/hicolor"
+EXT_DIR="${DATA_DIR}/takeweb/extensions"
+
+mkdir -p "${INSTALL_DIR}" "${DESKTOP_DIR}" "${EXT_DIR}" "${ICON_DIR}/scalable/apps"
+
+install -m 755 "${BUNDLE_DIR}/bin/takeweb" "${INSTALL_DIR}/takeweb"
+install -m 755 "${BUNDLE_DIR}/bin/extensions/libtakeweb_web_extension.so" "${EXT_DIR}/libtakeweb_web_extension.so"
+
+for size in 16 22 24 32 48 64 96 128 256 512; do
+    icon_src="${BUNDLE_DIR}/share/icons/hicolor/${size}x${size}/apps/takeweb.png"
+    if [ -f "${icon_src}" ]; then
+        mkdir -p "${ICON_DIR}/${size}x${size}/apps"
+        install -m 644 "${icon_src}" "${ICON_DIR}/${size}x${size}/apps/takeweb.png"
+        install -m 644 "${icon_src}" "${ICON_DIR}/${size}x${size}/apps/io.github.dezaetterg.TakeWeb.png"
+    fi
+done
+install -m 644 "${BUNDLE_DIR}/share/icons/hicolor/scalable/apps/takeweb.svg" "${ICON_DIR}/scalable/apps/takeweb.svg"
+install -m 644 "${BUNDLE_DIR}/share/icons/hicolor/scalable/apps/takeweb.svg" "${ICON_DIR}/scalable/apps/io.github.dezaetterg.TakeWeb.svg"
+
+sed "s|^Exec=takeweb|Exec=${INSTALL_DIR}/takeweb|g" "${BUNDLE_DIR}/share/applications/takeweb.desktop" > "${DESKTOP_DIR}/takeweb.desktop"
+cp -f "${DESKTOP_DIR}/takeweb.desktop" "${DESKTOP_DIR}/io.github.dezaetterg.TakeWeb.desktop"
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "${DESKTOP_DIR}" 2>/dev/null || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "${ICON_DIR}" 2>/dev/null || true
+fi
+
+echo "TakeWeb installed to ${INSTALL_DIR}/takeweb"
+EOF
+chmod +x "${TARGET_DIR}/install.sh"
 
 cat <<EOF > "${TARGET_DIR}/README.txt"
 TakeWeb v${VERSION} Portable Linux Bundle
@@ -199,6 +156,7 @@ System Requirements:
   - GTK4 (>= 4.12)
   - Libadwaita (>= 1.5)
   - WebKitGTK (webkitgtk-6.0, >= 2.52)
+  - libsoup3, sqlite, bubblewrap
 EOF
 
 tar -czf "${DIST_DIR}/${PKG_NAME}.tar.gz" -C "${PORTABLE_DIR}" "${PKG_NAME}"
@@ -206,7 +164,7 @@ rm -rf "${PORTABLE_DIR}"
 echo "   Created: dist/${PKG_NAME}.tar.gz"
 
 # ---------------------------------------------------------------------------
-# 4. Arch Linux PKGBUILD & Package
+# 3. Arch Linux PKGBUILD & Package
 # ---------------------------------------------------------------------------
 echo "-> Creating Arch Linux PKGBUILD..."
 mkdir -p "${DIST_DIR}/arch"
@@ -219,7 +177,7 @@ pkgdesc="Privacy-first, zero-cloud lightweight web browser"
 arch=('x86_64')
 url="https://github.com/dezaetterg/take-web"
 license=('GPL3')
-depends=('gtk4' 'libadwaita' 'webkitgtk-6.0' 'libsoup3' 'sqlite')
+depends=('gtk4' 'libadwaita' 'webkitgtk-6.0' 'libsoup3' 'sqlite' 'bubblewrap')
 provides=('takeweb')
 conflicts=('takeweb')
 source=("${PKG_NAME}.tar.gz::file://\${startdir}/../${PKG_NAME}.tar.gz")
@@ -228,8 +186,9 @@ sha256sums=('SKIP')
 package() {
     cd "\${srcdir}/${PKG_NAME}"
     install -Dm755 "bin/takeweb" "\${pkgdir}/usr/bin/takeweb"
+    install -Dm755 "bin/extensions/libtakeweb_web_extension.so" "\${pkgdir}/usr/lib/takeweb/extensions/libtakeweb_web_extension.so"
     install -Dm644 "share/applications/takeweb.desktop" "\${pkgdir}/usr/share/applications/io.github.dezaetterg.TakeWeb.desktop"
-    
+
     for size in 16 22 24 32 48 64 96 128 256 512; do
         if [ -f "share/icons/hicolor/\${size}x\${size}/apps/takeweb.png" ]; then
             install -Dm644 "share/icons/hicolor/\${size}x\${size}/apps/takeweb.png" \\
@@ -243,7 +202,7 @@ EOF
 echo "   Created: dist/arch/PKGBUILD"
 
 # ---------------------------------------------------------------------------
-# 5. RPM Spec (Fedora / RHEL / openSUSE)
+# 4. RPM Spec (Fedora / RHEL / openSUSE)
 # ---------------------------------------------------------------------------
 echo "-> Creating RPM spec..."
 mkdir -p "${DIST_DIR}/rpm"
@@ -260,6 +219,7 @@ Requires:       libadwaita >= 1.5
 Requires:       webkitgtk6.0 >= 2.52
 Requires:       libsoup3
 Requires:       sqlite
+Requires:       bubblewrap
 
 %description
 TakeWeb is a modern Linux browser built with Rust, GTK4, Libadwaita, and WebKitGTK.
@@ -268,48 +228,48 @@ customizable search & start page, and vertical tab management.
 
 %install
 mkdir -p %{buildroot}%{_bindir}
+mkdir -p %{buildroot}/usr/lib/takeweb/extensions
 mkdir -p %{buildroot}%{_datadir}/applications
 mkdir -p %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 
 install -m 755 bin/takeweb %{buildroot}%{_bindir}/takeweb
+install -m 755 bin/extensions/libtakeweb_web_extension.so %{buildroot}/usr/lib/takeweb/extensions/libtakeweb_web_extension.so
 install -m 644 share/applications/takeweb.desktop %{buildroot}%{_datadir}/applications/io.github.dezaetterg.TakeWeb.desktop
 install -m 644 share/icons/hicolor/scalable/apps/takeweb.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/takeweb.svg
 
 %files
 %{_bindir}/takeweb
+/usr/lib/takeweb/extensions/libtakeweb_web_extension.so
 %{_datadir}/applications/io.github.dezaetterg.TakeWeb.desktop
 %{_datadir}/icons/hicolor/*/apps/takeweb.*
 
 %changelog
 * Sun Nov 08 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.1.2-1
 - Release 0.1.2: PSON crash fix, TLS X25519 speedup, safe tab discarding with session state & form guard, install.sh rustup check, site exceptions, Ctrl+Zoom, and GitHub update checker
-* Thu Nov 05 2026 TakeWeb Team <contact@takeweb.org> - 0.1.1-1
+* Thu Nov 05 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.1.1-1
 - Release 0.1.1: memory optimizations, mimalloc, lazy tab loading, true tab discarding
-* Wed Nov 04 2026 TakeWeb Team <contact@takeweb.org> - 0.1.0-1
+* Wed Nov 04 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.1.0-1
 - Release 0.1.0
 EOF
 echo "   Created: dist/rpm/takeweb.spec"
 
 # ---------------------------------------------------------------------------
-# 6. SHA256 Checksums & Documentation
+# 5. SHA256 Checksums & Documentation
 # ---------------------------------------------------------------------------
 cd "${DIST_DIR}"
-sha256sum *.deb *.AppImage *.tar.gz 2>/dev/null > SHA256SUMS || sha256sum *.* 2>/dev/null > SHA256SUMS || true
+shopt -s nullglob
+archives=( *.deb *.tar.gz )
+shopt -u nullglob
+if [ ${#archives[@]} -gt 0 ]; then
+    sha256sum "${archives[@]}" > SHA256SUMS
+fi
 
 cat <<EOF > "${DIST_DIR}/README.md"
 # TakeWeb Release Packages (v${VERSION})
 
-Ready-to-use packages for various Linux distributions:
+Ready-to-use packages for Linux distributions:
 
-### 1. Universal AppImage (Runs on all distributions)
-- **File**: \`TakeWeb-${VERSION}-x86_64.AppImage\`
-- **Run**:
-  \`\`\`bash
-  chmod +x TakeWeb-${VERSION}-x86_64.AppImage
-  ./TakeWeb-${VERSION}-x86_64.AppImage
-  \`\`\`
-
-### 2. Debian / Ubuntu / Mint / Pop!_OS (.deb)
+### 1. Debian / Ubuntu / Mint / Pop!_OS (.deb)
 - **File**: \`takeweb_${VERSION}_amd64.deb\`
 - **Install**:
   \`\`\`bash
@@ -321,19 +281,19 @@ Ready-to-use packages for various Linux distributions:
   sudo apt-get install -f
   \`\`\`
 
-### 3. Portable Tarball (Any Linux distro, no root required)
-- **File**: \`takeweb-${VERSION}-linux-x86_64.tar.gz\`
+### 2. Portable Tarball (Any Linux distro with GTK4 + WebKitGTK 6.0, no root required)
+- **File**: \`${PKG_NAME}.tar.gz\`
 - **Usage**:
   \`\`\`bash
-  tar -xzf takeweb-${VERSION}-linux-x86_64.tar.gz
-  cd takeweb-${VERSION}-linux-x86_64
+  tar -xzf ${PKG_NAME}.tar.gz
+  cd ${PKG_NAME}
   # Run directly:
   ./bin/takeweb
   # Or install to ~/.local/bin with desktop shortcut:
   ./install.sh
   \`\`\`
 
-### 4. Arch Linux / Manjaro / EndeavourOS
+### 3. Arch Linux / Manjaro / EndeavourOS
 - **Directory**: \`dist/arch/\`
 - **Install**:
   \`\`\`bash
@@ -341,16 +301,16 @@ Ready-to-use packages for various Linux distributions:
   makepkg -si
   \`\`\`
 
-### 5. Fedora / RHEL / openSUSE
+### 4. Fedora / RHEL / openSUSE
 - **Directory**: \`dist/rpm/\`
 - **Spec file**: \`takeweb.spec\`
 
 ### Verification
-Check file integrity using SHA256 checksums:
+Check archive integrity using SHA256 checksums:
 \`\`\`bash
 sha256sum -c SHA256SUMS
 \`\`\`
 EOF
 
-echo "=== All packages generated successfully in dist/ ==="
+echo "=== Packages generated in dist/ ==="
 ls -lh "${DIST_DIR}"

@@ -87,14 +87,14 @@ For full technical specifications on fingerprint masking, WebRTC leak mitigation
 
 ## Installation
 
-Prebuilt `.deb`, `AppImage`, and `tar.gz` packages are available on the [Releases](https://github.com/dezaetterg/take-web/releases) page.
+Prebuilt `.deb` and `tar.gz` packages are available on the [Releases](https://github.com/dezaetterg/take-web/releases) page.
 
 ```bash
 # Debian / Ubuntu / Linux Mint / Pop!_OS
 sudo apt install ./takeweb_0.1.2_amd64.deb
 
-# Any Linux distribution (AppImage)
-chmod +x TakeWeb-0.1.2-x86_64.AppImage && ./TakeWeb-0.1.2-x86_64.AppImage
+# Portable bundle (requires system GTK4 / Libadwaita / WebKitGTK 6.0)
+tar -xzf takeweb-0.1.2-linux-x86_64.tar.gz && cd takeweb-0.1.2-linux-x86_64 && ./bin/takeweb
 ```
 
 From source (no root required):
@@ -107,7 +107,7 @@ cd take-web
 
 `install.sh` builds the release binary, places it in `~/.local/bin/takeweb`, and installs icons and desktop entries under `~/.local/share/`. To uninstall, run `./uninstall.sh` (or `./uninstall.sh --purge` to also delete user data and cache).
 
-Packages can be built with `scripts/build_dist.sh` after running `cargo build --release`. Generated artifacts in `dist/` include `.deb`, AppImage, portable tarball, Arch `PKGBUILD`, and RPM spec.
+Packages can be built with `scripts/build_dist.sh` after running `cargo build --release --workspace`. Generated artifacts in `dist/` include `.deb` (when `dpkg-deb` is available), portable tarball, Arch `PKGBUILD`, and RPM spec.
 
 ## Architecture
 

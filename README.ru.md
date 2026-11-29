@@ -87,14 +87,14 @@
 
 ## Установка
 
-Готовые `.deb`, `AppImage` и `tar.gz` лежат на странице [Releases](https://github.com/dezaetterg/take-web/releases).
+Готовые `.deb` и `tar.gz` лежат на странице [Releases](https://github.com/dezaetterg/take-web/releases).
 
 ```bash
 # Debian, Ubuntu
 sudo apt install ./takeweb_0.1.2_amd64.deb
 
-# любой дистрибутив
-chmod +x TakeWeb-0.1.2-x86_64.AppImage && ./TakeWeb-0.1.2-x86_64.AppImage
+# Портативный архив (требуются системные GTK4 / Libadwaita / WebKitGTK 6.0)
+tar -xzf takeweb-0.1.2-linux-x86_64.tar.gz && cd takeweb-0.1.2-linux-x86_64 && ./bin/takeweb
 ```
 
 Из исходников, без root:
@@ -107,7 +107,7 @@ cd take-web
 
 Скрипт собирает релизный бинарник, кладёт его в `~/.local/bin/takeweb`, ставит иконки и `.desktop`-файл в `~/.local/share/`. Удаление: `./uninstall.sh`, а с флагом `--purge` ещё и профиль с кешем.
 
-Пакеты собираются скриптом `scripts/build_dist.sh` после `cargo build --release`. В `dist/` попадают `.deb`, AppImage, tar.gz, `PKGBUILD` для Arch и spec для RPM.
+Пакеты собираются скриптом `scripts/build_dist.sh` после `cargo build --release --workspace`. В `dist/` попадают `.deb` (если установлен `dpkg-deb`), tar.gz, `PKGBUILD` для Arch и spec для RPM.
 
 ## Как это устроено
 
