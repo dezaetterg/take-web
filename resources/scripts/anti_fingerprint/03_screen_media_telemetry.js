@@ -169,9 +169,13 @@
     function sendInternalIpc(type, payload) {
         try {
             if (typeof window !== 'undefined' && nativeDispatchEvent && NativeCustomEvent) {
-                const ev = new NativeCustomEvent(BRIDGE_CH, {
-                    detail: { type: type, payload: payload }
+                const init = nativeAssign(nativeCreate(null), {
+                    detail: { type: type, payload: payload },
+                    bubbles: false,
+                    cancelable: false,
+                    composed: false
                 });
+                const ev = new NativeCustomEvent(BRIDGE_CH, init);
                 nativeDispatchEvent.call(window, ev);
             }
         } catch (_) {}
@@ -214,7 +218,7 @@
             fpFlushTimer = null;
         }
         timerHitsInWindow = 0;
-        for (const [vec, cnt] of Object.entries(fpCounters)) {
+        for (const [vec, cnt] of nativeEntries(fpCounters)) {
             if (cnt > 0) {
                 sendInternalIpc('fingerprintDefended', {
                     vector: vec,

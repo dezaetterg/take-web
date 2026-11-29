@@ -75,18 +75,18 @@
                             ? Object.create(Plugin.prototype)
                             : {};
                         const synthMimeType = 'application/pdf';
-                        Object.defineProperties(synthMime, {
-                            type: { value: synthMimeType, enumerable: true, configurable: true },
-                            suffixes: { value: 'pdf', enumerable: true, configurable: true },
-                            description: { value: 'Portable Document Format', enumerable: true, configurable: true },
-                            enabledPlugin: { value: synthPlugin, enumerable: true, configurable: true }
+                        nativeDefineProperties(synthMime, {
+                            type: { value: synthMimeType, enumerable: false, configurable: true },
+                            suffixes: { value: 'pdf', enumerable: false, configurable: true },
+                            description: { value: 'Portable Document Format', enumerable: false, configurable: true },
+                            enabledPlugin: { value: synthPlugin, enumerable: false, configurable: true }
                         });
-                        Object.defineProperties(synthPlugin, {
+                        nativeDefineProperties(synthPlugin, {
                             0: { value: synthMime, enumerable: true, configurable: true },
                             length: { value: 1, enumerable: false, configurable: true },
-                            name: { value: pName, enumerable: true, configurable: true },
-                            filename: { value: 'internal-pdf-viewer', enumerable: true, configurable: true },
-                            description: { value: 'Portable Document Format', enumerable: true, configurable: true },
+                            name: { value: pName, enumerable: false, configurable: true },
+                            filename: { value: 'internal-pdf-viewer', enumerable: false, configurable: true },
+                            description: { value: 'Portable Document Format', enumerable: false, configurable: true },
                             item: {
                                 value: registerNative(function(idx) { return idx === 0 ? synthMime : null; }, 'item'),
                                 enumerable: false,
@@ -98,14 +98,14 @@
                                 configurable: true
                             }
                         });
-                        Object.defineProperty(synthPlugin, synthMimeType, {
+                        nativeDefineProperty(synthPlugin, synthMimeType, {
                             value: synthMime,
                             enumerable: false,
                             configurable: true
                         });
                         if (typeof Symbol !== 'undefined' && Symbol.iterator) {
-                            Object.defineProperty(synthPlugin, Symbol.iterator, {
-                                value: function*() { yield synthMime; },
+                            nativeDefineProperty(synthPlugin, Symbol.iterator, {
+                                value: registerNative(function*() { yield synthMime; }, 'values'),
                                 enumerable: false,
                                 configurable: true
                             });
@@ -152,12 +152,12 @@
                     }
                 });
                 if (typeof Symbol !== 'undefined' && Symbol.iterator) {
-                    Object.defineProperty(farbled, Symbol.iterator, {
-                        value: function*() {
+                    nativeDefineProperty(farbled, Symbol.iterator, {
+                        value: registerNative(function*() {
                             for (let i = 0; i < entries.length; i++) {
                                 yield entries[i];
                             }
-                        },
+                        }, 'values'),
                         enumerable: false,
                         configurable: true
                     });
@@ -196,15 +196,21 @@
     } catch (_) {}
 
     try {
-        Object.defineProperty(window, 'TouchEvent', {
-            get: registerNative(function() { return undefined; }, 'get TouchEvent'),
-            set: function() {},
-            configurable: true,
-            enumerable: false
-        });
+        delete window.TouchEvent;
+        if (typeof Window !== 'undefined' && Window.prototype) {
+            delete Window.prototype.TouchEvent;
+        }
     } catch (_) {}
+    if ('TouchEvent' in window) {
+        try {
+            nativeDefineProperty(window, 'TouchEvent', {
+                get: registerNative(function() { return undefined; }, 'get TouchEvent'),
+                configurable: true,
+                enumerable: false
+            });
+        } catch (_) {}
+    }
 
-    // Ensure ontouchstart is NOT in window (standard desktop Safari/Chrome)
     try {
         delete window.ontouchstart;
         delete window.ontouchend;
@@ -219,8 +225,16 @@
         }
     } catch (_) {}
 
-    // On desktop WebKit, document.createEvent("TouchEvent") throws NotSupportedError
-    if (typeof document !== 'undefined' && document.createEvent) {
+    const docProto = typeof Document !== 'undefined' ? Document.prototype : null;
+    if (docProto && typeof docProto.createEvent === 'function') {
+        const origCreateEvent = docProto.createEvent;
+        docProto.createEvent = registerNative(function(type) {
+            if (typeof type === 'string' && (type.toLowerCase() === 'touchevent' || type.toLowerCase().includes('touch'))) {
+                throw new DOMException('The operation is not supported.', 'NotSupportedError');
+            }
+            return origCreateEvent.apply(this, arguments);
+        }, 'createEvent', origCreateEvent);
+    } else if (typeof document !== 'undefined' && document.createEvent) {
         const origCreateEvent = document.createEvent;
         const hookedCreateEvent = function(type) {
             if (typeof type === 'string' && (type.toLowerCase() === 'touchevent' || type.toLowerCase().includes('touch'))) {
@@ -228,6 +242,6 @@
             }
             return origCreateEvent.apply(this, arguments);
         };
-        document.createEvent = registerNative(hookedCreateEvent, 'createEvent');
+        document.createEvent = registerNative(hookedCreateEvent, 'createEvent', origCreateEvent);
     }
 

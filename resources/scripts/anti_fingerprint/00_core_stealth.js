@@ -92,18 +92,50 @@
         return;
     }
 
-    // --- Private WeakSets/WeakMaps for Tracking Farbled Objects without Global DOM Leaks ---
     const farbledDestinations = new WeakSet();
     const readOnlyAudioBuffers = new WeakSet();
     const clonedChannelCache = new WeakMap();
 
-    // --- Stealth Helper: Preserves native toString behavior for overridden functions ---
+    const nativeImul = Math.imul;
+    const nativeFloor = Math.floor;
+    const nativeRound = Math.round;
+    const nativeMax = Math.max;
+    const nativeMin = Math.min;
+    const nativeAbs = Math.abs;
+    const NativeFloat32Array = Float32Array;
+    const NativeUint8Array = Uint8Array;
+    const NativeInt32Array = Int32Array;
+    const nativeDefineProperty = Object.defineProperty;
+    const nativeDefineProperties = Object.defineProperties;
+    const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+    const nativeGetPrototypeOf = Object.getPrototypeOf;
+    const nativeCreate = Object.create;
+    const nativeAssign = Object.assign;
+    const nativeEntries = Object.entries;
+    const nativeHasOwn = Object.prototype.hasOwnProperty;
+    const nativeReflectApply = Reflect.apply;
+    const nativeReflectConstruct = Reflect.construct;
+    const nativeRegExpTest = RegExp.prototype.test;
+    const nativeStrReplace = String.prototype.replace;
+    const nativeStrSplit = String.prototype.split;
+    const nativeStrToLower = String.prototype.toLowerCase;
+    const nativeCreateElement = typeof Document !== 'undefined' && Document.prototype ? Document.prototype.createElement : null;
+    const nativeCanvasGetContext = typeof HTMLCanvasElement !== 'undefined' && HTMLCanvasElement.prototype ? HTMLCanvasElement.prototype.getContext : null;
+    const nativeDrawImage = typeof CanvasRenderingContext2D !== 'undefined' && CanvasRenderingContext2D.prototype ? CanvasRenderingContext2D.prototype.drawImage : null;
+    const NativeOffscreenCanvas = typeof OffscreenCanvas !== 'undefined' ? OffscreenCanvas : null;
+    const nativeOffscreenGetContext = NativeOffscreenCanvas && NativeOffscreenCanvas.prototype ? NativeOffscreenCanvas.prototype.getContext : null;
+    const NativeBlob = typeof Blob !== 'undefined' ? Blob : null;
+    const NativeURL = typeof URL !== 'undefined' ? URL : null;
+    const nativeCreateObjectURL = NativeURL && typeof NativeURL.createObjectURL === 'function' ? NativeURL.createObjectURL.bind(NativeURL) : null;
+    const nativeRevokeObjectURL = NativeURL && typeof NativeURL.revokeObjectURL === 'function' ? NativeURL.revokeObjectURL.bind(NativeURL) : null;
+
     const overriddenFns = new WeakMap();
     const origToString = Function.prototype.toString;
+    const nativeToStringTemplate = origToString.call(origToString);
+    const formatNativeFn = (name) => nativeStrReplace.call(nativeToStringTemplate, 'toString', name);
 
     function registerNative(fn, name, origFn) {
         const targetLen = origFn && typeof origFn.length === 'number' ? origFn.length : fn.length;
-        // Specialize arity wrappers to avoid per-call ...args rest-array allocation on hot DOM/CSS hooks
         const wrapper = targetLen === 0
             ? {
                 [name]() {
@@ -113,13 +145,23 @@
             : targetLen === 1
             ? {
                 [name](a0) {
-                    return arguments.length <= 1 ? fn.call(this, a0) : fn.apply(this, arguments);
+                    return arguments.length === 0
+                        ? fn.call(this)
+                        : arguments.length === 1
+                        ? fn.call(this, a0)
+                        : fn.apply(this, arguments);
                 }
             }[name]
             : targetLen === 2
             ? {
                 [name](a0, a1) {
-                    return arguments.length <= 2 ? fn.call(this, a0, a1) : fn.apply(this, arguments);
+                    return arguments.length === 0
+                        ? fn.call(this)
+                        : arguments.length === 1
+                        ? fn.call(this, a0)
+                        : arguments.length === 2
+                        ? fn.call(this, a0, a1)
+                        : fn.apply(this, arguments);
                 }
             }[name]
             : {
@@ -129,16 +171,17 @@
             }[name];
         if (wrapper.length !== targetLen) {
             try {
-                Object.defineProperty(wrapper, 'length', { value: targetLen, configurable: true });
+                nativeDefineProperty(wrapper, 'length', { value: targetLen, configurable: true });
             } catch (_) {}
         }
-        overriddenFns.set(wrapper, `function ${name}() { [native code] }`);
-        overriddenFns.set(fn, `function ${name}() { [native code] }`);
+        const nativeStr = formatNativeFn(name);
+        overriddenFns.set(wrapper, nativeStr);
+        overriddenFns.set(fn, nativeStr);
         return wrapper;
     }
 
     function registerNativeCtor(ctorProxy, name) {
-        overriddenFns.set(ctorProxy, `function ${name}() { [native code] }`);
+        overriddenFns.set(ctorProxy, formatNativeFn(name));
         return ctorProxy;
     }
 
@@ -150,20 +193,14 @@
             if (overriddenFns.has(this)) {
                 return overriddenFns.get(this);
             }
-            const s = origToString.apply(this, arguments);
-            // Catch cross-realm membrane wrappers where WeakMap identity fails but wrapper trampoline decompiles
-            if (s && s.charCodeAt(0) === 91 && s.indexOf('return arguments.length') !== -1) {
-                const fname = this.name || 'anonymous';
-                return `function ${fname}() { [native code] }`;
-            }
-            return s;
+            return origToString.apply(this, arguments);
         }
     }.toString;
 
-    overriddenFns.set(stealthToString, 'function toString() { [native code] }');
+    overriddenFns.set(stealthToString, formatNativeFn('toString'));
 
     try {
-        Object.defineProperty(Function.prototype, 'toString', {
+        nativeDefineProperty(Function.prototype, 'toString', {
             value: stealthToString,
             writable: true,
             enumerable: false,
@@ -176,14 +213,28 @@
     function protectRealm(w) {
         if (!w || !w.Function || !w.Function.prototype) return;
         try {
-            if (w.Function.prototype.toString !== stealthToString) {
-                Object.defineProperty(w.Function.prototype, 'toString', {
-                    value: stealthToString,
-                    writable: true,
-                    enumerable: false,
-                    configurable: true
-                });
-            }
+            const wOrig = w.Function.prototype.toString;
+            if (typeof wOrig !== 'function' || overriddenFns.has(wOrig)) return;
+            const WTypeError = w.TypeError || TypeError;
+            const wStealth = {
+                toString() {
+                    if (typeof this !== 'function') {
+                        throw new WTypeError("Function.prototype.toString requires that 'this' be a Function");
+                    }
+                    if (overriddenFns.has(this)) {
+                        return overriddenFns.get(this);
+                    }
+                    return wOrig.apply(this, arguments);
+                }
+            }.toString;
+            overriddenFns.set(wStealth, formatNativeFn('toString'));
+            overriddenFns.set(wOrig, formatNativeFn('toString'));
+            nativeDefineProperty(w.Function.prototype, 'toString', {
+                value: wStealth,
+                writable: true,
+                enumerable: false,
+                configurable: true
+            });
         } catch (_) {}
     }
 
@@ -220,12 +271,25 @@
 
     function definePropertyStealth(obj, prop, value) {
         try {
+            const origDesc = nativeGetOwnPropertyDescriptor(obj, prop);
+            const origGetter = origDesc && origDesc.get;
             const gname = 'get ' + prop;
             const getter = {
-                [gname]() { return value; }
+                [gname]() {
+                    if (origGetter) {
+                        origGetter.call(this);
+                    } else if (typeof Navigator !== 'undefined' && obj === Navigator.prototype && !(this instanceof Navigator)) {
+                        throw new TypeError('Illegal invocation');
+                    } else if (typeof Screen !== 'undefined' && obj === Screen.prototype && !(this instanceof Screen)) {
+                        throw new TypeError('Illegal invocation');
+                    } else if (typeof ScreenOrientation !== 'undefined' && obj === ScreenOrientation.prototype && !(this instanceof ScreenOrientation)) {
+                        throw new TypeError('Illegal invocation');
+                    }
+                    return value;
+                }
             }[gname];
-            const wrapped = registerNative(getter, gname);
-            Object.defineProperty(obj, prop, {
+            const wrapped = registerNative(getter, gname, origGetter);
+            nativeDefineProperty(obj, prop, {
                 get: wrapped,
                 enumerable: true,
                 configurable: true
@@ -233,11 +297,6 @@
         } catch (_) {}
     }
 
-    // --- Domain-Bound Deterministic PRNG (Farbling) ---
-    // Generates subtle, deterministic noise per first-party domain.
-    // Within the same origin: run 1 === run 2 (guarantees canvas/webgl test consistency).
-    // Across different origins: origin A !== origin B (satisfies first-party isolation / randomization).
-    // Keyed with unguessable cryptographic SESSION_SALT to prevent trackers from reversing noise.
     let cachedSeedHost = null;
     let cachedDomainSeed = 0;
 
@@ -247,31 +306,28 @@
         if (hostname === cachedSeedHost) {
             return cachedDomainSeed;
         }
-        // FNV-1a 32-bit hash with session key prefix
         let hash = 2166136261;
         const key = SESSION_SALT + ':' + hostname;
         for (let i = 0; i < key.length; i++) {
             hash ^= key.charCodeAt(i);
-            hash = Math.imul(hash, 16777619);
+            hash = nativeImul(hash, 16777619);
         }
-        // Murmur3 fmix32 finalizer so low bits have full avalanche from all characters/salts
         hash ^= hash >>> 16;
-        hash = Math.imul(hash, 0x85ebca6b);
+        hash = nativeImul(hash, 0x85ebca6b);
         hash ^= hash >>> 13;
-        hash = Math.imul(hash, 0xc2b2ae35);
+        hash = nativeImul(hash, 0xc2b2ae35);
         hash ^= hash >>> 16;
         cachedSeedHost = hostname;
         cachedDomainSeed = hash >>> 0;
         return cachedDomainSeed;
     }
 
-    // Mulberry32 fast PRNG
     function createPrng(seed) {
         let s = seed >>> 0;
         return function() {
             s = (s + 0x6D2B79F5) | 0;
-            let t = Math.imul(s ^ (s >>> 15), 1 | s);
-            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+            let t = nativeImul(s ^ (s >>> 15), 1 | s);
+            t = (t + nativeImul(t ^ (t >>> 7), 61 | t)) ^ t;
             return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
         };
     }
@@ -280,12 +336,12 @@
         let hash = 2166136261;
         for (let i = 0; i < SESSION_SALT.length; i++) {
             hash ^= SESSION_SALT.charCodeAt(i);
-            hash = Math.imul(hash, 16777619);
+            hash = nativeImul(hash, 16777619);
         }
         hash ^= hash >>> 16;
-        hash = Math.imul(hash, 0x85ebca6b);
+        hash = nativeImul(hash, 0x85ebca6b);
         hash ^= hash >>> 13;
-        hash = Math.imul(hash, 0xc2b2ae35);
+        hash = nativeImul(hash, 0xc2b2ae35);
         hash ^= hash >>> 16;
         return hash >>> 0;
     }
