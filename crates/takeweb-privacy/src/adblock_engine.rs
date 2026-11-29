@@ -14,6 +14,19 @@ use crate::filter_lists::{
     compute_engine_cache_key, count_rule_lines, load_effective_list_text, FilterListId,
 };
 
+const MAX_ADBLOCK_URL_BYTES: usize = 16 * 1024;
+
+fn truncate_url_for_adblock(s: &str) -> &str {
+    if s.len() <= MAX_ADBLOCK_URL_BYTES {
+        return s;
+    }
+    let mut end = MAX_ADBLOCK_URL_BYTES;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 fn unique_tmp_suffix() -> String {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -257,7 +270,9 @@ impl AdblockEngine {
         request_type: &str,
         method: &str,
     ) -> NetworkBlockDecision {
-        let Ok(req) = Request::new(url, source_url, request_type, method) else {
+        let bounded_url = truncate_url_for_adblock(url);
+        let bounded_source = truncate_url_for_adblock(source_url);
+        let Ok(req) = Request::new(bounded_url, bounded_source, request_type, method) else {
             return NetworkBlockDecision {
                 blocked: false,
                 redirect_data_uri: None,
@@ -648,6 +663,15 @@ example.org#@#.ad-placement\n";
         // Verify cosmetic-only engine still returns CSS selectors
         let plan = cosmetic_eng.cosmetic_plan_for_url("https://example.com/");
         assert!(plan.css.contains(".adsbygoogle"));
+
+        // Verify huge padded URLs remain bounded yet still blocked fail-closed
+        let mut huge_tracker = "https://www.google-analytics.com/analytics.js?pad=".to_string();
+        huge_tracker.push_str(&"a".repeat(100_000));
+        assert!(
+            net_eng
+                .check_request(&huge_tracker, "https://example.com/", "script", "GET")
+                .blocked
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,5 +1,7 @@
 //! Shared tracker classification rules used by both the UI process and WebProcess extension.
 
+const MAX_CLASSIFY_URL_BYTES: usize = 16 * 1024;
+
 /// Classifies a resource URL against known tracker patterns and returns `(domain, rule_description)`.
 pub fn classify_tracker(url_str: &str) -> Option<(String, String)> {
     let trimmed = url_str.trim();
@@ -7,12 +9,39 @@ pub fn classify_tracker(url_str: &str) -> Option<(String, String)> {
         return None;
     }
 
-    let (host, path) = if let Ok(parsed) = url::Url::parse(trimmed) {
-        let host = parsed.host_str().unwrap_or_default().to_lowercase();
-        let path = parsed.path().to_lowercase();
-        (host, path)
+    let bounded = if trimmed.len() > MAX_CLASSIFY_URL_BYTES {
+        let mut end = MAX_CLASSIFY_URL_BYTES;
+        while !trimmed.is_char_boundary(end) {
+            end -= 1;
+        }
+        &trimmed[..end]
     } else {
-        let lower = trimmed.to_lowercase();
+        trimmed
+    };
+
+    let (host, path) = if let Some(idx) = bounded.find("://") {
+        let after = &bounded[idx + 3..];
+        let auth_end = after.find(['/', '?', '#']).unwrap_or(after.len());
+        let auth = &after[..auth_end];
+        let host_port = auth.rsplit_once('@').map(|(_, h)| h).unwrap_or(auth);
+        let raw_host = if host_port.starts_with('[') {
+            host_port
+                .find(']')
+                .map(|b| &host_port[..=b])
+                .unwrap_or(host_port)
+        } else {
+            host_port.split(':').next().unwrap_or("")
+        };
+        let rest = &after[auth_end..];
+        let path_end = rest.find(['?', '#']).unwrap_or(rest.len());
+        let raw_path = if rest[..path_end].is_empty() {
+            "/"
+        } else {
+            &rest[..path_end]
+        };
+        (raw_host.to_ascii_lowercase(), raw_path.to_ascii_lowercase())
+    } else {
+        let lower = bounded.to_ascii_lowercase();
         if lower.starts_with('/') {
             (String::new(), lower)
         } else {
@@ -197,7 +226,11 @@ pub fn classify_tracker(url_str: &str) -> Option<(String, String)> {
 
     for (patterns, domain, rule) in trackers {
         for pattern in *patterns {
-            if host == *pattern || host.ends_with(&format!(".{pattern}")) {
+            if host == *pattern
+                || (host.len() > pattern.len()
+                    && host.ends_with(*pattern)
+                    && host.as_bytes()[host.len() - pattern.len() - 1] == b'.')
+            {
                 return Some((domain.to_string(), rule.to_string()));
             }
         }
@@ -211,4 +244,26 @@ pub fn classify_tracker(url_str: &str) -> Option<(String, String)> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_classify_tracker_huge_url() {
+        let mut huge = "https://sub.doubleclick.net/pixel?data=".to_string();
+        huge.push_str(&"x".repeat(100_000));
+        assert_eq!(
+            classify_tracker(&huge),
+            Some((
+                "doubleclick.net".to_string(),
+                "Google Advertising".to_string()
+            ))
+        );
+
+        let mut benign = "https://example.org/page?data=".to_string();
+        benign.push_str(&"y".repeat(100_000));
+        assert_eq!(classify_tracker(&benign), None);
+    }
 }

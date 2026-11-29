@@ -4,7 +4,16 @@
 //! `yclid`, `ysclid`, `rb_clickid`, `msclkid`, etc.) from URLs during navigation, Omnibox input,
 //! link copying, and WebProcess `send-request` interception.
 
+use std::collections::HashSet;
+use std::sync::OnceLock;
 use url::Url;
+
+const MAX_CLEAN_URL_BYTES: usize = 16 * 1024;
+
+fn exact_tracking_params() -> &'static HashSet<&'static str> {
+    static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    SET.get_or_init(|| TRACKING_EXACT_PARAMS.iter().copied().collect())
+}
 
 /// Comprehensive ClearURLs-grade database of unambiguous tracking and campaign query parameters.
 const TRACKING_EXACT_PARAMS: &[&str] = &[
@@ -288,7 +297,7 @@ pub fn is_tracking_param(param_name: &str) -> bool {
     if lower == "t" {
         return false;
     }
-    TRACKING_EXACT_PARAMS.iter().any(|&p| p == lower)
+    exact_tracking_params().contains(lower.as_str())
 }
 
 #[inline]
@@ -297,7 +306,7 @@ fn is_tracking_param_for_host(host: &str, param_name: &str) -> bool {
     if TRACKING_PREFIXES.iter().any(|&p| lower.starts_with(p)) {
         return true;
     }
-    if lower != "t" && TRACKING_EXACT_PARAMS.iter().any(|&p| p == lower) {
+    if lower != "t" && exact_tracking_params().contains(lower.as_str()) {
         return true;
     }
     !host.is_empty() && is_host_scoped_tracking_param(host, &lower)
@@ -322,7 +331,11 @@ impl UrlCleaner {
     /// Returns `true` for authentication, OAuth, or SSO URLs whose query parameters
     /// and redirect state must never be rewritten or re-encoded.
     pub fn is_auth_or_oauth_url(raw_url: &str) -> bool {
-        let Ok(parsed) = Url::parse(raw_url.trim()) else {
+        let trimmed = raw_url.trim();
+        if trimmed.len() > MAX_CLEAN_URL_BYTES {
+            return false;
+        }
+        let Ok(parsed) = Url::parse(trimmed) else {
             return false;
         };
         let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
@@ -383,6 +396,9 @@ impl UrlCleaner {
     /// (`%20` vs `+`, trailing `=`, signed tokens) is never altered.
     pub fn clean_url_counted(raw_url: &str) -> (String, usize) {
         let trimmed = raw_url.trim();
+        if trimmed.len() > MAX_CLEAN_URL_BYTES {
+            return (trimmed.to_string(), 0);
+        }
 
         // Only clean standard web URLs (http / https)
         if !trimmed
@@ -689,5 +705,11 @@ mod tests {
             UrlCleaner::clean_url(uppercase_scheme).as_deref(),
             Some("http://example.com/?q=1")
         );
+
+        let mut huge = "https://example.com/path?q=1".to_string();
+        for i in 0..5000 {
+            huge.push_str(&format!("&p{i}=v"));
+        }
+        assert_eq!(UrlCleaner::clean_url(&huge), None);
     }
 }

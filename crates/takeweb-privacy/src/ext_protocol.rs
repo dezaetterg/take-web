@@ -119,27 +119,50 @@ pub struct BlockedRequestEvent {
 
 /// Normalizes a URL or hostname into a bare lowercase domain without `www.` or port.
 pub fn normalize_host(input: &str) -> String {
-    let trimmed = input.trim().to_ascii_lowercase();
+    let trimmed = input.trim();
     if trimmed.is_empty() {
         return String::new();
     }
-    let host = if let Ok(parsed) = url::Url::parse(&trimmed) {
-        parsed.host_str().unwrap_or("").to_string()
+    let (had_scheme, after_scheme) = if let Some(idx) = trimmed.find("://") {
+        let scheme = &trimmed[..idx];
+        if !scheme.is_empty()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.')
+        {
+            (true, &trimmed[idx + 3..])
+        } else {
+            return String::new();
+        }
     } else {
-        trimmed
-            .split('/')
-            .next()
-            .unwrap_or("")
-            .split(':')
-            .next()
-            .unwrap_or("")
-            .to_string()
+        (false, trimmed)
     };
-    host.trim_start_matches('.')
-        .trim_end_matches('.')
-        .strip_prefix("www.")
-        .unwrap_or(host.trim_start_matches('.').trim_end_matches('.'))
-        .to_string()
+    let end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..end];
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(authority);
+    let host = if host_port.starts_with('[') {
+        host_port
+            .find(']')
+            .map(|end_bracket| &host_port[..=end_bracket])
+            .unwrap_or(host_port)
+    } else {
+        if !had_scheme {
+            if let Some((_, after_colon)) = host_port.split_once(':') {
+                if !after_colon.is_empty() && !after_colon.bytes().all(|b| b.is_ascii_digit()) {
+                    return String::new();
+                }
+            }
+        }
+        host_port.split(':').next().unwrap_or("")
+    };
+    let clean = host.trim_matches('.');
+    let lower = clean.to_ascii_lowercase();
+    lower.strip_prefix("www.").unwrap_or(&lower).to_string()
 }
 
 /// Returns `true` if `url_or_host` matches any entry in `domains` (exact or subdomain suffix).
@@ -175,6 +198,10 @@ mod tests {
         ));
         assert!(!host_matches_domain_list("https://notexample.com/", &list));
         assert!(!host_matches_domain_list("", &list));
+        assert!(!host_matches_domain_list("about:blank", &list));
+        let mut huge = "https://sub.reddit.com/path?x=".to_string();
+        huge.push_str(&"a".repeat(100_000));
+        assert!(host_matches_domain_list(&huge, &list));
     }
 
     #[test]
