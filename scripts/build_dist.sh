@@ -124,8 +124,8 @@ done
 install -m 644 "${BUNDLE_DIR}/share/icons/hicolor/scalable/apps/takeweb.svg" "${ICON_DIR}/scalable/apps/takeweb.svg"
 install -m 644 "${BUNDLE_DIR}/share/icons/hicolor/scalable/apps/takeweb.svg" "${ICON_DIR}/scalable/apps/io.github.dezaetterg.TakeWeb.svg"
 
-sed "s|^Exec=takeweb|Exec=${INSTALL_DIR}/takeweb|g" "${BUNDLE_DIR}/share/applications/takeweb.desktop" > "${DESKTOP_DIR}/takeweb.desktop"
-cp -f "${DESKTOP_DIR}/takeweb.desktop" "${DESKTOP_DIR}/io.github.dezaetterg.TakeWeb.desktop"
+rm -f "${DESKTOP_DIR}/takeweb.desktop"
+sed "s|^Exec=takeweb|Exec=${INSTALL_DIR}/takeweb|g" "${BUNDLE_DIR}/share/applications/takeweb.desktop" > "${DESKTOP_DIR}/io.github.dezaetterg.TakeWeb.desktop"
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "${DESKTOP_DIR}" 2>/dev/null || true
@@ -244,8 +244,8 @@ install -m 644 share/icons/hicolor/scalable/apps/takeweb.svg %{buildroot}%{_data
 %{_datadir}/icons/hicolor/*/apps/takeweb.*
 
 %changelog
-* Sun Nov 08 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.1.2-1
-- Release 0.1.2: PSON crash fix, TLS X25519 speedup, safe tab discarding with session state & form guard, install.sh rustup check, site exceptions, Ctrl+Zoom, and GitHub update checker
+* Sun Nov 29 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.1.2-1
+- Release 0.1.2: adblock-rust engine + WebProcess extension, WebProcessCache idle reclaim, split-view sync & NVIDIA X11 GPU fixes, dual CSS theme palettes, and coherent Linux WebKitGTK anti-fingerprinting
 * Thu Nov 05 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.1.1-1
 - Release 0.1.1: memory optimizations, mimalloc, lazy tab loading, true tab discarding
 * Wed Nov 04 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.1.0-1

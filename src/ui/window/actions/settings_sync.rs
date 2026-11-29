@@ -95,6 +95,11 @@ impl Inner {
                 eng.apply_settings_for_uri(&view, &logical);
             }
         }
+        if let Some(ref view) = *self.split.web_view.borrow() {
+            let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+            let logical = crate::browser::BrowserEngine::logical_url(&uri);
+            eng.apply_settings_for_uri(view, &logical);
+        }
         drop(eng);
         self.sync_letterboxing_for_all_tabs();
     }

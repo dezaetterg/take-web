@@ -3,10 +3,15 @@ use gtk4::{Box as GtkBox, Button, Entry, Orientation};
 use std::rc::Rc;
 use webkit6::prelude::*;
 
-use super::super::{Inner, START_URL};
+use super::super::{Inner, PRIVACY_URL, SETTINGS_URL, START_URL, TRACKERS_URL};
 use crate::ui::tab::BrowserTab;
 
 impl Inner {
+    pub(crate) fn navigate_split_view(&self, view: &webkit6::WebView, url: &str) {
+        *self.split.requested_url.borrow_mut() = url.to_string();
+        self.engine.borrow().apply_settings_for_uri(view, url);
+        view.load_uri(url);
+    }
     pub(crate) fn set_split_pane_focused(&self, right_focused: bool) {
         self.split.focused.set(right_focused);
         if let Some(ref split_box) = *self.split.container.borrow() {
@@ -43,6 +48,7 @@ impl Inner {
         }
         self.split.paned.set_end_child(None::<&gtk4::Widget>);
         *self.split.container.borrow_mut() = None;
+        self.split.requested_url.borrow_mut().clear();
         if let Some(old_view) = self.split.web_view.borrow_mut().take() {
             self.schedule_view_process_cleanup(old_view, true);
         }
@@ -95,7 +101,7 @@ impl Inner {
         };
         web_view.set_hexpand(true);
         web_view.set_vexpand(true);
-        let bg = if libadwaita::StyleManager::default().is_dark() {
+        let bg = if self.is_dark() {
             gtk4::gdk::RGBA::new(0.055, 0.063, 0.078, 1.0)
         } else {
             gtk4::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0)
@@ -104,13 +110,12 @@ impl Inner {
         BrowserTab::attach_ctrl_scroll_zoom(&web_view);
         self.attach_split_view_security_signals(&web_view, split_is_private);
 
-        // Floating mini-controls in top-right corner of the right pane
+        // Floating mini-controls centered at the top edge so they don't cover page top-right actions
         let floating_bar = GtkBox::new(Orientation::Horizontal, 4);
         floating_bar.add_css_class("take-split-floating-bar");
-        floating_bar.set_halign(gtk4::Align::End);
+        floating_bar.set_halign(gtk4::Align::Center);
         floating_bar.set_valign(gtk4::Align::Start);
-        floating_bar.set_margin_top(8);
-        floating_bar.set_margin_end(10);
+        floating_bar.set_margin_top(6);
 
         let switch_tab_btn = Button::builder()
             .icon_name("view-list-symbolic")
@@ -264,10 +269,7 @@ impl Inner {
             let weak_self = Rc::downgrade(self);
             row_btn.connect_clicked(move |_| {
                 if let Some(this) = weak_self.upgrade() {
-                    this.engine
-                        .borrow()
-                        .apply_settings_for_uri(&view_clone, &url_for_click);
-                    view_clone.load_uri(&url_for_click);
+                    this.navigate_split_view(&view_clone, &url_for_click);
                     stack_clone.set_visible_child_name("webview");
                     sw_btn_clone.set_visible(true);
                     this.set_split_pane_focused(true);
@@ -331,10 +333,7 @@ impl Inner {
                     let engine = this.current_search_engine();
                     let target =
                         crate::browser::BrowserEngine::resolve_url_with_engine(&text, &engine);
-                    this.engine
-                        .borrow()
-                        .apply_settings_for_uri(&view_clone, &target);
-                    view_clone.load_uri(&target);
+                    this.navigate_split_view(&view_clone, &target);
                     stack_clone.set_visible_child_name("webview");
                     sw_btn_clone.set_visible(true);
                     this.set_split_pane_focused(true);
@@ -346,10 +345,7 @@ impl Inner {
         split_stack.add_named(&web_view, Some("webview"));
 
         if let Some(initial_url) = url_opt {
-            self.engine
-                .borrow()
-                .apply_settings_for_uri(&web_view, initial_url);
-            web_view.load_uri(initial_url);
+            self.navigate_split_view(&web_view, initial_url);
             split_stack.set_visible_child_name("webview");
         } else {
             split_stack.set_visible_child_name("picker");
@@ -368,13 +364,51 @@ impl Inner {
             });
         }
 
-        // Sync top omnibox when split web view loads or changes URI
+        // Sync top omnibox, internal page data, theme, and per-URI settings for split web view
         {
             let weak_self = Rc::downgrade(self);
-            web_view.connect_load_changed(move |_, _| {
-                if let Some(this) = weak_self.upgrade() {
-                    if this.split.active.get() && this.split.focused.get() {
-                        this.sync_chrome();
+            web_view.connect_load_changed(move |view, event| {
+                let Some(this) = weak_self.upgrade() else {
+                    return;
+                };
+                if this.split.active.get() && this.split.focused.get() {
+                    this.sync_chrome();
+                }
+                if matches!(
+                    event,
+                    webkit6::LoadEvent::Started
+                        | webkit6::LoadEvent::Committed
+                        | webkit6::LoadEvent::Redirected
+                ) {
+                    if let Some(uri) = view.uri() {
+                        this.engine.borrow().apply_settings_for_uri(view, &uri);
+                    }
+                }
+                if matches!(
+                    event,
+                    webkit6::LoadEvent::Committed | webkit6::LoadEvent::Finished
+                ) && view
+                    .uri()
+                    .as_deref()
+                    .is_some_and(|u| u.starts_with("take:") || u.starts_with("about:"))
+                {
+                    let js = this.current_data_theme_js();
+                    view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+                }
+                if event == webkit6::LoadEvent::Finished {
+                    if let Some(raw_uri) = view.uri() {
+                        let logical = crate::browser::BrowserEngine::logical_url(&raw_uri);
+                        if logical == START_URL {
+                            this.push_start_page_data(view);
+                        } else if logical == TRACKERS_URL || logical == PRIVACY_URL {
+                            this.push_trackers_page_data(view);
+                        } else if logical == SETTINGS_URL || logical.starts_with("take://settings")
+                        {
+                            this.push_settings_page_data(view);
+                        } else if logical.starts_with("http://") || logical.starts_with("https://")
+                        {
+                            this.schedule_excess_webprocess_reclaim();
+                        }
                     }
                 }
             });
@@ -405,12 +439,12 @@ impl Inner {
 
         self.split.paned.set_end_child(Some(&split_box));
 
-        // Strictly divide 50/50 using split.paned's actual width (excluding sidebar)
+        // Strictly divide 50/50 using split.paned's actual width (accounting for 2px separator)
         let paned_w = self.split.paned.width();
         let half = if paned_w > 100 {
-            paned_w / 2
+            (paned_w - 2).max(0) / 2
         } else {
-            (self.window.width() / 2).max(400)
+            ((self.window.width() - 2) / 2).max(400)
         };
         self.split.paned.set_position(half);
 
@@ -418,14 +452,14 @@ impl Inner {
         glib::idle_add_local_once(move || {
             let w = paned_idle.width();
             if w > 100 {
-                paned_idle.set_position(w / 2);
+                paned_idle.set_position((w - 2).max(0) / 2);
             }
         });
         let paned_delayed = self.split.paned.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(30), move || {
             let w = paned_delayed.width();
             if w > 100 {
-                paned_delayed.set_position(w / 2);
+                paned_delayed.set_position((w - 2).max(0) / 2);
             }
         });
 

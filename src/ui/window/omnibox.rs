@@ -406,8 +406,7 @@ impl Inner {
         let target = BrowserEngine::resolve_url_with_engine(&entry.text(), &engine);
         if self.split.active.get() && self.split.focused.get() {
             if let Some(ref view) = *self.split.web_view.borrow() {
-                self.engine.borrow().apply_settings_for_uri(view, &target);
-                view.load_uri(&target);
+                self.navigate_split_view(view, &target);
                 view.grab_focus();
                 return;
             }
@@ -449,8 +448,7 @@ impl Inner {
     pub(super) fn open_in_current_tab(self: &Rc<Self>, url: &str) {
         if self.split.active.get() && self.split.focused.get() {
             if let Some(ref view) = *self.split.web_view.borrow() {
-                self.engine.borrow().apply_settings_for_uri(view, url);
-                view.load_uri(url);
+                self.navigate_split_view(view, url);
                 return;
             }
         }

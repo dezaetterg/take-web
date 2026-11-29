@@ -78,6 +78,7 @@ for size in 16 22 24 32 48 64 96 128 256 512; do
     rm -f "$ICON_DIR/${size}x${size}/apps/takeweb.png"
     rm -f "$ICON_DIR/${size}x${size}/apps/io.github.dezaetterg.TakeWeb.png"
 done
+rm -rf "$DATA_DIR/icons/TakeWeb"
 
 if [ "$PURGE" = true ]; then
     echo "Purging configuration and storage..."

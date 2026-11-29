@@ -154,10 +154,19 @@ impl Inner {
         set_popover_theme(self.translator.popover.popover());
 
         let js = self.current_data_theme_js();
+        let bg = if is_dark {
+            gtk4::gdk::RGBA::new(0.055, 0.063, 0.078, 1.0)
+        } else {
+            gtk4::gdk::RGBA::new(1.0, 1.0, 1.0, 1.0)
+        };
         for tab in self.tabs.borrow().iter() {
             if let Some(view) = tab.view() {
                 view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
             }
+        }
+        if let Some(ref view) = *self.split.web_view.borrow() {
+            view.set_background_color(&bg);
+            view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
         }
     }
 
@@ -517,6 +526,15 @@ impl Inner {
                 } else if logical == TRACKERS_URL || logical == PRIVACY_URL {
                     self.push_trackers_page_data(&view);
                 }
+            }
+        }
+        if let Some(ref view) = *self.split.web_view.borrow() {
+            let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+            let logical = crate::browser::BrowserEngine::logical_url(&uri);
+            if logical == START_URL {
+                self.push_start_page_data(view);
+            } else if logical == TRACKERS_URL || logical == PRIVACY_URL {
+                self.push_trackers_page_data(view);
             }
         }
     }

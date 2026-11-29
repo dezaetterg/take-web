@@ -70,13 +70,12 @@ impl Inner {
                     };
 
                     if is_middle_click {
-                        if let Some(ref t) = tab_ref {
-                            if let Some(this) = weak_policy.upgrade() {
-                                this.open_tab(&uri, Some(&t.page), false);
-                            }
-                            decision.ignore();
-                            return true;
+                        if let Some(this) = weak_policy.upgrade() {
+                            let parent_page = tab_ref.as_ref().map(|t| &t.page);
+                            this.open_tab(&uri, parent_page, false);
                         }
+                        decision.ignore();
+                        return true;
                     }
 
                     let current_view_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
@@ -103,6 +102,14 @@ impl Inner {
                                     || NetworkManager::enforce_https_upgrade(&logical_url_current)
                                         .as_deref()
                                         == Some(uri.as_str())))
+                    } else if let Some(this) = weak_policy.upgrade() {
+                        let split_req = this.split.requested_url.borrow();
+                        !split_req.is_empty()
+                            && (split_req.as_str() == uri.as_str()
+                                || split_req.as_str() == logical_target.as_str()
+                                || NetworkManager::enforce_https_upgrade(split_req.as_str())
+                                    .as_deref()
+                                    == Some(uri.as_str()))
                     } else {
                         false
                     };
@@ -144,7 +151,7 @@ impl Inner {
                         return true;
                     }
 
-                    if tab_ref.is_some() && uri.starts_with("take://action/") {
+                    if uri.starts_with("take://action/") {
                         if !is_from_internal_page {
                             if is_priv_nav {
                                 log::warn!("Blocked unauthorized action request from private tab");
@@ -248,7 +255,7 @@ impl Inner {
                             && is_get_method
                         {
                             let cleaned = UrlCleaner::clean_url(&effective_uri);
-                            if cleaned.is_some() && tab_ref.is_some() {
+                            if cleaned.is_some() {
                                 if let Ok(parsed_u) = url::Url::parse(&effective_uri) {
                                     if let Some(h) = parsed_u.host_str() {
                                         this.record_tracker_blocked(

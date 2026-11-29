@@ -154,7 +154,15 @@ check_and_resolve_dependencies() {
         fi
     fi
 
-    # 2. pkg-config
+    # 2. C compiler (needed by rusqlite / mimalloc C build scripts)
+    if command -v cc > /dev/null 2>&1 || command -v gcc > /dev/null 2>&1; then
+        info "C compiler found."
+    else
+        err "C compiler (gcc/cc) not found."
+        MISSING_REQUIRED+=("cc")
+    fi
+
+    # 3. pkg-config
     if command -v pkg-config > /dev/null 2>&1; then
         info "pkg-config found."
     else
@@ -162,7 +170,7 @@ check_and_resolve_dependencies() {
         MISSING_REQUIRED+=("pkg-config")
     fi
 
-    # 3. GTK4
+    # 4. GTK4
     if pkg-config --exists gtk4 2>/dev/null; then
         GTK_VER="$(pkg-config --modversion gtk4 2>/dev/null || echo '4.x')"
         info "GTK4 development headers (${GTK_VER}) found."
@@ -171,7 +179,7 @@ check_and_resolve_dependencies() {
         MISSING_REQUIRED+=("gtk4")
     fi
 
-    # 4. Libadwaita
+    # 5. Libadwaita
     if pkg-config --exists libadwaita-1 2>/dev/null; then
         ADW_VER="$(pkg-config --modversion libadwaita-1 2>/dev/null || echo '1.x')"
         info "Libadwaita headers (${ADW_VER}) found."
@@ -180,7 +188,7 @@ check_and_resolve_dependencies() {
         MISSING_REQUIRED+=("adw")
     fi
 
-    # 5. WebKitGTK 6.0
+    # 6. WebKitGTK 6.0
     if pkg-config --exists webkitgtk-6.0 2>/dev/null; then
         WEBKIT_VER="$(pkg-config --modversion webkitgtk-6.0 2>/dev/null || echo '6.0')"
         info "WebKitGTK 6.0 development headers (${WEBKIT_VER}) found."
@@ -192,7 +200,7 @@ check_and_resolve_dependencies() {
         MISSING_REQUIRED+=("webkit6")
     fi
 
-    # 6. SQLite3
+    # 7. SQLite3
     if pkg-config --exists sqlite3 2>/dev/null; then
         SQLITE_VER="$(pkg-config --modversion sqlite3 2>/dev/null || echo '3.x')"
         info "SQLite3 headers (${SQLITE_VER}) found."
@@ -201,10 +209,18 @@ check_and_resolve_dependencies() {
         MISSING_REQUIRED+=("sqlite3")
     fi
 
-    # 7. OpenSSL (optional / runtime check)
+    # 8. OpenSSL (optional / runtime check)
     if pkg-config --exists openssl 2>/dev/null; then
         SSL_VER="$(pkg-config --modversion openssl 2>/dev/null || echo '3.x')"
         info "OpenSSL headers (${SSL_VER}) found."
+    fi
+
+    # 9. Bubblewrap (WebKitGTK sandbox)
+    if command -v bwrap > /dev/null 2>&1; then
+        info "bubblewrap (bwrap) found."
+    else
+        err "bubblewrap (bwrap) not found."
+        MISSING_REQUIRED+=("bubblewrap")
     fi
 
     if [ ${#MISSING_REQUIRED[@]} -gt 0 ]; then
@@ -226,22 +242,26 @@ get_distro_packages() {
                 cargo)      echo "rust cargo" ;;
                 curl)       echo "curl" ;;
                 pkg-config) echo "pkgconf" ;;
+                cc)         echo "gcc" ;;
                 gtk4)       echo "gtk4" ;;
                 adw)        echo "libadwaita" ;;
                 webkit6)    echo "webkitgtk-6.0" ;;
                 sqlite3)    echo "sqlite" ;;
                 openssl)    echo "openssl" ;;
+                bubblewrap) echo "bubblewrap" ;;
             esac
             ;;
         apt)
             case "$target_pkg" in
                 curl)       echo "curl" ;;
                 pkg-config) echo "pkg-config" ;;
+                cc)         echo "build-essential" ;;
                 gtk4)       echo "libgtk-4-dev" ;;
                 adw)        echo "libadwaita-1-dev" ;;
                 webkit6)    echo "libwebkitgtk-6.0-dev" ;;
                 sqlite3)    echo "libsqlite3-dev" ;;
                 openssl)    echo "libssl-dev" ;;
+                bubblewrap) echo "bubblewrap" ;;
             esac
             ;;
         dnf)
@@ -249,11 +269,27 @@ get_distro_packages() {
                 cargo)      echo "cargo rust" ;;
                 curl)       echo "curl" ;;
                 pkg-config) echo "pkgconf-pkg-config" ;;
+                cc)         echo "gcc" ;;
                 gtk4)       echo "gtk4-devel" ;;
                 adw)        echo "libadwaita-devel" ;;
                 webkit6)    echo "webkitgtk6.0-devel" ;;
                 sqlite3)    echo "sqlite-devel" ;;
                 openssl)    echo "openssl-devel" ;;
+                bubblewrap) echo "bubblewrap" ;;
+            esac
+            ;;
+        zypper)
+            case "$target_pkg" in
+                cargo)      echo "rust cargo" ;;
+                curl)       echo "curl" ;;
+                pkg-config) echo "pkg-config" ;;
+                cc)         echo "gcc" ;;
+                gtk4)       echo "gtk4-devel" ;;
+                adw)        echo "libadwaita-devel" ;;
+                webkit6)    echo "webkitgtk6-devel" ;;
+                sqlite3)    echo "sqlite3-devel" ;;
+                openssl)    echo "libopenssl-devel" ;;
+                bubblewrap) echo "bubblewrap" ;;
             esac
             ;;
         *)
@@ -276,6 +312,7 @@ suggest_and_install_packages() {
         pacman) echo "    sudo pacman -S --needed $install_list" ;;
         apt)    echo "    sudo apt install -y $install_list" ;;
         dnf)    echo "    sudo dnf install -y $install_list" ;;
+        zypper) echo "    sudo zypper install -y $install_list" ;;
         *)      echo "    Install: $install_list" ;;
     esac
     echo
@@ -293,6 +330,7 @@ suggest_and_install_packages() {
                     pacman) sudo pacman -S --needed --noconfirm $install_list ;;
                     apt)    sudo apt-get update && sudo apt-get install -y $install_list ;;
                     dnf)    sudo dnf install -y $install_list ;;
+                    zypper) sudo zypper install -y $install_list ;;
                 esac
                 echo -e "  ${C_GREEN}Dependencies installed. Continuing installation...${C_RESET}"
                 return
@@ -309,7 +347,7 @@ show_target_plan() {
     section "Installation Target Layout:"
     echo -e "  ${C_DIM}┌───────────────────────────────────────────────────────────────────────────┐${C_RESET}"
     echo -e "  ${C_DIM}│${C_RESET}  ${C_BOLD}Binary Executable${C_RESET} : ${C_WHITE}$INSTALL_DIR/takeweb${C_RESET}"
-    echo -e "  ${C_DIM}│${C_RESET}  ${C_BOLD}Desktop Entry${C_RESET}    : ${C_WHITE}$DESKTOP_DIR/takeweb.desktop${C_RESET}"
+    echo -e "  ${C_DIM}│${C_RESET}  ${C_BOLD}Desktop Entry${C_RESET}    : ${C_WHITE}$DESKTOP_DIR/io.github.dezaetterg.TakeWeb.desktop${C_RESET}"
     echo -e "  ${C_DIM}│${C_RESET}  ${C_BOLD}Application Icons${C_RESET}: ${C_WHITE}$ICON_DIR/scalable/apps/takeweb.svg${C_RESET}"
     echo -e "  ${C_DIM}│${C_RESET}  ${C_BOLD}Configuration${C_RESET}    : ${C_WHITE}$CONFIG_DIR${C_RESET}"
     echo -e "  ${C_DIM}│${C_RESET}  ${C_BOLD}SQLite Storage${C_RESET}   : ${C_WHITE}$USER_DATA_DIR/browser.db${C_RESET}"
@@ -339,15 +377,16 @@ perform_installation() {
         # shellcheck disable=SC1091
         source "$HOME/.cargo/env"
     fi
+    if [ -d "$HOME/.cargo/bin" ]; then
+        export PATH="$HOME/.cargo/bin:$PATH"
+    fi
     if ! rustc_version_ok; then
         ensure_rustup_toolchain
     fi
     RELEASE_BIN="$SCRIPT_DIR/target/release/takeweb"
     RELEASE_EXT="$SCRIPT_DIR/target/release/libtakeweb_web_extension.so"
-    if [ ! -f "$RELEASE_BIN" ] || [ ! -f "$RELEASE_EXT" ]; then
-        echo -e "  ${C_SKY}Compiling release binary and WebProcess extension (cargo build --release --workspace)...${C_RESET}"
-        cargo build --release --workspace --manifest-path "$SCRIPT_DIR/Cargo.toml"
-    fi
+    echo -e "  ${C_SKY}Compiling release binary and WebProcess extension (cargo build --release --workspace)...${C_RESET}"
+    cargo build --release --workspace --manifest-path "$SCRIPT_DIR/Cargo.toml"
 
     if [ ! -f "$RELEASE_BIN" ]; then
         err "Compilation failed: $RELEASE_BIN not found."
@@ -382,25 +421,18 @@ perform_installation() {
     if [ -f "$SCRIPT_DIR/resources/icons/takeweb.svg" ]; then
         cp -f "$SCRIPT_DIR/resources/icons/takeweb.svg" "$ICON_DIR/scalable/apps/takeweb.svg"
         cp -f "$SCRIPT_DIR/resources/icons/takeweb.svg" "$ICON_DIR/scalable/apps/io.github.dezaetterg.TakeWeb.svg"
-        # Support MacTahoe custom desktop theme if installed
-        for theme in MacTahoe MacTahoe-light MacTahoe-dark; do
-            if [ -d "$DATA_DIR/icons/${theme}/apps/scalable" ]; then
-                cp -f "$SCRIPT_DIR/resources/icons/takeweb.svg" "$DATA_DIR/icons/${theme}/apps/scalable/takeweb.svg"
-            fi
-        done
     fi
     info "Application icons registered across all sizes."
 
     # 4b. Deploy TakeWeb built-in icon theme (guarantees crisp GNOME-style icons on any DE/WM)
-    mkdir -p "$USER_DATA_DIR/icons" "$DATA_DIR/icons"
+    mkdir -p "$USER_DATA_DIR/icons"
     cp -rf "$SCRIPT_DIR/resources/icons/TakeWeb" "$USER_DATA_DIR/icons/"
-    cp -rf "$SCRIPT_DIR/resources/icons/TakeWeb" "$DATA_DIR/icons/"
     info "TakeWeb built-in symbolic icon theme deployed."
 
-    # 5. Desktop entry
+    # 5. Desktop entry (single canonical app-id desktop file to avoid duplicate launcher entries)
     if [ -f "$SCRIPT_DIR/takeweb.desktop" ]; then
-        sed "s|^Exec=takeweb|Exec=$INSTALL_DIR/takeweb|g" "$SCRIPT_DIR/takeweb.desktop" > "$DESKTOP_DIR/takeweb.desktop"
-        cp -f "$DESKTOP_DIR/takeweb.desktop" "$DESKTOP_DIR/io.github.dezaetterg.TakeWeb.desktop"
+        rm -f "$DESKTOP_DIR/takeweb.desktop"
+        sed "s|^Exec=takeweb|Exec=$INSTALL_DIR/takeweb|g" "$SCRIPT_DIR/takeweb.desktop" > "$DESKTOP_DIR/io.github.dezaetterg.TakeWeb.desktop"
         info "Desktop application shortcut registered."
     fi
 
@@ -409,16 +441,11 @@ perform_installation() {
         USER_DESKTOP="$HOME/Desktop"
     fi
 
-    if [ -d "$USER_DESKTOP" ] && [ -f "$DESKTOP_DIR/takeweb.desktop" ]; then
-        cp -f "$DESKTOP_DIR/takeweb.desktop" "$USER_DESKTOP/takeweb.desktop"
+    if [ -d "$USER_DESKTOP" ] && [ -f "$DESKTOP_DIR/io.github.dezaetterg.TakeWeb.desktop" ]; then
+        cp -f "$DESKTOP_DIR/io.github.dezaetterg.TakeWeb.desktop" "$USER_DESKTOP/takeweb.desktop"
         chmod +x "$USER_DESKTOP/takeweb.desktop"
         if command -v gio > /dev/null 2>&1; then
             gio set "$USER_DESKTOP/takeweb.desktop" metadata::trusted true 2>/dev/null || true
-        fi
-        if command -v gnome-extensions > /dev/null 2>&1; then
-            if gnome-extensions list 2>/dev/null | grep -q "^ding@"; then
-                gnome-extensions enable ding@rastersoft.com 2>/dev/null || true
-            fi
         fi
         info "Desktop shortcut placed on $USER_DESKTOP"
     fi

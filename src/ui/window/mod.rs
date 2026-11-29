@@ -124,6 +124,7 @@ pub(super) struct SplitPaneState {
     pub(super) paned: Paned,
     pub(super) container: RefCell<Option<GtkBox>>,
     pub(super) web_view: RefCell<Option<webkit6::WebView>>,
+    pub(super) requested_url: RefCell<String>,
 }
 
 pub(super) struct TranslatorState {
@@ -710,6 +711,7 @@ impl BrowserWindow {
                 paned: view_paned,
                 container: RefCell::new(None),
                 web_view: RefCell::new(None),
+                requested_url: RefCell::new(String::new()),
             },
             is_reader_active: Cell::new(false),
             mpris_controller: RefCell::new(None),
@@ -1136,6 +1138,12 @@ impl Inner {
                 if let Some(view) = tab.view() {
                     self.push_settings_page_data(&view);
                 }
+            }
+        }
+        if let Some(ref view) = *self.split.web_view.borrow() {
+            let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+            if crate::browser::BrowserEngine::logical_url(&uri).starts_with(SETTINGS_URL) {
+                self.push_settings_page_data(view);
             }
         }
     }
