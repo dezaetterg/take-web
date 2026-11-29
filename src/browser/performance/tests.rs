@@ -99,6 +99,11 @@ fn test_low_memory_and_suspend_background() {
 #[test]
 fn test_nvidia_with_x11_requests_x11_and_gl() {
     std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
+    std::env::remove_var("WEBKIT_FORCE_DMABUF_RENDERER");
+    std::env::remove_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM");
+    std::env::remove_var("TAKEWEB_WEBKIT_DMABUF");
+    std::env::remove_var("WEBKIT_FORCE_COMPOSITING_MODE");
+    std::env::remove_var("TAKEWEB_FORCE_COMPOSITING_MODE");
     std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
     std::env::remove_var("MALLOC_ARENA_MAX");
     std::env::remove_var("WEBKIT_FORCE_VBLANK_TIMER");
@@ -121,6 +126,7 @@ fn test_nvidia_with_x11_requests_x11_and_gl() {
             ("MALLOC_ARENA_MAX".to_string(), "2".to_string()),
             ("GDK_BACKEND".to_string(), "x11".to_string()),
             ("GSK_RENDERER".to_string(), "gl".to_string()),
+            ("WEBKIT_FORCE_DMABUF_RENDERER".to_string(), "1".to_string()),
             ("EGL_PLATFORM".to_string(), "x11".to_string()),
             ("__GL_SYNC_TO_VBLANK".to_string(), "0".to_string()),
             ("WEBKIT_LAYERS_TILE_SIZE".to_string(), "512".to_string()),
@@ -132,7 +138,7 @@ fn test_nvidia_with_x11_requests_x11_and_gl() {
                 "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
                 "1".to_string(),
             ),
-            ("WEBKIT_FORCE_VBLANK_TIMER".to_string(), "1".to_string()),
+            ("WEBKIT_FORCE_COMPOSITING_MODE".to_string(), "1".to_string(),),
             ("WEBKIT_GST_DISABLE_GL_SINK".to_string(), "1".to_string()),
             (
                 "GST_PLUGIN_FEATURE_RANK".to_string(),
@@ -146,6 +152,8 @@ fn test_nvidia_with_x11_requests_x11_and_gl() {
 #[test]
 fn test_non_nvidia_preserves_native_backend() {
     std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
+    std::env::remove_var("WEBKIT_FORCE_COMPOSITING_MODE");
+    std::env::remove_var("TAKEWEB_FORCE_COMPOSITING_MODE");
     std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
     std::env::remove_var("MALLOC_ARENA_MAX");
     std::env::remove_var("GST_PLUGIN_FEATURE_RANK");
@@ -175,7 +183,6 @@ fn test_non_nvidia_preserves_native_backend() {
                 "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
                 "1".to_string(),
             ),
-            ("WEBKIT_FORCE_VBLANK_TIMER".to_string(), "1".to_string()),
             (
                 "GST_PLUGIN_FEATURE_RANK".to_string(),
                 "vah264dec:MAX,vaapih264dec:MAX,vavp9dec:MAX,vaapivp9dec:MAX,vaav1dec:MAX,vaapidecodebin:MAX".to_string()
@@ -270,6 +277,10 @@ fn test_force_software_overrides_nvidia() {
 #[test]
 fn test_nvidia_without_x_preserves_wayland() {
     std::env::remove_var("WEBKIT_DISABLE_DMABUF_RENDERER");
+    std::env::remove_var("WEBKIT_FORCE_DMABUF_RENDERER");
+    std::env::remove_var("TAKEWEB_WEBKIT_DMABUF");
+    std::env::remove_var("WEBKIT_FORCE_COMPOSITING_MODE");
+    std::env::remove_var("TAKEWEB_FORCE_COMPOSITING_MODE");
     std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
     std::env::remove_var("MALLOC_ARENA_MAX");
     std::env::remove_var("WEBKIT_FORCE_VBLANK_TIMER");
@@ -305,7 +316,6 @@ fn test_nvidia_without_x_preserves_wayland() {
                 "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
                 "0".to_string(),
             ),
-            ("WEBKIT_FORCE_VBLANK_TIMER".to_string(), "1".to_string()),
             ("WEBKIT_GST_DISABLE_GL_SINK".to_string(), "1".to_string()),
             (
                 "GST_PLUGIN_FEATURE_RANK".to_string(),

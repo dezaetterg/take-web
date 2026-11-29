@@ -409,7 +409,8 @@ pub fn calculate_desired_graphics_config_internal(
     }
 
     // 3. WebKit DMA-BUF:
-    // WebKitGTK 2.54 uses DMA-BUF by default when available; only disable or force SHM when needed.
+    // On NVIDIA + X11/XWayland (has_x), force zero-copy DMA-BUF so WebKitGTK does not fall back to
+    // SHM frame copies (which stutter on RTX GPUs). On pure Wayland (!has_x), default to SHM unless opted in.
     let dmabuf_opt_in = env::var("TAKEWEB_WEBKIT_DMABUF")
         .map(|v| v == "on" || v == "1")
         .unwrap_or(false);
@@ -425,10 +426,14 @@ pub fn calculate_desired_graphics_config_internal(
     {
         config.push(("WEBKIT_DISABLE_DMABUF_RENDERER".into(), "1".into()));
     } else if effective_nvidia
-        && (dmabuf_force_shm || (!has_x && !dmabuf_opt_in))
+        && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none()
         && env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
     {
-        config.push(("WEBKIT_DMABUF_RENDERER_FORCE_SHM".into(), "1".into()));
+        if dmabuf_force_shm || (!has_x && !dmabuf_opt_in) {
+            config.push(("WEBKIT_DMABUF_RENDERER_FORCE_SHM".into(), "1".into()));
+        } else if has_x {
+            config.push(("WEBKIT_FORCE_DMABUF_RENDERER".into(), "1".into()));
+        }
     }
 
     // 4. NVIDIA VSync, EGL alignment & Layer Tiling:
@@ -482,9 +487,16 @@ pub fn calculate_desired_graphics_config_internal(
         }
     } else if effective_nvidia && has_x {
         // NVIDIA + X11/XWayland: keep GPU painting conservative (1 thread) to avoid libnvidia-eglcore
-        // races while enabling accelerated compositing (ForceCompositingMode feature) cleanly.
+        // races while enabling accelerated compositing so fullscreen scrolling stays fluid.
         if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
             config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
+        }
+        if env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none()
+            && !env::var("TAKEWEB_FORCE_COMPOSITING_MODE")
+                .map(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+                .unwrap_or(false)
+        {
+            config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
         }
     } else if effective_nvidia {
         // NVIDIA on pure Wayland without XWayland: paint Skia tiles on CPU threads with SHM
@@ -497,13 +509,23 @@ pub fn calculate_desired_graphics_config_internal(
         config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
     }
 
-    // Use WebKit's monotonic VBlank timer when hardware rendering is active to reduce
-    // scroll frame-pacing spikes and >33ms jank (allow opt-out via TAKEWEB_FORCE_VBLANK_TIMER=0).
+    if !is_software_mode
+        && has_render_node
+        && !(effective_nvidia && has_x)
+        && env::var("TAKEWEB_FORCE_COMPOSITING_MODE")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+        && env::var_os("WEBKIT_FORCE_COMPOSITING_MODE").is_none()
+    {
+        config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
+    }
+
+    // Opt-in monotonic VBlank timer (off by default to avoid frame-pacing lag on NVIDIA/XWayland).
     if !is_software_mode
         && has_render_node
         && env::var_os("WEBKIT_FORCE_VBLANK_TIMER").is_none()
-        && !env::var("TAKEWEB_FORCE_VBLANK_TIMER")
-            .map(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+        && env::var("TAKEWEB_FORCE_VBLANK_TIMER")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false)
     {
         config.push(("WEBKIT_FORCE_VBLANK_TIMER".into(), "1".into()));
