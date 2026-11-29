@@ -5,7 +5,22 @@ use super::BrowserDatabase;
 
 impl BrowserDatabase {
     pub fn record_tracker_blocked(&self, domain: &str, rule: &str) -> Result<()> {
-        self.record_tracker_blocked_n(domain, rule, 1)
+        self.record_tracker_blocked_n(domain, rule, 1)?;
+        self.prune_tracker_stats()
+    }
+
+    pub fn prune_tracker_stats(&self) -> Result<()> {
+        self.conn.execute(
+            r#"
+            DELETE FROM tracker_stats WHERE domain IN (
+                SELECT domain FROM tracker_stats
+                ORDER BY last_blocked_at DESC
+                LIMIT -1 OFFSET 5000
+            )
+            "#,
+            [],
+        )?;
+        Ok(())
     }
 
     /// Adds `count` blocked requests for `domain` in one statement (used for batched writes).
@@ -20,17 +35,6 @@ impl BrowserDatabase {
                 last_blocked_at = excluded.last_blocked_at
             "#,
             params![domain, rule, now, count as i64],
-        )?;
-        // Prevent unbounded DB table growth by pruning older tracker records beyond 5000 entries.
-        self.conn.execute(
-            r#"
-            DELETE FROM tracker_stats WHERE domain IN (
-                SELECT domain FROM tracker_stats
-                ORDER BY last_blocked_at DESC
-                LIMIT -1 OFFSET 5000
-            )
-            "#,
-            [],
         )?;
         Ok(())
     }

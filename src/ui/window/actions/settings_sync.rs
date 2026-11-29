@@ -326,11 +326,8 @@ impl Inner {
         }
 
         if key == "clear_tracker_stats" {
-            if let Err(e) = self.db.clear_tracker_stats() {
-                log::error!("Failed to clear tracker stats: {e}");
-            } else {
-                log::info!("Tracker stats cleared successfully via settings");
-            }
+            self.clear_tracker_stats();
+            log::info!("Tracker stats cleared successfully via settings");
             return;
         }
 
@@ -350,9 +347,6 @@ impl Inner {
         }
 
         let _ = self.db.set_setting(key, value);
-        if self.async_db.is_enabled() {
-            self.async_db.set_setting(key, value);
-        }
 
         match key {
             "theme" => {

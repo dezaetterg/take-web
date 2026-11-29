@@ -16,9 +16,11 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
+#[cfg(test)]
+use std::sync::mpsc::Sender;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::database::BrowserDatabase;
 
@@ -74,7 +76,7 @@ enum Command {
 }
 
 pub struct AsyncDb {
-    tx: Option<Sender<Command>>,
+    tx: Option<SyncSender<Command>>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -91,7 +93,7 @@ impl AsyncDb {
         };
 
         let path = path.to_path_buf();
-        let (tx, rx) = mpsc::channel::<Command>();
+        let (tx, rx) = mpsc::sync_channel::<Command>(4096);
         let spawned = thread::Builder::new()
             .name("take-db".into())
             .spawn(move || {
@@ -132,6 +134,17 @@ impl AsyncDb {
         }
     }
 
+    fn try_send_low_priority(&self, command: Command) {
+        if let Some(tx) = &self.tx {
+            match tx.try_send(command) {
+                Ok(()) | Err(TrySendError::Full(_)) => {}
+                Err(TrySendError::Disconnected(_)) => {
+                    log::warn!("AsyncDb: worker has stopped, dropping command");
+                }
+            }
+        }
+    }
+
     pub fn record_history_visit(&self, title: &str, url: &str) {
         self.send(Command::HistoryVisit {
             title: title.to_owned(),
@@ -140,14 +153,14 @@ impl AsyncDb {
     }
 
     pub fn record_tracker_blocked(&self, domain: &str, rule: &str) {
-        self.send(Command::TrackerBlocked {
+        self.try_send_low_priority(Command::TrackerBlocked {
             domain: domain.to_owned(),
             rule: rule.to_owned(),
         });
     }
 
     pub fn record_fingerprint_defended(&self, vector: &str, count: u64) {
-        self.send(Command::FingerprintDefended {
+        self.try_send_low_priority(Command::FingerprintDefended {
             vector: vector.to_owned(),
             count,
         });
@@ -253,6 +266,9 @@ fn flush_privacy_stats(
         for ((domain, rule), n) in &trackers_batch {
             db.record_tracker_blocked_n(domain, rule, *n)?;
         }
+        if !trackers_batch.is_empty() {
+            db.prune_tracker_stats()?;
+        }
         for (vector, n) in &fp_batch {
             db.record_fingerprint_defended_n(vector, *n)?;
         }
@@ -267,19 +283,29 @@ fn flush_privacy_stats(
 fn worker_loop(db: &BrowserDatabase, rx: mpsc::Receiver<Command>) {
     let mut pending_trackers: HashMap<(String, String), u64> = HashMap::new();
     let mut pending_fp: HashMap<String, u64> = HashMap::new();
+    let mut next_flush_at: Option<Instant> = None;
 
     loop {
         let is_empty = pending_trackers.is_empty() && pending_fp.is_empty();
         let command = if is_empty {
+            next_flush_at = None;
             match rx.recv() {
                 Ok(command) => command,
                 Err(_) => break,
             }
         } else {
-            match rx.recv_timeout(FLUSH_INTERVAL) {
+            let deadline = *next_flush_at.get_or_insert_with(|| Instant::now() + FLUSH_INTERVAL);
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                flush_privacy_stats(db, &mut pending_trackers, &mut pending_fp);
+                next_flush_at = None;
+                continue;
+            }
+            match rx.recv_timeout(remaining) {
                 Ok(command) => command,
                 Err(RecvTimeoutError::Timeout) => {
                     flush_privacy_stats(db, &mut pending_trackers, &mut pending_fp);
+                    next_flush_at = None;
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -289,6 +315,10 @@ fn worker_loop(db: &BrowserDatabase, rx: mpsc::Receiver<Command>) {
         match command {
             Command::TrackerBlocked { domain, rule } => {
                 *pending_trackers.entry((domain, rule)).or_insert(0) += 1;
+                if pending_trackers.len() >= 1024 {
+                    flush_privacy_stats(db, &mut pending_trackers, &mut pending_fp);
+                    next_flush_at = None;
+                }
             }
             Command::FingerprintDefended { vector, count } => {
                 *pending_fp.entry(vector).or_insert(0) += count;
@@ -320,17 +350,20 @@ fn worker_loop(db: &BrowserDatabase, rx: mpsc::Receiver<Command>) {
             Command::ClearTrackers => {
                 pending_trackers.clear();
                 pending_fp.clear();
+                next_flush_at = None;
                 if let Err(err) = db.clear_tracker_stats() {
                     log::warn!("AsyncDb: clearing tracker stats failed: {err}");
                 }
             }
             Command::Job(job) => {
                 flush_privacy_stats(db, &mut pending_trackers, &mut pending_fp);
+                next_flush_at = None;
                 job(db);
             }
             #[cfg(test)]
             Command::Flush(ack) => {
                 flush_privacy_stats(db, &mut pending_trackers, &mut pending_fp);
+                next_flush_at = None;
                 let _ = ack.send(());
             }
             Command::Shutdown => break,
@@ -451,5 +484,27 @@ mod tests {
         assert!(!writer.is_enabled());
         writer.record_history_visit("x", "https://x.test/");
         writer.flush_blocking();
+    }
+
+    #[test]
+    fn continuous_stream_does_not_starve_periodic_flush() {
+        let path = temp_db_path("no_starve");
+        let main_db = BrowserDatabase::open(&path).unwrap();
+        let writer = AsyncDb::open(Some(&path));
+
+        for _ in 0..10 {
+            writer.record_tracker_blocked("stream.example", "ads");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+
+        let stats = main_db.get_all_tracker_stats().unwrap();
+        let entry = stats.iter().find(|s| s.domain == "stream.example");
+        assert!(
+            entry.is_some_and(|s| s.blocked_count > 0),
+            "periodic flush starved under continuous event stream"
+        );
+
+        drop(writer);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }
