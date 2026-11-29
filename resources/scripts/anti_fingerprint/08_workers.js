@@ -12,9 +12,21 @@
                 const TARGET_APP = ${JSON.stringify(TARGET_APP_VERSION)};
                 const NAV_LANG = ${JSON.stringify(window.__TAKE_LANG__ || '/*__TAKE_NAV_LANG__*/' || 'en-US')};
                 const NAV_LANGS = Object.freeze(${JSON.stringify(window.__TAKE_LANGS__ || /*__TAKE_NAV_LANGS__*/)});
-                const SALT = ${JSON.stringify(SESSION_SALT)};
+                const DOMAIN_SEED = ${getDomainSeed() >>> 0};
                 const HW_CONCURRENCY = ${Number(TARGET_HW_CONCURRENCY)};
                 const TIMER_MS = ${TIMER_RESOLUTION_MS};
+
+                const OrigBlob = self.Blob;
+                const OrigURL = self.URL;
+                const origCreateObjUrl = OrigURL && typeof OrigURL.createObjectURL === 'function' ? OrigURL.createObjectURL.bind(OrigURL) : null;
+                const origRevokeObjUrl = OrigURL && typeof OrigURL.revokeObjectURL === 'function' ? OrigURL.revokeObjectURL.bind(OrigURL) : null;
+                const nativeImul = Math.imul;
+                const nativeFloor = Math.floor;
+                const nativeMax = Math.max;
+                const nativeMin = Math.min;
+                const nativeAbs = Math.abs;
+                const nativeRound = Math.round;
+                const nativeReflectConstruct = Reflect.construct;
 
                 function defStealth(obj, prop, val) {
                     try {
@@ -42,10 +54,10 @@
                 ${installDateAndIntlSpoof.toString()}
                 installDateAndIntlSpoof(typeof self !== 'undefined' ? self : globalThis, ${JSON.stringify(SPOOFED_TIMEZONE)}, ${JSON.stringify(SAFE_DEFAULT_LOCALE)}, null);
 
-                if (typeof performance !== 'undefined' && performance.now) {
-                    const origNow = performance.now.bind(performance);
-                    performance.now = function() {
-                        return Math.floor(origNow() / TIMER_MS) * TIMER_MS;
+                if (typeof Performance !== 'undefined' && Performance.prototype && Performance.prototype.now) {
+                    const origPerfNow = Performance.prototype.now;
+                    Performance.prototype.now = function() {
+                        return nativeFloor(origPerfNow.call(this) / TIMER_MS) * TIMER_MS;
                     };
                 }
 
@@ -54,14 +66,19 @@
                 ${spoofWebGLParameter.toString()}
                 ${isBlockedWebGLExtension.toString()}
 
-                const hookWorkerWebGL = function(proto) {
+                const hookWorkerWebGL = function(proto, isWebGL2) {
                     if (!proto) return;
                     const workerVendor = 'Apple Inc.';
                     const workerRenderer = 'Apple GPU';
+                    const ctxEnabledExts = new WeakMap();
+                    const emptyExtSet = new Set();
                     if (proto.getParameter) {
                         const origGetParam = proto.getParameter;
                         proto.getParameter = function(pname) {
-                            const spoofed = spoofWebGLParameter(pname, workerVendor, workerRenderer);
+                            if (arguments.length === 0) return origGetParam.apply(this, arguments);
+                            origGetParam.call(this, 0x1F00);
+                            const exts = ctxEnabledExts.get(this) || emptyExtSet;
+                            const spoofed = spoofWebGLParameter(pname, workerVendor, workerRenderer, isWebGL2, exts);
                             if (spoofed !== undefined) return spoofed;
                             return origGetParam.apply(this, arguments);
                         };
@@ -77,7 +94,16 @@
                         const origExt = proto.getExtension;
                         proto.getExtension = function(name) {
                             if (isBlockedWebGLExtension(name)) return null;
-                            return origExt.apply(this, arguments);
+                            const res = origExt.apply(this, arguments);
+                            if (res && typeof name === 'string') {
+                                let set = ctxEnabledExts.get(this);
+                                if (!set) {
+                                    set = new Set();
+                                    ctxEnabledExts.set(this, set);
+                                }
+                                set.add(name.toLowerCase());
+                            }
+                            return res;
                         };
                     }
                     if (proto.getShaderPrecisionFormat) {
@@ -94,135 +120,186 @@
                             const protoObj = Object.getPrototypeOf(res);
                             const wrapped = protoObj ? Object.create(protoObj) : {};
                             Object.defineProperties(wrapped, {
-                                rangeMin: { value: rMin, enumerable: true, configurable: true },
-                                rangeMax: { value: rMax, enumerable: true, configurable: true },
-                                precision: { value: prec, enumerable: true, configurable: true }
+                                rangeMin: { value: rMin, enumerable: false, configurable: true },
+                                rangeMax: { value: rMax, enumerable: false, configurable: true },
+                                precision: { value: prec, enumerable: false, configurable: true }
                             });
                             return wrapped;
                         };
                     }
+                    if (proto.readPixels) {
+                        const origReadPixels = proto.readPixels;
+                        proto.readPixels = function(x, y, width, height, format, type, pixels) {
+                            origReadPixels.apply(this, arguments);
+                            try {
+                                const isByteBuffer = (pixels instanceof Uint8Array) || (pixels instanceof Uint8ClampedArray);
+                                const isTiny = (this.drawingBufferWidth <= 4 && this.drawingBufferHeight <= 4);
+                                if (isByteBuffer && pixels.length >= 4 && !isTiny) {
+                                    const seed = (DOMAIN_SEED ^ nativeImul(x | 0, 19) ^ nativeImul(y | 0, 43) ^ nativeImul(width | 0, 109) ^ nativeImul(height | 0, 307)) >>> 0;
+                                    if (format === 0x1908) {
+                                        applyRgbaPixelNoise(pixels, seed);
+                                    } else {
+                                        const prng = createPrng(seed);
+                                        const cnt = nativeMin(256, nativeMax(1, nativeFloor(pixels.length / 4)));
+                                        for (let k = 0; k < cnt; k++) {
+                                            const idx = nativeFloor(prng() * pixels.length);
+                                            pixels[idx] = nativeMax(0, nativeMin(255, pixels[idx] + (prng() < 0.5 ? 1 : -1)));
+                                        }
+                                    }
+                                }
+                            } catch (_) {}
+                        };
+                    }
                 };
-                if (typeof WebGLRenderingContext !== 'undefined') hookWorkerWebGL(WebGLRenderingContext.prototype);
-                if (typeof WebGL2RenderingContext !== 'undefined') hookWorkerWebGL(WebGL2RenderingContext.prototype);
+                if (typeof WebGLRenderingContext !== 'undefined') hookWorkerWebGL(WebGLRenderingContext.prototype, false);
+                if (typeof WebGL2RenderingContext !== 'undefined') hookWorkerWebGL(WebGL2RenderingContext.prototype, true);
 
                 if (typeof OffscreenCanvasRenderingContext2D !== 'undefined') {
-                    const origGetImg = OffscreenCanvasRenderingContext2D.prototype.getImageData;
+                    const origOffGetImg = OffscreenCanvasRenderingContext2D.prototype.getImageData;
+                    const origOffPutImg = OffscreenCanvasRenderingContext2D.prototype.putImageData;
                     OffscreenCanvasRenderingContext2D.prototype.getImageData = function(sx, sy, sw, sh) {
-                        const res = origGetImg.apply(this, arguments);
+                        const res = origOffGetImg.apply(this, arguments);
                         try {
                             const d = res && res.data;
-                            if (d && d.length >= 128 && (sw > 4 || sh > 4)) {
-                                let h = 2166136261;
-                                const s = SALT + ':' + (sx * 17) + ':' + (sy * 37) + ':' + (sw * 131);
-                                for (let i = 0; i < s.length; i++) {
-                                    h ^= s.charCodeAt(i);
-                                    h = Math.imul(h, 16777619);
-                                }
-                                applyRgbaPixelNoise(d, h >>> 0);
+                            if (d && d.length >= 4 && (sw > 4 || sh > 4)) {
+                                const seed = (DOMAIN_SEED ^ nativeImul(sx | 0, 17) ^ nativeImul(sy | 0, 37) ^ nativeImul(sw | 0, 131) ^ nativeImul(sh | 0, 7919)) >>> 0;
+                                applyRgbaPixelNoise(d, seed);
                             }
                         } catch (_) {}
                         return res;
                     };
+                    if (typeof OffscreenCanvas !== 'undefined' && OffscreenCanvas.prototype.convertToBlob) {
+                        const origConvToBlob = OffscreenCanvas.prototype.convertToBlob;
+                        OffscreenCanvas.prototype.convertToBlob = function() {
+                            try {
+                                if (this.width > 4 && this.height > 4) {
+                                    const clone = new OffscreenCanvas(this.width, this.height);
+                                    const cctx = clone.getContext('2d');
+                                    if (cctx) {
+                                        cctx.drawImage(this, 0, 0);
+                                        const img = origOffGetImg.call(cctx, 0, 0, clone.width, clone.height);
+                                        if (img && img.data && img.data.length >= 4) {
+                                            const seed = (DOMAIN_SEED ^ (clone.width * 131) ^ (clone.height * 7919)) >>> 0;
+                                            applyRgbaPixelNoise(img.data, seed);
+                                            origOffPutImg.call(cctx, img, 0, 0);
+                                            return origConvToBlob.apply(clone, arguments);
+                                        }
+                                    }
+                                }
+                            } catch (_) {}
+                            return origConvToBlob.apply(this, arguments);
+                        };
+                    }
                 }
 
-                // Recursive protection for nested workers (resolving relative URLs against BASE_HREF + data: URLs)
-                if (typeof self !== 'undefined' && typeof self.Worker === 'function' && DEPTH < 4) {
-                    const OrigNestedWorker = self.Worker;
-                    const childInternalBlobs = new Set();
-                    const decodeChildData = function(u) {
-                        const m = /^data:([^,]*),(.*)$/is.exec(u);
-                        if (!m) return null;
-                        const meta = (m[1] || '').toLowerCase();
-                        const mime = meta.split(';')[0].trim();
-                        if (mime && mime !== 'application/javascript' && mime !== 'text/javascript' && mime !== 'application/ecmascript' && mime !== 'text/plain') {
-                            return null;
-                        }
-                        try {
-                            if (/(?:^|;)base64(?:$|;)/.test(meta)) {
-                                const bin = atob(m[2].replace(/\\s+/g, ''));
-                                const bytes = new Uint8Array(bin.length);
-                                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-                                return typeof TextDecoder !== 'undefined' ? new TextDecoder().decode(bytes) : bin;
+                if (typeof self !== 'undefined' && typeof self.Worker === 'function') {
+                    if (DEPTH >= 8) {
+                        self.Worker = function() {
+                            throw new DOMException('Worker nesting limit exceeded', 'SecurityError');
+                        };
+                    } else {
+                        const OrigNestedWorker = self.Worker;
+                        const childInternalBlobs = new Set();
+                        const decodeChildData = function(u) {
+                            const m = /^data:([^,]*),(.*)$/is.exec(u);
+                            if (!m) return null;
+                            const meta = (m[1] || '').toLowerCase();
+                            const mime = meta.split(';')[0].trim();
+                            if (mime && mime !== 'application/javascript' && mime !== 'text/javascript' && mime !== 'application/ecmascript' && mime !== 'text/plain') {
+                                return null;
                             }
-                            return decodeURIComponent(m[2]);
-                        } catch (_) {
-                            return null;
-                        }
-                    };
-                    const NestedWrapper = function(scriptURL, options) {
-                        if (!(this instanceof NestedWrapper)) {
-                            return new NestedWrapper(scriptURL, options);
-                        }
-                        const target = new.target || NestedWrapper;
-                        const uStr = typeof scriptURL === 'string'
-                            ? scriptURL
-                            : (scriptURL instanceof URL ? scriptURL.href : '');
-                        if (!uStr || childInternalBlobs.has(uStr)) {
-                            return Reflect.construct(OrigNestedWorker, [scriptURL, options], target);
-                        }
-                        const isData = /^data:/i.test(uStr);
-                        const isBlob = /^blob:/i.test(uStr);
-                        const isMod = Boolean(options && options.type === 'module');
-                        let childAbs = null;
-                        let childBase = BASE_HREF;
-                        if (!isData) {
                             try {
-                                childAbs = new URL(uStr, BASE_HREF).href;
-                                const baseOrigin = new URL(BASE_HREF).origin;
-                                const childOrigin = isBlob ? baseOrigin : new URL(childAbs).origin;
-                                if (childOrigin !== baseOrigin) {
-                                    return Reflect.construct(OrigNestedWorker, [scriptURL, options], target);
+                                if (/(?:^|;)base64(?:$|;)/.test(meta)) {
+                                    const bin = atob(m[2].replace(/\\s+/g, ''));
+                                    const bytes = new Uint8Array(bin.length);
+                                    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                                    return typeof TextDecoder !== 'undefined' ? new TextDecoder().decode(bytes) : bin;
                                 }
-                                if (!isBlob) childBase = childAbs;
+                                return decodeURIComponent(m[2]);
                             } catch (_) {
-                                return Reflect.construct(OrigNestedWorker, [scriptURL, options], target);
+                                return null;
                             }
-                        }
-                        const childPrelude = '(' + __takeWorkerInit.toString() + ')(' + JSON.stringify(childBase) + ', ' + (DEPTH + 1) + ');\\n';
-                        let createdBlob = null;
-                        let innerModBlob = null;
-                        try {
-                            let childBootstrap = null;
-                            if (isData) {
-                                const rawCode = decodeChildData(uStr);
-                                if (rawCode === null) {
-                                    return Reflect.construct(OrigNestedWorker, [scriptURL, options], target);
+                        };
+                        const NestedWrapper = function(scriptURL, options) {
+                            if (!(this instanceof NestedWrapper)) {
+                                return new NestedWrapper(scriptURL, options);
+                            }
+                            const target = new.target || NestedWrapper;
+                            const uStr = typeof scriptURL === 'string'
+                                ? scriptURL
+                                : (OrigURL && scriptURL instanceof OrigURL ? scriptURL.href : (scriptURL != null ? String(scriptURL) : ''));
+                            if (!uStr || childInternalBlobs.has(uStr)) {
+                                return nativeReflectConstruct(OrigNestedWorker, [scriptURL, options], target);
+                            }
+                            const isData = /^data:/i.test(uStr);
+                            const isBlob = /^blob:/i.test(uStr);
+                            const isMod = Boolean(options && options.type === 'module');
+                            let childAbs = null;
+                            let childBase = BASE_HREF;
+                            if (!isData) {
+                                try {
+                                    childAbs = new OrigURL(uStr, BASE_HREF).href;
+                                    const baseOrigin = new OrigURL(BASE_HREF).origin;
+                                    const childOrigin = isBlob ? baseOrigin : new OrigURL(childAbs).origin;
+                                    if (childOrigin !== baseOrigin) {
+                                        return nativeReflectConstruct(OrigNestedWorker, [scriptURL, options], target);
+                                    }
+                                    if (!isBlob) childBase = childAbs;
+                                } catch (_) {
+                                    return nativeReflectConstruct(OrigNestedWorker, [scriptURL, options], target);
                                 }
-                                if (isMod) {
-                                    innerModBlob = URL.createObjectURL(new Blob([rawCode], { type: 'application/javascript' }));
-                                    childBootstrap = childPrelude + '(function(){const _p=[];const _eh=function(e){_p.push(e);};self.addEventListener("message",_eh);import(' + JSON.stringify(innerModBlob) + ').then(function(){self.removeEventListener("message",_eh);if(typeof self.onmessage==="function"){for(let i=0;i<_p.length;i++){try{self.onmessage(_p[i]);}catch(_){}}}});})();\\n';
+                            }
+                            const childPrelude = '(' + __takeWorkerInit.toString() + ')(' + JSON.stringify(childBase) + ', ' + (DEPTH + 1) + ');\\n';
+                            let createdBlob = null;
+                            let innerModBlob = null;
+                            try {
+                                let childBootstrap = null;
+                                if (isData) {
+                                    const rawCode = decodeChildData(uStr);
+                                    if (rawCode === null) {
+                                        return nativeReflectConstruct(OrigNestedWorker, [scriptURL, options], target);
+                                    }
+                                    if (isMod) {
+                                        innerModBlob = origCreateObjUrl(new OrigBlob([rawCode], { type: 'application/javascript' }));
+                                        childBootstrap = childPrelude + '(function(){const _p=[];const _eh=function(e){_p.push(e);};self.addEventListener("message",_eh);import(' + JSON.stringify(innerModBlob) + ').then(function(){self.removeEventListener("message",_eh);if(typeof self.onmessage==="function"){for(let i=0;i<_p.length;i++){try{self.onmessage(_p[i]);}catch(_){}}}});})();\\n';
+                                    } else {
+                                        childBootstrap = childPrelude + '\\n' + rawCode + '\\n';
+                                    }
+                                } else if (isMod) {
+                                    childBootstrap = childPrelude + '(function(){const _p=[];const _eh=function(e){_p.push(e);};self.addEventListener("message",_eh);import(' + JSON.stringify(childAbs) + ').then(function(){self.removeEventListener("message",_eh);if(typeof self.onmessage==="function"){for(let i=0;i<_p.length;i++){try{self.onmessage(_p[i]);}catch(_){}}}});})();\\n';
                                 } else {
-                                    childBootstrap = childPrelude + '\\n' + rawCode + '\\n';
+                                    childBootstrap = childPrelude + 'importScripts(' + JSON.stringify(childAbs) + ');\\n';
                                 }
-                            } else if (isMod) {
-                                childBootstrap = childPrelude + '(function(){const _p=[];const _eh=function(e){_p.push(e);};self.addEventListener("message",_eh);import(' + JSON.stringify(childAbs) + ').then(function(){self.removeEventListener("message",_eh);if(typeof self.onmessage==="function"){for(let i=0;i<_p.length;i++){try{self.onmessage(_p[i]);}catch(_){}}}});})();\\n';
-                            } else {
-                                childBootstrap = childPrelude + 'importScripts(' + JSON.stringify(childAbs) + ');\\n';
+                                createdBlob = origCreateObjUrl(new OrigBlob([childBootstrap], { type: 'application/javascript' }));
+                                childInternalBlobs.add(createdBlob);
+                                const inst = nativeReflectConstruct(OrigNestedWorker, [createdBlob, options], target);
+                                setTimeout(function() {
+                                    childInternalBlobs.delete(createdBlob);
+                                    try { origRevokeObjUrl(createdBlob); } catch (_) {}
+                                    if (innerModBlob) { try { origRevokeObjUrl(innerModBlob); } catch (_) {} }
+                                }, 5000);
+                                return inst;
+                            } catch (_) {
+                                if (createdBlob) {
+                                    childInternalBlobs.delete(createdBlob);
+                                    try { origRevokeObjUrl(createdBlob); } catch (_) {}
+                                }
+                                if (innerModBlob) { try { origRevokeObjUrl(innerModBlob); } catch (_) {} }
+                                return nativeReflectConstruct(OrigNestedWorker, [scriptURL, options], target);
                             }
-                            createdBlob = URL.createObjectURL(new Blob([childBootstrap], { type: 'application/javascript' }));
-                            childInternalBlobs.add(createdBlob);
-                            const inst = Reflect.construct(OrigNestedWorker, [createdBlob, options], target);
-                            setTimeout(function() {
-                                childInternalBlobs.delete(createdBlob);
-                                try { URL.revokeObjectURL(createdBlob); } catch (_) {}
-                                if (innerModBlob) { try { URL.revokeObjectURL(innerModBlob); } catch (_) {} }
-                            }, 5000);
-                            return inst;
-                        } catch (_) {
-                            if (createdBlob) {
-                                childInternalBlobs.delete(createdBlob);
-                                try { URL.revokeObjectURL(createdBlob); } catch (_) {}
-                            }
-                            if (innerModBlob) { try { URL.revokeObjectURL(innerModBlob); } catch (_) {} }
-                            return Reflect.construct(OrigNestedWorker, [scriptURL, options], target);
-                        }
-                    };
-                    try {
-                        NestedWrapper.prototype = OrigNestedWorker.prototype;
-                        Object.setPrototypeOf(NestedWrapper, OrigNestedWorker);
-                        Object.defineProperty(NestedWrapper, 'name', { value: 'Worker', configurable: true });
-                    } catch (_) {}
-                    self.Worker = NestedWrapper;
+                        };
+                        try {
+                            Object.defineProperty(NestedWrapper, 'prototype', {
+                                value: OrigNestedWorker.prototype,
+                                writable: false,
+                                enumerable: false,
+                                configurable: false
+                            });
+                            Object.setPrototypeOf(NestedWrapper, OrigNestedWorker);
+                            Object.defineProperty(NestedWrapper, 'name', { value: 'Worker', configurable: true });
+                        } catch (_) {}
+                        self.Worker = NestedWrapper;
+                    }
                 }
             } catch (_) {}
         })(typeof __takeBaseHref === 'string' ? __takeBaseHref : ${JSON.stringify(workerBaseHref)}, 0);\n`;
@@ -232,7 +309,7 @@
             if (typeof document !== 'undefined' && document && document.addEventListener) {
                 document.addEventListener('securitypolicyviolation', (ev) => {
                     try {
-                        if (ev && (ev.effectiveDirective === 'worker-src' || ev.effectiveDirective === 'script-src')
+                        if (ev && ev.isTrusted && (ev.effectiveDirective === 'worker-src' || ev.effectiveDirective === 'script-src')
                             && typeof ev.blockedURI === 'string' && ev.blockedURI.startsWith('blob')) {
                             cspBlocksBlobWorkers = true;
                         }
@@ -289,12 +366,12 @@
                 const target = new.target || Wrapper;
                 const urlStr = typeof scriptURL === 'string'
                     ? scriptURL
-                    : (scriptURL instanceof URL ? scriptURL.href : '');
+                    : (NativeURL && scriptURL instanceof NativeURL ? scriptURL.href : (scriptURL != null ? String(scriptURL) : ''));
                 const isDataUrl = /^data:/i.test(urlStr);
                 let resolvedAbs = null;
                 try {
-                    if (!isDataUrl && urlStr.length > 0 && typeof window.location === 'object' && window.location.href) {
-                        resolvedAbs = new URL(urlStr, window.location.href);
+                    if (!isDataUrl && urlStr.length > 0 && typeof window.location === 'object' && window.location.href && NativeURL) {
+                        resolvedAbs = new NativeURL(urlStr, window.location.href);
                     }
                 } catch (_) {}
                 const isSameOrigin = Boolean(
@@ -308,7 +385,7 @@
                     && (isSameOrigin || isDataUrl);
 
                 if (!canWrap) {
-                    return Reflect.construct(OrigClass, [scriptURL, options], target);
+                    return nativeReflectConstruct(OrigClass, [scriptURL, options], target);
                 }
 
                 let workerUrl = scriptURL;
@@ -320,11 +397,11 @@
                     if (isDataUrl) {
                         const rawCode = decodeDataWorkerUrl(urlStr);
                         if (rawCode === null) {
-                            return Reflect.construct(OrigClass, [scriptURL, options], target);
+                            return nativeReflectConstruct(OrigClass, [scriptURL, options], target);
                         }
                         const prefix = 'var __takeBaseHref = ' + JSON.stringify(workerBaseHref) + ';\n' + workerPrelude;
                         if (isModule) {
-                            innerModuleBlobUrl = URL.createObjectURL(new Blob([rawCode], { type: 'application/javascript' }));
+                            innerModuleBlobUrl = nativeCreateObjectURL(new NativeBlob([rawCode], { type: 'application/javascript' }));
                             bootstrap = prefix + '\n(function() {\n' +
                                 '  const _pendingMsgs = [];\n' +
                                 '  const _earlyHandler = function(e) { _pendingMsgs.push(e); };\n' +
@@ -364,30 +441,30 @@
                                 '})();\n')
                             : (prefix + 'importScripts(' + JSON.stringify(absUrl) + ');\n');
                     }
-                    const blob = new Blob([bootstrap], { type: 'application/javascript' });
-                    workerUrl = URL.createObjectURL(blob);
+                    const blob = new NativeBlob([bootstrap], { type: 'application/javascript' });
+                    workerUrl = nativeCreateObjectURL(blob);
                     createdBlobUrl = workerUrl;
                     internalWorkerBlobUrls.add(createdBlobUrl);
                 } catch (_) {
-                    if (innerModuleBlobUrl) { try { URL.revokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
-                    return Reflect.construct(OrigClass, [scriptURL, options], target);
+                    if (innerModuleBlobUrl) { try { nativeRevokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
+                    return nativeReflectConstruct(OrigClass, [scriptURL, options], target);
                 }
 
                 try {
-                    const instance = Reflect.construct(OrigClass, [workerUrl, options], target);
+                    const instance = nativeReflectConstruct(OrigClass, [workerUrl, options], target);
                     if (createdBlobUrl) {
-                        setTimeout(() => {
+                        nativeSetTimeout(() => {
                             internalWorkerBlobUrls.delete(createdBlobUrl);
-                            try { URL.revokeObjectURL(createdBlobUrl); } catch (_) {}
-                            if (innerModuleBlobUrl) { try { URL.revokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
+                            try { nativeRevokeObjectURL(createdBlobUrl); } catch (_) {}
+                            if (innerModuleBlobUrl) { try { nativeRevokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
                         }, 5000);
                     }
                     if (isExternalBlob) {
-                        setTimeout(() => {
+                        nativeSetTimeout(() => {
                             activeWorkerBlobTargets.delete(urlStr);
                             if (deferredWorkerRevokes.has(urlStr)) {
                                 deferredWorkerRevokes.delete(urlStr);
-                                try { URL.revokeObjectURL(urlStr); } catch (_) {}
+                                try { nativeRevokeObjectURL(urlStr); } catch (_) {}
                             }
                         }, 2000);
                     }
@@ -395,28 +472,33 @@
                 } catch (err) {
                     if (createdBlobUrl) {
                         internalWorkerBlobUrls.delete(createdBlobUrl);
-                        try { URL.revokeObjectURL(createdBlobUrl); } catch (_) {}
-                        if (innerModuleBlobUrl) { try { URL.revokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
+                        try { nativeRevokeObjectURL(createdBlobUrl); } catch (_) {}
+                        if (innerModuleBlobUrl) { try { nativeRevokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
                     }
                     if (isExternalBlob) {
                         activeWorkerBlobTargets.delete(urlStr);
                         if (deferredWorkerRevokes.has(urlStr)) {
                             deferredWorkerRevokes.delete(urlStr);
-                            try { URL.revokeObjectURL(urlStr); } catch (_) {}
+                            try { nativeRevokeObjectURL(urlStr); } catch (_) {}
                         }
                     }
                     cspBlocksBlobWorkers = true;
-                    return Reflect.construct(OrigClass, [scriptURL, options], target);
+                    return nativeReflectConstruct(OrigClass, [scriptURL, options], target);
                 }
             };
             try {
-                Wrapper.prototype = OrigClass.prototype;
+                nativeDefineProperty(Wrapper, 'prototype', {
+                    value: OrigClass.prototype,
+                    writable: false,
+                    enumerable: false,
+                    configurable: false
+                });
                 Object.setPrototypeOf(Wrapper, OrigClass);
-                Object.defineProperty(Wrapper, 'name', { value: className, configurable: true });
+                nativeDefineProperty(Wrapper, 'name', { value: className, configurable: true });
                 const origLen = typeof OrigClass.length === 'number' ? OrigClass.length : 1;
-                Object.defineProperty(Wrapper, 'length', { value: origLen, configurable: true });
+                nativeDefineProperty(Wrapper, 'length', { value: origLen, configurable: true });
             } catch (_) {}
-            overriddenFns.set(Wrapper, `function ${className}() { [native code] }`);
+            overriddenFns.set(Wrapper, formatNativeFn(className));
             return Wrapper;
         }
 

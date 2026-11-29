@@ -352,7 +352,8 @@ mod tests {
 
     #[test]
     fn test_stealth_wrappers_present() {
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("[native code]"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("formatNativeFn"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("nativeToStringTemplate"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("registerNative"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("stealthToString"));
     }
@@ -445,6 +446,8 @@ mod tests {
         assert!(worker_prelude.contains("spoofWebGLParameter"));
         assert!(worker_prelude.contains("isBlockedWebGLExtension"));
         assert!(worker_prelude.contains("__takeWorkerInit"));
+        assert!(!worker_prelude.contains("SESSION_SALT"));
+        assert!(worker_prelude.contains("DOMAIN_SEED"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("decodeDataWorkerUrl"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("ServiceWorkerContainer"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("internalWorkerBlobUrls"));
