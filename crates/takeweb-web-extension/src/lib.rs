@@ -167,6 +167,12 @@ unsafe fn apply_process_fontconfig(cfg: &ExtensionConfig) {
     }
 }
 
+fn matches_site_list(url: &str, public: &[String], private: &[String], is_priv: bool) -> bool {
+    !url.is_empty()
+        && (host_matches_domain_list(url, public)
+            || (is_priv && host_matches_domain_list(url, private)))
+}
+
 unsafe fn cstr_to_string(ptr: *const c_char) -> Option<String> {
     if ptr.is_null() {
         return None;
@@ -246,6 +252,7 @@ unsafe extern "C" fn on_send_request(
     let sec_fetch_dest = header_one(headers, c"Sec-Fetch-Dest");
     let sec_fetch_mode = header_one(headers, c"Sec-Fetch-Mode");
     let accept_hdr = header_one(headers, c"Accept");
+    let referer_hdr = header_one(headers, c"Referer");
     let is_doc_nav = is_document_navigation(
         sec_fetch_dest.as_deref(),
         sec_fetch_mode.as_deref(),
@@ -269,6 +276,7 @@ unsafe extern "C" fn on_send_request(
         is_private,
         adblock_excepted,
         fp_excepted,
+        referer_fp_excepted,
         extension_ptr,
         adblock_decision,
     ) = {
@@ -283,26 +291,42 @@ unsafe extern "C" fn on_send_request(
         }
         let is_priv = guard.config.private_page_ids.contains(&page_id);
         let ab_exc = !guard.config.adblock_enabled
-            || host_matches_domain_list(
+            || matches_site_list(
                 &effective_source_url,
                 &guard.config.adblock_disabled_domains,
-            )
-            || (is_priv
-                && host_matches_domain_list(
-                    &effective_source_url,
-                    &guard.config.private_adblock_disabled_domains,
-                ));
+                &guard.config.private_adblock_disabled_domains,
+                is_priv,
+            );
+        let is_non_top_doc = sec_fetch_dest.as_deref() != Some("document");
         let fp_exc = !guard.config.anti_fp_enabled
-            || host_matches_domain_list(&effective_source_url, &guard.config.fp_disabled_domains)
-            || host_matches_domain_list(&req_uri, &guard.config.fp_disabled_domains)
-            || (is_priv
-                && (host_matches_domain_list(
-                    &effective_source_url,
+            || matches_site_list(
+                &effective_source_url,
+                &guard.config.fp_disabled_domains,
+                &guard.config.private_fp_disabled_domains,
+                is_priv,
+            )
+            || matches_site_list(
+                &req_uri,
+                &guard.config.fp_disabled_domains,
+                &guard.config.private_fp_disabled_domains,
+                is_priv,
+            )
+            || (is_non_top_doc
+                && matches_site_list(
+                    &page_uri,
+                    &guard.config.fp_disabled_domains,
                     &guard.config.private_fp_disabled_domains,
-                ) || host_matches_domain_list(
-                    &req_uri,
+                    is_priv,
+                ));
+        let referer_fp_exc = fp_exc
+            || referer_hdr.as_deref().is_some_and(|r| {
+                matches_site_list(
+                    r,
+                    &guard.config.fp_disabled_domains,
                     &guard.config.private_fp_disabled_domains,
-                )));
+                    is_priv,
+                )
+            });
 
         // Clean URL before adblock evaluation so cleaned URL is checked & sent
         let cleaned_opt =
@@ -347,6 +371,7 @@ unsafe extern "C" fn on_send_request(
             is_priv,
             ab_exc,
             fp_exc,
+            referer_fp_exc,
             ext_ptr,
             (cleaned_opt, decision),
         )
@@ -424,13 +449,13 @@ unsafe extern "C" fn on_send_request(
         }
 
         // 2. Referer trimming / stripping
-        if let Some(referer) = header_one(headers, c"Referer") {
-            let policy = if strict_fp_enabled && !fp_excepted {
+        if let Some(ref referer) = referer_hdr {
+            let policy = if strict_fp_enabled && !referer_fp_excepted {
                 RefererPolicy::StripCrossOrigin
             } else {
                 RefererPolicy::StrictOriginWhenCrossOrigin
             };
-            match compute_referer_action(&referer, &req_uri, policy) {
+            match compute_referer_action(referer, &req_uri, policy) {
                 RefererAction::Keep => {}
                 RefererAction::Remove => header_remove(headers, c"Referer"),
                 RefererAction::Replace(origin) => header_replace(headers, c"Referer", &origin),

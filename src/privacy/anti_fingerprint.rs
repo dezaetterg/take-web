@@ -447,4 +447,14 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("HTMLIFrameElement.prototype"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("iframeContentWindowDesc.get"));
     }
+
+    #[test]
+    fn test_exception_inheritance_checks_ancestor_origins() {
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("function hostMatchesDomainList("));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("window.location.ancestorOrigins"));
+        assert!(ANTI_FINGERPRINT_SCRIPT
+            .contains("hostMatchesDomainList(new URL(ancestors[i]).hostname, list)"));
+        assert!(ANTI_FINGERPRINT_SCRIPT
+            .contains("cur.location && hostMatchesDomainList(cur.location.hostname, list)"));
+    }
 }

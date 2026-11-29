@@ -43,14 +43,42 @@
         return '';
     }
 
+    function hostMatchesDomainList(host, list) {
+        if (!host || !Array.isArray(list) || list.length === 0) return false;
+        const lc = String(host).toLowerCase();
+        for (let i = 0; i < list.length; i++) {
+            const d = list[i];
+            if (lc === d || lc.endsWith('.' + d)) return true;
+        }
+        return false;
+    }
+
     function isCurrentDomainExcepted(list) {
         if (!Array.isArray(list) || list.length === 0) return false;
         try {
-            const host = getEffectiveHostname().toLowerCase();
-            if (!host) return false;
-            for (let i = 0; i < list.length; i++) {
-                const d = list[i];
-                if (host === d || host.endsWith('.' + d)) return true;
+            if (hostMatchesDomainList(getEffectiveHostname(), list)) {
+                return true;
+            }
+            const ancestors = window.location && window.location.ancestorOrigins;
+            if (ancestors && ancestors.length > 0) {
+                for (let i = 0; i < ancestors.length; i++) {
+                    try {
+                        if (hostMatchesDomainList(new URL(ancestors[i]).hostname, list)) {
+                            return true;
+                        }
+                    } catch (_) {}
+                }
+            }
+            let cur = window;
+            for (let depth = 0; depth < 8 && cur && cur.parent && cur.parent !== cur; depth++) {
+                cur = cur.parent;
+                try {
+                    if (cur.location && hostMatchesDomainList(cur.location.hostname, list)) {
+                        return true;
+                    }
+                } catch (_) {
+                    break;
+                }
             }
         } catch (_) {}
         return false;
