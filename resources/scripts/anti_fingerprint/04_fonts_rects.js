@@ -71,6 +71,7 @@
     ]);
     const ALLOWED_STRICT_FONTS = new Set([
         'arial', 'times new roman', 'courier new',
+        '-webkit-standard', '-webkit-body', '-webkit-pictograph',
         'sans-serif', 'serif', 'monospace', 'cursive', 'fantasy', 'system-ui',
         'ui-sans-serif', 'ui-serif', 'ui-monospace', 'ui-rounded', 'emoji', 'math', 'fangsong'
     ]);
@@ -419,7 +420,6 @@
         const nativeGetPropertyValue = nativeStyleProto && nativeStyleProto.getPropertyValue;
         const nativeGetPropertyPriority = nativeStyleProto && nativeStyleProto.getPropertyPriority;
         const nativeRemoveProperty = nativeStyleProto && nativeStyleProto.removeProperty;
-        const nativeSetPropertyFn = nativeStyleProto && nativeStyleProto.setProperty;
 
         const getPendingInlineFontStyle = (el) => {
             if (!el || typeof el.hasAttribute !== 'function' || !el.hasAttribute('style')) {
@@ -465,7 +465,7 @@
                 }
                 sanitizedCleanStyles.set(el, raw);
             }
-            if (nativeGetComputedStyle && nativeGetPropertyValue && nativeSetPropertyFn && st && typeof Element !== 'undefined' && el instanceof Element) {
+            if (nativeGetComputedStyle && nativeGetPropertyValue && nativeSetProperty && st && typeof Element !== 'undefined' && el instanceof Element) {
                 try {
                     const sheetsLen = (typeof document !== 'undefined' && document.styleSheets) ? document.styleSheets.length : 0;
                     const cls = typeof el.className === 'string' ? el.className : '';
@@ -481,12 +481,12 @@
                         const prevVal = nativeGetPropertyValue.call(st, 'font-family');
                         const prevPrio = nativeGetPropertyPriority ? nativeGetPropertyPriority.call(st, 'font-family') : '';
                         return runWithSuppressedStyleMutations(el, () => {
-                            nativeSetPropertyFn.call(st, 'font-family', sanitizeFontString(compFamily), 'important');
+                            nativeSetProperty.call(st, 'font-family', sanitizeFontString(compFamily), 'important');
                             try {
                                 return origFn.call(owner);
                             } finally {
                                 if (prevVal) {
-                                    nativeSetPropertyFn.call(st, 'font-family', prevVal, prevPrio);
+                                    nativeSetProperty.call(st, 'font-family', prevVal, prevPrio);
                                 } else if (nativeRemoveProperty) {
                                     nativeRemoveProperty.call(st, 'font-family');
                                 }
