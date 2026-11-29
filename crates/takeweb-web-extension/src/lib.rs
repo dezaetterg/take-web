@@ -318,35 +318,14 @@ unsafe extern "C" fn on_send_request(
                 is_priv,
             );
         let is_non_top_doc = sec_fetch_dest.as_deref() != Some("document");
-        let fp_exc = !guard.config.anti_fp_enabled
-            || matches_site_list(
-                &effective_source_url,
-                &guard.config.fp_disabled_domains,
-                &guard.config.private_fp_disabled_domains,
-                is_priv,
-            )
-            || matches_site_list(
-                &req_uri,
-                &guard.config.fp_disabled_domains,
-                &guard.config.private_fp_disabled_domains,
-                is_priv,
-            )
-            || (is_non_top_doc
-                && matches_site_list(
-                    &page_uri,
-                    &guard.config.fp_disabled_domains,
-                    &guard.config.private_fp_disabled_domains,
-                    is_priv,
-                ));
-        let referer_fp_exc = fp_exc
-            || referer_hdr.as_deref().is_some_and(|r| {
-                matches_site_list(
-                    r,
-                    &guard.config.fp_disabled_domains,
-                    &guard.config.private_fp_disabled_domains,
-                    is_priv,
-                )
-            });
+        let (fp_exc, referer_fp_exc) = evaluate_fp_header_exceptions(
+            &guard.config,
+            is_priv,
+            is_non_top_doc,
+            &effective_source_url,
+            &page_uri,
+            referer_hdr.as_deref(),
+        );
 
         // Clean URL before adblock evaluation (only on top-level document GET navigations)
         let cleaned_opt = if guard.config.url_cleaning_enabled
@@ -708,4 +687,92 @@ pub unsafe extern "C" fn webkit_web_process_extension_initialize_with_user_data(
         None,
         0,
     );
+}
+
+/// Evaluates per-site header protection exceptions using the top-level/page source context
+/// so third-party subresource requests to an excepted domain from an untrusted site cannot
+/// strip `Sec-GPC`, `Accept-Encoding`, Client Hints removal, or `Referer` hardening.
+fn evaluate_fp_header_exceptions(
+    cfg: &ExtensionConfig,
+    is_private: bool,
+    is_non_top_doc: bool,
+    effective_source_url: &str,
+    page_uri: &str,
+    referer_hdr: Option<&str>,
+) -> (bool, bool) {
+    let fp_exc = !cfg.anti_fp_enabled
+        || matches_site_list(
+            effective_source_url,
+            &cfg.fp_disabled_domains,
+            &cfg.private_fp_disabled_domains,
+            is_private,
+        )
+        || (is_non_top_doc
+            && !page_uri.is_empty()
+            && matches_site_list(
+                page_uri,
+                &cfg.fp_disabled_domains,
+                &cfg.private_fp_disabled_domains,
+                is_private,
+            ));
+    let referer_fp_exc = fp_exc
+        || (!is_non_top_doc
+            && referer_hdr.is_some_and(|r| {
+                matches_site_list(
+                    r,
+                    &cfg.fp_disabled_domains,
+                    &cfg.private_fp_disabled_domains,
+                    is_private,
+                )
+            }));
+    (fp_exc, referer_fp_exc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg_with_exception(domain: &str) -> ExtensionConfig {
+        ExtensionConfig {
+            anti_fp_enabled: true,
+            fp_disabled_domains: vec![domain.to_string()],
+            ..ExtensionConfig::default()
+        }
+    }
+
+    #[test]
+    fn subresource_to_excepted_domain_does_not_unlock_headers_on_untrusted_page() {
+        let cfg = cfg_with_exception("trusted.example");
+        let page_uri = "https://untrusted.example/article";
+        let (fp_exc, ref_exc) = evaluate_fp_header_exceptions(
+            &cfg,
+            false,
+            true,
+            page_uri,
+            page_uri,
+            Some("https://trusted.example/"),
+        );
+        assert!(
+            !fp_exc,
+            "3P subresource on untrusted page must stay hardened"
+        );
+        assert!(
+            !ref_exc,
+            "spoofed/cross-origin referer on subresource must not relax referer policy"
+        );
+    }
+
+    #[test]
+    fn document_navigation_and_subresource_on_excepted_page_honor_exception() {
+        let cfg = cfg_with_exception("trusted.example");
+        let doc_url = "https://trusted.example/app";
+        assert_eq!(
+            evaluate_fp_header_exceptions(&cfg, false, false, doc_url, "", None),
+            (true, true)
+        );
+        assert_eq!(
+            evaluate_fp_header_exceptions(&cfg, false, true, doc_url, doc_url, None),
+            (true, true)
+        );
+    }
 }

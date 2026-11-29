@@ -23,9 +23,12 @@ pub const HARDENED_USER_AGENT: &str =
 pub const HARDENED_TLS_PRIORITY: &str = "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2";
 
 pub fn apply_tls_hardening() {
-    if std::env::var_os("G_TLS_GNUTLS_PRIORITY").is_none() {
-        std::env::set_var("G_TLS_GNUTLS_PRIORITY", HARDENED_TLS_PRIORITY);
-    }
+    static TLS_INIT: std::sync::Once = std::sync::Once::new();
+    TLS_INIT.call_once(|| {
+        if std::env::var_os("G_TLS_GNUTLS_PRIORITY").is_none() {
+            std::env::set_var("G_TLS_GNUTLS_PRIORITY", HARDENED_TLS_PRIORITY);
+        }
+    });
 }
 
 #[derive(Clone)]
@@ -134,7 +137,6 @@ impl NetworkManager {
 
     /// Creates an isolated in-memory ephemeral NetworkSession for Private Browsing.
     pub fn new_ephemeral() -> Self {
-        apply_tls_hardening();
         let session = NetworkSession::new_ephemeral();
         session.set_itp_enabled(true);
         if let Some(cm) = session.cookie_manager() {

@@ -17,7 +17,7 @@ pub const SCHEME: &str = "take";
 const INTERNAL_CSP: &str = "default-src 'none'; \
     script-src 'self' take:; \
     style-src 'self' 'unsafe-inline' take:; \
-    img-src 'self' data: take: https:; \
+    img-src 'self' data: take:; \
     font-src 'self' data: take:; \
     connect-src 'self' take:; \
     form-action 'none'; \
@@ -439,39 +439,43 @@ pub fn resolve_bergamot_file(uri: &str) -> Option<(std::path::PathBuf, &'static 
     }
 }
 
+fn is_bergamot_request_authorized(
+    view_uri: Option<&str>,
+    origin: Option<&str>,
+    referer: Option<&str>,
+) -> bool {
+    if let Some(uri) = view_uri {
+        return uri.starts_with("take://translator");
+    }
+    let has_translator_origin = origin.is_some_and(|o| o.starts_with("take://translator"));
+    let has_translator_referer = referer.is_some_and(|r| r.starts_with("take://translator"));
+    let bad_origin = origin.is_some_and(|o| !o.starts_with("take://translator"));
+    let bad_referer = referer.is_some_and(|r| !r.starts_with("take://translator"));
+    !bad_origin && !bad_referer && (has_translator_origin || has_translator_referer)
+}
+
 fn handle_bergamot(request: &URISchemeRequest) {
-    if let Some(view) = request.web_view() {
-        if let Some(view_uri) = view.uri() {
-            if !view_uri.starts_with("take://translator") {
-                respond(
-                    request,
-                    403,
-                    "Forbidden",
-                    "text/plain; charset=utf-8",
-                    INTERNAL_CSP,
-                    b"403 Forbidden",
-                );
-                return;
-            }
-        }
-    } else if let Some(headers) = request.http_headers() {
-        let bad_origin = headers
-            .one("Origin")
-            .is_some_and(|o| !o.starts_with("take://translator"));
-        let bad_referer = headers
-            .one("Referer")
-            .is_some_and(|r| !r.starts_with("take://translator"));
-        if bad_origin || bad_referer {
-            respond(
-                request,
-                403,
-                "Forbidden",
-                "text/plain; charset=utf-8",
-                INTERNAL_CSP,
-                b"403 Forbidden",
-            );
-            return;
-        }
+    let view_uri = request
+        .web_view()
+        .map(|v| v.uri().map(|u| u.to_string()).unwrap_or_default());
+    let (origin, referer) = if let Some(headers) = request.http_headers() {
+        (
+            headers.one("Origin").map(|s| s.to_string()),
+            headers.one("Referer").map(|s| s.to_string()),
+        )
+    } else {
+        (None, None)
+    };
+    if !is_bergamot_request_authorized(view_uri.as_deref(), origin.as_deref(), referer.as_deref()) {
+        respond(
+            request,
+            403,
+            "Forbidden",
+            "text/plain; charset=utf-8",
+            INTERNAL_CSP,
+            b"403 Forbidden",
+        );
+        return;
     }
 
     let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
@@ -673,5 +677,36 @@ mod tests {
         assert!(resolve_favicon_path("/../../etc/passwd.png").is_none());
         assert!(resolve_favicon_path("/bad/slash.png").is_none());
         assert!(resolve_favicon_path("/").is_none());
+    }
+
+    #[test]
+    fn bergamot_scheme_authorization_is_fail_closed() {
+        assert!(is_bergamot_request_authorized(
+            Some("take://translator/index.html"),
+            None,
+            None
+        ));
+        assert!(!is_bergamot_request_authorized(
+            Some("https://evil.example/"),
+            None,
+            None
+        ));
+        assert!(!is_bergamot_request_authorized(Some(""), None, None));
+        assert!(!is_bergamot_request_authorized(None, None, None));
+        assert!(!is_bergamot_request_authorized(
+            None,
+            Some("https://evil.example"),
+            Some("take://translator/index.html")
+        ));
+        assert!(is_bergamot_request_authorized(
+            None,
+            Some("take://translator"),
+            None
+        ));
+        assert!(is_bergamot_request_authorized(
+            None,
+            None,
+            Some("take://translator/index.html")
+        ));
     }
 }
