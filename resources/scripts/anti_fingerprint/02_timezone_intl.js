@@ -120,11 +120,64 @@
             wrapLocaleOnlyIntl(intlName);
         }
 
+        if ((hasTzSpoof || defaultLocale) && typeof scope.Date !== 'undefined' && scope.Date.prototype) {
+            const dProtoLocale = scope.Date.prototype;
+            const origDateGetTime = dProtoLocale.getTime;
+            for (const mName of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) {
+                const origLocaleFn = dProtoLocale[mName];
+                if (typeof origLocaleFn === 'function') {
+                    dProtoLocale[mName] = nativeWrap(function(locales, options) {
+                        if (Number.isNaN(origDateGetTime.call(this))) {
+                            return origLocaleFn.apply(this, arguments);
+                        }
+                        const pair = injectTzLocale(locales, options);
+                        return pair[1] === undefined
+                            ? origLocaleFn.call(this, pair[0])
+                            : origLocaleFn.call(this, pair[0], pair[1]);
+                    }, mName, origLocaleFn);
+                }
+            }
+        }
+
+        if (defaultLocale) {
+            try {
+                if (scope.Number && scope.Number.prototype && typeof scope.Number.prototype.toLocaleString === 'function') {
+                    const origNumToLocale = scope.Number.prototype.toLocaleString;
+                    scope.Number.prototype.toLocaleString = nativeWrap(function(locales, options) {
+                        const nextLocales = locales === undefined ? defaultLocale : locales;
+                        return options === undefined
+                            ? origNumToLocale.call(this, nextLocales)
+                            : origNumToLocale.call(this, nextLocales, options);
+                    }, 'toLocaleString', origNumToLocale);
+                }
+                if (typeof scope.BigInt === 'function' && scope.BigInt.prototype && typeof scope.BigInt.prototype.toLocaleString === 'function') {
+                    const origBigIntToLocale = scope.BigInt.prototype.toLocaleString;
+                    scope.BigInt.prototype.toLocaleString = nativeWrap(function(locales, options) {
+                        const nextLocales = locales === undefined ? defaultLocale : locales;
+                        return options === undefined
+                            ? origBigIntToLocale.call(this, nextLocales)
+                            : origBigIntToLocale.call(this, nextLocales, options);
+                    }, 'toLocaleString', origBigIntToLocale);
+                }
+                if (scope.String && scope.String.prototype && typeof scope.String.prototype.localeCompare === 'function') {
+                    const origLocaleCompare = scope.String.prototype.localeCompare;
+                    scope.String.prototype.localeCompare = nativeWrap(function(that, locales, options) {
+                        const nextLocales = locales === undefined ? defaultLocale : locales;
+                        return options === undefined
+                            ? origLocaleCompare.call(this, that, nextLocales)
+                            : origLocaleCompare.call(this, that, nextLocales, options);
+                    }, 'localeCompare', origLocaleCompare);
+                }
+            } catch (_) {}
+        }
+
         if (hasTzSpoof && typeof scope.Date !== 'undefined' && scope.Date.prototype) {
             const OrigDate = scope.Date;
             const dProto = OrigDate.prototype;
             const origGetTime = dProto.getTime;
             const origSetTime = dProto.setTime;
+            const origGetTimezoneOffset = dProto.getTimezoneOffset;
+            const origDateParseNative = OrigDate.parse;
             const origToString = dProto.toString;
             const origToDateString = dProto.toDateString;
             const origToTimeString = dProto.toTimeString;
@@ -153,7 +206,7 @@
             dProto.getTimezoneOffset = nativeWrap(function() {
                 const ms = origGetTime.call(this);
                 return Number.isNaN(ms) ? NaN : tzOffsetMinutes(tzName, ms);
-            }, 'getTimezoneOffset', dProto.getTimezoneOffset);
+            }, 'getTimezoneOffset', origGetTimezoneOffset);
 
             dProto.toDateString = nativeWrap(function() {
                 if (Number.isNaN(origGetTime.call(this))) return origToDateString.call(this);
@@ -170,19 +223,6 @@
                 const w = utcWall(this);
                 return w.datePart + ' ' + w.timePart;
             }, 'toString', origToString);
-
-            for (const mName of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) {
-                const origLocaleFn = dProto[mName];
-                if (typeof origLocaleFn === 'function') {
-                    dProto[mName] = nativeWrap(function(locales, options) {
-                        if (Number.isNaN(origGetTime.call(this))) {
-                            return origLocaleFn.apply(this, arguments);
-                        }
-                        const pair = injectTzLocale(locales, options);
-                        return origLocaleFn.call(this, pair[0], pair[1]);
-                    }, mName, origLocaleFn);
-                }
-            }
 
             const localGetters = [
                 ['getFullYear', origGetUTCFullYear],
@@ -235,6 +275,26 @@
             installWallSetter('setYear', (p, a) => { const y = Number(a[0]); p[0] = (y >= 0 && y <= 99) ? (1900 + y) : y; });
 
             const LOCAL_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;
+            const DATE_ONLY_ISO_RE = /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/;
+            const EXPLICIT_TZ_RE = /(?:\b(?:GMT|UTC|[ECMP][SD]T)\b|Z$|[+-]\d{2}:?\d{2})/i;
+            const parseDateStringUtc = (dateStr) => {
+                const trimmed = dateStr.trim();
+                const m = LOCAL_ISO_RE.exec(trimmed);
+                if (m) {
+                    return wallToUtcMs(
+                        Number(m[1]), Number(m[2]) - 1, Number(m[3]),
+                        Number(m[4]), Number(m[5]), m[6] ? Number(m[6]) : 0, m[7] ? Number(m[7].padEnd(3, '0')) : 0
+                    );
+                }
+                const nativeMs = origDateParseNative.call(OrigDate, dateStr);
+                if (Number.isNaN(nativeMs) || DATE_ONLY_ISO_RE.test(trimmed) || EXPLICIT_TZ_RE.test(trimmed)) {
+                    return nativeMs;
+                }
+                const nativeOff = origGetTimezoneOffset.call(new OrigDate(nativeMs));
+                const wallMs = nativeMs - nativeOff * 60000;
+                const targetOff = tzOffsetMinutes(tzName, wallMs + tzOffsetMinutes(tzName, wallMs) * 60000);
+                return wallMs + targetOff * 60000;
+            };
             try {
                 const dateProxy = nativeCtorWrap(new Proxy(OrigDate, {
                     construct(target, a, newTarget) {
@@ -245,14 +305,8 @@
                         if (a.length === 1) {
                             const a0 = a[0];
                             if (typeof a0 === 'string') {
-                                const m = LOCAL_ISO_RE.exec(a0.trim());
-                                if (m) {
-                                    const msVal = wallToUtcMs(
-                                        Number(m[1]), Number(m[2]) - 1, Number(m[3]),
-                                        Number(m[4]), Number(m[5]), m[6] ? Number(m[6]) : 0, m[7] ? Number(m[7].padEnd(3, '0')) : 0
-                                    );
-                                    return isDirect ? new target(msVal) : Reflect.construct(target, [msVal], newTarget);
-                                }
+                                const msVal = parseDateStringUtc(a0);
+                                return isDirect ? new target(msVal) : Reflect.construct(target, [msVal], newTarget);
                             }
                             return isDirect ? new target(a0) : Reflect.construct(target, [a0], newTarget);
                         }
@@ -288,13 +342,7 @@
                     const origDateParse = OrigDate.parse;
                     const hookedDateParse = function(dateStr) {
                         if (typeof dateStr === 'string') {
-                            const m = LOCAL_ISO_RE.exec(dateStr.trim());
-                            if (m) {
-                                return wallToUtcMs(
-                                    Number(m[1]), Number(m[2]) - 1, Number(m[3]),
-                                    Number(m[4]), Number(m[5]), m[6] ? Number(m[6]) : 0, m[7] ? Number(m[7].padEnd(3, '0')) : 0
-                                );
-                            }
+                            return parseDateStringUtc(dateStr);
                         }
                         return origDateParse.apply(this, arguments);
                     };
