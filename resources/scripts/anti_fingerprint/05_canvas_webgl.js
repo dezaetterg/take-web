@@ -8,30 +8,29 @@
 
     function applyRgbaPixelNoise(data, seed) {
         const len = data.length;
-        const totalPixels = Math.floor(len / 4);
+        const totalPixels = nativeFloor(len / 4);
         if (totalPixels <= 0) return false;
         const prng = createPrng(seed);
-        const targetCount = Math.min(32, Math.max(4, Math.floor(len / 128)));
-        const maxAttempts = Math.min(totalPixels, targetCount * 16);
+        const targetCount = nativeMin(32, nativeMax(4, nativeFloor(len / 128)));
+        const maxAttempts = nativeMin(totalPixels, targetCount * 16);
         let modified = false;
         let perturbed = 0;
         function perturbOpaquePixel(pixelIdx) {
             if (data[pixelIdx + 3] === 0) return false;
-            const channel = pixelIdx + Math.floor(prng() * 3);
+            const channel = pixelIdx + nativeFloor(prng() * 3);
             const delta = prng() < 0.5 ? 1 : -1;
-            data[channel] = Math.max(0, Math.min(255, data[channel] + delta));
+            data[channel] = nativeMax(0, nativeMin(255, data[channel] + delta));
             perturbed++;
             modified = true;
             return true;
         }
         for (let k = 0; k < maxAttempts && perturbed < targetCount; k++) {
-            const pixelIdx = Math.floor(prng() * totalPixels) * 4;
+            const pixelIdx = nativeFloor(prng() * totalPixels) * 4;
             perturbOpaquePixel(pixelIdx);
         }
-        // Fallback for sparse canvases (e.g. wide banners drawn only in one corner)
         if (!modified) {
-            const start = Math.floor(prng() * totalPixels);
-            const limit = Math.min(4, targetCount);
+            const start = nativeFloor(prng() * totalPixels);
+            const limit = nativeMin(4, targetCount);
             for (let offset = 0; offset < totalPixels && perturbed < limit; offset++) {
                 const pixelIdx = ((start + offset) % totalPixels) * 4;
                 perturbOpaquePixel(pixelIdx);
@@ -83,7 +82,7 @@
             const origPointInPath = CanvasRenderingContext2D.prototype.isPointInPath;
             const hookedPointInPath = function(x, y, fillRule) {
                 if (arguments.length >= 2 && typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
-                    const hasSubpixel = (Math.abs(x - Math.round(x)) > 0.0001) || (Math.abs(y - Math.round(y)) > 0.0001);
+                    const hasSubpixel = (nativeAbs(x - nativeRound(x)) > 0.0001) || (nativeAbs(y - nativeRound(y)) > 0.0001);
                     if (hasSubpixel) {
                         const seed = (getDomainSeed() ^ 0x50415448) >>> 0;
                         const prng = createPrng(seed);
@@ -101,7 +100,7 @@
             const origPointInStroke = CanvasRenderingContext2D.prototype.isPointInStroke;
             const hookedPointInStroke = function(x, y) {
                 if (arguments.length >= 2 && typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
-                    const hasSubpixel = (Math.abs(x - Math.round(x)) > 0.0001) || (Math.abs(y - Math.round(y)) > 0.0001);
+                    const hasSubpixel = (nativeAbs(x - nativeRound(x)) > 0.0001) || (nativeAbs(y - nativeRound(y)) > 0.0001);
                     if (hasSubpixel) {
                         const seed = (getDomainSeed() ^ 0x5354524B) >>> 0;
                         const prng = createPrng(seed);
@@ -127,47 +126,51 @@
         if (!sourceCanvas || sourceCanvas.width <= 4 || sourceCanvas.height <= 4) return null;
         if (!origGetImageData) return null;
         try {
-            const isOffscreen = (typeof OffscreenCanvas !== 'undefined' && sourceCanvas instanceof OffscreenCanvas);
+            const isOffscreen = Boolean(NativeOffscreenCanvas && sourceCanvas instanceof NativeOffscreenCanvas);
             let clone = null;
             if (isOffscreen) {
-                clone = new OffscreenCanvas(sourceCanvas.width, sourceCanvas.height);
-            } else if (typeof document !== 'undefined' && document.createElement) {
-                clone = document.createElement('canvas');
+                clone = new NativeOffscreenCanvas(sourceCanvas.width, sourceCanvas.height);
+            } else if (typeof document !== 'undefined' && nativeCreateElement) {
+                clone = nativeCreateElement.call(document, 'canvas');
                 clone.width = sourceCanvas.width;
                 clone.height = sourceCanvas.height;
             }
             if (!clone) return null;
-            const cloneCtx = clone.getContext('2d');
+            const cloneCtx = isOffscreen
+                ? (nativeOffscreenGetContext ? nativeOffscreenGetContext.call(clone, '2d') : clone.getContext('2d'))
+                : (nativeCanvasGetContext ? nativeCanvasGetContext.call(clone, '2d') : clone.getContext('2d'));
             if (!cloneCtx) return null;
 
-            cloneCtx.drawImage(sourceCanvas, 0, 0);
+            if (isOffscreen || !nativeDrawImage) {
+                cloneCtx.drawImage(sourceCanvas, 0, 0);
+            } else {
+                nativeDrawImage.call(cloneCtx, sourceCanvas, 0, 0);
+            }
 
             const readFn = isOffscreen ? (origOffscreenGetImageData || cloneCtx.getImageData) : origGetImageData;
             const writeFn = isOffscreen ? (origOffscreenPutImageData || cloneCtx.putImageData) : (origPutImageData || cloneCtx.putImageData);
-            const baseSeed = (getDomainSeed() ^ (sourceCanvas.width * 31) ^ (sourceCanvas.height * 7919)) >>> 0;
+            const baseSeed = (getDomainSeed() ^ nativeImul(sourceCanvas.width | 0, 31) ^ nativeImul(sourceCanvas.height | 0, 7919)) >>> 0;
             const w = clone.width;
             const h = clone.height;
 
-            // Scan full canvas when <= 512K pixels (covers wide EFF-style 2000x200 banners),
-            // otherwise probe origin, center, and corner tiles until non-transparent pixels are perturbed.
             const regions = (w * h <= 524288)
                 ? [[0, 0, w, h]]
                 : (() => {
-                    const rw = Math.min(w, 512);
-                    const rh = Math.min(h, 256);
+                    const rw = nativeMin(w, 512);
+                    const rh = nativeMin(h, 256);
                     return [
                         [0, 0, rw, rh],
-                        [Math.floor((w - rw) / 2), Math.floor((h - rh) / 2), rw, rh],
-                        [Math.max(0, w - rw), 0, rw, rh],
-                        [0, Math.max(0, h - rh), rw, rh],
-                        [Math.max(0, w - rw), Math.max(0, h - rh), rw, rh]
+                        [nativeFloor((w - rw) / 2), nativeFloor((h - rh) / 2), rw, rh],
+                        [nativeMax(0, w - rw), 0, rw, rh],
+                        [0, nativeMax(0, h - rh), rw, rh],
+                        [nativeMax(0, w - rw), nativeMax(0, h - rh), rw, rh]
                     ];
                 })();
 
             for (let i = 0; i < regions.length; i++) {
                 const [rx, ry, rw, rh] = regions[i];
                 const img = readFn.call(cloneCtx, rx, ry, rw, rh);
-                if (img && img.data && img.data.length >= 4 && applyRgbaPixelNoise(img.data, (baseSeed ^ (i * 2654435761)) >>> 0)) {
+                if (img && img.data && img.data.length >= 4 && applyRgbaPixelNoise(img.data, (baseSeed ^ nativeImul(i, 2654435761)) >>> 0)) {
                     writeFn.call(cloneCtx, img, rx, ry);
                     recordDefense('canvas', 1);
                     break;
@@ -183,7 +186,7 @@
         const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
         const hookedToDataURL = function(type) {
             const target = (this.width > 4 && this.height > 4 && createPerturbedCanvasClone(this)) || this;
-            if (type && typeof type === 'string' && type.toLowerCase() === 'image/webp') {
+            if (type && typeof type === 'string' && nativeStrToLower.call(type) === 'image/webp' && this.width <= 2 && this.height <= 2) {
                 const res = origToDataURL.apply(target, arguments);
                 if (res && res.startsWith('data:image/webp')) {
                     return res;
@@ -197,7 +200,7 @@
         const origToBlob = HTMLCanvasElement.prototype.toBlob;
         const hookedToBlob = function(callback, type) {
             const target = (this.width > 4 && this.height > 4 && createPerturbedCanvasClone(this)) || this;
-            if (typeof callback === 'function' && type && typeof type === 'string' && type.toLowerCase() === 'image/webp' && this.width <= 2 && this.height <= 2) {
+            if (typeof callback === 'function' && type && typeof type === 'string' && nativeStrToLower.call(type) === 'image/webp' && this.width <= 2 && this.height <= 2) {
                 const args = Array.prototype.slice.call(arguments);
                 args[0] = function(blob) {
                     if (blob && blob.type === 'image/webp') {
@@ -206,9 +209,9 @@
                     }
                     try {
                         const raw = atob('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==');
-                        const bytes = new Uint8Array(raw.length);
+                        const bytes = new NativeUint8Array(raw.length);
                         for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-                        callback(new Blob([bytes], { type: 'image/webp' }));
+                        callback(new NativeBlob([bytes], { type: 'image/webp' }));
                         return;
                     } catch (_) {}
                     callback(blob);
@@ -254,49 +257,54 @@
     const TARGET_WEBGL_VENDOR = 'Apple Inc.';
     const TARGET_WEBGL_RENDERER = 'Apple GPU';
 
-    function spoofWebGLParameter(pname, vendor, renderer) {
+    function spoofWebGLParameter(pname, vendor, renderer, isWebGL2, enabledExts) {
+        const allowGl2 = isWebGL2 !== false;
+        const Int32Ctor = typeof NativeInt32Array !== 'undefined' ? NativeInt32Array : Int32Array;
+        const Float32Ctor = typeof NativeFloat32Array !== 'undefined' ? NativeFloat32Array : Float32Array;
         switch (pname) {
-            case 0x9245: return vendor;                                // UNMASKED_VENDOR_WEBGL
-            case 0x9246: return renderer;                              // UNMASKED_RENDERER_WEBGL
-            case 0x1F00: return 'WebKit';                              // VENDOR
-            case 0x1F01: return 'WebKit WebGL';                        // RENDERER
-            case 0x0D33: return 16384;                                 // MAX_TEXTURE_SIZE
-            case 0x851C: return 16384;                                 // MAX_CUBE_MAP_TEXTURE_SIZE
-            case 0x84E8: return 16384;                                 // MAX_RENDERBUFFER_SIZE
-            case 0x0D3A: return new Int32Array([16384, 16384]);        // MAX_VIEWPORT_DIMS
-            case 0x8073: return 2048;                                  // MAX_3D_TEXTURE_SIZE
-            case 0x88FF: return 2048;                                  // MAX_ARRAY_TEXTURE_LAYERS
-            case 0x846E: return new Float32Array([1, 1]);              // ALIASED_LINE_WIDTH_RANGE
-            case 0x846D: return new Float32Array([1, 511]);            // ALIASED_POINT_SIZE_RANGE
-            case 0x8872: return 16;                                    // MAX_TEXTURE_IMAGE_UNITS
-            case 0x8B4C: return 16;                                    // MAX_VERTEX_TEXTURE_IMAGE_UNITS
-            case 0x8B4D: return 32;                                    // MAX_COMBINED_TEXTURE_IMAGE_UNITS
-            case 0x8DFC: return 31;                                    // MAX_VARYING_VECTORS
-            case 0x8DFB: return 1024;                                  // MAX_VERTEX_UNIFORM_VECTORS
-            case 0x8DFD: return 1024;                                  // MAX_FRAGMENT_UNIFORM_VECTORS
-            case 0x8869: return 16;                                    // MAX_VERTEX_ATTRIBS
-            case 0x8D57: return 4;                                     // MAX_SAMPLES
-            // WebGL2 standardized Apple GPU limits (neutralize Linux Mesa caps)
-            case 0x8A2F: return 24;                                    // MAX_UNIFORM_BUFFER_BINDINGS
-            case 0x8A2B: return 12;                                    // MAX_VERTEX_UNIFORM_BLOCKS
-            case 0x8A2D: return 12;                                    // MAX_FRAGMENT_UNIFORM_BLOCKS
-            case 0x8A2E: return 24;                                    // MAX_COMBINED_UNIFORM_BLOCKS
-            case 0x8A30: return 65536;                                 // MAX_UNIFORM_BLOCK_SIZE
-            case 0x8B4A: return 4096;                                  // MAX_VERTEX_UNIFORM_COMPONENTS
-            case 0x8B49: return 4096;                                  // MAX_FRAGMENT_UNIFORM_COMPONENTS
-            case 0x8A31: return 200704;                                // MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS
-            case 0x8A33: return 200704;                                // MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS
-            case 0x8B4B: return 124;                                   // MAX_VARYING_COMPONENTS
-            case 0x9122: return 124;                                   // MAX_VERTEX_OUTPUT_COMPONENTS
-            case 0x9125: return 124;                                   // MAX_FRAGMENT_INPUT_COMPONENTS
-            case 0x8824: return 8;                                     // MAX_DRAW_BUFFERS
-            case 0x8CDF: return 8;                                     // MAX_COLOR_ATTACHMENTS
-            case 0x8C8B: return 4;                                     // MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS
-            case 0x8C8A: return 64;                                    // MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS
-            case 0x8C80: return 4;                                     // MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS
-            case 0x84FF: return 16;                                    // MAX_TEXTURE_MAX_ANISOTROPY_EXT
-            case 0x8D6B: return 4294967294;                            // MAX_ELEMENT_INDEX
-            case 0x9247: return 0;                                     // MAX_CLIENT_WAIT_TIMEOUT_WEBGL
+            case 0x9245:
+                return (!enabledExts || enabledExts.has('webgl_debug_renderer_info')) ? vendor : null;
+            case 0x9246:
+                return (!enabledExts || enabledExts.has('webgl_debug_renderer_info')) ? renderer : null;
+            case 0x1F00: return 'WebKit';
+            case 0x1F01: return 'WebKit WebGL';
+            case 0x0D33: return 16384;
+            case 0x851C: return 16384;
+            case 0x84E8: return 16384;
+            case 0x0D3A: return new Int32Ctor([16384, 16384]);
+            case 0x8073: return allowGl2 ? 2048 : null;
+            case 0x88FF: return allowGl2 ? 2048 : null;
+            case 0x846E: return new Float32Ctor([1, 1]);
+            case 0x846D: return new Float32Ctor([1, 511]);
+            case 0x8872: return 16;
+            case 0x8B4C: return 16;
+            case 0x8B4D: return 32;
+            case 0x8DFC: return 31;
+            case 0x8DFB: return 1024;
+            case 0x8DFD: return 1024;
+            case 0x8869: return 16;
+            case 0x8D57: return allowGl2 ? 4 : null;
+            case 0x8A2F: return allowGl2 ? 24 : null;
+            case 0x8A2B: return allowGl2 ? 12 : null;
+            case 0x8A2D: return allowGl2 ? 12 : null;
+            case 0x8A2E: return allowGl2 ? 24 : null;
+            case 0x8A30: return allowGl2 ? 65536 : null;
+            case 0x8B4A: return allowGl2 ? 4096 : null;
+            case 0x8B49: return allowGl2 ? 4096 : null;
+            case 0x8A31: return allowGl2 ? 200704 : null;
+            case 0x8A33: return allowGl2 ? 200704 : null;
+            case 0x8B4B: return allowGl2 ? 124 : null;
+            case 0x9122: return allowGl2 ? 124 : null;
+            case 0x9125: return allowGl2 ? 124 : null;
+            case 0x8824: return allowGl2 ? 8 : null;
+            case 0x8CDF: return allowGl2 ? 8 : null;
+            case 0x8C8B: return allowGl2 ? 4 : null;
+            case 0x8C8A: return allowGl2 ? 64 : null;
+            case 0x8C80: return allowGl2 ? 4 : null;
+            case 0x84FF:
+                return (!enabledExts || enabledExts.has('ext_texture_filter_anisotropic')) ? 16 : null;
+            case 0x8D6B: return allowGl2 ? 4294967294 : null;
+            case 0x9247: return allowGl2 ? 0 : null;
             default: return undefined;
         }
     }
@@ -347,12 +355,38 @@
         return !Object.prototype.hasOwnProperty.call(allowed, lower);
     }
 
-    function hookWebGL(proto) {
+    const precisionOverrides = new WeakMap();
+    if (typeof WebGLShaderPrecisionFormat !== 'undefined' && WebGLShaderPrecisionFormat.prototype) {
+        for (const prop of ['rangeMin', 'rangeMax', 'precision']) {
+            const d = nativeGetOwnPropertyDescriptor(WebGLShaderPrecisionFormat.prototype, prop);
+            if (d && d.get && d.configurable) {
+                const origG = d.get;
+                nativeDefineProperty(WebGLShaderPrecisionFormat.prototype, prop, {
+                    get: registerNative(function() {
+                        const raw = origG.call(this);
+                        const ov = precisionOverrides.get(this);
+                        return ov ? ov[prop] : raw;
+                    }, 'get ' + prop, origG),
+                    enumerable: d.enumerable,
+                    configurable: d.configurable
+                });
+            }
+        }
+    }
+
+    function hookWebGL(proto, isWebGL2) {
         if (!proto) return;
+        const ctxEnabledExts = new WeakMap();
+        const emptyExtSet = new Set();
         if (proto.getParameter) {
             const origGetParam = proto.getParameter;
             const hookedGetParam = function(pname) {
-                const spoofed = spoofWebGLParameter(pname, TARGET_WEBGL_VENDOR, TARGET_WEBGL_RENDERER);
+                if (arguments.length === 0) {
+                    return origGetParam.apply(this, arguments);
+                }
+                origGetParam.call(this, 0x1F00);
+                const exts = ctxEnabledExts.get(this) || emptyExtSet;
+                const spoofed = spoofWebGLParameter(pname, TARGET_WEBGL_VENDOR, TARGET_WEBGL_RENDERER, isWebGL2, exts);
                 if (spoofed !== undefined) {
                     if (pname === 0x9245 || pname === 0x9246) {
                         recordDefense('webgl', 1);
@@ -374,14 +408,8 @@
                 const rMin = isFloat ? (isHigh ? 127 : 15) : (isHigh ? 31 : 15);
                 const rMax = isFloat ? (isHigh ? 127 : 15) : (isHigh ? 30 : 14);
                 const prec = isFloat ? (isHigh ? 23 : (isMed ? 10 : 8)) : 0;
-                const protoObj = Object.getPrototypeOf(res);
-                const wrapped = protoObj ? Object.create(protoObj) : {};
-                Object.defineProperties(wrapped, {
-                    rangeMin: { value: rMin, enumerable: true, configurable: true },
-                    rangeMax: { value: rMax, enumerable: true, configurable: true },
-                    precision: { value: prec, enumerable: true, configurable: true }
-                });
-                return wrapped;
+                precisionOverrides.set(res, { rangeMin: rMin, rangeMax: rMax, precision: prec });
+                return res;
             }, 'getShaderPrecisionFormat', origPrecision);
         }
         if (proto.getSupportedExtensions) {
@@ -395,7 +423,16 @@
             const origGetExt = proto.getExtension;
             proto.getExtension = registerNative(function(name) {
                 if (isBlockedWebGLExtension(name)) return null;
-                return origGetExt.apply(this, arguments);
+                const res = origGetExt.apply(this, arguments);
+                if (res && typeof name === 'string') {
+                    let set = ctxEnabledExts.get(this);
+                    if (!set) {
+                        set = new Set();
+                        ctxEnabledExts.set(this, set);
+                    }
+                    set.add(nativeStrToLower.call(name));
+                }
+                return res;
             }, 'getExtension', origGetExt);
         }
         if (!proto.readPixels) return;
@@ -404,21 +441,21 @@
         const hookedReadPixels = function(x, y, width, height, format, type, pixels) {
             origReadPixels.apply(this, arguments);
             try {
-                const isByteBuffer = (pixels instanceof Uint8Array) || (pixels instanceof Uint8ClampedArray);
+                const isByteBuffer = (pixels instanceof NativeUint8Array) || (pixels instanceof Uint8ClampedArray);
                 const isCanvasTiny = (this.drawingBufferWidth <= 4 && this.drawingBufferHeight <= 4);
                 if (isByteBuffer && pixels.length >= 4 && !isCanvasTiny) {
-                    const seed = (getDomainSeed() ^ (x * 19) ^ (y * 43) ^ (width * 109) ^ (height * 307)) >>> 0;
+                    const seed = (getDomainSeed() ^ nativeImul(x | 0, 19) ^ nativeImul(y | 0, 43) ^ nativeImul(width | 0, 109) ^ nativeImul(height | 0, 307)) >>> 0;
                     if (format === RGBA) {
                         if (applyRgbaPixelNoise(pixels, seed)) {
                             recordDefense('webgl', 1);
                         }
                     } else {
                         const prng = createPrng(seed);
-                        const count = Math.min(256, Math.max(1, Math.floor(pixels.length / 4)));
+                        const count = nativeMin(256, nativeMax(1, nativeFloor(pixels.length / 4)));
                         for (let k = 0; k < count; k++) {
-                            const idx = Math.floor(prng() * pixels.length);
+                            const idx = nativeFloor(prng() * pixels.length);
                             const delta = prng() < 0.5 ? 1 : -1;
-                            pixels[idx] = Math.max(0, Math.min(255, pixels[idx] + delta));
+                            pixels[idx] = nativeMax(0, nativeMin(255, pixels[idx] + delta));
                         }
                         recordDefense('webgl', 1);
                     }
@@ -429,9 +466,9 @@
     }
 
     if (typeof WebGLRenderingContext !== 'undefined') {
-        hookWebGL(WebGLRenderingContext.prototype);
+        hookWebGL(WebGLRenderingContext.prototype, false);
     }
     if (typeof WebGL2RenderingContext !== 'undefined') {
-        hookWebGL(WebGL2RenderingContext.prototype);
+        hookWebGL(WebGL2RenderingContext.prototype, true);
     }
 
