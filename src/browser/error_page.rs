@@ -66,7 +66,7 @@ pub fn render_error_page(failing_uri: &str, error: &glib::Error) -> String {
     let lang = crate::i18n::current_language_code();
     let badge_network_error = crate::i18n::tr("error_page.badge_network_error");
     let btn_reload = crate::i18n::tr("error_page.btn_reload");
-    let btn_connecting = crate::i18n::tr("error_page.btn_connecting");
+    let escaped_btn_connecting = escape_html(crate::i18n::tr("error_page.btn_connecting"));
     let btn_back = crate::i18n::tr("error_page.btn_back");
     let suggestions_title = crate::i18n::tr("error_page.suggestions_title");
     let suggestion_1 = crate::i18n::tr("error_page.suggestion_1");
@@ -80,6 +80,7 @@ pub fn render_error_page(failing_uri: &str, error: &glib::Error) -> String {
 <html lang="{lang}" data-take-error="true">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{title} — TakeWeb</title>
   <style>
@@ -385,7 +386,7 @@ pub fn render_error_page(failing_uri: &str, error: &glib::Error) -> String {
     <div class="url-pill" title="{escaped_url}">{escaped_url}</div>
 
     <div class="actions">
-      <button id="reload-btn" class="btn btn-primary" onclick="retryLoad('{escaped_url}')">
+      <button id="reload-btn" class="btn btn-primary" data-failing-url="{escaped_url}" data-connecting="{escaped_btn_connecting}">
         <svg viewBox="0 0 24 24">
           <polyline points="23 4 23 10 17 10"></polyline>
           <polyline points="1 20 1 14 7 14"></polyline>
@@ -394,7 +395,7 @@ pub fn render_error_page(failing_uri: &str, error: &glib::Error) -> String {
         <span>{btn_reload}</span>
       </button>
 
-      <button class="btn btn-secondary" onclick="window.history.back()">
+      <button id="back-btn" class="btn btn-secondary">
         <span>{btn_back}</span>
       </button>
     </div>
@@ -415,23 +416,42 @@ pub fn render_error_page(failing_uri: &str, error: &glib::Error) -> String {
   </div>
 
   <script>
+    const reloadBtn = document.getElementById('reload-btn');
+    const backBtn = document.getElementById('back-btn');
+    const targetUrl = reloadBtn ? (reloadBtn.dataset.failingUrl || '') : '';
+    const connectingText = reloadBtn ? (reloadBtn.dataset.connecting || '') : '';
+
     function retryLoad(url) {{
-      const btn = document.getElementById('reload-btn');
-      if (btn) {{
-        btn.disabled = true;
-        btn.querySelector('span').textContent = '{btn_connecting}';
+      if (reloadBtn) {{
+        reloadBtn.disabled = true;
+        const label = reloadBtn.querySelector('span');
+        if (label && connectingText) label.textContent = connectingText;
       }}
-      if (url && url.startsWith('http')) {{
-        window.location.href = url;
+      let safeUrl = null;
+      try {{
+        const parsed = new URL(url);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {{
+          safeUrl = parsed.href;
+        }}
+      }} catch (_) {{}}
+      if (safeUrl) {{
+        window.location.href = safeUrl;
       }} else {{
         window.location.reload();
       }}
     }}
 
+    if (reloadBtn) {{
+      reloadBtn.addEventListener('click', () => retryLoad(targetUrl));
+    }}
+    if (backBtn) {{
+      backBtn.addEventListener('click', () => window.history.back());
+    }}
+
     window.addEventListener('keydown', (e) => {{
       if (e.key === 'F5' || (e.ctrlKey && e.key === 'r')) {{
         e.preventDefault();
-        retryLoad('{escaped_url}');
+        retryLoad(targetUrl);
       }}
     }});
   </script>
@@ -543,5 +563,17 @@ mod tests {
                 crate::i18n::UiLanguage::Ru
             ))
         );
+    }
+
+    #[test]
+    fn test_render_error_page_prevents_xss_and_has_csp() {
+        let err = glib::Error::new(glib::FileError::Noent, "Name not resolved");
+        let html = render_error_page("https://nonexistent.invalid/a'b\"c\\d</script>", &err);
+        assert!(html.contains("<meta http-equiv=\"Content-Security-Policy\""));
+        assert!(!html.contains("onclick="));
+        assert!(!html.contains("retryLoad('"));
+        assert!(html.contains(
+            "data-failing-url=\"https://nonexistent.invalid/a&#39;b&quot;c\\d&lt;/script&gt;\""
+        ));
     }
 }
