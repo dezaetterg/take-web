@@ -328,13 +328,16 @@ unsafe extern "C" fn on_send_request(
                 )
             });
 
-        // Clean URL before adblock evaluation so cleaned URL is checked & sent
-        let cleaned_opt =
-            if guard.config.url_cleaning_enabled && !ab_exc && method.eq_ignore_ascii_case("GET") {
-                UrlCleaner::clean_url(&req_uri)
-            } else {
-                None
-            };
+        // Clean URL before adblock evaluation (only on top-level document GET navigations)
+        let cleaned_opt = if guard.config.url_cleaning_enabled
+            && !ab_exc
+            && is_doc_nav
+            && method.eq_ignore_ascii_case("GET")
+        {
+            UrlCleaner::clean_url(&req_uri)
+        } else {
+            None
+        };
         let eval_uri = cleaned_opt.as_deref().unwrap_or(&req_uri);
 
         let send_gpc = guard.config.send_gpc;

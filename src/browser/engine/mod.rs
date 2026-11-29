@@ -186,25 +186,19 @@ impl BrowserEngine {
         wp_pressure.set_conservative_threshold(wp_cons);
         wp_pressure.set_strict_threshold(wp_strict);
         wp_pressure.set_kill_threshold(wp_kill);
-        wp_pressure.set_poll_interval(2.0);
+        wp_pressure.set_poll_interval(4.0);
 
         let web_context = WebContext::builder()
             .memory_pressure_settings(&wp_pressure)
             .build();
         log::info!(
-            "WebProcess memory pressure configured: limit={wp_limit_mb}MB, cons={wp_cons:.2}, strict={wp_strict:.2}, kill={wp_kill:.2}, poll=2s"
+            "WebProcess memory pressure configured: limit={wp_limit_mb}MB, cons={wp_cons:.2}, strict={wp_strict:.2}, kill={wp_kill:.2}, poll=4s"
         );
 
-        // When Back/Forward PageCache is disabled (default), use DocumentViewer to keep WebKit's
-        // dead resource/decoded-data cache minimal (note: upstream WebKitGTK PSON still retains
-        // active cross-origin WebKitWebProcess instances per BrowsingContextGroup, as WebKitGTK
-        // 6.0 exposes no public API to evict them without unsafe internal symbols or process kills).
-        let initial_cache_model = if Self::page_cache_enabled_from_env() {
-            CacheModel::DocumentBrowser
-        } else {
-            CacheModel::DocumentViewer
-        };
-        web_context.set_cache_model(initial_cache_model);
+        // Use DocumentBrowser in normal operation so virtualized feeds keep decoded offscreen
+        // images in WebKit's MemoryCache while Back/Forward PageCache remains separately controlled
+        // (and idle cross-origin WebKitWebProcess instances are still reaped via takeweb-reap-idle).
+        web_context.set_cache_model(CacheModel::DocumentBrowser);
 
         // Internal pages are served from memory over `take://`; no file:// access needed.
         scheme_handler::register(&web_context);
@@ -505,9 +499,6 @@ impl BrowserEngine {
     /// render-tree SEGV on proprietary NVIDIA drivers.
     #[cfg(target_os = "linux")]
     pub fn trigger_webkit_memory_pressure_relief(&self) -> bool {
-        if !Self::page_cache_enabled_from_env() {
-            self.web_context.set_cache_model(CacheModel::DocumentViewer);
-        }
         crate::browser::performance::trim_process_memory();
         true
     }
@@ -517,9 +508,6 @@ impl BrowserEngine {
         &self,
         active_pages: &[takeweb_privacy::ext_protocol::ActivePageRef],
     ) -> bool {
-        if !Self::page_cache_enabled_from_env() {
-            self.web_context.set_cache_model(CacheModel::DocumentViewer);
-        }
         self.reap_idle_web_processes(active_pages, true)
     }
 
@@ -545,12 +533,8 @@ impl BrowserEngine {
             let _ = self.trigger_webkit_memory_pressure_relief();
         } else {
             let page_cache = Self::page_cache_enabled_from_env();
-            let model = if page_cache {
-                CacheModel::DocumentBrowser
-            } else {
-                CacheModel::DocumentViewer
-            };
-            self.web_context.set_cache_model(model);
+            self.web_context
+                .set_cache_model(CacheModel::DocumentBrowser);
             self.web_settings.set_enable_page_cache(page_cache);
             self.compat_settings.set_enable_page_cache(page_cache);
         }

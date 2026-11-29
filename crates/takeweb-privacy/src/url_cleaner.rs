@@ -69,7 +69,6 @@ const TRACKING_EXACT_PARAMS: &[&str] = &[
     "share_id",
     "share_source",
     "u_code",
-    "checksum",
     // LinkedIn
     "li_fat_id",
     "trk",
@@ -80,7 +79,6 @@ const TRACKING_EXACT_PARAMS: &[&str] = &[
     "sccid",
     "scid",
     "epik",
-    "pp",
     "rdt_cid",
     // Email & Marketing Automation (MailChimp, HubSpot, Vero, Marketo, Eloqua, Braze, ConvertKit)
     "mc_cid",

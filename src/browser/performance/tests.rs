@@ -647,19 +647,19 @@ fn test_calculate_memory_pressure_plan() {
 fn test_calculate_web_process_memory_pressure_plan() {
     assert_eq!(
         calculate_web_process_memory_pressure_plan(4096, false),
-        (640, 0.32, 0.52, 0.88)
+        (768, 0.45, 0.68, 0.90)
     );
     assert_eq!(
         calculate_web_process_memory_pressure_plan(16384, true),
-        (640, 0.32, 0.52, 0.88)
+        (768, 0.45, 0.68, 0.90)
     );
     assert_eq!(
         calculate_web_process_memory_pressure_plan(8192, false),
-        (1024, 0.25, 0.45, 0.88)
+        (1152, 0.45, 0.68, 0.90)
     );
     assert_eq!(
         calculate_web_process_memory_pressure_plan(16384, false),
-        (1536, 0.20, 0.36, 0.88)
+        (1792, 0.45, 0.68, 0.90)
     );
 }
 

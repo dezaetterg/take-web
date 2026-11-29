@@ -107,31 +107,19 @@ pub fn is_document_navigation(
     uri: &str,
 ) -> bool {
     if let Some(dest) = sec_fetch_dest {
-        if dest.eq_ignore_ascii_case("document") {
-            return true;
-        }
-        if !dest.is_empty() && !dest.eq_ignore_ascii_case("empty") {
-            return false;
+        if !dest.is_empty() {
+            return dest.eq_ignore_ascii_case("document");
         }
     }
     if let Some(mode) = sec_fetch_mode {
-        if mode.eq_ignore_ascii_case("navigate") {
-            return true;
+        if !mode.is_empty() {
+            return mode.eq_ignore_ascii_case("navigate");
         }
     }
     if let Some(acc) = accept {
-        let lower = acc.to_ascii_lowercase();
-        if lower.contains("text/html") || lower.contains("application/xhtml+xml") {
-            return true;
-        }
-        if lower.contains("image/")
-            || lower.contains("text/css")
-            || lower.contains("font/")
-            || lower.contains("audio/")
-            || lower.contains("video/")
-            || lower.contains("javascript")
-        {
-            return false;
+        if !acc.trim().is_empty() {
+            let lower = acc.to_ascii_lowercase();
+            return lower.contains("text/html") || lower.contains("application/xhtml+xml");
         }
     }
     let path_part = uri
@@ -309,6 +297,51 @@ mod tests {
                 false
             ),
             "script"
+        );
+        assert!(!is_document_navigation(
+            Some("empty"),
+            Some("cors"),
+            Some("*/*"),
+            "https://www.facebook.com/api/graphql"
+        ));
+        assert_eq!(
+            infer_request_type(
+                Some("empty"),
+                Some("*/*"),
+                "https://www.facebook.com/api/graphql",
+                false
+            ),
+            "xmlhttprequest"
+        );
+        assert!(!is_document_navigation(
+            None,
+            None,
+            Some("application/json"),
+            "https://www.facebook.com/ajax/bz"
+        ));
+        assert_eq!(
+            infer_request_type(
+                None,
+                Some("application/json"),
+                "https://www.facebook.com/ajax/bz",
+                false
+            ),
+            "xmlhttprequest"
+        );
+        assert!(!is_document_navigation(
+            Some("iframe"),
+            Some("navigate"),
+            Some("text/html"),
+            "https://www.google.com/recaptcha/enterprise/anchor"
+        ));
+        assert_eq!(
+            infer_request_type(
+                Some("iframe"),
+                Some("text/html"),
+                "https://www.google.com/recaptcha/enterprise/anchor",
+                false
+            ),
+            "subdocument"
         );
         assert_eq!(
             infer_request_type(

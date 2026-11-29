@@ -78,19 +78,18 @@ pub fn detect_memory_pressure_plan() -> (u32, f64, f64, f64) {
 }
 
 /// WebKitWebProcess memory pressure plan (passed to `WebContextBuilder::memory_pressure_settings`):
-/// triggers conservative/strict GC and image/decoded cache eviction early (~300-512 MB), while
-/// giving active heavy SPAs headroom up to the hard kill threshold (691-1843 MB) so a single
-/// runaway tab cannot grow to gigabytes and invoke the Linux OOM killer.
+/// balances active SPA scrolling (~345/518/806 MB conservative thresholds before tile/cache eviction)
+/// with hard caps (691-1612 MB kill threshold) so virtualized feeds stay decoded without OOM risk.
 pub fn calculate_web_process_memory_pressure_plan(
     total_ram_mb: u64,
     is_low_mem: bool,
 ) -> (u32, f64, f64, f64) {
     if total_ram_mb <= 4096 || is_low_mem {
-        (640, 0.32, 0.52, 0.88)
+        (768, 0.45, 0.68, 0.90)
     } else if total_ram_mb <= 8192 {
-        (1024, 0.25, 0.45, 0.88)
+        (1152, 0.45, 0.68, 0.90)
     } else {
-        (1536, 0.20, 0.36, 0.88)
+        (1792, 0.45, 0.68, 0.90)
     }
 }
 
