@@ -14,6 +14,12 @@ use crate::filter_lists::{
     compute_engine_cache_key, count_rule_lines, load_effective_list_text, FilterListId,
 };
 
+fn unique_tmp_suffix() -> String {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("tmp.{}.{n}", std::process::id())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkBlockDecision {
     pub blocked: bool,
@@ -161,7 +167,7 @@ impl AdblockEngine {
 
         let (eng, rule_count) = Self::from_filter_texts(refs.iter().map(|(_, t)| *t));
         let serialized = eng.serialize();
-        let tmp_dat = cache_dir.join(format!("engine-{key}.dat.tmp"));
+        let tmp_dat = cache_dir.join(format!("engine-{key}.dat.{}", unique_tmp_suffix()));
         if std::fs::write(&tmp_dat, &serialized).is_ok() {
             let _ = std::fs::rename(&tmp_dat, &dat_path);
             let _ = std::fs::write(&count_path, rule_count.to_string());
@@ -229,8 +235,9 @@ impl AdblockEngine {
         let cosmetic_bytes = cosmetic_eng.serialize();
         let network_bytes = network_eng.serialize();
 
-        let tmp_cos = cache_dir.join(format!("engine-{key}-cosmetic.dat.tmp"));
-        let tmp_net = cache_dir.join(format!("engine-{key}-network.dat.tmp"));
+        let tmp_suffix = unique_tmp_suffix();
+        let tmp_cos = cache_dir.join(format!("engine-{key}-cosmetic.dat.{tmp_suffix}"));
+        let tmp_net = cache_dir.join(format!("engine-{key}-network.dat.{tmp_suffix}"));
         if std::fs::write(&tmp_cos, &cosmetic_bytes).is_ok() {
             let _ = std::fs::rename(&tmp_cos, &cosmetic_dat);
         }
@@ -265,6 +272,11 @@ impl AdblockEngine {
             exception_matched: res.exception.is_some(),
             important: res.important,
         }
+    }
+
+    /// Returns cosmetic scriptlets (`##+js(...)`) for `url` without computing full CSS plans.
+    pub fn scriptlet_for_url(&self, url: &str) -> String {
+        self.engine.url_cosmetic_resources(url).injected_script
     }
 
     /// Returns cosmetic CSS rules, exceptions, and scriptlets for `url`.

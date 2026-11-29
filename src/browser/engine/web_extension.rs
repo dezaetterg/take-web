@@ -77,9 +77,9 @@ pub fn resolve_web_extension_dir() -> Option<PathBuf> {
 
     let user_ext_dir = glib::user_data_dir().join("takeweb").join("extensions");
     for clean_dir in [
-        user_ext_dir,
         PathBuf::from("/usr/lib/takeweb/extensions"),
         PathBuf::from("/usr/local/lib/takeweb/extensions"),
+        user_ext_dir,
     ] {
         if clean_dir.join(EXT_FILENAME).is_file() {
             return Some(clean_dir);

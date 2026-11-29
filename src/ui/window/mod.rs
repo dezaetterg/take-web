@@ -222,6 +222,7 @@ pub(crate) struct Inner {
     pub(super) stats_refresh_pending: Cell<bool>,
     pub(super) sync_chrome_pending: Cell<bool>,
     pub(super) reclaim_source: RefCell<Option<glib::SourceId>>,
+    pub(super) reclaim_inflight: Cell<bool>,
     pub(super) last_webprocess_reclaim: Cell<Option<std::time::Instant>>,
     pub(super) library: LibraryCache,
     pub(super) is_app_mode: Cell<bool>,
@@ -699,6 +700,7 @@ impl BrowserWindow {
             stats_refresh_pending: Cell::new(false),
             sync_chrome_pending: Cell::new(false),
             reclaim_source: RefCell::new(None),
+            reclaim_inflight: Cell::new(false),
             last_webprocess_reclaim: Cell::new(None),
             library: LibraryCache {
                 bookmark_urls: RefCell::new(bookmark_urls),

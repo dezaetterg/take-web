@@ -131,6 +131,7 @@ pub struct BrowserEngine {
     pub(super) enabled_filter_lists: Rc<RefCell<Vec<FilterListId>>>,
     pub(super) adblock_dat_path: Rc<RefCell<Option<String>>>,
     pub(super) adblock_dat_version: Rc<std::cell::Cell<u64>>,
+    pub(super) adblock_reload_gen: Rc<std::cell::Cell<u64>>,
     pub(super) adblock_rule_count: Rc<std::cell::Cell<usize>>,
     pub(super) adblock_updating: Rc<std::cell::Cell<bool>>,
     pub(super) private_page_ids: Rc<RefCell<Vec<u64>>>,
@@ -384,6 +385,7 @@ impl BrowserEngine {
             enabled_filter_lists: Rc::new(RefCell::new(config.enabled_filter_lists)),
             adblock_dat_path: Rc::new(RefCell::new(None)),
             adblock_dat_version: Rc::new(std::cell::Cell::new(0)),
+            adblock_reload_gen: Rc::new(std::cell::Cell::new(0)),
             adblock_rule_count: Rc::new(std::cell::Cell::new(0)),
             adblock_updating: Rc::new(std::cell::Cell::new(false)),
             private_page_ids,
@@ -770,7 +772,7 @@ impl BrowserEngine {
                     let guard = adblock_engine_ref.read().unwrap();
                     guard
                         .as_ref()
-                        .map(|eng| eng.cosmetic_plan_for_url(&uri).injected_script)
+                        .map(|eng| eng.scriptlet_for_url(&uri))
                         .unwrap_or_default()
                 };
                 if !script.is_empty() {

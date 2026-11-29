@@ -73,8 +73,12 @@ fn reload_engine_if_needed(st: &mut ExtensionState) {
 }
 
 static ORIGINAL_TZ: OnceLock<Option<CString>> = OnceLock::new();
+static TZ_LOCALE_APPLIED: OnceLock<()> = OnceLock::new();
 
 unsafe fn apply_process_timezone_and_locale(cfg: &ExtensionConfig) {
+    if TZ_LOCALE_APPLIED.set(()).is_err() {
+        return;
+    }
     let orig_tz = ORIGINAL_TZ.get_or_init(|| {
         std::env::var_os("TZ").and_then(|v| CString::new(v.as_encoded_bytes()).ok())
     });
@@ -580,7 +584,6 @@ unsafe extern "C" fn on_user_message_received(
 
     if name == MSG_CONFIG_UPDATE {
         if let Ok(new_cfg) = serde_json::from_str::<ExtensionConfig>(json) {
-            apply_process_timezone_and_locale(&new_cfg);
             let mut trimmed = false;
             if let Ok(mut guard) = state().lock() {
                 let version_changed = guard.loaded_dat_version != new_cfg.adblock_dat_version

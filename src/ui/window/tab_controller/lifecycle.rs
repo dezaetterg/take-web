@@ -100,33 +100,48 @@ impl Inner {
             };
             *this.reclaim_source.borrow_mut() = None;
 
-            if super::DETACHED_TABS.with(|dt| !dt.borrow().is_empty()) {
+            if super::DETACHED_TABS.with(|dt| !dt.borrow().is_empty()) || this.reclaim_inflight.get() {
                 return;
             }
-
+            this.reclaim_inflight.set(true);
             let live_tabs = this.live_tab_count();
-            let (wp_count, wp_rss_mb) =
-                crate::browser::performance::measure_child_web_process_stats();
-            let total_ram_mb = crate::browser::performance::detect_total_ram_mb();
-            let should_reclaim = crate::browser::performance::should_reclaim_web_process_cache(
-                total_ram_mb,
-                wp_count,
-                wp_rss_mb,
-                live_tabs,
-            ) || (post_close && wp_count > live_tabs.saturating_add(1));
-            if should_reclaim {
-                this.last_webprocess_reclaim
-                    .set(Some(std::time::Instant::now()));
-                let active_pages = this.collect_active_page_refs();
-                let evicted = this
-                    .engine
-                    .borrow()
-                    .trigger_webkit_memory_pressure_relief_with_pages(&active_pages);
-                crate::browser::performance::trim_process_memory();
-                log::info!(
-                    "WebProcess reclaim check: wp_count={wp_count} wp_rss={wp_rss_mb}MiB live_tabs={live_tabs} post_close={post_close} evicted={evicted}"
-                );
-            }
+            let (tx, rx) = crate::browser::async_util::oneshot::channel();
+            std::thread::spawn(move || {
+                let stats = crate::browser::performance::measure_child_web_process_stats();
+                let total_ram_mb = crate::browser::performance::detect_total_ram_mb();
+                let _ = tx.send((stats, total_ram_mb));
+            });
+
+            glib::spawn_future_local(async move {
+                let Ok(((wp_count, wp_rss_mb), total_ram_mb)) = rx.await else {
+                    this.reclaim_inflight.set(false);
+                    return;
+                };
+                this.reclaim_inflight.set(false);
+                if super::DETACHED_TABS.with(|dt| !dt.borrow().is_empty()) {
+                    return;
+                }
+                let live_tabs = this.live_tab_count().min(live_tabs.max(1));
+                let should_reclaim = crate::browser::performance::should_reclaim_web_process_cache(
+                    total_ram_mb,
+                    wp_count,
+                    wp_rss_mb,
+                    live_tabs,
+                ) || (post_close && wp_count > live_tabs.saturating_add(1));
+                if should_reclaim {
+                    this.last_webprocess_reclaim
+                        .set(Some(std::time::Instant::now()));
+                    let active_pages = this.collect_active_page_refs();
+                    let evicted = this
+                        .engine
+                        .borrow()
+                        .trigger_webkit_memory_pressure_relief_with_pages(&active_pages);
+                    crate::browser::performance::trim_process_memory();
+                    log::info!(
+                        "WebProcess reclaim check: wp_count={wp_count} wp_rss={wp_rss_mb}MiB live_tabs={live_tabs} post_close={post_close} evicted={evicted}"
+                    );
+                }
+            });
         });
         *self.reclaim_source.borrow_mut() = Some(source_id);
     }
