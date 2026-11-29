@@ -270,15 +270,6 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
         }
     });
 
-    let weak_active = Rc::downgrade(inner);
-    inner.window.connect_is_active_notify(move |win| {
-        if !win.is_active() {
-            if let Some(this) = weak_active.upgrade() {
-                this.close_all_popovers();
-            }
-        }
-    });
-
     // Window sizing & sidebar notifications
     {
         let weak_max = Rc::downgrade(inner);
