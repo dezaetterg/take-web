@@ -12,9 +12,10 @@ use webkit6::{
 #[cfg(test)]
 pub const HARDENED_ACCEPT_HEADER: &str =
     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
-/// Standard Accept-Encoding header (matches libsoup3 & 2026 mainstream browsers)
+/// Standard Accept-Encoding header supported by libsoup3 / WebKitGTK
 #[allow(dead_code)]
-pub const HARDENED_ACCEPT_ENCODING_HEADER: &str = "gzip, deflate, br, zstd";
+pub const HARDENED_ACCEPT_ENCODING_HEADER: &str =
+    takeweb_privacy::headers::HARDENED_ACCEPT_ENCODING;
 /// Standardized native Linux WebKitGTK User-Agent for Hardened profile (matches host OS, JSC stack, GnuTLS, and upstream GNOME Web/Epiphany default)
 pub const HARDENED_USER_AGENT: &str =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15";

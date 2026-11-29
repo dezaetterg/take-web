@@ -4,7 +4,8 @@ use url::Url;
 
 pub const HARDENED_ACCEPT_HEADER: &str =
     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
-pub const HARDENED_ACCEPT_ENCODING: &str = "gzip, deflate, br, zstd";
+/// Encodings natively decoded by libsoup3 / WebKitGTK (excludes unsupported `zstd`).
+pub const HARDENED_ACCEPT_ENCODING: &str = "gzip, deflate, br";
 
 pub const CLIENT_HINTS_HEADERS: &[&str] = &[
     "Sec-CH-UA",
@@ -352,5 +353,11 @@ mod tests {
             ),
             "image"
         );
+    }
+
+    #[test]
+    fn test_hardened_accept_encoding_excludes_zstd() {
+        assert_eq!(HARDENED_ACCEPT_ENCODING, "gzip, deflate, br");
+        assert!(!HARDENED_ACCEPT_ENCODING.contains("zstd"));
     }
 }
