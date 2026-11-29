@@ -110,6 +110,8 @@ pub struct BrowserEngine {
     pub(super) action_token: String,
     pub(super) bridge_token: String,
     pub(super) session_secret: String,
+    pub(super) private_bridge_token: RefCell<String>,
+    pub(super) private_session_secret: RefCell<String>,
     pub(super) test_mode: bool,
     pub(super) adblock_enabled: Rc<std::cell::Cell<bool>>,
     pub(super) anti_fp_enabled: Rc<std::cell::Cell<bool>>,
@@ -160,6 +162,7 @@ impl Drop for BrowserEngine {
                 }
             }
         }
+        let _ = std::fs::remove_dir_all(Self::private_filter_dir());
     }
 }
 
@@ -249,10 +252,14 @@ impl BrowserEngine {
         network_manager.set_https_only(config.https_only_enabled);
         network_manager.set_cookie_policy(&config.cookie_policy);
 
-        let ipc_token = glib::uuid_string_random().to_string();
-        let action_token = glib::uuid_string_random().to_string();
+        let ipc_token = crate::privacy::anti_fingerprint::generate_csprng_uuid();
+        let action_token = crate::privacy::anti_fingerprint::generate_csprng_uuid();
         let bridge_token = crate::privacy::anti_fingerprint::generate_session_secret();
         let session_secret = crate::privacy::anti_fingerprint::generate_session_secret();
+        let private_bridge_token =
+            RefCell::new(crate::privacy::anti_fingerprint::generate_session_secret());
+        let private_session_secret =
+            RefCell::new(crate::privacy::anti_fingerprint::generate_session_secret());
 
         let hardened_user_content_manager = UserContentManager::new();
         Self::setup_internal_handlers(&hardened_user_content_manager);
@@ -354,6 +361,8 @@ impl BrowserEngine {
             action_token,
             bridge_token,
             session_secret,
+            private_bridge_token,
+            private_session_secret,
             test_mode,
             adblock_enabled: Rc::new(std::cell::Cell::new(config.adblock_enabled)),
             anti_fp_enabled: Rc::new(std::cell::Cell::new(config.anti_fp_enabled)),
@@ -544,6 +553,21 @@ impl BrowserEngine {
         &self.bridge_token
     }
 
+    #[cfg(test)]
+    pub fn session_secret(&self) -> &str {
+        &self.session_secret
+    }
+
+    #[cfg(test)]
+    pub fn private_bridge_token(&self) -> String {
+        self.private_bridge_token.borrow().clone()
+    }
+
+    #[cfg(test)]
+    pub fn private_session_secret(&self) -> String {
+        self.private_session_secret.borrow().clone()
+    }
+
     /// Creates a dedicated internal WebView running `take://translator/index.html`
     /// so Bergamot WASM executes in an isolated first-party context immune to website CSP.
     pub fn create_translator_view(&self) -> WebView {
@@ -625,9 +649,11 @@ impl BrowserEngine {
             self.reset_private_content_filter();
         }
         self.private_page_ids.borrow_mut().clear();
-        if had_private_fp || had_private_adblock {
-            self.rebuild_user_scripts();
-        }
+        *self.private_session_secret.borrow_mut() =
+            crate::privacy::anti_fingerprint::generate_session_secret();
+        *self.private_bridge_token.borrow_mut() =
+            crate::privacy::anti_fingerprint::generate_session_secret();
+        self.rebuild_user_scripts();
         self.broadcast_extension_config();
     }
 

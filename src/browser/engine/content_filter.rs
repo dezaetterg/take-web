@@ -577,9 +577,13 @@ impl BrowserEngine {
         let cancellable = gio::Cancellable::new();
         *self.private_filter_cancellable.borrow_mut() = Some(cancellable.clone());
 
-        let filter_dir =
-            std::env::temp_dir().join(format!("takeweb-private-filters-{}", std::process::id()));
+        let filter_dir = Self::private_filter_dir();
         let _ = std::fs::create_dir_all(&filter_dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&filter_dir, std::fs::Permissions::from_mode(0o700));
+        }
         let store = UserContentFilterStore::new(&filter_dir.to_string_lossy());
         let rules_bytes =
             Self::build_content_filter_bytes(EMBEDDED_DEFAULT_RULES, &exception_domains);
@@ -633,8 +637,17 @@ impl BrowserEngine {
                     .add_filter(shared);
             }
         }
-        let filter_dir =
-            std::env::temp_dir().join(format!("takeweb-private-filters-{}", std::process::id()));
+        let filter_dir = Self::private_filter_dir();
         let _ = std::fs::remove_dir_all(&filter_dir);
+    }
+
+    pub(super) fn private_filter_dir() -> std::path::PathBuf {
+        let base = glib::user_runtime_dir();
+        let root = if base.as_os_str().is_empty() {
+            std::env::temp_dir()
+        } else {
+            base
+        };
+        root.join(format!("takeweb-private-filters-{}", std::process::id()))
     }
 }

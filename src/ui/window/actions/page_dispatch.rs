@@ -566,13 +566,15 @@ impl Inner {
         if let Some(target_lang) = self.auto_translate_target_for(detected_lang) {
             if detected_lang != target_lang {
                 *tab.auto_translated_for_uri.borrow_mut() = Some(url.to_string());
-                log::info!(
-                    "Auto-translating tab #{} from {} to {} for {}",
-                    tab.id,
-                    detected_lang,
-                    target_lang,
-                    url
-                );
+                if !tab.is_private {
+                    log::info!(
+                        "Auto-translating tab #{} from {} to {} for {}",
+                        tab.id,
+                        detected_lang,
+                        target_lang,
+                        url
+                    );
+                }
                 self.start_bergamot_translation_flow_for_tab(
                     Some(Rc::clone(tab)),
                     detected_lang,
@@ -610,10 +612,12 @@ impl Inner {
         if let Some(detected) = detected {
             if detected != target_lang {
                 *tab.auto_translated_for_uri.borrow_mut() = Some(url.to_string());
-                log::info!(
-                    "Triggering auto-translate for tab #{} ({detected} -> {target_lang}) on {url}",
-                    tab.id
-                );
+                if !tab.is_private {
+                    log::info!(
+                        "Triggering auto-translate for tab #{} ({detected} -> {target_lang}) on {url}",
+                        tab.id
+                    );
+                }
                 self.start_bergamot_translation_flow_for_tab(
                     Some(Rc::clone(tab)),
                     &detected,

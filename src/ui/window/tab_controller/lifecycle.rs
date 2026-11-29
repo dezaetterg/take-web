@@ -43,13 +43,18 @@ impl Inner {
                 continue;
             }
             if let Some(view) = tab.view() {
-                let uri = view
-                    .uri()
-                    .map(|u| u.to_string())
-                    .unwrap_or_else(|| tab.logical_url());
+                let origin = if tab.is_private {
+                    String::new()
+                } else {
+                    let uri = view
+                        .uri()
+                        .map(|u| u.to_string())
+                        .unwrap_or_else(|| tab.logical_url());
+                    takeweb_privacy::ext_protocol::extract_http_origin(&uri)
+                };
                 refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
                     page_id: view.page_id(),
-                    origin: takeweb_privacy::ext_protocol::extract_http_origin(&uri),
+                    origin,
                 });
             }
         }
@@ -343,6 +348,10 @@ impl Inner {
         }
 
         self.engine.borrow().wipe_ephemeral_network();
+        self.translator.inflight_requests.borrow_mut().clear();
+        if let Some(translator_view) = self.translator.view.borrow_mut().take() {
+            translator_view.terminate_web_process();
+        }
         self.download_manager.clear_private_downloads();
 
         self.toast(crate::i18n::tr("app.private_session_ended"));

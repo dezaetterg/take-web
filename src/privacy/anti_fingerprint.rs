@@ -32,6 +32,39 @@ pub fn generate_session_secret() -> String {
     format!("{:016x}{:016x}", glib::monotonic_time(), std::process::id())
 }
 
+/// Generates a 128-bit cryptographically secure random UUID v4 string backed by `generate_session_secret()`.
+pub fn generate_csprng_uuid() -> String {
+    let hex = generate_session_secret();
+    let mut bytes = [0u8; 16];
+    for (i, slot) in bytes.iter_mut().enumerate() {
+        let idx = i * 2;
+        if let Some(pair) = hex.get(idx..idx + 2) {
+            *slot = u8::from_str_radix(pair, 16).unwrap_or(0);
+        }
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15],
+    )
+}
+
 /// Builds the stealth user script with per-domain exceptions, language, and strict Linux mode options.
 pub fn create_user_script_with_bridge_and_options(
     secret: &str,
@@ -147,6 +180,21 @@ mod tests {
         let built = build_script_with_secret(&secret);
         assert!(built.contains(&secret));
         assert!(!built.contains("/*__TAKE_SESSION_SECRET__*/"));
+    }
+
+    #[test]
+    fn test_generate_csprng_uuid() {
+        let u1 = generate_csprng_uuid();
+        let u2 = generate_csprng_uuid();
+        assert_eq!(u1.len(), 36);
+        assert_eq!(u2.len(), 36);
+        assert_ne!(u1, u2);
+        let bytes = u1.as_bytes();
+        assert_eq!(bytes[8], b'-');
+        assert_eq!(bytes[13], b'-');
+        assert_eq!(bytes[18], b'-');
+        assert_eq!(bytes[23], b'-');
+        assert_eq!(bytes[14], b'4');
     }
 
     #[test]

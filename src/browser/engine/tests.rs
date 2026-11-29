@@ -265,6 +265,13 @@ fn test_engine_webkit_profiles_and_sessions() {
     assert_ne!(hardened.ipc_token(), hardened.action_token());
     assert_ne!(hardened.bridge_token(), hardened.ipc_token());
     assert_ne!(hardened.bridge_token(), hardened.action_token());
+    let priv_sec_before = hardened.private_session_secret();
+    let priv_bridge_before = hardened.private_bridge_token();
+    assert_ne!(priv_sec_before, hardened.session_secret());
+    assert_ne!(priv_bridge_before, hardened.bridge_token());
+    hardened.wipe_ephemeral_network();
+    assert_ne!(hardened.private_session_secret(), priv_sec_before);
+    assert_ne!(hardened.private_bridge_token(), priv_bridge_before);
     assert!(!hardened.is_fingerprint_disabled_for_url("https://accounts.google.com/"));
     assert_eq!(
         hardened.settings_for_uri("https://accounts.google.com/"),

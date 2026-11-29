@@ -85,78 +85,92 @@ impl BrowserEngine {
             ucm.add_script(&media_script);
         }
 
-        // Bridge script running in IPC_WORLD to forward privacy/defense telemetry securely to Rust
-        let bridge_prefix = if self.bridge_token.len() >= 24 {
-            &self.bridge_token[..24]
-        } else {
-            &self.bridge_token
+        // Bridge scripts running in IPC_WORLD with separate normal vs private channel tokens
+        let token_prefix = |tok: &str| -> String {
+            if tok.len() >= 24 {
+                tok[..24].to_string()
+            } else {
+                tok.to_string()
+            }
         };
-        let bridge_script_src = format!(
-            r#"(function() {{
-                const CH = '__take_bridge_{bridge_prefix}';
-                window.addEventListener(CH, function(e) {{
-                    try {{
-                        if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
-                        const d = e.detail;
-                        if (!d) return;
-                        if (d.type === 'fingerprintDefended' && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.fingerprintDefended) {{
-                            window.webkit.messageHandlers.fingerprintDefended.postMessage(JSON.stringify(d.payload));
-                        }} else if (d.type === 'trackerBlocked' && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.trackerBlocked) {{
-                            window.webkit.messageHandlers.trackerBlocked.postMessage(JSON.stringify(d.payload));
-                        }}
-                    }} catch (_) {{}}
-                }}, true);
-            }})();"#
-        );
-        let bridge_script = UserScript::for_world(
-            &bridge_script_src,
-            UserContentInjectedFrames::AllFrames,
-            UserScriptInjectionTime::Start,
-            IPC_WORLD,
-            &[],
-            &["take://*/*", "file://*/*"],
-        );
-        for ucm in self.all_ucms() {
-            ucm.add_script(&bridge_script);
-        }
+        let bridge_prefix = token_prefix(&self.bridge_token);
+        let private_bridge_tok = self.private_bridge_token.borrow().clone();
+        let private_bridge_prefix = token_prefix(&private_bridge_tok);
+        let make_bridge_script = |prefix: &str| {
+            let src = format!(
+                r#"(function() {{
+                    const CH = '__take_bridge_{prefix}';
+                    window.addEventListener(CH, function(e) {{
+                        try {{
+                            if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+                            const d = e.detail;
+                            if (!d) return;
+                            if (d.type === 'fingerprintDefended' && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.fingerprintDefended) {{
+                                window.webkit.messageHandlers.fingerprintDefended.postMessage(JSON.stringify(d.payload));
+                            }} else if (d.type === 'trackerBlocked' && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.trackerBlocked) {{
+                                window.webkit.messageHandlers.trackerBlocked.postMessage(JSON.stringify(d.payload));
+                            }}
+                        }} catch (_) {{}}
+                    }}, true);
+                }})();"#
+            );
+            UserScript::for_world(
+                &src,
+                UserContentInjectedFrames::AllFrames,
+                UserScriptInjectionTime::Start,
+                IPC_WORLD,
+                &[],
+                &["take://*/*", "file://*/*"],
+            )
+        };
+        let bridge_script = make_bridge_script(&bridge_prefix);
+        self.hardened_user_content_manager
+            .add_script(&bridge_script);
+        let private_bridge_script = make_bridge_script(&private_bridge_prefix);
+        self.private_hardened_user_content_manager
+            .add_script(&private_bridge_script);
 
         if self.anti_fp_enabled.get() && self.current_profile().enables_anti_fingerprinting() {
             let fp_disabled = self.fp_disabled_domains.borrow();
             let private_fp_disabled = self.private_fp_disabled_domains.borrow();
             let adblock_disabled = self.adblock_disabled_domains.borrow();
+            let private_adblock_disabled = self.private_adblock_disabled_domains.borrow();
             let standardize_lang = self.standardize_language_enabled.get();
             let fp_script =
                 crate::privacy::anti_fingerprint::create_user_script_with_bridge_and_options(
                     &self.session_secret,
-                    bridge_prefix,
+                    &bridge_prefix,
                     &fp_disabled,
                     &adblock_disabled,
                     standardize_lang,
                     self.strict_fp_enabled.get(),
                 );
             self.hardened_user_content_manager.add_script(&fp_script);
-            if private_fp_disabled.is_empty() {
-                self.private_hardened_user_content_manager
-                    .add_script(&fp_script);
-            } else {
-                let mut merged_fp = fp_disabled.clone();
-                for dom in private_fp_disabled.iter() {
-                    if !merged_fp.contains(dom) {
-                        merged_fp.push(dom.clone());
-                    }
+
+            let mut merged_fp = fp_disabled.clone();
+            for dom in private_fp_disabled.iter() {
+                if !merged_fp.contains(dom) {
+                    merged_fp.push(dom.clone());
                 }
-                let private_fp_script =
-                    crate::privacy::anti_fingerprint::create_user_script_with_bridge_and_options(
-                        &self.session_secret,
-                        bridge_prefix,
-                        &merged_fp,
-                        &adblock_disabled,
-                        standardize_lang,
-                        self.strict_fp_enabled.get(),
-                    );
-                self.private_hardened_user_content_manager
-                    .add_script(&private_fp_script);
             }
+            let mut merged_adblock = adblock_disabled.clone();
+            for dom in private_adblock_disabled.iter() {
+                if !merged_adblock.contains(dom) {
+                    merged_adblock.push(dom.clone());
+                }
+            }
+            let private_secret = self.private_session_secret.borrow().clone();
+            let private_fp_script =
+                crate::privacy::anti_fingerprint::create_user_script_with_bridge_and_options(
+                    &private_secret,
+                    &private_bridge_prefix,
+                    &merged_fp,
+                    &merged_adblock,
+                    standardize_lang,
+                    self.strict_fp_enabled.get(),
+                );
+            self.private_hardened_user_content_manager
+                .add_script(&private_fp_script);
         }
 
         if self.adblock_enabled.get() && self.current_profile().enables_content_blocker() {

@@ -84,7 +84,7 @@ impl Inner {
                 .map(|_| k.clone())
         });
         let nonce = existing_nonce.unwrap_or_else(|| {
-            let fresh = glib::uuid_string_random().to_string();
+            let fresh = crate::privacy::anti_fingerprint::generate_csprng_uuid();
             nonces.insert(fresh.clone(), Rc::downgrade(tab));
             fresh
         });

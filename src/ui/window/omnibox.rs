@@ -508,11 +508,20 @@ impl Inner {
         view: &webkit6::WebView,
         logical_url: &str,
     ) {
+        let is_priv = self
+            .tabs
+            .borrow()
+            .iter()
+            .find(|t| t.id == tab_id)
+            .is_some_and(|t| t.is_private)
+            || self.is_private_mode.get();
         let target = if BrowserEngine::is_internal_uri(logical_url)
             || logical_url.is_empty()
             || logical_url == "about:blank"
         {
             1.0
+        } else if is_priv {
+            self.prefs.default_zoom.get()
         } else {
             let domain = FaviconManager::extract_domain(logical_url).to_ascii_lowercase();
             self.library
