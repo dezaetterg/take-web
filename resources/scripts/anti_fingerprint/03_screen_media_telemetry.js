@@ -44,17 +44,28 @@
     // --- 4b. CSS Media Query Normalization (window.matchMedia) ---
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
         const origMatchMedia = window.matchMedia;
+        const mqlOverrides = typeof WeakMap === 'function' ? new WeakMap() : null;
+        const origMqlMatchesDesc = (typeof MediaQueryList !== 'undefined' && MediaQueryList.prototype)
+            ? nativeGetOwnPropertyDescriptor(MediaQueryList.prototype, 'matches')
+            : null;
+        if (origMqlMatchesDesc && origMqlMatchesDesc.get && origMqlMatchesDesc.configurable && mqlOverrides) {
+            const origMqlMatchesGet = origMqlMatchesDesc.get;
+            nativeDefineProperty(MediaQueryList.prototype, 'matches', {
+                get: registerNative(function() {
+                    const nativeVal = origMqlMatchesGet.call(this);
+                    return mqlOverrides.has(this) ? mqlOverrides.get(this) : nativeVal;
+                }, 'get matches', origMqlMatchesGet),
+                enumerable: origMqlMatchesDesc.enumerable,
+                configurable: true
+            });
+        }
+
         const evalSpoofedMedia = (queryStr) => {
             if (typeof queryStr !== 'string') return null;
-            const q = queryStr.trim().toLowerCase();
-            if (!q || q.includes(',')) return null;
-            const clauses = [];
-            const re = /\(\s*([a-z-]+)\s*:\s*([^)]+)\s*\)/g;
-            let m;
-            while ((m = re.exec(q)) !== null) {
-                clauses.push([m[1].trim(), m[2].trim()]);
-            }
-            if (clauses.length === 0) return null;
+            const fullQ = nativeStrToLower.call(queryStr.trim());
+            if (!fullQ) return null;
+            const branches = nativeStrSplit.call(fullQ, ',');
+
             const parsePx = (v) => {
                 const n = parseFloat(v);
                 if (!Number.isFinite(n)) return null;
@@ -71,7 +82,7 @@
                 return null;
             };
             const parseRatio = (v) => {
-                const parts = v.split('/');
+                const parts = nativeStrSplit.call(v, '/');
                 if (parts.length === 2) {
                     const a = parseFloat(parts[0]);
                     const b = parseFloat(parts[1]);
@@ -80,65 +91,136 @@
                 const f = parseFloat(v);
                 return Number.isFinite(f) ? f : null;
             };
+            const cmpRange = (actual, op, target, tol) => {
+                if (op === '=' || op === 'exact') return nativeAbs(actual - target) <= tol;
+                if (op === '>=' || op === 'min') return actual >= target - tol;
+                if (op === '<=' || op === 'max') return actual <= target + tol;
+                if (op === '>') return actual > target + tol;
+                if (op === '<') return actual < target - tol;
+                return null;
+            };
+            const flipOp = (op) => {
+                if (op === '<') return '>';
+                if (op === '>') return '<';
+                if (op === '<=') return '>=';
+                if (op === '>=') return '<=';
+                return op;
+            };
 
-            let touched = false;
-            let allMatch = true;
-            const stripped = q.replace(/\b(?:only\s+|not\s+)?(?:all|screen)\b/g, '').replace(/\band\b/g, '').replace(/\(\s*[a-z-]+\s*:[^)]+\)/g, '').trim();
-            if (stripped.length > 0 || /\bnot\b/.test(q)) return null;
+            const evalBranch = (rawBranch) => {
+                const q = rawBranch.trim();
+                if (!q || /\bnot\b/.test(q)) return null;
+                const stripped = q.replace(/\b(?:only\s+)?(?:all|screen)\b/g, '').replace(/\band\b/g, '').replace(/\([^()]+\)/g, '').trim();
+                if (stripped.length > 0) return null;
 
-            for (const [feat, val] of clauses) {
-                let res = null;
-                if (feat === 'device-width' || feat === 'min-device-width' || feat === 'max-device-width') {
-                    const px = parsePx(val);
-                    if (px === null) return null;
-                    res = feat === 'device-width' ? (1920 === px) : (feat.startsWith('min') ? (1920 >= px) : (1920 <= px));
-                } else if (feat === 'device-height' || feat === 'min-device-height' || feat === 'max-device-height') {
-                    const px = parsePx(val);
-                    if (px === null) return null;
-                    res = feat === 'device-height' ? (1080 === px) : (feat.startsWith('min') ? (1080 >= px) : (1080 <= px));
-                } else if (feat === 'device-aspect-ratio' || feat === 'min-device-aspect-ratio' || feat === 'max-device-aspect-ratio') {
-                    const r = parseRatio(val);
-                    if (r === null) return null;
-                    const targetR = 1920 / 1080;
-                    res = feat === 'device-aspect-ratio' ? (Math.abs(targetR - r) < 0.01) : (feat.startsWith('min') ? (targetR >= r - 0.001) : (targetR <= r + 0.001));
-                } else if (feat === 'resolution' || feat === 'min-resolution' || feat === 'max-resolution' ||
-                    feat === '-webkit-device-pixel-ratio' || feat === '-webkit-min-device-pixel-ratio' || feat === '-webkit-max-device-pixel-ratio') {
-                    const d = parseDpr(val);
-                    if (d === null) return null;
-                    res = (feat === 'resolution' || feat === '-webkit-device-pixel-ratio')
-                        ? (Math.abs(1 - d) < 0.001)
-                        : (feat.includes('min') ? (1 >= d - 0.001) : (1 <= d + 0.001));
-                } else if (feat === 'color' || feat === 'min-color' || feat === 'max-color') {
-                    const c = parseFloat(val);
-                    if (!Number.isFinite(c)) return null;
-                    res = feat === 'color' ? (8 === c) : (feat.startsWith('min') ? (8 >= c) : (8 <= c));
-                } else if (feat === 'orientation') {
-                    if (val !== 'landscape' && val !== 'portrait') return null;
-                    res = (val === 'landscape');
-                } else if (feat === 'pointer' || feat === 'any-pointer') {
-                    res = (val === 'fine');
-                } else if (feat === 'hover' || feat === 'any-hover') {
-                    res = (val === 'hover');
-                } else if (STRICT_FP_MODE && feat === 'prefers-color-scheme') {
-                    res = (val === 'light');
-                } else {
-                    const single = origMatchMedia.call(window, '(' + feat + ':' + val + ')');
-                    res = Boolean(single && single.matches);
+                const parenRe = /\(([^()]+)\)/g;
+                const clauses = [];
+                let pm;
+                while ((pm = parenRe.exec(q)) !== null) {
+                    const inner = pm[1].trim();
+                    let m = /^([a-z-]+)\s*:\s*(.+)$/.exec(inner);
+                    if (m) {
+                        clauses.push([m[1].trim(), 'colon', m[2].trim(), '(' + inner + ')']);
+                        continue;
+                    }
+                    m = /^([a-z-]+)\s*(<=|>=|<|>|=)\s*(.+)$/.exec(inner);
+                    if (m) {
+                        clauses.push([m[1].trim(), m[2], m[3].trim(), '(' + inner + ')']);
+                        continue;
+                    }
+                    m = /^(.+?)\s*(<=|>=|<|>|=)\s*([a-z-]+)$/.exec(inner);
+                    if (m) {
+                        clauses.push([m[3].trim(), flipOp(m[2]), m[1].trim(), '(' + inner + ')']);
+                        continue;
+                    }
+                    return null;
                 }
-                if (res === null) return null;
-                if (feat === 'device-width' || feat === 'min-device-width' || feat === 'max-device-width' ||
-                    feat === 'device-height' || feat === 'min-device-height' || feat === 'max-device-height' ||
-                    feat === 'device-aspect-ratio' || feat === 'min-device-aspect-ratio' || feat === 'max-device-aspect-ratio' ||
-                    feat === 'resolution' || feat === 'min-resolution' || feat === 'max-resolution' ||
-                    feat === 'orientation' || feat === 'pointer' || feat === 'any-pointer' ||
-                    feat === 'hover' || feat === 'any-hover' ||
-                    (feat.startsWith('-webkit-') && feat.includes('device-pixel-ratio')) ||
-                    (STRICT_FP_MODE && feat === 'prefers-color-scheme')) {
-                    touched = true;
+                if (clauses.length === 0) return null;
+
+                let touched = false;
+                let allMatch = true;
+                for (const [rawFeat, mode, val, rawClause] of clauses) {
+                    let op = mode;
+                    let feat = rawFeat;
+                    if (mode === 'colon') {
+                        if (feat.startsWith('min-')) {
+                            op = 'min';
+                            feat = feat.slice(4);
+                        } else if (feat.startsWith('max-')) {
+                            op = 'max';
+                            feat = feat.slice(4);
+                        } else if (feat === '-webkit-min-device-pixel-ratio') {
+                            op = 'min';
+                            feat = '-webkit-device-pixel-ratio';
+                        } else if (feat === '-webkit-max-device-pixel-ratio') {
+                            op = 'max';
+                            feat = '-webkit-device-pixel-ratio';
+                        } else {
+                            op = 'exact';
+                        }
+                    }
+
+                    let res = null;
+                    if (feat === 'device-width') {
+                        const px = parsePx(val);
+                        if (px === null) return null;
+                        res = cmpRange(1920, op, px, 0);
+                        touched = true;
+                    } else if (feat === 'device-height') {
+                        const px = parsePx(val);
+                        if (px === null) return null;
+                        res = cmpRange(1080, op, px, 0);
+                        touched = true;
+                    } else if (feat === 'device-aspect-ratio') {
+                        const r = parseRatio(val);
+                        if (r === null) return null;
+                        res = cmpRange(1920 / 1080, op, r, op === 'exact' || op === '=' ? 0.01 : 0.001);
+                        touched = true;
+                    } else if (feat === 'resolution' || feat === '-webkit-device-pixel-ratio') {
+                        const d = parseDpr(val);
+                        if (d === null) return null;
+                        res = cmpRange(1, op, d, 0.001);
+                        touched = true;
+                    } else if (feat === 'color') {
+                        const c = parseFloat(val);
+                        if (!Number.isFinite(c)) return null;
+                        res = cmpRange(8, op, c, 0);
+                        touched = true;
+                    } else if (feat === 'orientation' && op === 'exact') {
+                        if (val !== 'landscape' && val !== 'portrait') return null;
+                        const isLandscape = (typeof window.innerWidth === 'number' && typeof window.innerHeight === 'number')
+                            ? (window.innerWidth >= window.innerHeight)
+                            : true;
+                        res = val === (isLandscape ? 'landscape' : 'portrait');
+                        touched = true;
+                    } else if ((feat === 'pointer' || feat === 'any-pointer') && op === 'exact') {
+                        res = (val === 'fine');
+                        touched = true;
+                    } else if ((feat === 'hover' || feat === 'any-hover') && op === 'exact') {
+                        res = (val === 'hover');
+                        touched = true;
+                    } else if (STRICT_FP_MODE && feat === 'prefers-color-scheme' && op === 'exact') {
+                        res = (val === 'light');
+                        touched = true;
+                    } else {
+                        const single = origMatchMedia.call(window, rawClause);
+                        res = Boolean(single && single.matches);
+                    }
+                    if (res === null) return null;
+                    if (!res) allMatch = false;
                 }
-                if (!res) allMatch = false;
+                return { matched: allMatch, touched };
+            };
+
+            let anyMatch = false;
+            let anyTouched = false;
+            for (let i = 0; i < branches.length; i++) {
+                const br = evalBranch(branches[i]);
+                if (br === null) return null;
+                if (br.touched) anyTouched = true;
+                if (br.matched) anyMatch = true;
             }
-            return touched ? allMatch : null;
+            return anyTouched ? anyMatch : null;
         };
 
         const hookedMatchMedia = function(query) {
@@ -146,11 +228,15 @@
             try {
                 const overrideMatch = evalSpoofedMedia(query);
                 if (overrideMatch !== null && mql && typeof mql === 'object') {
-                    Object.defineProperty(mql, 'matches', {
-                        get: registerNative(function() { return overrideMatch; }, 'get matches'),
-                        configurable: true,
-                        enumerable: true
-                    });
+                    if (mqlOverrides) {
+                        mqlOverrides.set(mql, overrideMatch);
+                    } else {
+                        nativeDefineProperty(mql, 'matches', {
+                            get: registerNative(function() { return overrideMatch; }, 'get matches'),
+                            configurable: true,
+                            enumerable: true
+                        });
+                    }
                 }
             } catch (_) {}
             return mql;

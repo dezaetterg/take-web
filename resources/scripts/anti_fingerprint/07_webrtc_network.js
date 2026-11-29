@@ -1,18 +1,13 @@
     // --- 12. WebRTC Local IP & Host ICE Candidate Masking ---
     // Strips private LAN IPv4/IPv6 and .local mDNS addresses across SDP methods, descriptions, and ICE events.
     if (typeof RTCPeerConnection !== 'undefined') {
-        const PRIV_V4_RE = /(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/g;
+        const PRIV_V4_RE = /(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/;
         const PRIV_V6_RE = /(?:^|[\s:])(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+|(?:^|[\s:])::1(?=$|[\s:])/i;
         const MDNS_RE = /[a-z0-9-]+\.local\b/i;
 
         function isSensitiveIceText(str) {
             if (!str || typeof str !== 'string') return false;
-            PRIV_V4_RE.lastIndex = 0;
-            if (PRIV_V4_RE.test(str)) {
-                PRIV_V4_RE.lastIndex = 0;
-                return true;
-            }
-            return PRIV_V6_RE.test(str) || MDNS_RE.test(str);
+            return nativeRegExpTest.call(PRIV_V4_RE, str) || nativeRegExpTest.call(PRIV_V6_RE, str) || nativeRegExpTest.call(MDNS_RE, str);
         }
 
         function shouldDropIceEvent(event) {
@@ -28,23 +23,24 @@
         function sanitizeSdp(sdp) {
             if (!sdp || typeof sdp !== 'string') return sdp;
             const sep = sdp.includes('\r\n') ? '\r\n' : '\n';
-            const lines = sdp.split(sep);
+            const lines = nativeStrSplit.call(sdp, sep);
             const kept = [];
             let changed = false;
 
             for (let i = 0; i < lines.length; i++) {
                 const line = lines[i];
-                if (/^a=candidate:/i.test(line) && isSensitiveIceText(line)) {
+                if (nativeRegExpTest.call(/^a=candidate:/i, line) && isSensitiveIceText(line)) {
                     changed = true;
                     continue;
                 }
-                let updated = line.replace(
+                let updated = nativeStrReplace.call(
+                    line,
                     /(^|[\s:])(IP4\s+)(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/g,
                     '$1$20.0.0.0'
                 );
-                updated = updated.replace(/(^|[\s:])(IP6\s+)(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+/ig, '$1$2::');
-                updated = updated.replace(/(^|[\s:])(IP6\s+)::1(?=$|[\s:])/ig, '$1$2::');
-                updated = updated.replace(/[a-z0-9-]+\.local\b/ig, '0.0.0.0');
+                updated = nativeStrReplace.call(updated, /(^|[\s:])(IP6\s+)(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+/ig, '$1$2::');
+                updated = nativeStrReplace.call(updated, /(^|[\s:])(IP6\s+)::1(?=$|[\s:])/ig, '$1$2::');
+                updated = nativeStrReplace.call(updated, /[a-z0-9-]+\.local\b/ig, '0.0.0.0');
                 if (updated !== line) changed = true;
                 kept.push(updated);
             }
@@ -112,10 +108,17 @@
             }
         }
 
-        const iceCandidateDesc = Object.getOwnPropertyDescriptor(RTCPeerConnection.prototype, 'onicecandidate');
+        const iceCandidateDesc = nativeGetOwnPropertyDescriptor(RTCPeerConnection.prototype, 'onicecandidate');
+        const iceCandidateHandlers = new WeakMap();
         if (iceCandidateDesc && iceCandidateDesc.set) {
+            const origGetIceCandidate = iceCandidateDesc.get;
             const origSetIceCandidate = iceCandidateDesc.set;
+            const hookedGetIceCandidate = function() {
+                if (origGetIceCandidate) origGetIceCandidate.call(this);
+                return iceCandidateHandlers.has(this) ? iceCandidateHandlers.get(this) : null;
+            };
             const hookedSetIceCandidate = function(handler) {
+                iceCandidateHandlers.set(this, typeof handler === 'function' ? handler : null);
                 if (typeof handler === 'function') {
                     const wrappedHandler = function(event) {
                         if (shouldDropIceEvent(event)) return;
@@ -125,21 +128,22 @@
                 }
                 return origSetIceCandidate.call(this, handler);
             };
-            Object.defineProperty(RTCPeerConnection.prototype, 'onicecandidate', {
-                get: iceCandidateDesc.get,
-                set: registerNative(hookedSetIceCandidate, 'set onicecandidate'),
+            nativeDefineProperty(RTCPeerConnection.prototype, 'onicecandidate', {
+                get: registerNative(hookedGetIceCandidate, 'get onicecandidate', origGetIceCandidate),
+                set: registerNative(hookedSetIceCandidate, 'set onicecandidate', origSetIceCandidate),
                 enumerable: iceCandidateDesc.enumerable,
                 configurable: iceCandidateDesc.configurable
             });
         }
 
-        const origPcAddEventListener = RTCPeerConnection.prototype.addEventListener;
-        const origPcRemoveEventListener = RTCPeerConnection.prototype.removeEventListener;
+        const listenerTargetProto = (typeof EventTarget !== 'undefined' && EventTarget.prototype) ? EventTarget.prototype : RTCPeerConnection.prototype;
+        const origTargetAddEventListener = listenerTargetProto.addEventListener;
+        const origTargetRemoveEventListener = listenerTargetProto.removeEventListener;
         const iceListenerWrappers = new WeakMap();
 
-        if (origPcAddEventListener) {
+        if (origTargetAddEventListener) {
             const hookedAddEventListener = function(type, listener, options) {
-                if (type === 'icecandidate' && listener && (typeof listener === 'function' || typeof listener.handleEvent === 'function')) {
+                if (type === 'icecandidate' && this instanceof RTCPeerConnection && listener && (typeof listener === 'function' || typeof listener.handleEvent === 'function')) {
                     let wrapped = iceListenerWrappers.get(listener);
                     if (!wrapped) {
                         wrapped = typeof listener === 'function'
@@ -155,24 +159,24 @@
                             };
                         iceListenerWrappers.set(listener, wrapped);
                     }
-                    return origPcAddEventListener.call(this, type, wrapped, options);
+                    return origTargetAddEventListener.call(this, type, wrapped, options);
                 }
-                return origPcAddEventListener.apply(this, arguments);
+                return origTargetAddEventListener.apply(this, arguments);
             };
-            RTCPeerConnection.prototype.addEventListener = registerNative(hookedAddEventListener, 'addEventListener', origPcAddEventListener);
+            listenerTargetProto.addEventListener = registerNative(hookedAddEventListener, 'addEventListener', origTargetAddEventListener);
         }
 
-        if (origPcRemoveEventListener) {
+        if (origTargetRemoveEventListener) {
             const hookedRemoveEventListener = function(type, listener, options) {
-                if (type === 'icecandidate' && listener) {
+                if (type === 'icecandidate' && this instanceof RTCPeerConnection && listener) {
                     const wrapped = iceListenerWrappers.get(listener);
                     if (wrapped) {
-                        return origPcRemoveEventListener.call(this, type, wrapped, options);
+                        return origTargetRemoveEventListener.call(this, type, wrapped, options);
                     }
                 }
-                return origPcRemoveEventListener.apply(this, arguments);
+                return origTargetRemoveEventListener.apply(this, arguments);
             };
-            RTCPeerConnection.prototype.removeEventListener = registerNative(hookedRemoveEventListener, 'removeEventListener', origPcRemoveEventListener);
+            listenerTargetProto.removeEventListener = registerNative(hookedRemoveEventListener, 'removeEventListener', origTargetRemoveEventListener);
         }
 
         if (RTCPeerConnection.prototype.getStats) {
@@ -221,7 +225,13 @@
     } catch (_) {}
 
     try {
-        if (typeof speechSynthesis !== 'undefined' && speechSynthesis && typeof speechSynthesis.getVoices === 'function') {
+        if (typeof SpeechSynthesis !== 'undefined' && SpeechSynthesis.prototype && typeof SpeechSynthesis.prototype.getVoices === 'function') {
+            const origGetVoices = SpeechSynthesis.prototype.getVoices;
+            SpeechSynthesis.prototype.getVoices = registerNative(function() {
+                origGetVoices.call(this);
+                return [];
+            }, 'getVoices', origGetVoices);
+        } else if (typeof speechSynthesis !== 'undefined' && speechSynthesis && typeof speechSynthesis.getVoices === 'function') {
             speechSynthesis.getVoices = registerNative(function() {
                 return [];
             }, 'getVoices', speechSynthesis.getVoices);
@@ -321,16 +331,25 @@
         }, true);
     }
 
-    // Intercept navigator.sendBeacon
-    if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
+    // Intercept navigator.sendBeacon on Navigator.prototype
+    if (typeof Navigator !== 'undefined' && Navigator.prototype && typeof Navigator.prototype.sendBeacon === 'function') {
+        const origSendBeacon = Navigator.prototype.sendBeacon;
+        Navigator.prototype.sendBeacon = registerNative(function(url, data) {
+            const isTracker = checkAndReportTracker(url, 'Beacon Telemetry');
+            if (isTracker) {
+                return true;
+            }
+            return origSendBeacon.apply(this, arguments);
+        }, 'sendBeacon', origSendBeacon);
+    } else if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
         const origSendBeacon = navigator.sendBeacon;
         navigator.sendBeacon = registerNative(function(url, data) {
             const isTracker = checkAndReportTracker(url, 'Beacon Telemetry');
             if (isTracker) {
-                return true; // Intercepted and counted by Take Shield
+                return true;
             }
             return origSendBeacon.apply(this, arguments);
-        }, 'sendBeacon');
+        }, 'sendBeacon', origSendBeacon);
     }
 
     // Intercept XMLHttpRequest for telemetry endpoints
@@ -341,22 +360,31 @@
                 checkAndReportTracker(url, 'Telemetry Intercept');
             }
             return origOpen.apply(this, arguments);
-        }, 'open');
+        }, 'open', origOpen);
     }
 
     // --- 16. Cross-Origin Referrer Trimming ---
     try {
-        if (typeof document !== 'undefined' && document.referrer) {
-            const currentOrigin = window.location.origin;
-            if (document.referrer && !document.referrer.startsWith(currentOrigin)) {
-                try {
-                    const parsed = new URL(document.referrer);
-                    const trimmedReferrer = parsed.origin + '/';
-                    Object.defineProperty(document, 'referrer', {
-                        get: registerNative(function() { return trimmedReferrer; }, 'get referrer'),
-                        configurable: true
-                    });
-                } catch (_) {}
+        if (typeof Document !== 'undefined' && Document.prototype) {
+            const refDesc = nativeGetOwnPropertyDescriptor(Document.prototype, 'referrer');
+            if (refDesc && refDesc.get && refDesc.configurable) {
+                const origRefGet = refDesc.get;
+                nativeDefineProperty(Document.prototype, 'referrer', {
+                    get: registerNative(function() {
+                        const rawRef = origRefGet.call(this);
+                        if (this !== document || !rawRef) return rawRef;
+                        try {
+                            const currentOrigin = window.location.origin;
+                            const parsed = new URL(rawRef);
+                            if (parsed.origin && parsed.origin !== 'null' && parsed.origin !== currentOrigin) {
+                                return parsed.origin + '/';
+                            }
+                        } catch (_) {}
+                        return rawRef;
+                    }, 'get referrer', origRefGet),
+                    enumerable: refDesc.enumerable,
+                    configurable: true
+                });
             }
         }
     } catch (_) {}

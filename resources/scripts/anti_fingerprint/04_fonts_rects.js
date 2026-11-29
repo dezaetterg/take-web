@@ -254,6 +254,144 @@
         }
 
         const sanitizedCleanStyles = new WeakMap();
+        const activeObservers = new Set();
+        const observerRefs = new WeakMap();
+        const bufferedObserverRecords = new WeakMap();
+        const observerCallbacks = new WeakMap();
+
+        if (typeof MutationObserver === 'function' && MutationObserver.prototype) {
+            const origObserve = MutationObserver.prototype.observe;
+            const origDisconnect = MutationObserver.prototype.disconnect;
+            const origTakeRecords = MutationObserver.prototype.takeRecords;
+            const OrigMutationObserver = MutationObserver;
+
+            const WrappedMutationObserver = registerNativeCtor(new Proxy(OrigMutationObserver, {
+                construct(target, args, newTarget) {
+                    const userCb = args[0];
+                    let instance;
+                    const wrappedCb = typeof userCb === 'function'
+                        ? function(records, observer) {
+                            const extra = bufferedObserverRecords.get(observer);
+                            let combined = records;
+                            if (extra && extra.length > 0) {
+                                bufferedObserverRecords.delete(observer);
+                                combined = records && records.length > 0 ? extra.concat(records) : extra;
+                            }
+                            if (!combined || combined.length === 0) return;
+                            return userCb.call(this, combined, observer);
+                        }
+                        : userCb;
+                    instance = nativeReflectConstruct(target, [wrappedCb], newTarget === WrappedMutationObserver ? target : newTarget);
+                    if (typeof userCb === 'function') observerCallbacks.set(instance, wrappedCb);
+                    return instance;
+                }
+            }), 'MutationObserver');
+            nativeDefineProperty(OrigMutationObserver.prototype, 'constructor', {
+                value: WrappedMutationObserver, writable: true, configurable: true, enumerable: false
+            });
+            nativeDefineProperty(window, 'MutationObserver', {
+                value: WrappedMutationObserver, writable: true, configurable: true, enumerable: false
+            });
+
+            if (origObserve) {
+                MutationObserver.prototype.observe = registerNative(function() {
+                    const ret = origObserve.apply(this, arguments);
+                    if (!observerRefs.has(this)) {
+                        const ref = typeof WeakRef === 'function' ? new WeakRef(this) : { deref: () => this };
+                        observerRefs.set(this, ref);
+                        activeObservers.add(ref);
+                    }
+                    return ret;
+                }, 'observe', origObserve);
+            }
+            if (origDisconnect) {
+                MutationObserver.prototype.disconnect = registerNative(function() {
+                    const ref = observerRefs.get(this);
+                    if (ref) {
+                        activeObservers.delete(ref);
+                        observerRefs.delete(this);
+                    }
+                    bufferedObserverRecords.delete(this);
+                    return origDisconnect.apply(this, arguments);
+                }, 'disconnect', origDisconnect);
+            }
+            if (origTakeRecords) {
+                MutationObserver.prototype.takeRecords = registerNative(function() {
+                    const recs = origTakeRecords.apply(this, arguments);
+                    const extra = bufferedObserverRecords.get(this);
+                    if (extra && extra.length > 0) {
+                        bufferedObserverRecords.delete(this);
+                        return recs && recs.length > 0 ? extra.concat(recs) : extra;
+                    }
+                    return recs;
+                }, 'takeRecords', origTakeRecords);
+            }
+
+            var runWithSuppressedStyleMutations = (targetEl, fn) => {
+                if (activeObservers.size === 0) return fn();
+                const snapshots = [];
+                for (const ref of activeObservers) {
+                    const mo = ref.deref();
+                    if (!mo) {
+                        activeObservers.delete(ref);
+                        continue;
+                    }
+                    const prev = origTakeRecords ? origTakeRecords.call(mo) : [];
+                    if (prev && prev.length > 0) {
+                        let buf = bufferedObserverRecords.get(mo);
+                        if (!buf) {
+                            buf = [];
+                            bufferedObserverRecords.set(mo, buf);
+                        }
+                        for (let i = 0; i < prev.length; i++) buf.push(prev[i]);
+                    }
+                    snapshots.push(mo);
+                }
+                try {
+                    return fn();
+                } finally {
+                    for (let i = 0; i < snapshots.length; i++) {
+                        const mo = snapshots[i];
+                        const added = origTakeRecords ? origTakeRecords.call(mo) : [];
+                        for (let j = 0; j < added.length; j++) {
+                            const r = added[j];
+                            if (!(r.type === 'attributes' && r.attributeName === 'style' && r.target === targetEl)) {
+                                let buf = bufferedObserverRecords.get(mo);
+                                if (!buf) {
+                                    buf = [];
+                                    bufferedObserverRecords.set(mo, buf);
+                                }
+                                buf.push(r);
+                            }
+                        }
+                        const rem = bufferedObserverRecords.get(mo);
+                        if (rem && rem.length > 0 && typeof queueMicrotask === 'function') {
+                            const cb = observerCallbacks.get(mo);
+                            if (cb) {
+                                queueMicrotask(() => {
+                                    const pending = bufferedObserverRecords.get(mo);
+                                    if (pending && pending.length > 0) {
+                                        bufferedObserverRecords.delete(mo);
+                                        cb.call(mo, pending, mo);
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
+            };
+        } else {
+            var runWithSuppressedStyleMutations = (_targetEl, fn) => fn();
+        }
+
+        const nativeGetComputedStyle = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+            ? window.getComputedStyle.bind(window)
+            : null;
+        const nativeStyleProto = typeof CSSStyleDeclaration !== 'undefined' ? CSSStyleDeclaration.prototype : null;
+        const nativeGetPropertyValue = nativeStyleProto && nativeStyleProto.getPropertyValue;
+        const nativeGetPropertyPriority = nativeStyleProto && nativeStyleProto.getPropertyPriority;
+        const nativeRemoveProperty = nativeStyleProto && nativeStyleProto.removeProperty;
+        const nativeSetPropertyFn = nativeStyleProto && nativeStyleProto.setProperty;
 
         const getPendingInlineFontStyle = (el) => {
             if (!el || typeof el.hasAttribute !== 'function' || !el.hasAttribute('style')) {
@@ -271,61 +409,98 @@
 
         const callWithSanitizedInlineFont = (el, owner, origFn) => {
             const raw = getPendingInlineFontStyle(el);
-            if (raw === null) return origFn.call(owner);
-            const st = el.style;
-            if (!st) return origFn.call(owner);
-            const origFamily = st.fontFamily;
-            if (origFamily && nativeSetFontFamily && hasDisallowedFont(origFamily)) {
-                recordDefense('fonts', 1);
-                nativeSetFontFamily.call(st, sanitizeFontString(origFamily));
-                try {
-                    return origFn.call(owner);
-                } finally {
-                    nativeSetFontFamily.call(st, origFamily);
+            const st = el && el.style;
+            if (raw !== null && st) {
+                const origFamily = st.fontFamily;
+                if (origFamily && nativeSetFontFamily && hasDisallowedFont(origFamily)) {
+                    recordDefense('fonts', 1);
+                    return runWithSuppressedStyleMutations(el, () => {
+                        nativeSetFontFamily.call(st, sanitizeFontString(origFamily));
+                        try {
+                            return origFn.call(owner);
+                        } finally {
+                            nativeSetFontFamily.call(st, origFamily);
+                        }
+                    });
                 }
-            }
-            const origFont = !origFamily ? st.font : '';
-            if (origFont && nativeSetFont && hasDisallowedFont(origFont)) {
-                recordDefense('fonts', 1);
-                nativeSetFont.call(st, sanitizeFontString(origFont));
-                try {
-                    return origFn.call(owner);
-                } finally {
-                    nativeSetFont.call(st, origFont);
+                const origFont = !origFamily ? st.font : '';
+                if (origFont && nativeSetFont && hasDisallowedFont(origFont)) {
+                    recordDefense('fonts', 1);
+                    return runWithSuppressedStyleMutations(el, () => {
+                        nativeSetFont.call(st, sanitizeFontString(origFont));
+                        try {
+                            return origFn.call(owner);
+                        } finally {
+                            nativeSetFont.call(st, origFont);
+                        }
+                    });
                 }
+                sanitizedCleanStyles.set(el, raw);
             }
-            sanitizedCleanStyles.set(el, raw);
+            if (nativeGetComputedStyle && nativeGetPropertyValue && nativeSetPropertyFn && st && typeof Element !== 'undefined' && el instanceof Element) {
+                try {
+                    const cs = nativeGetComputedStyle(el);
+                    const compFamily = cs ? nativeGetPropertyValue.call(cs, 'font-family') : '';
+                    if (compFamily && hasDisallowedFont(compFamily)) {
+                        recordDefense('fonts', 1);
+                        const prevVal = nativeGetPropertyValue.call(st, 'font-family');
+                        const prevPrio = nativeGetPropertyPriority ? nativeGetPropertyPriority.call(st, 'font-family') : '';
+                        return runWithSuppressedStyleMutations(el, () => {
+                            nativeSetPropertyFn.call(st, 'font-family', sanitizeFontString(compFamily), 'important');
+                            try {
+                                return origFn.call(owner);
+                            } finally {
+                                if (prevVal) {
+                                    nativeSetPropertyFn.call(st, 'font-family', prevVal, prevPrio);
+                                } else if (nativeRemoveProperty) {
+                                    nativeRemoveProperty.call(st, 'font-family');
+                                }
+                            }
+                        });
+                    }
+                } catch (_) {}
+            }
             return origFn.call(owner);
         };
 
         if (typeof HTMLElement !== 'undefined' && HTMLElement.prototype) {
-            const owDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+            const owDesc = nativeGetOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
             if (owDesc && owDesc.get && owDesc.configurable) {
                 const origOW = owDesc.get;
-                const hookedOW = function() {
-                    return callWithSanitizedInlineFont(this, this, origOW);
-                };
-                try {
-                    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
-                        get: registerNative(hookedOW, 'get offsetWidth', origOW),
-                        enumerable: owDesc.enumerable,
-                        configurable: true,
-                    });
-                } catch (_) {}
+                nativeDefineProperty(HTMLElement.prototype, 'offsetWidth', {
+                    get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origOW); }, 'get offsetWidth', origOW),
+                    enumerable: owDesc.enumerable,
+                    configurable: true,
+                });
             }
-            const ohDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+            const ohDesc = nativeGetOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
             if (ohDesc && ohDesc.get && ohDesc.configurable) {
                 const origOH = ohDesc.get;
-                const hookedOH = function() {
-                    return callWithSanitizedInlineFont(this, this, origOH);
-                };
-                try {
-                    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-                        get: registerNative(hookedOH, 'get offsetHeight', origOH),
-                        enumerable: ohDesc.enumerable,
-                        configurable: true,
-                    });
-                } catch (_) {}
+                nativeDefineProperty(HTMLElement.prototype, 'offsetHeight', {
+                    get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origOH); }, 'get offsetHeight', origOH),
+                    enumerable: ohDesc.enumerable,
+                    configurable: true,
+                });
+            }
+        }
+        if (typeof Element !== 'undefined' && Element.prototype) {
+            const cwDesc = nativeGetOwnPropertyDescriptor(Element.prototype, 'clientWidth');
+            if (cwDesc && cwDesc.get && cwDesc.configurable) {
+                const origCW = cwDesc.get;
+                nativeDefineProperty(Element.prototype, 'clientWidth', {
+                    get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origCW); }, 'get clientWidth', origCW),
+                    enumerable: cwDesc.enumerable,
+                    configurable: true,
+                });
+            }
+            const chDesc = nativeGetOwnPropertyDescriptor(Element.prototype, 'clientHeight');
+            if (chDesc && chDesc.get && chDesc.configurable) {
+                const origCH = chDesc.get;
+                nativeDefineProperty(Element.prototype, 'clientHeight', {
+                    get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origCH); }, 'get clientHeight', origCH),
+                    enumerable: chDesc.enumerable,
+                    configurable: true,
+                });
             }
         }
 
@@ -411,16 +586,16 @@
     // preserving exact 0 dimensions, geometric invariants (right = x + width), and DOMRect/DOMRectList APIs.
     try {
         const rectDelta = (baseSeed, saltTag, rawVal) => {
-            if (!rawVal || !Number.isFinite(rawVal)) return 0;
+            if (!rawVal || !Number.isFinite(rawVal) || rawVal === nativeFloor(rawVal)) return 0;
             let h = (baseSeed ^ saltTag) >>> 0;
-            const q = Math.round(rawVal * 64);
+            const q = nativeRound(rawVal * 64);
             h ^= (q | 0);
-            h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
-            h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+            h = nativeImul(h ^ (h >>> 16), 0x85ebca6b);
+            h = nativeImul(h ^ (h >>> 13), 0xc2b2ae35);
             h = (h ^ (h >>> 16)) >>> 0;
             const sign = (h & 1) ? 1 : -1;
-            const mag = 0.004 + ((h >>> 1) % 97) * 0.00065;
-            return sign * mag;
+            const steps = 1 + ((h >>> 1) % 3);
+            return sign * steps * 0.015625;
         };
 
         const perturbDomRect = (rect) => {
@@ -433,8 +608,8 @@
             const baseSeed = getDomainSeed();
             const nx = rx === 0 ? 0 : rx + rectDelta(baseSeed, 0x52435431, rx);
             const ny = ry === 0 ? 0 : ry + rectDelta(baseSeed, 0x52435432, ry);
-            const nw = rw === 0 ? 0 : Math.max(0.001, rw + rectDelta(baseSeed, 0x52435433, rw));
-            const nh = rh === 0 ? 0 : Math.max(0.001, rh + rectDelta(baseSeed, 0x52435434, rh));
+            const nw = rw === 0 ? 0 : nativeMax(0.001, rw + rectDelta(baseSeed, 0x52435433, rw));
+            const nh = rh === 0 ? 0 : nativeMax(0.001, rh + rectDelta(baseSeed, 0x52435434, rh));
             if (typeof DOMRect === 'function') {
                 return new DOMRect(nx, ny, nw, nh);
             }
@@ -447,6 +622,60 @@
             };
         };
 
+        const domRectListItems = typeof WeakMap === 'function' ? new WeakMap() : null;
+        let hasDomRectListProtoHooks = false;
+        if (typeof DOMRectList !== 'undefined' && DOMRectList.prototype && domRectListItems) {
+            const rectListProto = DOMRectList.prototype;
+            const origListLenDesc = nativeGetOwnPropertyDescriptor(rectListProto, 'length');
+            if (origListLenDesc && origListLenDesc.get && origListLenDesc.configurable) {
+                const origListLen = origListLenDesc.get;
+                nativeDefineProperty(rectListProto, 'length', {
+                    get: registerNative(function() {
+                        const items = domRectListItems.get(this);
+                        if (items) return items.length;
+                        return origListLen.call(this);
+                    }, 'get length', origListLen),
+                    enumerable: origListLenDesc.enumerable,
+                    configurable: true
+                });
+                hasDomRectListProtoHooks = true;
+            }
+            if (typeof rectListProto.item === 'function') {
+                const origListItem = rectListProto.item;
+                rectListProto.item = registerNative(function(idx) {
+                    const items = domRectListItems.get(this);
+                    if (items) {
+                        const n = Number(idx);
+                        return (n >= 0 && n < items.length) ? items[n] : null;
+                    }
+                    return origListItem.call(this, idx);
+                }, 'item', origListItem);
+            } else {
+                hasDomRectListProtoHooks = false;
+            }
+            if (typeof Symbol !== 'undefined' && Symbol.iterator && typeof rectListProto[Symbol.iterator] === 'function') {
+                const origListIter = rectListProto[Symbol.iterator];
+                const iterBaseProto = nativeGetPrototypeOf(nativeGetPrototypeOf([][Symbol.iterator]()));
+                rectListProto[Symbol.iterator] = registerNative(function() {
+                    const items = domRectListItems.get(this);
+                    if (!items) return origListIter.call(this);
+                    let i = 0;
+                    const iterObj = nativeCreate(iterBaseProto);
+                    nativeDefineProperty(iterObj, 'next', {
+                        value: registerNative(function() {
+                            return i < items.length
+                                ? { value: items[i++], done: false }
+                                : { value: undefined, done: true };
+                        }, 'next'),
+                        writable: true,
+                        configurable: true,
+                        enumerable: false
+                    });
+                    return iterObj;
+                }, 'values', origListIter);
+            }
+        }
+
         const perturbDomRectList = (rectList) => {
             if (!rectList || typeof rectList.length !== 'number') return rectList;
             const items = [];
@@ -454,11 +683,15 @@
                 items.push(perturbDomRect(rectList[i]));
             }
             const proto = (typeof DOMRectList !== 'undefined' && DOMRectList.prototype) ? DOMRectList.prototype : Array.prototype;
-            const out = Object.create(proto);
+            const out = nativeCreate(proto);
             for (let i = 0; i < items.length; i++) {
-                Object.defineProperty(out, i, { value: items[i], enumerable: true, configurable: true });
+                nativeDefineProperty(out, i, { value: items[i], enumerable: true, configurable: true });
             }
-            Object.defineProperties(out, {
+            if (hasDomRectListProtoHooks && proto === DOMRectList.prototype) {
+                domRectListItems.set(out, items);
+                return out;
+            }
+            nativeDefineProperties(out, {
                 length: { value: items.length, enumerable: false, configurable: true },
                 item: {
                     value: registerNative(function(idx) {
@@ -470,10 +703,10 @@
                 }
             });
             if (typeof Symbol !== 'undefined' && Symbol.iterator) {
-                Object.defineProperty(out, Symbol.iterator, {
-                    value: function*() {
+                nativeDefineProperty(out, Symbol.iterator, {
+                    value: registerNative(function*() {
                         for (let i = 0; i < items.length; i++) yield items[i];
-                    },
+                    }, 'values'),
                     enumerable: false,
                     configurable: true
                 });
