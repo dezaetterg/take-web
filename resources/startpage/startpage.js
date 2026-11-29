@@ -18,7 +18,7 @@ window.addEventListener('DOMContentLoaded', () => {
     // Attach handlers for initial static favorites
     attachFavoriteDeleteHandlers();
 
-    // Firefox-style Start Page Customization
+    // Start page customization drawer and favorite modal
     initCustomization();
     initAddFavoriteModal();
 });
@@ -335,7 +335,7 @@ function initCustomization() {
         return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
     }
 
-    function applyTileTransparency(rawPct) {
+    function applyTileTransparency(rawPct, persist = true) {
         const parsed = Number.parseInt(rawPct, 10);
         const pct = Number.isFinite(parsed) ? Math.min(100, Math.max(0, parsed)) : 45;
         const t = pct / 100;
@@ -363,7 +363,7 @@ function initCustomization() {
                 : `rgba(255, 255, 255, ${(0.10 + 0.12 * t).toFixed(2)})`;
         }
 
-        const blur = pct === 0 ? 'none' : `blur(${Math.round(6 + 16 * t)}px)`;
+        const blur = pct === 0 ? 'none' : `blur(${Math.round(4 + 8 * t)}px)`;
         rootStyle.setProperty('--tile-bg', bg);
         rootStyle.setProperty('--tile-hover-bg', hoverBg);
         rootStyle.setProperty('--tile-border', border);
@@ -376,31 +376,36 @@ function initCustomization() {
         if (transparencyValue) {
             transparencyValue.textContent = `${pct}%`;
         }
-        try {
-            localStorage.setItem('takeweb_tile_transparency', String(pct));
-        } catch (_) {}
+        if (persist) {
+            try {
+                localStorage.setItem('takeweb_tile_transparency', String(pct));
+            } catch (_) {}
+        }
     }
 
     const savedTransparency = localStorage.getItem('takeweb_tile_transparency');
-    applyTileTransparency(savedTransparency === null ? 45 : savedTransparency);
+    applyTileTransparency(savedTransparency === null ? 45 : savedTransparency, false);
 
     if (transparencySlider) {
-        const onSliderChange = () => applyTileTransparency(transparencySlider.value);
-        transparencySlider.addEventListener('input', onSliderChange);
-        transparencySlider.addEventListener('change', onSliderChange);
+        transparencySlider.addEventListener('input', () => {
+            applyTileTransparency(transparencySlider.value, false);
+        });
+        transparencySlider.addEventListener('change', () => {
+            applyTileTransparency(transparencySlider.value, true);
+        });
     }
 
     new MutationObserver((mutations) => {
         for (const m of mutations) {
             if (m.attributeName === 'data-theme') {
                 const cur = localStorage.getItem('takeweb_tile_transparency');
-                applyTileTransparency(cur === null ? 45 : cur);
+                applyTileTransparency(cur === null ? 45 : cur, false);
                 break;
             }
         }
     }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-    // --- Section Toggles (Firefox Style) ---
+    // --- Section Toggles ---
     const sections = [
         { id: 'section-favorites', toggleId: 'toggle-favorites', key: 'takeweb_show_favorites' },
         { id: 'section-privacy', toggleId: 'toggle-privacy', key: 'takeweb_show_privacy' },

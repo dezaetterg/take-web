@@ -128,7 +128,7 @@ impl Inner {
         floating_bar.append(&switch_tab_btn);
         floating_bar.append(&close_btn);
 
-        // --- Page 1: Firefox-style Tab Picker ---
+        // Tab picker page
         let picker_root = GtkBox::new(Orientation::Vertical, 0);
         picker_root.set_hexpand(true);
         picker_root.set_vexpand(true);

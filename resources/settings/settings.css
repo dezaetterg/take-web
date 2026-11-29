@@ -211,7 +211,6 @@ body {
 }
 
 /* Cards & Setting Rows */
-/* Cards & Setting Rows */
 .settings-card {
     background: var(--bg-card);
     border: 1px solid var(--border-card);
@@ -740,9 +739,7 @@ input:checked + .slider:before {
     opacity: 1;
 }
 
-/* ==========================================================================
-   Minimalist Privacy Slider Row
-   ========================================================================== */
+/* Privacy Slider Row */
 
 .privacy-slider-row {
     padding: 14px 0 16px 0;
@@ -821,9 +818,7 @@ input:checked + .slider:before {
 }
 
 
-/* ==========================================================================
-   Theme Adaptations (Stage 6)
-   ========================================================================== */
+/* Light Theme */
 
 :root[data-theme="light"] {
     --bg-main: #f6f8fa;

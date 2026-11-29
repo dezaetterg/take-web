@@ -435,7 +435,7 @@ fn protection_exceptions_lifecycle() -> Result<()> {
     db.set_site_privacy_exception("reddit.com", false, false)?;
     assert!(db.get_site_privacy_exception("reddit.com")?.is_none());
 
-    // M6: Bare TLDs and invalid domains without dot must be rejected
+    // Bare TLDs and invalid domains without dot must be rejected
     assert!(!BrowserDatabase::is_valid_exception_domain("com"));
     assert!(!BrowserDatabase::is_valid_exception_domain("org"));
     assert!(!BrowserDatabase::is_valid_exception_domain("co.uk"));

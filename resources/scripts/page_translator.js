@@ -737,9 +737,7 @@
         });
     }
 
-    // =========================================================================
-    // Shadow-DOM Isolated In-Page Floating Translation UI & Selection Popup
-    // =========================================================================
+    // Shadow-DOM floating translation UI
 
     let shadowRoot = null;
     let quickBtnEl = null;

@@ -57,7 +57,7 @@
                     }
                 }
 
-                // Expose only standard W3C HTML spec PDF viewer plugins without any unique self-doxing hex suffix
+                // Expose standard W3C PDF viewer plugins
                 if (entries.length === 0) {
                     const standardNames = [
                         'PDF Viewer',

@@ -153,8 +153,8 @@ body.has-wallpaper .favorite-label {
 }
 
 body.has-wallpaper .glass-card {
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
 }
 
 :root[data-theme="light"] body.has-wallpaper .glass-card {
@@ -282,7 +282,7 @@ body.has-wallpaper .glass-card {
     justify-content: center;
     box-shadow: var(--squircle-shadow);
     margin-bottom: 8px;
-    transition: background 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease, backdrop-filter 0.2s ease;
+    transition: background 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
 }
 
 .favorite-item:hover .squircle-icon {
@@ -428,7 +428,7 @@ body.has-wallpaper .glass-card {
     font-weight: 500;
 }
 
-/* Firefox-style Customization Button (Fixed Top-Right) */
+/* Customization Button (Fixed Top-Right) */
 .customize-trigger-btn {
     position: fixed;
     top: 20px;
@@ -437,7 +437,7 @@ body.has-wallpaper .glass-card {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    background: rgba(26, 29, 36, 0.72);
+    background: rgba(26, 29, 36, 0.86);
     color: #ffffff;
     border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 9999px;
@@ -445,10 +445,8 @@ body.has-wallpaper .glass-card {
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
-    transition: all 0.2s cubic-bezier(0.2, 0, 0, 1);
+    transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
     user-select: none;
 }
 
@@ -480,20 +478,21 @@ body.has-wallpaper .glass-card {
     position: fixed;
     inset: 0;
     z-index: 900;
-    background: rgba(0, 0, 0, 0.4);
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
+    background: rgba(0, 0, 0, 0.42);
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
-    transition: opacity 0.28s cubic-bezier(0.2, 0, 0, 1);
+    will-change: opacity;
+    transition: opacity 0.2s ease, visibility 0.2s ease;
 }
 
 .customize-backdrop.active {
     opacity: 1;
+    visibility: visible;
     pointer-events: auto;
 }
 
-/* Firefox-style Customization Drawer */
+/* Customization Drawer */
 .customize-drawer {
     position: fixed;
     top: 0;
@@ -502,27 +501,29 @@ body.has-wallpaper .glass-card {
     max-width: 90vw;
     height: 100vh;
     z-index: 901;
-    background: rgba(20, 23, 30, 0.94);
+    background: #161921;
     border-left: 1px solid rgba(255, 255, 255, 0.12);
     color: #ffffff;
-    box-shadow: -12px 0 40px rgba(0, 0, 0, 0.4);
-    backdrop-filter: blur(32px);
-    -webkit-backdrop-filter: blur(32px);
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.4);
     display: flex;
     flex-direction: column;
+    visibility: hidden;
+    contain: layout style paint;
+    will-change: transform;
     transform: translateX(100%);
-    transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.22s;
 }
 
 :root[data-theme="light"] .customize-drawer {
-    background: rgba(255, 255, 255, 0.96);
+    background: #ffffff;
     border-left: 1px solid rgba(0, 0, 0, 0.1);
     color: #1f2328;
-    box-shadow: -12px 0 40px rgba(0, 0, 0, 0.15);
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.15);
 }
 
 .customize-drawer.open {
     transform: translateX(0);
+    visibility: visible;
 }
 
 .drawer-header {
@@ -683,8 +684,6 @@ body.has-wallpaper .glass-card {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
     gap: 12px;
-    content-visibility: auto;
-    contain-intrinsic-size: 260px;
 }
 
 .wallpaper-card-wrapper {
@@ -908,8 +907,6 @@ body.has-wallpaper .glass-card {
     width: 100vw;
     height: 100vh;
     background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -921,9 +918,7 @@ body.has-wallpaper .glass-card {
 }
 
 .modal-card {
-    background: rgba(26, 30, 39, 0.95);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
+    background: #1a1e27;
     border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 16px;
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
@@ -933,7 +928,7 @@ body.has-wallpaper .glass-card {
 }
 
 :root[data-theme="light"] .modal-card {
-    background: rgba(255, 255, 255, 0.98);
+    background: #ffffff;
     border-color: rgba(0, 0, 0, 0.12);
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.15);
 }

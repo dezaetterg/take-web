@@ -424,8 +424,8 @@ mod tests {
     }
 
     #[test]
-    fn test_adversarial_remediation_phases_1_2_3() {
-        // Phase 1: JSC Leaks (Date.parse, module workers, continuous audio micro-noise)
+    fn test_jsc_canvas_webgl_and_realm_protections() {
+        // JSC date, worker, and audio hooks
         assert!(ANTI_FINGERPRINT_SCRIPT
             .contains("OrigDate.parse = nativeWrap(hookedDateParse, 'parse'"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("tzOffsetMinutes"));
@@ -434,7 +434,7 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("AudioProcessingEvent.prototype"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("'get inputBuffer'"));
 
-        // Phase 2: Canvas & WebGL Bypasses
+        // Canvas and WebGL hooks
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("isPointInPath"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("isPointInStroke"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("getShaderPrecisionFormat"));
@@ -442,7 +442,7 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("singlePixelReads"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("isTinyCanary"));
 
-        // Phase 3: Cross-realm stealth
+        // Cross-realm iframe hooks
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("protectRealm"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("HTMLIFrameElement.prototype"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("iframeContentWindowDesc.get"));
