@@ -134,7 +134,8 @@ pub(super) struct TranslatorState {
     pub(super) idle_source: RefCell<Option<glib::SourceId>>,
     pub(super) host_ready: Cell<bool>,
     pub(super) pending_jobs: RefCell<Vec<String>>,
-    pub(super) inflight_requests: RefCell<std::collections::HashMap<String, webkit6::WebView>>,
+    pub(super) inflight_requests:
+        RefCell<std::collections::HashMap<String, (u64, String, webkit6::WebView)>>,
     pub(super) nonces: RefCell<std::collections::HashMap<String, std::rc::Weak<BrowserTab>>>,
     pub(super) auto_enabled: Cell<bool>,
     pub(super) auto_target: RefCell<String>,

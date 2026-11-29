@@ -34,6 +34,7 @@ struct TrackedTab {
     view: glib::WeakRef<WebView>,
     last_active: Instant,
     last_suspended: Option<Instant>,
+    discard_cooldown_until: Option<Instant>,
     is_background: bool,
     state: TabSuspensionState,
     was_muted_by_manager: bool,
@@ -141,6 +142,7 @@ impl MemoryManager {
                 is_background: !is_active,
                 state: TabSuspensionState::Active,
                 was_muted_by_manager: false,
+                discard_cooldown_until: None,
             },
         );
 
@@ -177,8 +179,9 @@ impl MemoryManager {
 
             // 2. Wake up new active tab
             if let Some(current_tab) = tabs.get_mut(&id) {
-                current_tab.is_background = false;
-                current_tab.last_active = now;
+                    current_tab.is_background = false;
+                    current_tab.last_active = now;
+                    current_tab.discard_cooldown_until = None;
 
                 if current_tab.is_suspended() {
                     let view = current_tab.view.upgrade();
@@ -321,9 +324,10 @@ impl MemoryManager {
                         }
                     }
                     TabSuspensionState::LightSuspended => {
+                        let cooldown_ok = tab.discard_cooldown_until.is_none_or(|until| now >= until);
                         let suspended_time = tab.last_suspended.unwrap_or(tab.last_active);
                         if self.low_memory_mode.get() {
-                            if now.duration_since(suspended_time) >= hibernate_timeout {
+                            if cooldown_ok && now.duration_since(suspended_time) >= hibernate_timeout {
                                 to_deep_discard.push(*id);
                             }
                         } else {
@@ -334,6 +338,10 @@ impl MemoryManager {
                         }
                     }
                     TabSuspensionState::ParkedInPageCache { .. } => {
+                        let cooldown_ok = tab.discard_cooldown_until.is_none_or(|until| now >= until);
+                        if !cooldown_ok {
+                            continue;
+                        }
                         if self.low_memory_mode.get() {
                             to_deep_discard.push(*id);
                         } else {
@@ -446,14 +454,17 @@ impl MemoryManager {
             if let Some((view, uri_str)) = view_and_uri {
                 let discarded =
                     Self::hibernate_tab_internal(id, &view, &uri_str, &self.discard_callback);
-                if discarded {
-                    let mut tabs = self.tabs.borrow_mut();
-                    if let Some(tab) = tabs.get_mut(&id) {
+                let mut tabs = self.tabs.borrow_mut();
+                if let Some(tab) = tabs.get_mut(&id) {
+                    if discarded {
+                        tab.discard_cooldown_until = None;
                         tab.state = TabSuspensionState::Hibernated {
                             saved_url: uri_str.clone(),
                             scroll_x: 0,
                             scroll_y: 0,
                         };
+                    } else {
+                        tab.discard_cooldown_until = Some(Instant::now() + Duration::from_secs(60));
                     }
                 }
             }
@@ -801,6 +812,7 @@ mod tests {
             is_background: false,
             state: TabSuspensionState::Active,
             was_muted_by_manager: false,
+            discard_cooldown_until: None,
         };
         assert!(!tab_active.is_suspended());
         assert!(!tab_active.is_hibernated());
@@ -812,6 +824,7 @@ mod tests {
             is_background: true,
             state: TabSuspensionState::LightSuspended,
             was_muted_by_manager: true,
+            discard_cooldown_until: None,
         };
         assert!(tab_light.is_suspended());
         assert!(!tab_light.is_hibernated());
@@ -825,6 +838,7 @@ mod tests {
                 saved_url: "https://example.com".into(),
             },
             was_muted_by_manager: true,
+            discard_cooldown_until: None,
         };
         assert!(tab_parked.is_suspended());
         assert!(tab_parked.is_hibernated());
@@ -840,6 +854,7 @@ mod tests {
                 scroll_y: 100,
             },
             was_muted_by_manager: true,
+            discard_cooldown_until: None,
         };
         assert!(tab_hibernated.is_suspended());
         assert!(tab_hibernated.is_hibernated());
@@ -857,6 +872,7 @@ mod tests {
                 is_background: false,
                 state: TabSuspensionState::Active,
                 was_muted_by_manager: false,
+                discard_cooldown_until: None,
             },
         );
         tabs.borrow_mut().insert(
@@ -868,6 +884,7 @@ mod tests {
                 is_background: false,
                 state: TabSuspensionState::Active,
                 was_muted_by_manager: false,
+                discard_cooldown_until: None,
             },
         );
 
@@ -929,6 +946,7 @@ mod tests {
                 is_background: false,
                 state: TabSuspensionState::Active,
                 was_muted_by_manager: false,
+                discard_cooldown_until: None,
             },
         );
         tabs.insert(
@@ -940,6 +958,7 @@ mod tests {
                 is_background: false,
                 state: TabSuspensionState::Active,
                 was_muted_by_manager: false,
+                discard_cooldown_until: None,
             },
         );
 

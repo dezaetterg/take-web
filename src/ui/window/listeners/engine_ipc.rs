@@ -149,12 +149,23 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                         return;
                     }
                     if let Some(view) = verified_tab.view() {
-                        this.translator
-                            .inflight_requests
-                            .borrow_mut()
-                            .insert(request_id.clone(), view);
+                        if request_id.is_empty() || request_id.len() > 128 {
+                            return;
+                        }
+                        let composite_id = format!("{}:{request_id}", verified_tab.id);
+                        {
+                            let mut inflight = this.translator.inflight_requests.borrow_mut();
+                            if inflight.len() >= 256 {
+                                log::warn!("Blocked translateBatch: too many inflight requests");
+                                return;
+                            }
+                            inflight.insert(
+                                composite_id.clone(),
+                                (verified_tab.id, request_id.clone(), view),
+                            );
+                        }
                         let js = crate::browser::translator::build_host_run_job_js(
-                            &request_id,
+                            &composite_id,
                             &pairs,
                             is_pivot,
                             &texts,
@@ -231,14 +242,14 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    if let Some(view) = this
+                    if let Some((_, orig_request_id, view)) = this
                         .translator
                         .inflight_requests
                         .borrow_mut()
                         .remove(request_id)
                     {
                         let js = crate::browser::translator::build_batch_result_js(
-                            request_id,
+                            &orig_request_id,
                             Some(&translations),
                             None,
                         );
@@ -261,14 +272,14 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                         .and_then(|v| v.as_str())
                         .unwrap_or("Bergamot WASM error");
                     this.translator.popover.show_download_error(err_msg);
-                    if let Some(view) = this
+                    if let Some((_, orig_request_id, view)) = this
                         .translator
                         .inflight_requests
                         .borrow_mut()
                         .remove(request_id)
                     {
                         let js = crate::browser::translator::build_batch_result_js(
-                            request_id,
+                            &orig_request_id,
                             None,
                             Some(err_msg),
                         );

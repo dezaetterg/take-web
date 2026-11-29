@@ -39,20 +39,45 @@ async fn download_text(session: &soup::Session, url: &str) -> Result<String, Str
     let msg = soup::Message::new("GET", url).map_err(|e| format!("{url}: {e}"))?;
     let cancellable = gio::Cancellable::new();
     let (tx, rx) = crate::browser::async_util::oneshot::channel();
-    session.send_and_read_async(&msg, glib::Priority::LOW, Some(&cancellable), move |res| {
+    let cancel_clone = cancellable.clone();
+    session.send_async(&msg, glib::Priority::LOW, Some(&cancel_clone), move |res| {
         let _ = tx.send(res);
     });
-    let bytes = rx
+    let stream = rx
         .await
         .map_err(|_| format!("{url}: cancelled"))?
         .map_err(|e| format!("{url}: {e}"))?;
     if msg.status() != soup::Status::Ok {
         return Err(format!("{url}: HTTP {:?}", msg.status()));
     }
-    if bytes.len() > MAX_FILTER_LIST_BYTES {
-        return Err(format!("{url}: response too large ({} bytes)", bytes.len()));
+    if let Some(headers) = msg.response_headers() {
+        let cl = headers.content_length();
+        if cl > MAX_FILTER_LIST_BYTES as i64 {
+            cancellable.cancel();
+            return Err(format!("{url}: Content-Length too large ({cl} bytes)"));
+        }
     }
-    String::from_utf8(bytes.as_ref().to_vec()).map_err(|e| format!("{url}: invalid UTF-8: {e}"))
+
+    let mut raw = Vec::new();
+    loop {
+        let (chunk_tx, chunk_rx) = crate::browser::async_util::oneshot::channel();
+        stream.read_bytes_async(65_536, glib::Priority::LOW, Some(&cancellable), move |res| {
+            let _ = chunk_tx.send(res);
+        });
+        let chunk = chunk_rx
+            .await
+            .map_err(|_| format!("{url}: cancelled"))?
+            .map_err(|e| format!("{url}: {e}"))?;
+        if chunk.is_empty() {
+            break;
+        }
+        if raw.len().saturating_add(chunk.len()) > MAX_FILTER_LIST_BYTES {
+            cancellable.cancel();
+            return Err(format!("{url}: response exceeded {MAX_FILTER_LIST_BYTES} bytes"));
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    String::from_utf8(raw).map_err(|e| format!("{url}: invalid UTF-8: {e}"))
 }
 
 /// Downloads enabled filter lists into `<cache_root>/lists/<id>.txt`, validates them,
@@ -103,7 +128,7 @@ pub async fn update_enabled_lists(
             continue;
         }
         let target = lists_dir.join(format!("{}.txt", id.as_str()));
-        let tmp = lists_dir.join(format!("{}.txt.tmp", id.as_str()));
+        let tmp = lists_dir.join(format!("{}.txt.tmp.{}", id.as_str(), std::process::id()));
         if let Err(err) = std::fs::write(&tmp, combined.as_bytes()) {
             last_err = Some(format!("write failed: {err}"));
             continue;

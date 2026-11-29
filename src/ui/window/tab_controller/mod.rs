@@ -222,7 +222,21 @@ impl Inner {
         } else {
             None
         };
+        let closed_tab_id = maybe_view
+            .as_ref()
+            .map(|(id, _, _)| *id)
+            .or_else(|| self.tabs.borrow().iter().find(|t| t.page == *page).map(|t| t.id));
         self.tabs.borrow_mut().retain(|tab| tab.page != *page);
+        if let Some(tid) = closed_tab_id {
+            self.translator
+                .inflight_requests
+                .borrow_mut()
+                .retain(|_, (req_tid, _, _)| *req_tid != tid);
+        }
+        self.translator
+            .nonces
+            .borrow_mut()
+            .retain(|_, weak| weak.strong_count() > 0);
         if is_private {
             self.private_tab_view.close_page_finish(page, true);
         } else {

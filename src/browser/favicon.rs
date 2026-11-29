@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gio::prelude::*;
@@ -8,10 +9,25 @@ use gtk4::gdk;
 use gtk4::prelude::*;
 
 const MAX_FAVICON_CACHE_ENTRIES: usize = 256;
+const MAX_FAVICON_DIMENSION: i32 = 256;
+const MAX_FAVICON_FILE_BYTES: u64 = 512 * 1024;
+
+struct FaviconSaveJob {
+    file_path: PathBuf,
+    dir: PathBuf,
+    domain_key: String,
+    width: i32,
+    height: i32,
+    stride: usize,
+    pixels: Vec<u8>,
+    tx: crate::browser::async_util::oneshot::Sender<bool>,
+    saving_ref: Arc<Mutex<HashSet<String>>>,
+}
 
 pub struct FaviconManager {
     cache: Arc<Mutex<HashMap<String, gdk::Texture>>>,
     saving: Arc<Mutex<HashSet<String>>>,
+    save_tx: OnceLock<SyncSender<FaviconSaveJob>>,
     dir: PathBuf,
 }
 
@@ -25,8 +41,47 @@ impl FaviconManager {
             Self {
                 cache: Arc::new(Mutex::new(HashMap::new())),
                 saving: Arc::new(Mutex::new(HashSet::new())),
+                save_tx: OnceLock::new(),
                 dir,
             }
+        })
+    }
+
+    fn save_sender(&self) -> &SyncSender<FaviconSaveJob> {
+        self.save_tx.get_or_init(|| {
+            let (tx, rx) = mpsc::sync_channel::<FaviconSaveJob>(64);
+            let _ = std::thread::Builder::new()
+                .name("takeweb-favicon".into())
+                .spawn(move || {
+                    for job in rx {
+                        let tmp_path = job
+                            .dir
+                            .join(format!(".{}.{}.tmp.png", job.domain_key, std::process::id()));
+                        let bytes = glib::Bytes::from_owned(job.pixels);
+                        let mem_tex = gdk::MemoryTexture::new(
+                            job.width,
+                            job.height,
+                            gdk::MemoryFormat::B8g8r8a8Premultiplied,
+                            &bytes,
+                            job.stride,
+                        );
+                        let mut saved_ok = false;
+                        if mem_tex.save_to_png(&tmp_path).is_ok() {
+                            if fs::rename(&tmp_path, &job.file_path).is_ok() {
+                                saved_ok = true;
+                            } else {
+                                let _ = fs::remove_file(&tmp_path);
+                            }
+                        } else {
+                            let _ = fs::remove_file(&tmp_path);
+                        }
+                        if let Ok(mut saving) = job.saving_ref.lock() {
+                            saving.remove(&job.domain_key);
+                        }
+                        let _ = job.tx.send(saved_ok);
+                    }
+                });
+            tx
         })
     }
 
@@ -105,7 +160,7 @@ impl FaviconManager {
             }
         }
         let file_path = self.dir.join(format!("{}.png", d));
-        if file_path.exists() {
+        if fs::metadata(&file_path).is_ok_and(|m| m.len() <= MAX_FAVICON_FILE_BYTES) {
             let gfile = gio::File::for_path(&file_path);
             if let Ok(texture) = gdk::Texture::from_file(&gfile) {
                 self.insert_cache_bounded(d, texture.clone());
@@ -128,14 +183,18 @@ impl FaviconManager {
         let Some(d) = Self::sanitize_domain_key(domain) else {
             return;
         };
+        let width = texture.width();
+        let height = texture.height();
+        if width <= 0
+            || height <= 0
+            || width > MAX_FAVICON_DIMENSION
+            || height > MAX_FAVICON_DIMENSION
+        {
+            return;
+        }
         self.insert_cache_bounded(d.clone(), texture.clone());
         let file_path = self.dir.join(format!("{}.png", d));
         if std::fs::metadata(&file_path).is_ok_and(|m| m.len() > 0) {
-            return;
-        }
-        let width = texture.width();
-        let height = texture.height();
-        if width <= 0 || height <= 0 {
             return;
         }
         if let Ok(mut saving) = self.saving.lock() {
@@ -162,37 +221,18 @@ impl FaviconManager {
             });
         }
 
-        let saving_ref = Arc::clone(&self.saving);
-        let dir = self.dir.clone();
-        let domain_key = d.clone();
-        let spawned = std::thread::Builder::new()
-            .name("takeweb-favicon".into())
-            .spawn(move || {
-                let tmp_path = dir.join(format!(".{domain_key}.{}.tmp.png", std::process::id()));
-                let bytes = glib::Bytes::from_owned(pixels);
-                let mem_tex = gdk::MemoryTexture::new(
-                    width,
-                    height,
-                    gdk::MemoryFormat::B8g8r8a8Premultiplied,
-                    &bytes,
-                    stride,
-                );
-                let mut saved_ok = false;
-                if mem_tex.save_to_png(&tmp_path).is_ok() {
-                    if fs::rename(&tmp_path, &file_path).is_ok() {
-                        saved_ok = true;
-                    } else {
-                        let _ = fs::remove_file(&tmp_path);
-                    }
-                } else {
-                    let _ = fs::remove_file(&tmp_path);
-                }
-                if let Ok(mut saving) = saving_ref.lock() {
-                    saving.remove(&domain_key);
-                }
-                let _ = tx.send(saved_ok);
-            });
-        if spawned.is_err() {
+        let job = FaviconSaveJob {
+            file_path,
+            dir: self.dir.clone(),
+            domain_key: d.clone(),
+            width,
+            height,
+            stride,
+            pixels,
+            tx,
+            saving_ref: Arc::clone(&self.saving),
+        };
+        if self.save_sender().try_send(job).is_err() {
             if let Ok(mut saving) = self.saving.lock() {
                 saving.remove(&d);
             }
