@@ -54,9 +54,11 @@ impl FaviconManager {
                 .name("takeweb-favicon".into())
                 .spawn(move || {
                     for job in rx {
-                        let tmp_path = job
-                            .dir
-                            .join(format!(".{}.{}.tmp.png", job.domain_key, std::process::id()));
+                        let tmp_path = job.dir.join(format!(
+                            ".{}.{}.tmp.png",
+                            job.domain_key,
+                            std::process::id()
+                        ));
                         let bytes = glib::Bytes::from_owned(job.pixels);
                         let mem_tex = gdk::MemoryTexture::new(
                             job.width,

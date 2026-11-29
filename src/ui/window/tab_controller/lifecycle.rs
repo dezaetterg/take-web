@@ -100,7 +100,9 @@ impl Inner {
             };
             *this.reclaim_source.borrow_mut() = None;
 
-            if super::DETACHED_TABS.with(|dt| !dt.borrow().is_empty()) || this.reclaim_inflight.get() {
+            if super::DETACHED_TABS.with(|dt| !dt.borrow().is_empty())
+                || this.reclaim_inflight.get()
+            {
                 return;
             }
             this.reclaim_inflight.set(true);

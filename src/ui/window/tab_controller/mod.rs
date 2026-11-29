@@ -222,10 +222,13 @@ impl Inner {
         } else {
             None
         };
-        let closed_tab_id = maybe_view
-            .as_ref()
-            .map(|(id, _, _)| *id)
-            .or_else(|| self.tabs.borrow().iter().find(|t| t.page == *page).map(|t| t.id));
+        let closed_tab_id = maybe_view.as_ref().map(|(id, _, _)| *id).or_else(|| {
+            self.tabs
+                .borrow()
+                .iter()
+                .find(|t| t.page == *page)
+                .map(|t| t.id)
+        });
         self.tabs.borrow_mut().retain(|tab| tab.page != *page);
         if let Some(tid) = closed_tab_id {
             self.translator

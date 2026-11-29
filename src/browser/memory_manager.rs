@@ -179,9 +179,9 @@ impl MemoryManager {
 
             // 2. Wake up new active tab
             if let Some(current_tab) = tabs.get_mut(&id) {
-                    current_tab.is_background = false;
-                    current_tab.last_active = now;
-                    current_tab.discard_cooldown_until = None;
+                current_tab.is_background = false;
+                current_tab.last_active = now;
+                current_tab.discard_cooldown_until = None;
 
                 if current_tab.is_suspended() {
                     let view = current_tab.view.upgrade();
@@ -324,10 +324,13 @@ impl MemoryManager {
                         }
                     }
                     TabSuspensionState::LightSuspended => {
-                        let cooldown_ok = tab.discard_cooldown_until.is_none_or(|until| now >= until);
+                        let cooldown_ok =
+                            tab.discard_cooldown_until.is_none_or(|until| now >= until);
                         let suspended_time = tab.last_suspended.unwrap_or(tab.last_active);
                         if self.low_memory_mode.get() {
-                            if cooldown_ok && now.duration_since(suspended_time) >= hibernate_timeout {
+                            if cooldown_ok
+                                && now.duration_since(suspended_time) >= hibernate_timeout
+                            {
                                 to_deep_discard.push(*id);
                             }
                         } else {
@@ -338,7 +341,8 @@ impl MemoryManager {
                         }
                     }
                     TabSuspensionState::ParkedInPageCache { .. } => {
-                        let cooldown_ok = tab.discard_cooldown_until.is_none_or(|until| now >= until);
+                        let cooldown_ok =
+                            tab.discard_cooldown_until.is_none_or(|until| now >= until);
                         if !cooldown_ok {
                             continue;
                         }

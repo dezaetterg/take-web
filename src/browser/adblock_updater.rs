@@ -61,9 +61,14 @@ async fn download_text(session: &soup::Session, url: &str) -> Result<String, Str
     let mut raw = Vec::new();
     loop {
         let (chunk_tx, chunk_rx) = crate::browser::async_util::oneshot::channel();
-        stream.read_bytes_async(65_536, glib::Priority::LOW, Some(&cancellable), move |res| {
-            let _ = chunk_tx.send(res);
-        });
+        stream.read_bytes_async(
+            65_536,
+            glib::Priority::LOW,
+            Some(&cancellable),
+            move |res| {
+                let _ = chunk_tx.send(res);
+            },
+        );
         let chunk = chunk_rx
             .await
             .map_err(|_| format!("{url}: cancelled"))?
@@ -73,7 +78,9 @@ async fn download_text(session: &soup::Session, url: &str) -> Result<String, Str
         }
         if raw.len().saturating_add(chunk.len()) > MAX_FILTER_LIST_BYTES {
             cancellable.cancel();
-            return Err(format!("{url}: response exceeded {MAX_FILTER_LIST_BYTES} bytes"));
+            return Err(format!(
+                "{url}: response exceeded {MAX_FILTER_LIST_BYTES} bytes"
+            ));
         }
         raw.extend_from_slice(&chunk);
     }

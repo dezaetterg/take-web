@@ -276,7 +276,8 @@ impl PrivateSessionGuard {
                     self.failed_attempts.set(fails);
                     if fails >= 3 {
                         let secs = (1u64 << (fails - 3).min(5)).min(30);
-                        self.locked_until.set(Some(Instant::now() + Duration::from_secs(secs)));
+                        self.locked_until
+                            .set(Some(Instant::now() + Duration::from_secs(secs)));
                     }
                 }
                 ok

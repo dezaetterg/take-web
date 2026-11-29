@@ -472,7 +472,12 @@ impl Inner {
         if self.is_private_mode.get() == is_private {
             if let Some(tab) = self.current_tab() {
                 let mut list = tab.blocked_trackers.borrow_mut();
-                if list.len() < 512 && tab.blocked_tracker_set.borrow_mut().insert(domain.to_string()) {
+                if list.len() < 512
+                    && tab
+                        .blocked_tracker_set
+                        .borrow_mut()
+                        .insert(domain.to_string())
+                {
                     list.push(domain.to_string());
                 }
             }
@@ -748,7 +753,8 @@ impl Inner {
             MediaCommand::PlayPause => {
                 if let Some(tab) = self.current_tab() {
                     if let Some(view) = tab.view() {
-                        let js = "const m = Array.from(document.querySelectorAll('video, audio')); \
+                        let js =
+                            "const m = Array.from(document.querySelectorAll('video, audio')); \
                             if (m.length > 0) { \
                                 const anyPlaying = m.some(el => !el.paused && !el.ended); \
                                 m.forEach(el => anyPlaying ? el.pause() : el.play()); \
