@@ -55,22 +55,30 @@
         };
         offlineProto.startRendering = registerNative(hookedStartRendering, 'startRendering', origStartRendering);
 
-        const oncompleteDesc = Object.getOwnPropertyDescriptor(offlineProto, 'oncomplete');
+        const oncompleteDesc = nativeGetOwnPropertyDescriptor(offlineProto, 'oncomplete');
         if (oncompleteDesc && oncompleteDesc.set) {
+            const origGetOnComplete = oncompleteDesc.get;
             const origSetOnComplete = oncompleteDesc.set;
+            const onCompleteHandlers = new WeakMap();
+            const hookedGetOnComplete = function() {
+                if (origGetOnComplete) origGetOnComplete.call(this);
+                return onCompleteHandlers.has(this) ? onCompleteHandlers.get(this) : null;
+            };
             const hookedSetOnComplete = function(handler) {
                 if (typeof handler === 'function') {
+                    onCompleteHandlers.set(this, handler);
                     const wrapped = function(ev) {
                         if (ev && ev.renderedBuffer) markReadOnlyBuffer(ev.renderedBuffer);
                         return handler.apply(this, arguments);
                     };
                     return origSetOnComplete.call(this, wrapped);
                 }
+                onCompleteHandlers.delete(this);
                 return origSetOnComplete.call(this, handler);
             };
-            Object.defineProperty(offlineProto, 'oncomplete', {
-                get: oncompleteDesc.get,
-                set: registerNative(hookedSetOnComplete, 'set oncomplete'),
+            nativeDefineProperty(offlineProto, 'oncomplete', {
+                get: registerNative(hookedGetOnComplete, 'get oncomplete', origGetOnComplete),
+                set: registerNative(hookedSetOnComplete, 'set oncomplete', origSetOnComplete),
                 enumerable: oncompleteDesc.enumerable,
                 configurable: oncompleteDesc.configurable
             });
@@ -78,15 +86,23 @@
 
         if (offlineProto.addEventListener) {
             const origOfflineAddListener = offlineProto.addEventListener;
+            const origOfflineRemoveListener = offlineProto.removeEventListener;
             const wrappedCompleteListeners = new WeakMap();
             const hookedOfflineAddListener = function(type, listener, options) {
-                if (type === 'complete' && typeof listener === 'function') {
+                if (type === 'complete' && listener && (typeof listener === 'function' || typeof listener.handleEvent === 'function')) {
                     let wrapped = wrappedCompleteListeners.get(listener);
                     if (!wrapped) {
-                        wrapped = function(ev) {
-                            if (ev && ev.renderedBuffer) markReadOnlyBuffer(ev.renderedBuffer);
-                            return listener.apply(this, arguments);
-                        };
+                        wrapped = typeof listener === 'function'
+                            ? function(ev) {
+                                if (ev && ev.renderedBuffer) markReadOnlyBuffer(ev.renderedBuffer);
+                                return listener.apply(this, arguments);
+                            }
+                            : {
+                                handleEvent: function(ev) {
+                                    if (ev && ev.renderedBuffer) markReadOnlyBuffer(ev.renderedBuffer);
+                                    return listener.handleEvent(ev);
+                                }
+                            };
                         wrappedCompleteListeners.set(listener, wrapped);
                     }
                     return origOfflineAddListener.call(this, type, wrapped, options);
@@ -94,6 +110,18 @@
                 return origOfflineAddListener.apply(this, arguments);
             };
             offlineProto.addEventListener = registerNative(hookedOfflineAddListener, 'addEventListener', origOfflineAddListener);
+            if (origOfflineRemoveListener) {
+                const hookedOfflineRemoveListener = function(type, listener, options) {
+                    if (type === 'complete' && listener) {
+                        const wrapped = wrappedCompleteListeners.get(listener);
+                        if (wrapped) {
+                            return origOfflineRemoveListener.call(this, type, wrapped, options);
+                        }
+                    }
+                    return origOfflineRemoveListener.apply(this, arguments);
+                };
+                offlineProto.removeEventListener = registerNative(hookedOfflineRemoveListener, 'removeEventListener', origOfflineRemoveListener);
+            }
         }
     }
 
@@ -126,54 +154,58 @@
 
     if (typeof AudioBuffer !== 'undefined') {
         const origGetChannelData = AudioBuffer.prototype.getChannelData;
+        const getPerturbedChannel = function(audioBuf, rawBuffer, chIdx) {
+            let perBufferMap = clonedChannelCache.get(audioBuf);
+            if (!perBufferMap) {
+                perBufferMap = new Map();
+                clonedChannelCache.set(audioBuf, perBufferMap);
+            }
+            if (perBufferMap.has(chIdx)) {
+                return perBufferMap.get(chIdx);
+            }
+            const clone = new NativeFloat32Array(rawBuffer);
+            const len = clone.length;
+            const seed = (getDomainSeed() ^ 0xA5A5A5A5 ^ nativeImul(chIdx, 997)) >>> 0;
+            const prng = createPrng(seed);
+            const audioScale = getDomainAudioScale();
+            for (let i = 0; i < len; i++) {
+                clone[i] = clone[i] * audioScale + (prng() - 0.5) * 1e-5;
+            }
+            perBufferMap.set(chIdx, clone);
+            recordDefense('audio', 1);
+            return clone;
+        };
+
         const hookedGetChannelData = function(channel) {
             const buffer = origGetChannelData.apply(this, arguments);
             try {
                 if (buffer && readOnlyAudioBuffers.has(this)) {
-                    let perBufferMap = clonedChannelCache.get(this);
-                    if (!perBufferMap) {
-                        perBufferMap = new Map();
-                        clonedChannelCache.set(this, perBufferMap);
-                    }
-                    if (perBufferMap.has(channel)) {
-                        return perBufferMap.get(channel);
-                    }
-                    const clone = new Float32Array(buffer);
-                    const len = clone.length;
-                    const seed = (getDomainSeed() ^ 0xA5A5A5A5 ^ ((channel | 0) * 997)) >>> 0;
-                    const prng = createPrng(seed);
-                    const audioScale = getDomainAudioScale();
-                    for (let i = 0; i < len; i++) {
-                        clone[i] = clone[i] * audioScale + (prng() - 0.5) * 1e-5;
-                    }
-                    perBufferMap.set(channel, clone);
-                    recordDefense('audio', 1);
-                    return clone;
+                    return getPerturbedChannel(this, buffer, channel | 0);
                 }
             } catch (_) {}
             return buffer;
         };
-        AudioBuffer.prototype.getChannelData = registerNative(hookedGetChannelData, 'getChannelData');
+        AudioBuffer.prototype.getChannelData = registerNative(hookedGetChannelData, 'getChannelData', origGetChannelData);
 
         if (AudioBuffer.prototype.copyFromChannel) {
             const origCopyFromChannel = AudioBuffer.prototype.copyFromChannel;
             const hookedCopyFromChannel = function(destination, channelNumber, startInChannel) {
                 origCopyFromChannel.apply(this, arguments);
                 try {
-                    if (destination && !farbledDestinations.has(destination)) {
-                        farbledDestinations.add(destination);
-                        recordDefense('audio', 1);
-                        const len = destination.length;
-                        const seed = (getDomainSeed() ^ 0xA5A5A5A5 ^ ((channelNumber | 0) * 997) ^ ((startInChannel | 0) * 31)) >>> 0;
-                        const prng = createPrng(seed);
-                        const audioScale = getDomainAudioScale();
-                        for (let i = 0; i < len; i++) {
-                            destination[i] = destination[i] * audioScale + (prng() - 0.5) * 1e-5;
+                    if (destination && readOnlyAudioBuffers.has(this)) {
+                        const chIdx = channelNumber | 0;
+                        const raw = origGetChannelData.call(this, chIdx);
+                        if (!raw) return;
+                        const perturbed = getPerturbedChannel(this, raw, chIdx);
+                        const start = startInChannel ? (startInChannel | 0) : 0;
+                        const count = nativeMin(destination.length, nativeMax(0, perturbed.length - start));
+                        for (let i = 0; i < count; i++) {
+                            destination[i] = perturbed[start + i];
                         }
                     }
                 } catch (_) {}
             };
-            AudioBuffer.prototype.copyFromChannel = registerNative(hookedCopyFromChannel, 'copyFromChannel');
+            AudioBuffer.prototype.copyFromChannel = registerNative(hookedCopyFromChannel, 'copyFromChannel', origCopyFromChannel);
         }
     }
 
@@ -219,7 +251,7 @@
                     const seed = (getDomainSeed() ^ 0xC3C3C3C3) >>> 0;
                     const prng = createPrng(seed);
                     for (let i = 0; i < array.length; i += 10) {
-                        array[i] = Math.max(0, Math.min(255, array[i] + (prng() < 0.5 ? 1 : -1)));
+                        array[i] = nativeMax(0, nativeMin(255, array[i] + (prng() < 0.5 ? 1 : -1)));
                     }
                 }
             } catch (_) {}
@@ -262,45 +294,72 @@
         navigator.getBattery = registerNative(hookedGetBattery, 'getBattery');
     }
 
-    // --- 10. High-Resolution Timer Coarsening (Anti-Clock Skew & Side-Channel Shield) ---
-    // Balanced uses 2ms steps to preserve React/Comet frame slicing; Strict enforces 20ms steps.
     const TIMER_RESOLUTION_MS = STRICT_FP_MODE ? 20 : 2;
 
-    if (typeof performance !== 'undefined' && performance.now) {
+    if (typeof Performance !== 'undefined' && Performance.prototype && Performance.prototype.now) {
+        const origPerfNow = Performance.prototype.now;
+        const hookedPerfNow = function() {
+            const raw = origPerfNow.call(this);
+            if (++timerHitsInWindow <= 10) {
+                recordDefense('timers', 1);
+            }
+            return nativeFloor(raw / TIMER_RESOLUTION_MS) * TIMER_RESOLUTION_MS;
+        };
+        Performance.prototype.now = registerNative(hookedPerfNow, 'now', origPerfNow);
+    } else if (typeof performance !== 'undefined' && performance.now) {
         const origPerfNow = performance.now;
         const hookedPerfNow = function() {
             if (++timerHitsInWindow <= 10) {
                 recordDefense('timers', 1);
             }
             const raw = origPerfNow.call(performance);
-            return Math.floor(raw / TIMER_RESOLUTION_MS) * TIMER_RESOLUTION_MS;
+            return nativeFloor(raw / TIMER_RESOLUTION_MS) * TIMER_RESOLUTION_MS;
         };
-        performance.now = registerNative(hookedPerfNow, 'now');
+        performance.now = registerNative(hookedPerfNow, 'now', origPerfNow);
     }
 
-    // --- 11. MediaDevices Enumeration Protection ---
-    // Prevents fingerprinting via hardware microphones, webcams, and persistent device IDs
-    // before permission is granted, while preserving real MediaDeviceInfo prototype and post-permission devices.
     if (typeof MediaDevices !== 'undefined' && MediaDevices.prototype.enumerateDevices) {
         const origEnumerateDevices = MediaDevices.prototype.enumerateDevices;
-        const makeSyntheticMediaDevice = function(kind) {
-            const proto = (typeof MediaDeviceInfo !== 'undefined' && MediaDeviceInfo.prototype)
-                ? MediaDeviceInfo.prototype
-                : Object.prototype;
-            const obj = Object.create(proto);
-            Object.defineProperties(obj, {
-                deviceId: { value: "default", enumerable: true, configurable: true },
-                kind: { value: kind, enumerable: true, configurable: true },
-                label: { value: "", enumerable: true, configurable: true },
-                groupId: { value: "group-default", enumerable: true, configurable: true },
-                toJSON: {
-                    value: registerNative(function() {
-                        return { deviceId: this.deviceId, kind: this.kind, label: this.label, groupId: this.groupId };
-                    }, 'toJSON'),
-                    enumerable: false,
-                    configurable: true
+        const syntheticMediaDevices = new WeakMap();
+        const mdiProto = typeof MediaDeviceInfo !== 'undefined' ? MediaDeviceInfo.prototype : null;
+        if (mdiProto) {
+            for (const prop of ['deviceId', 'kind', 'label', 'groupId']) {
+                const desc = nativeGetOwnPropertyDescriptor(mdiProto, prop);
+                if (desc && desc.get && desc.configurable) {
+                    const origG = desc.get;
+                    nativeDefineProperty(mdiProto, prop, {
+                        get: registerNative(function() {
+                            const synth = syntheticMediaDevices.get(this);
+                            if (synth) return synth[prop];
+                            return origG.call(this);
+                        }, 'get ' + prop, origG),
+                        enumerable: desc.enumerable,
+                        configurable: desc.configurable
+                    });
                 }
-            });
+            }
+        }
+        const makeSyntheticMediaDevice = function(kind) {
+            const proto = mdiProto || Object.prototype;
+            const obj = nativeCreate(proto);
+            const data = { deviceId: '', kind: kind, label: '', groupId: '' };
+            if (mdiProto) {
+                syntheticMediaDevices.set(obj, data);
+            } else {
+                nativeDefineProperties(obj, {
+                    deviceId: { value: '', enumerable: false, configurable: true },
+                    kind: { value: kind, enumerable: false, configurable: true },
+                    label: { value: '', enumerable: false, configurable: true },
+                    groupId: { value: '', enumerable: false, configurable: true },
+                    toJSON: {
+                        value: registerNative(function() {
+                            return { deviceId: this.deviceId, kind: this.kind, label: this.label, groupId: this.groupId };
+                        }, 'toJSON'),
+                        enumerable: false,
+                        configurable: true
+                    }
+                });
+            }
             return obj;
         };
         const hookedEnumerateDevices = function() {

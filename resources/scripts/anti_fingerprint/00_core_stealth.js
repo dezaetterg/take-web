@@ -92,7 +92,6 @@
         return;
     }
 
-    const farbledDestinations = new WeakSet();
     const readOnlyAudioBuffers = new WeakSet();
     const clonedChannelCache = new WeakMap();
 
