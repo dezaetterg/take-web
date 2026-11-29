@@ -17,7 +17,16 @@ pub struct BrowserDatabase {
 
 impl BrowserDatabase {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let conn = Connection::open(path)?;
+        let path_ref = path.as_ref();
+        if let Some(parent) = path_ref.parent() {
+            let _ = std::fs::create_dir_all(parent);
+            #[cfg(unix)]
+            if parent.file_name().is_some_and(|n| n == "takeweb") {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        let conn = Connection::open(path_ref)?;
         // WAL lets the background writer and UI-thread readers use separate connections
         // without blocking each other; NORMAL sync is crash-safe under WAL.
         // PRAGMA cache_size = -2000 limits SQLite memory cache to at most ~2 MB per connection.
@@ -32,6 +41,18 @@ impl BrowserDatabase {
         )?;
         let db = Self { conn };
         db.init_schema()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path_ref, std::fs::Permissions::from_mode(0o600));
+            let base = path_ref.to_string_lossy();
+            for suffix in ["-wal", "-shm"] {
+                let aux = std::path::PathBuf::from(format!("{base}{suffix}"));
+                if aux.exists() {
+                    let _ = std::fs::set_permissions(&aux, std::fs::Permissions::from_mode(0o600));
+                }
+            }
+        }
         Ok(db)
     }
 

@@ -230,6 +230,15 @@ impl Inner {
                             log::warn!("Failed to create offline reading directory: {e}");
                             return;
                         }
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            let p700 = std::fs::Permissions::from_mode(0o700);
+                            if let Some(parent) = offline_dir.parent() {
+                                let _ = std::fs::set_permissions(parent, p700.clone());
+                            }
+                            let _ = std::fs::set_permissions(&offline_dir, p700);
+                        }
 
                         let timestamp = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
@@ -240,12 +249,21 @@ impl Inner {
                         let gio_file = gio::File::for_path(&file_path);
 
                         let weak_offline = weak.clone();
+                        let file_path_perm = file_path.clone();
                         web_view.save_to_file(
                             &gio_file,
                             SaveMode::Mhtml,
                             None::<&gio::Cancellable>,
                             move |save_res| match save_res {
                                 Ok(()) => {
+                                    #[cfg(unix)]
+                                    {
+                                        use std::os::unix::fs::PermissionsExt;
+                                        let _ = std::fs::set_permissions(
+                                            &file_path_perm,
+                                            std::fs::Permissions::from_mode(0o600),
+                                        );
+                                    }
                                     log::info!("Saved offline MHTML archive to {file_path_str}");
                                     if let Some(this) = weak_offline.upgrade() {
                                         if let Err(e) = this

@@ -936,6 +936,12 @@ impl BrowserWindow {
             let dir = glib::user_data_dir().join("takeweb");
             match std::fs::create_dir_all(&dir) {
                 Ok(()) => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ =
+                            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+                    }
                     let path = dir.join("browser.db");
                     match BrowserDatabase::open(&path) {
                         Ok(db) => Some((db, path)),

@@ -5,7 +5,7 @@
 //! abnormally (e.g. system crash, SIGKILL, power loss), the next launch detects
 //! `clean_shutdown == false` and offers one-click session restoration.
 
-use std::fs::{self, File};
+use std::fs::{self};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -69,6 +69,11 @@ impl SessionManager {
     pub fn save_session(path: &Path, session: &SessionState) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
         }
 
         static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -85,7 +90,23 @@ impl SessionManager {
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
         {
-            let mut file = File::create(&tmp_path)?;
+            #[cfg(unix)]
+            let mut file = {
+                use std::os::unix::fs::OpenOptionsExt;
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(&tmp_path)?
+            };
+            #[cfg(not(unix))]
+            let mut file = fs::File::create(&tmp_path)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+            }
             file.write_all(json.as_bytes())?;
             file.sync_all()?;
         }
@@ -154,6 +175,14 @@ mod tests {
 
         SessionManager::save_session(&session_file, &state).expect("save session");
         assert!(session_file.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file_mode = fs::metadata(&session_file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(file_mode, 0o600);
+            let dir_mode = fs::metadata(&temp_dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+        }
 
         let loaded = SessionManager::load_session(&session_file)
             .expect("load session")

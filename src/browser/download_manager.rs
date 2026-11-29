@@ -86,7 +86,19 @@ impl DownloadManager {
 
     /// Returns true if `path` is an absolute, non-system path safe for downloads.
     pub fn is_safe_download_dir(path: &Path) -> bool {
-        path.is_absolute() && !Self::is_dangerous_system_dir(path)
+        if !path.is_absolute() || Self::is_dangerous_system_dir(path) {
+            return false;
+        }
+        // Resolve symlinks via the path itself or its nearest existing ancestor.
+        for ancestor in path.ancestors() {
+            if std::fs::symlink_metadata(ancestor).is_ok() {
+                let Ok(canonical) = std::fs::canonicalize(ancestor) else {
+                    return false;
+                };
+                return !Self::is_dangerous_system_dir(&canonical);
+            }
+        }
+        true
     }
 
     /// Sets custom download directory from settings, rejecting relative or system paths.
@@ -117,6 +129,15 @@ impl DownloadManager {
 
     /// Clears any in-RAM downloads that originated from private (incognito) browsing.
     pub fn clear_private_downloads(&self) {
+        {
+            let items = self.items.borrow();
+            for item in items.iter() {
+                let guard = item.borrow();
+                if guard.is_private && guard.status == DownloadStatus::Downloading {
+                    guard.download.cancel();
+                }
+            }
+        }
         self.items.borrow_mut().retain(|it| !it.borrow().is_private);
         self.notify_listeners();
     }
@@ -207,15 +228,20 @@ impl DownloadManager {
                                     .file_name()
                                     .map(|n| n.to_string_lossy().to_string())
                                     .unwrap_or(fname_clone);
-                                if let Some(it) = item_w.upgrade() {
+                                let is_priv = if let Some(it) = item_w.upgrade() {
                                     let mut guard = it.borrow_mut();
                                     guard.filename = chosen_name;
                                     guard.destination = path;
-                                }
+                                    guard.is_private
+                                } else {
+                                    false
+                                };
                                 if let Some(m) = mgr_w.upgrade() {
                                     m.notify_listeners();
                                 }
-                                log::info!("FileDialog user selected: {dest_str}");
+                                if !is_priv {
+                                    log::info!("FileDialog user selected: {dest_str}");
+                                }
                                 dl_clone.set_destination(&dest_str);
                                 dl_clone.set_allow_overwrite(true);
                             } else {
@@ -242,14 +268,19 @@ impl DownloadManager {
             let destination = Self::unique_destination(&target_dir, &final_filename);
             let dest_str = destination.to_string_lossy().to_string();
 
-            if let Some(it) = item_weak.upgrade() {
+            let is_priv = if let Some(it) = item_weak.upgrade() {
                 let mut guard = it.borrow_mut();
                 guard.filename = final_filename;
                 guard.destination = destination;
-            }
+                guard.is_private
+            } else {
+                false
+            };
             mgr.notify_listeners();
 
-            log::info!("Download destination resolved for suggested '{suggested}': {dest_str}");
+            if !is_priv {
+                log::info!("Download destination resolved for suggested '{suggested}': {dest_str}");
+            }
             dl.set_destination(&dest_str);
             dl.set_allow_overwrite(false);
             true
@@ -298,11 +329,13 @@ impl DownloadManager {
                 let mut guard = item.borrow_mut();
                 guard.status = DownloadStatus::Finished;
                 guard.progress = 1.0;
-                log::info!(
-                    "Download id={} finished: {}",
-                    guard.id,
-                    guard.destination.display()
-                );
+                if !guard.is_private {
+                    log::info!(
+                        "Download id={} finished: {}",
+                        guard.id,
+                        guard.destination.display()
+                    );
+                }
             }
             if let Some(mgr) = mgr_weak.upgrade() {
                 mgr.notify_listeners();
@@ -447,18 +480,45 @@ impl DownloadManager {
 
         let trimmed = filtered.trim().trim_start_matches('.');
         if trimmed.is_empty() || trimmed == ".." {
+            return "download.bin".to_string();
+        }
+        if trimmed.len() <= 200 {
+            return trimmed.to_string();
+        }
+
+        let truncate_utf8 = |s: &str, max_bytes: usize| -> String {
+            let mut end = max_bytes.min(s.len());
+            while end > 0 && !s.is_char_boundary(end) {
+                end -= 1;
+            }
+            s[..end].to_string()
+        };
+
+        let capped = match trimmed.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() && ext.len() <= 20 => {
+                let suffix = format!(".{ext}");
+                let budget = 200usize.saturating_sub(suffix.len());
+                let head = truncate_utf8(stem, budget);
+                if head.is_empty() {
+                    truncate_utf8(trimmed, 200)
+                } else {
+                    format!("{head}{suffix}")
+                }
+            }
+            _ => truncate_utf8(trimmed, 200),
+        };
+        let clean = capped.trim().trim_start_matches('.').to_string();
+        if clean.is_empty() || clean == ".." {
             "download.bin".to_string()
-        } else if trimmed.len() > 200 {
-            trimmed[..200].to_string()
         } else {
-            trimmed.to_string()
+            clean
         }
     }
 
     pub fn unique_destination(dir: &Path, filename: &str) -> PathBuf {
         let safe_filename = Self::sanitize_filename(filename);
         let candidate = dir.join(&safe_filename);
-        if !candidate.exists() {
+        if std::fs::symlink_metadata(&candidate).is_err() {
             return candidate;
         }
 
@@ -469,11 +529,15 @@ impl DownloadManager {
 
         for i in 1..1000 {
             let next = dir.join(format!("{stem} ({i}){ext}"));
-            if !next.exists() {
+            if std::fs::symlink_metadata(&next).is_err() {
                 return next;
             }
         }
-        candidate
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        dir.join(format!("{stem}-{}-{nanos}{ext}", std::process::id()))
     }
 }
 
@@ -571,5 +635,54 @@ mod tests {
 
         let _ = std::fs::remove_file(&first_file);
         let _ = std::fs::remove_dir(&temp_dir);
+    }
+
+    #[test]
+    fn test_sanitize_filename_multibyte_utf8_no_panic() {
+        let cyr = format!("a{}", "ф".repeat(120));
+        let out_cyr = DownloadManager::sanitize_filename(&cyr);
+        assert!(out_cyr.len() <= 200);
+        assert!(out_cyr.starts_with('a'));
+
+        let emoji_ext = format!("{}.tar.gz", "🦀".repeat(60));
+        let out_emoji = DownloadManager::sanitize_filename(&emoji_ext);
+        assert!(out_emoji.len() <= 200);
+        assert!(out_emoji.ends_with(".gz"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_unique_destination_skips_dangling_symlink() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "take_download_test_dangling_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let link = temp_dir.join("report.pdf");
+        std::os::unix::fs::symlink("/nonexistent/target.pdf", &link).unwrap();
+
+        let dest = DownloadManager::unique_destination(&temp_dir, "report.pdf");
+        assert_eq!(dest, temp_dir.join("report (1).pdf"));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_is_safe_download_dir_rejects_symlink_to_etc() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "take_download_test_etc_link_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let link = temp_dir.join("to_etc");
+        std::os::unix::fs::symlink("/etc", &link).unwrap();
+
+        assert!(!DownloadManager::is_safe_download_dir(&link));
+        assert!(!DownloadManager::is_safe_download_dir(&link.join("sub")));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

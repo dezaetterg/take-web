@@ -58,6 +58,22 @@ impl NetworkManager {
                 data_dir.display()
             );
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let p700 = std::fs::Permissions::from_mode(0o700);
+            for dir in [
+                cache_dir.parent(),
+                Some(cache_dir.as_path()),
+                data_dir.parent(),
+                Some(data_dir.as_path()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let _ = std::fs::set_permissions(dir, p700.clone());
+            }
+        }
 
         let cache_str = cache_dir.to_str();
         let data_str = data_dir.to_str();
