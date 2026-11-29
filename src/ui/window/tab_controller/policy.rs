@@ -223,6 +223,7 @@ impl Inner {
                         || UrlCleaner::is_auth_or_oauth_url(&effective_uri);
                     let can_rewrite_navigation = !is_redirect
                         && !is_oauth_or_auth
+                        && nav_type != Some(webkit6::NavigationType::BackForward)
                         && (nav_type == Some(webkit6::NavigationType::LinkClicked)
                             || is_from_internal_page);
 

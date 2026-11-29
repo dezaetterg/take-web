@@ -217,14 +217,7 @@ impl Inner {
             }
         }
 
-        for tab in self.tabs.borrow().iter() {
-            if let Some(view) = tab.view() {
-                dismiss_child_popovers(view.upcast_ref());
-            }
-        }
-        if let Some(ref view) = *self.split.web_view.borrow() {
-            dismiss_child_popovers(view.upcast_ref());
-        }
+        dismiss_child_popovers(self.window.upcast_ref());
     }
 
     pub(crate) fn open_settings_page(self: &Rc<Self>) {

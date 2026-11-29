@@ -73,7 +73,8 @@ impl Inner {
             click_right.set_propagation_phase(gtk4::PropagationPhase::Capture);
             click_right.set_button(0);
             let weak_right = Rc::downgrade(self);
-            click_right.connect_pressed(move |_, _, _, _| {
+            click_right.connect_pressed(move |gesture, _, _, _| {
+                gesture.set_state(gtk4::EventSequenceState::Denied);
                 if let Some(this) = weak_right.upgrade() {
                     if this.split.active.get() && !this.split.focused.get() {
                         this.set_split_pane_focused(true);
@@ -421,6 +422,17 @@ impl Inner {
                         this.sync_chrome();
                     }
                 }
+            });
+        }
+        if let Some(bf_list) = web_view.back_forward_list() {
+            let weak_self = Rc::downgrade(self);
+            bf_list.connect_local("changed", false, move |_| {
+                if let Some(this) = weak_self.upgrade() {
+                    if this.split.active.get() && this.split.focused.get() {
+                        this.schedule_sync_chrome();
+                    }
+                }
+                None
             });
         }
 

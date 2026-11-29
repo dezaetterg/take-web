@@ -756,7 +756,8 @@ impl BrowserWindow {
             click_left.set_propagation_phase(gtk4::PropagationPhase::Capture);
             click_left.set_button(0);
             let weak_left = Rc::downgrade(&inner);
-            click_left.connect_pressed(move |_, _, _, _| {
+            click_left.connect_pressed(move |gesture, _, _, _| {
+                gesture.set_state(gtk4::EventSequenceState::Denied);
                 if let Some(this) = weak_left.upgrade() {
                     if this.split.active.get() && this.split.focused.get() {
                         this.set_split_pane_focused(false);

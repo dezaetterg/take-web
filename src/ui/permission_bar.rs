@@ -71,6 +71,7 @@ impl PermissionBar {
         revealer.set_margin_top(8);
         revealer.set_child(Some(&container));
         revealer.set_reveal_child(false);
+        revealer.set_can_target(false);
 
         let bar = Rc::new(Self {
             revealer,
@@ -152,6 +153,7 @@ impl PermissionBar {
         );
         self.label.set_markup(&markup);
         self.remember_check.set_active(true);
+        self.revealer.set_can_target(true);
         self.revealer.set_reveal_child(true);
     }
 
@@ -165,6 +167,7 @@ impl PermissionBar {
             self.show_prompt(next_info, next_cb);
         } else {
             self.revealer.set_reveal_child(false);
+            self.revealer.set_can_target(false);
         }
     }
 
@@ -177,5 +180,6 @@ impl PermissionBar {
             cb(false, false);
         }
         self.revealer.set_reveal_child(false);
+        self.revealer.set_can_target(false);
     }
 }

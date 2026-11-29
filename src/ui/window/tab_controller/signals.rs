@@ -33,6 +33,13 @@ impl Inner {
         view.connect_uri_notify(move |_| update());
         let update = chrome_update.clone();
         view.connect_title_notify(move |_| update());
+        if let Some(bf_list) = view.back_forward_list() {
+            let update = chrome_update.clone();
+            bf_list.connect_local("changed", false, move |_| {
+                update();
+                None
+            });
+        }
         let update = chrome_update;
         view.connect_is_loading_notify(move |_| update());
 
@@ -225,6 +232,7 @@ impl Inner {
                 }
                 if let Some(this) = if_selected(&weak, &page_load) {
                     this.update_compat_banner();
+                    this.schedule_sync_chrome();
                 }
             }
 
@@ -254,6 +262,9 @@ impl Inner {
 
             if event != LoadEvent::Finished {
                 return;
+            }
+            if let Some(this) = if_selected(&weak, &page_load) {
+                this.schedule_sync_chrome();
             }
             if let Some(this) = weak.upgrade() {
                 if let Some(raw_uri) = view.uri() {

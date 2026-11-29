@@ -237,16 +237,32 @@ impl Inner {
                 }
             }),
             make("go-back", |this| {
+                if this.split.active.get() && this.split.focused.get() {
+                    if let Some(ref view) = *this.split.web_view.borrow() {
+                        view.go_back();
+                        this.schedule_sync_chrome();
+                        return;
+                    }
+                }
                 if let Some(tab) = this.current_tab() {
                     if let Some(view) = tab.view() {
                         view.go_back();
+                        this.schedule_sync_chrome();
                     }
                 }
             }),
             make("go-forward", |this| {
+                if this.split.active.get() && this.split.focused.get() {
+                    if let Some(ref view) = *this.split.web_view.borrow() {
+                        view.go_forward();
+                        this.schedule_sync_chrome();
+                        return;
+                    }
+                }
                 if let Some(tab) = this.current_tab() {
                     if let Some(view) = tab.view() {
                         view.go_forward();
+                        this.schedule_sync_chrome();
                     }
                 }
             }),
