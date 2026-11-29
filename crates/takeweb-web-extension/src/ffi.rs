@@ -91,6 +91,7 @@ extern "C" {
     pub fn g_object_weak_ref(object: gpointer, notify: GWeakNotify, data: gpointer);
 
     pub fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
+    pub fn unsetenv(name: *const c_char) -> c_int;
     pub fn tzset();
     pub fn malloc_trim(pad: usize) -> c_int;
     pub fn _exit(status: c_int) -> !;

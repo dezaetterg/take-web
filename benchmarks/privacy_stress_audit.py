@@ -289,16 +289,28 @@ async function runAllStressTests() {
     // -------------------------------------------------------------
     // 10. Timezone: Date.parse Local Timezone Offset Leak
     // -------------------------------------------------------------
+    const STRICT_MODE = /*__AUDIT_STRICT__*/;
     try {
         const parsedMs = Date.parse("2026-06-01T12:00:00");
-        const expectedEdtUtcMs = Date.UTC(2026, 5, 1, 16, 0, 0); // EDT = UTC-4
-        const diffHours = (expectedEdtUtcMs - parsedMs) / 3600000;
-
-        results.date_parse_timezone_leak = {
-            parsed_ms: parsedMs,
-            diff_hours_from_edt: diffHours,
-            vulnerable: diffHours !== 0
-        };
+        if (STRICT_MODE) {
+            const expectedUtcMs = Date.UTC(2026, 5, 1, 12, 0, 0); // Strict = UTC
+            const diffHours = (expectedUtcMs - parsedMs) / 3600000;
+            results.date_parse_timezone_leak = {
+                mode: 'strict',
+                parsed_ms: parsedMs,
+                diff_hours_from_utc: diffHours,
+                vulnerable: diffHours !== 0
+            };
+        } else {
+            const expectedLocalOffsetMin = new Date(2026, 5, 1, 12, 0, 0).getTimezoneOffset();
+            const parsedOffsetMin = Math.round((parsedMs - Date.UTC(2026, 5, 1, 12, 0, 0)) / 60000);
+            results.date_parse_timezone_leak = {
+                mode: 'balanced',
+                parsed_ms: parsedMs,
+                local_offset_min: expectedLocalOffsetMin,
+                vulnerable: parsedOffsetMin !== expectedLocalOffsetMin
+            };
+        }
     } catch (e) {
         results.date_parse_timezone_leak = { error: String(e) };
     }
@@ -308,6 +320,9 @@ async function runAllStressTests() {
     // -------------------------------------------------------------
     try {
         if (typeof Worker !== 'undefined') {
+            const expectedTz = STRICT_MODE
+                ? 'UTC'
+                : ((typeof Intl !== 'undefined' && Intl.DateTimeFormat().resolvedOptions().timeZone) || '');
             const workerCode = `
                 self.onmessage = () => {
                     self.postMessage({
@@ -337,7 +352,15 @@ async function runAllStressTests() {
 
             results.worker_module_bypass = {
                 data: workerData,
-                vulnerable: Boolean(workerData && !workerData.err && workerData.tz !== 'America/New_York')
+                expected_tz: expectedTz,
+                vulnerable: Boolean(
+                    !workerData ||
+                    workerData.err ||
+                    workerData.ua !== navigator.userAgent ||
+                    workerData.platform !== navigator.platform ||
+                    workerData.cores !== navigator.hardwareConcurrency ||
+                    workerData.tz !== expectedTz
+                )
             };
         }
     } catch (e) {
@@ -384,9 +407,10 @@ def run_audit(strict_mode=False):
     script = js_raw.replace("/*__TAKE_SESSION_SECRET__*/", secret)
     script = script.replace("/*__TAKE_STRICT_FP_MODE__*/", "true" if strict_mode else "false")
     script = script.replace("/*__TAKE_NAV_LANG__*/", "en-US")
-    script = script.replace("/*__TAKE_NAV_LANGS__*/", "['en-US']")
+    script = script.replace("/*__TAKE_NAV_LANGS__*/", "['en-US', 'en']")
     script = script.replace("/*__TAKE_FP_DISABLED_DOMAINS__*/[]", "[]")
     script = script.replace("/*__TAKE_ADBLOCK_DISABLED_DOMAINS__*/[]", "[]")
+    html = AUDIT_HTML.replace("/*__AUDIT_STRICT__*/", "true" if strict_mode else "false")
 
     ucm = WebKit.UserContentManager()
     user_script = WebKit.UserScript.new(
@@ -433,12 +457,29 @@ def run_audit(strict_mode=False):
             )
 
     view.connect("load-changed", on_load_changed)
-    view.load_html(AUDIT_HTML, "https://example.com/")
+    view.load_html(html, "https://example.com/")
     loop.run()
 
     return final_results
 
+
+def has_failures(results):
+    if not isinstance(results, dict) or not results:
+        return True
+    for val in results.values():
+        if isinstance(val, dict) and (val.get("vulnerable") is True or "error" in val):
+            return True
+    return False
+
+
 if __name__ == '__main__':
     print("Running TakeWeb Privacy Stress Audit (Balanced Mode)...")
-    results = run_audit(strict_mode=False)
-    print(json.dumps(results, indent=2))
+    balanced_results = run_audit(strict_mode=False)
+    print(json.dumps(balanced_results, indent=2))
+
+    print("\nRunning TakeWeb Privacy Stress Audit (Strict Mode)...")
+    strict_results = run_audit(strict_mode=True)
+    print(json.dumps(strict_results, indent=2))
+
+    if has_failures(balanced_results) or has_failures(strict_results):
+        sys.exit(1)

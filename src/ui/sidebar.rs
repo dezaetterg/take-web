@@ -57,6 +57,7 @@ pub struct GroupEntry {
 }
 
 struct TabRowState {
+    url: String,
     title: String,
     has_selected: bool,
     is_loading: bool,
@@ -323,10 +324,10 @@ impl BrowserSidebar {
 
         let mut rows = self.tab_rows.borrow_mut();
         let can_update_in_place = rows.len() == groups.len()
-            && rows
-                .iter()
-                .zip(groups.iter())
-                .all(|(h, g)| h.pages.borrow().first() == g.pages.first());
+            && rows.iter().zip(groups.iter()).all(|(h, g)| {
+                let prev = h.state.borrow();
+                prev.url == g.url && prev.title == g.title
+            });
 
         if can_update_in_place {
             for (handle, group) in rows.iter().zip(groups) {
@@ -517,6 +518,7 @@ impl BrowserSidebar {
                 close_button,
                 pages: pages_rc,
                 state: RefCell::new(TabRowState {
+                    url: group.url,
                     title: group.title,
                     has_selected: group.has_selected,
                     is_loading: group.is_loading,

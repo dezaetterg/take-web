@@ -72,24 +72,23 @@ fn reload_engine_if_needed(st: &mut ExtensionState) {
     }
 }
 
+static ORIGINAL_TZ: OnceLock<Option<CString>> = OnceLock::new();
+
 unsafe fn apply_process_timezone_and_locale(cfg: &ExtensionConfig) {
-    if !cfg.anti_fp_enabled {
-        return;
-    }
-    let is_ru = !cfg.standardize_language
-        && cfg
-            .accept_language
-            .trim_start()
-            .to_ascii_lowercase()
-            .starts_with("ru");
-    let tz = if is_ru {
-        c"Europe/Moscow"
+    let orig_tz = ORIGINAL_TZ.get_or_init(|| {
+        std::env::var_os("TZ").and_then(|v| CString::new(v.as_encoded_bytes()).ok())
+    });
+
+    if cfg.anti_fp_enabled && cfg.strict_fp_enabled {
+        ffi::setenv(c"TZ".as_ptr(), c"UTC".as_ptr(), 1);
+    } else if let Some(val) = orig_tz {
+        ffi::setenv(c"TZ".as_ptr(), val.as_ptr(), 1);
     } else {
-        c"America/New_York"
-    };
-    ffi::setenv(c"TZ".as_ptr(), tz.as_ptr(), 1);
+        ffi::unsetenv(c"TZ".as_ptr());
+    }
     ffi::tzset();
-    if cfg.standardize_language {
+
+    if cfg.anti_fp_enabled && cfg.standardize_language {
         ffi::setenv(c"LC_ALL".as_ptr(), c"en_US.UTF-8".as_ptr(), 1);
         ffi::setenv(c"LANG".as_ptr(), c"en_US.UTF-8".as_ptr(), 1);
     }

@@ -87,7 +87,7 @@ pub fn build_script_with_options(
     };
     let (nav_lang, nav_langs) = match lang {
         crate::i18n::UiLanguage::Ru => ("ru-RU", "['ru-RU', 'ru', 'en-US', 'en']"),
-        crate::i18n::UiLanguage::En => ("en-US", "['en-US']"),
+        crate::i18n::UiLanguage::En => ("en-US", "['en-US', 'en']"),
     };
     let fp_json = serde_json::to_string(fp_disabled_domains).unwrap_or_else(|_| "[]".to_string());
     let adblock_json =
@@ -145,16 +145,19 @@ mod tests {
         assert!(strict.contains("const TARGET_PLATFORM = 'Linux x86_64';"));
         assert!(strict.contains("const TARGET_VENDOR = 'Apple Computer, Inc.';"));
         assert!(strict.contains("'en-US'"));
-        assert!(strict.contains("['en-US']"));
+        assert!(strict.contains("['en-US', 'en']"));
     }
 
     #[test]
     fn test_timezone_and_date_masking() {
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("America/New_York"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("Europe/Moscow"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("resolveSpoofedTimezone"));
+        assert!(ANTI_FINGERPRINT_SCRIPT
+            .contains("const SPOOFED_TIMEZONE = STRICT_FP_MODE ? 'UTC' : null;"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("Coordinated Universal Time"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("America/New_York"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("Europe/Moscow"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("getTimezoneOffset"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("nyOffsetMinutes"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("tzOffsetMinutes"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("utcWall"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("installDateAndIntlSpoof"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("DateTimeFormat"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("NumberFormat"));
@@ -361,7 +364,8 @@ mod tests {
         assert!(worker_prelude.contains("delete WorkerNavigator.prototype.deviceMemory"));
         assert!(!worker_prelude.contains("'deviceMemory', 8"));
         assert!(worker_prelude.contains("TIMER_MS"));
-        assert!(worker_prelude.contains("nyOffsetMinutes"));
+        assert!(worker_prelude.contains("tzOffsetMinutes"));
+        assert!(worker_prelude.contains("utcWall"));
         assert!(worker_prelude.contains("installDateAndIntlSpoof"));
         assert!(worker_prelude.contains("spoofWebGLParameter"));
         assert!(worker_prelude.contains("isBlockedWebGLExtension"));
@@ -424,7 +428,7 @@ mod tests {
         // Phase 1: JSC Leaks (Date.parse, module workers, continuous audio micro-noise)
         assert!(ANTI_FINGERPRINT_SCRIPT
             .contains("OrigDate.parse = nativeWrap(hookedDateParse, 'parse'"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("nyOffsetMinutes"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("tzOffsetMinutes"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("JSON.stringify(absUrl)"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("_pendingMsgs"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("AudioProcessingEvent.prototype"));

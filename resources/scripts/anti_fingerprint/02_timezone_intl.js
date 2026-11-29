@@ -1,4 +1,4 @@
-    // --- 3. Time Zone & Date Masking ("America/New_York" or "Europe/Moscow" for RU) ---
+    // --- 3. Time Zone & Date Masking (Strict mode: UTC; Balanced mode: native host timezone) ---
     const SAFE_DEFAULT_LOCALE = (() => {
         try {
             const rawLang = (typeof window !== 'undefined' && window.__TAKE_LANG__) || '/*__TAKE_NAV_LANG__*/';
@@ -8,57 +8,29 @@
         }
     })();
 
-    function resolveSpoofedTimezone(locale) {
-        return (typeof locale === 'string' && locale.toLowerCase().startsWith('ru'))
-            ? 'Europe/Moscow'
-            : 'America/New_York';
-    }
-    const SPOOFED_TIMEZONE = resolveSpoofedTimezone(SAFE_DEFAULT_LOCALE);
+    const SPOOFED_TIMEZONE = STRICT_FP_MODE ? 'UTC' : null;
 
-    function nyOffsetMinutes(dateOrMs) {
-        const t = typeof dateOrMs === 'number' ? dateOrMs : (dateOrMs && dateOrMs.getTime ? dateOrMs.getTime() : NaN);
-        if (Number.isNaN(t)) return 300;
-        const y = new Date(t).getUTCFullYear();
-        // US DST starts second Sunday of March at 07:00 UTC (02:00 EST)
-        const mar1 = Date.UTC(y, 2, 1);
-        const dstStartDay = 1 + ((7 - new Date(mar1).getUTCDay()) % 7) + 7;
-        const dstStart = Date.UTC(y, 2, dstStartDay, 7, 0, 0);
-        // US DST ends first Sunday of November at 06:00 UTC (02:00 EDT)
-        const nov1 = Date.UTC(y, 10, 1);
-        const dstEndDay = 1 + ((7 - new Date(nov1).getUTCDay()) % 7);
-        const dstEnd = Date.UTC(y, 10, dstEndDay, 6, 0, 0);
-        return (t >= dstStart && t < dstEnd) ? 240 : 300;
+    function tzOffsetMinutes() {
+        return 0;
     }
 
-    function tzOffsetMinutes(tzName, dateOrMs) {
-        if (tzName === 'Europe/Moscow') {
-            return -180;
-        }
-        return nyOffsetMinutes(dateOrMs);
-    }
-
-    function nyWall(dateObj, tzName) {
+    function utcWall(dateObj) {
         const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         const pad2 = (n) => (n < 10 ? '0' + n : String(n));
-        const activeTz = tzName || 'America/New_York';
-        const off = tzOffsetMinutes(activeTz, dateObj);
-        const wall = new Date(dateObj.getTime() - off * 60000);
-        const yr = String(wall.getUTCFullYear()).padStart(4, '0');
-        const datePart = WEEKDAYS[wall.getUTCDay()] + ' ' + MONTHS[wall.getUTCMonth()] + ' ' + pad2(wall.getUTCDate()) + ' ' + yr;
-        const timeHms = pad2(wall.getUTCHours()) + ':' + pad2(wall.getUTCMinutes()) + ':' + pad2(wall.getUTCSeconds());
-        const tzLabel = activeTz === 'Europe/Moscow'
-            ? 'GMT+0300 (Moscow Standard Time)'
-            : (off === 240 ? 'GMT-0400 (Eastern Daylight Time)' : 'GMT-0500 (Eastern Standard Time)');
-        return { datePart, timePart: timeHms + ' ' + tzLabel };
+        const yr = String(dateObj.getUTCFullYear()).padStart(4, '0');
+        const datePart = WEEKDAYS[dateObj.getUTCDay()] + ' ' + MONTHS[dateObj.getUTCMonth()] + ' ' + pad2(dateObj.getUTCDate()) + ' ' + yr;
+        const timeHms = pad2(dateObj.getUTCHours()) + ':' + pad2(dateObj.getUTCMinutes()) + ':' + pad2(dateObj.getUTCSeconds());
+        return { datePart, timePart: timeHms + ' GMT+0000 (Coordinated Universal Time)' };
     }
 
     function installDateAndIntlSpoof(scope, tzName, defaultLocale, wrapFn, wrapCtorFn) {
         const nativeWrap = typeof wrapFn === 'function' ? wrapFn : (fn) => fn;
         const nativeCtorWrap = typeof wrapCtorFn === 'function' ? wrapCtorFn : (fn) => fn;
+        const hasTzSpoof = typeof tzName === 'string' && tzName.length > 0;
         const injectTzLocale = (locales, options) => {
             const nextLocales = (locales === undefined && defaultLocale) ? defaultLocale : locales;
-            if (options && typeof options === 'object' && options.timeZone !== undefined) {
+            if (!hasTzSpoof || (options && typeof options === 'object' && options.timeZone !== undefined)) {
                 return [nextLocales, options];
             }
             const nextOptions = options ? Object.assign({}, options) : {};
@@ -70,13 +42,15 @@
             const OrigDTF = scope.Intl.DateTimeFormat;
             const origResolvedOptions = OrigDTF.prototype.resolvedOptions;
             try {
-                OrigDTF.prototype.resolvedOptions = nativeWrap(function() {
-                    const opts = origResolvedOptions.apply(this, arguments);
-                    if (!opts.timeZone || opts.timeZone === tzName) {
-                        opts.timeZone = tzName;
-                    }
-                    return opts;
-                }, 'resolvedOptions', origResolvedOptions);
+                if (hasTzSpoof) {
+                    OrigDTF.prototype.resolvedOptions = nativeWrap(function() {
+                        const opts = origResolvedOptions.apply(this, arguments);
+                        if (!opts.timeZone || opts.timeZone === tzName) {
+                            opts.timeZone = tzName;
+                        }
+                        return opts;
+                    }, 'resolvedOptions', origResolvedOptions);
+                }
                 const dtfProxy = nativeCtorWrap(new Proxy(OrigDTF, {
                     construct(target, args, newTarget) {
                         const pair = injectTzLocale(args[0], args[1]);
@@ -146,7 +120,7 @@
             wrapLocaleOnlyIntl(intlName);
         }
 
-        if (typeof scope.Date !== 'undefined' && scope.Date.prototype) {
+        if (hasTzSpoof && typeof scope.Date !== 'undefined' && scope.Date.prototype) {
             const OrigDate = scope.Date;
             const dProto = OrigDate.prototype;
             const origGetTime = dProto.getTime;
@@ -183,17 +157,17 @@
 
             dProto.toDateString = nativeWrap(function() {
                 if (Number.isNaN(origGetTime.call(this))) return origToDateString.call(this);
-                return nyWall(this, tzName).datePart;
+                return utcWall(this).datePart;
             }, 'toDateString', origToDateString);
 
             dProto.toTimeString = nativeWrap(function() {
                 if (Number.isNaN(origGetTime.call(this))) return origToTimeString.call(this);
-                return nyWall(this, tzName).timePart;
+                return utcWall(this).timePart;
             }, 'toTimeString', origToTimeString);
 
             dProto.toString = nativeWrap(function() {
                 if (Number.isNaN(origGetTime.call(this))) return origToString.call(this);
-                const w = nyWall(this, tzName);
+                const w = utcWall(this);
                 return w.datePart + ' ' + w.timePart;
             }, 'toString', origToString);
 

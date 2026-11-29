@@ -238,13 +238,14 @@ async function runAllTests() {
         modWorker.postMessage('ping');
         const modResult = await modPromise;
 
+        const expectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
         report.workers = {
             module_worker_echo: modResult.echo === 'ping',
             worker_cores: modResult.cores,
             main_cores: navigator.hardwareConcurrency,
             tz: modResult.tz,
             platform: modResult.plat,
-            passed: modResult.echo === 'ping' && modResult.cores === navigator.hardwareConcurrency && modResult.tz === 'America/New_York'
+            passed: modResult.echo === 'ping' && modResult.cores === navigator.hardwareConcurrency && modResult.tz === expectedTz
         };
     } catch (e) {
         report.workers = { error: String(e), passed: false };
@@ -265,12 +266,13 @@ async function runAllTests() {
 
         document.body.removeChild(iframe);
 
+        const expectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
         report.stealth_native = {
             iframe_date_parse_native: dateParseToString.includes('[native code]'),
             iframe_cores: cores,
             main_cores: navigator.hardwareConcurrency,
             iframe_tz: tz,
-            passed: dateParseToString.includes('[native code]') && cores === navigator.hardwareConcurrency && tz === 'America/New_York'
+            passed: dateParseToString.includes('[native code]') && cores === navigator.hardwareConcurrency && tz === expectedTz
         };
     } catch (e) {
         report.stealth_native = { error: String(e), passed: false };
@@ -306,7 +308,7 @@ def build_user_script():
     script = js_raw.replace("/*__TAKE_SESSION_SECRET__*/", secret)
     script = script.replace("/*__TAKE_STRICT_FP_MODE__*/", "false")
     script = script.replace("/*__TAKE_NAV_LANG__*/", "en-US")
-    script = script.replace("/*__TAKE_NAV_LANGS__*/", "['en-US']")
+    script = script.replace("/*__TAKE_NAV_LANGS__*/", "['en-US', 'en']")
     script = script.replace("/*__TAKE_FP_DISABLED_DOMAINS__*/[]", "[]")
     script = script.replace("/*__TAKE_ADBLOCK_DISABLED_DOMAINS__*/[]", "[]")
     return script

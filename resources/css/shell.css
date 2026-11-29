@@ -422,10 +422,9 @@ tabbar.take-tab-bar tab {
     outline: none;
     box-shadow: none;
     border-radius: 9px;
-    margin: 0 2px;
+    margin: 0;
     padding: 0 8px;
     min-height: 34px;
-    min-width: 140px;
     color: @take_text_secondary;
     font-size: 13px;
     font-weight: 500;

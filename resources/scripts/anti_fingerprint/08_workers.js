@@ -37,9 +37,8 @@
                     defStealth(WorkerNavigator.prototype, 'languages', NAV_LANGS);
                 }
 
-                ${nyOffsetMinutes.toString()}
                 ${tzOffsetMinutes.toString()}
-                ${nyWall.toString()}
+                ${utcWall.toString()}
                 ${installDateAndIntlSpoof.toString()}
                 installDateAndIntlSpoof(typeof self !== 'undefined' ? self : globalThis, ${JSON.stringify(SPOOFED_TIMEZONE)}, ${JSON.stringify(SAFE_DEFAULT_LOCALE)}, null);
 

@@ -380,7 +380,20 @@ impl Inner {
         let weak = Rc::downgrade(self);
         tab_view.connect_page_reordered(move |_, _, _| {
             if let Some(this) = weak.upgrade() {
-                this.schedule_refresh();
+                if let Some(id) = this.reorder_refresh_source.borrow_mut().take() {
+                    id.remove();
+                }
+                let weak_inner = Rc::downgrade(&this);
+                let id = glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(180),
+                    move || {
+                        if let Some(inner) = weak_inner.upgrade() {
+                            inner.reorder_refresh_source.borrow_mut().take();
+                            inner.schedule_refresh();
+                        }
+                    },
+                );
+                *this.reorder_refresh_source.borrow_mut() = Some(id);
             }
         });
 
@@ -438,6 +451,9 @@ impl Inner {
         let weak = Rc::downgrade(self);
         self.window.connect_close_request(move |_| {
             if let Some(this) = weak.upgrade() {
+                if let Some(id) = this.reorder_refresh_source.borrow_mut().take() {
+                    id.remove();
+                }
                 this.persist_active_group();
                 this.save_current_session(true);
             }
