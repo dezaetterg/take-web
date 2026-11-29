@@ -33,15 +33,17 @@ pub fn generate_session_secret() -> String {
 }
 
 /// Builds the stealth user script with per-domain exceptions, language, and strict Linux mode options.
-pub fn create_user_script_with_options(
+pub fn create_user_script_with_bridge_and_options(
     secret: &str,
+    bridge_token: &str,
     fp_disabled_domains: &[String],
     adblock_disabled_domains: &[String],
     standardize_language: bool,
     strict_fp_mode: bool,
 ) -> UserScript {
-    let script = build_script_with_options(
+    let script = build_script_with_bridge_and_options(
         secret,
+        bridge_token,
         fp_disabled_domains,
         adblock_disabled_domains,
         standardize_language,
@@ -72,9 +74,28 @@ pub fn build_script_with_secret(secret: &str) -> String {
     build_script_with_options(secret, &[], &[], false, false)
 }
 
-/// Substitutes the session salt, per-domain exception lists, language mode, and strict mode flag.
+#[cfg(test)]
 pub fn build_script_with_options(
     secret: &str,
+    fp_disabled_domains: &[String],
+    adblock_disabled_domains: &[String],
+    standardize_language: bool,
+    strict_fp_mode: bool,
+) -> String {
+    build_script_with_bridge_and_options(
+        secret,
+        "",
+        fp_disabled_domains,
+        adblock_disabled_domains,
+        standardize_language,
+        strict_fp_mode,
+    )
+}
+
+/// Substitutes the session salt, bridge channel token, per-domain exception lists, language mode, and strict mode flag.
+pub fn build_script_with_bridge_and_options(
+    secret: &str,
+    bridge_token: &str,
     fp_disabled_domains: &[String],
     adblock_disabled_domains: &[String],
     standardize_language: bool,
@@ -93,8 +114,14 @@ pub fn build_script_with_options(
     let adblock_json =
         serde_json::to_string(adblock_disabled_domains).unwrap_or_else(|_| "[]".to_string());
     let strict_flag = if strict_fp_mode { "true" } else { "false" };
+    let bridge_prefix = if bridge_token.len() >= 24 {
+        &bridge_token[..24]
+    } else {
+        bridge_token
+    };
     ANTI_FINGERPRINT_SCRIPT
         .replace("/*__TAKE_SESSION_SECRET__*/", secret)
+        .replace("/*__TAKE_BRIDGE_TOKEN__*/", bridge_prefix)
         .replace("/*__TAKE_STRICT_FP_MODE__*/", strict_flag)
         .replace("/*__TAKE_NAV_LANG__*/", nav_lang)
         .replace("/*__TAKE_NAV_LANGS__*/", nav_langs)
@@ -391,7 +418,25 @@ mod tests {
     #[test]
     fn test_isolated_world_bridge_and_webkit_masking() {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("__take_bridge_"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("BRIDGE_TOKEN"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("SESSION_SALT.slice"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("IS_ADBLOCK_EXCEPTED"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("__fpDisabled = null;"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("__adblockDisabled = null;"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("nativeDispatchEvent"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("NativeCustomEvent"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("delete window.webkit"));
+
+        let built = build_script_with_bridge_and_options(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bbbbbbbbbbbbbbbbbbbbbbbbcccccccccccccccccccccccccccccccccccccccc",
+            &["example.com".to_string()],
+            &["ads.example".to_string()],
+            false,
+            false,
+        );
+        assert!(built.contains("const BRIDGE_TOKEN = \"bbbbbbbbbbbbbbbbbbbbbbbb\";"));
+        assert!(!built.contains("bbbbbbbbbbbbbbbbbbbbbbbbcccccccc"));
     }
 
     #[test]

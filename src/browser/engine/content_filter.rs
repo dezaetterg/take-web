@@ -298,15 +298,10 @@ impl BrowserEngine {
         let has_private_adblock_override =
             !self.private_adblock_disabled_domains.borrow().is_empty();
         let target_ucms = if has_private_adblock_override {
-            vec![
-                self.work_user_content_manager.clone(),
-                self.hardened_user_content_manager.clone(),
-            ]
+            vec![self.hardened_user_content_manager.clone()]
         } else {
             vec![
-                self.work_user_content_manager.clone(),
                 self.hardened_user_content_manager.clone(),
-                self.private_work_user_content_manager.clone(),
                 self.private_hardened_user_content_manager.clone(),
             ]
         };
@@ -591,17 +586,13 @@ impl BrowserEngine {
 
         // Detach shared normal filter from private UCMs before attaching private filter
         if let Some(shared) = self.content_filter.borrow().as_ref() {
-            self.private_work_user_content_manager.remove_filter(shared);
             self.private_hardened_user_content_manager
                 .remove_filter(shared);
         }
 
         let target = FilterTarget {
             slot: self.private_content_filter.clone(),
-            ucms: vec![
-                self.private_work_user_content_manager.clone(),
-                self.private_hardened_user_content_manager.clone(),
-            ],
+            ucms: vec![self.private_hardened_user_content_manager.clone()],
             adblock_on: self.adblock_enabled.get(),
             pending: self.filter_saves_pending.clone(),
         };
@@ -633,14 +624,11 @@ impl BrowserEngine {
             prev.cancel();
         }
         if let Some(old_priv) = self.private_content_filter.borrow_mut().take() {
-            self.private_work_user_content_manager
-                .remove_filter(&old_priv);
             self.private_hardened_user_content_manager
                 .remove_filter(&old_priv);
         }
         if self.adblock_enabled.get() {
             if let Some(shared) = self.content_filter.borrow().as_ref() {
-                self.private_work_user_content_manager.add_filter(shared);
                 self.private_hardened_user_content_manager
                     .add_filter(shared);
             }

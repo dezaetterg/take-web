@@ -70,11 +70,16 @@
     function notifySettingChanged(key, value) {
         try {
             const token = window.__TAKE_IPC_TOKEN__ || '';
+            const payload = JSON.stringify({
+                token: token,
+                key: key,
+                value: String(value)
+            });
             if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.settingsChange) {
-                window.webkit.messageHandlers.settingsChange.postMessage(JSON.stringify({
-                    token: token,
-                    key: key,
-                    value: String(value)
+                window.webkit.messageHandlers.settingsChange.postMessage(payload);
+            } else {
+                window.dispatchEvent(new CustomEvent('__take_internal_ipc', {
+                    detail: { channel: 'settingsChange', payload: payload }
                 }));
             }
         } catch (e) {

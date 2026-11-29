@@ -70,10 +70,10 @@ impl StartupPrivacyConfig {
     }
 
     #[cfg(test)]
-    pub fn default_for_profile(profile: BrowserProfile) -> Self {
+    pub fn default_for_profile(_profile: BrowserProfile) -> Self {
         Self {
             adblock_enabled: true,
-            anti_fp_enabled: profile == BrowserProfile::Hardened,
+            anti_fp_enabled: true,
             strict_fp_enabled: false,
             standardize_language_enabled: false,
             itp_enabled: true,
@@ -93,9 +93,7 @@ pub struct BrowserEngine {
     pub(super) compat_settings: Settings,
     pub(super) internal_settings: Settings,
     pub(super) profile: Rc<RefCell<BrowserProfile>>,
-    pub(super) work_user_content_manager: UserContentManager,
     pub(super) hardened_user_content_manager: UserContentManager,
-    pub(super) private_work_user_content_manager: UserContentManager,
     pub(super) private_hardened_user_content_manager: UserContentManager,
     pub(super) content_filter: Rc<RefCell<Option<UserContentFilter>>>,
     pub(super) private_content_filter: Rc<RefCell<Option<UserContentFilter>>>,
@@ -110,6 +108,7 @@ pub struct BrowserEngine {
     pub(super) ephemeral_session_callback: Rc<RefCell<Option<EphemeralSessionCallback>>>,
     pub(super) ipc_token: String,
     pub(super) action_token: String,
+    pub(super) bridge_token: String,
     pub(super) session_secret: String,
     pub(super) test_mode: bool,
     pub(super) adblock_enabled: Rc<std::cell::Cell<bool>>,
@@ -252,16 +251,11 @@ impl BrowserEngine {
 
         let ipc_token = glib::uuid_string_random().to_string();
         let action_token = glib::uuid_string_random().to_string();
+        let bridge_token = crate::privacy::anti_fingerprint::generate_session_secret();
         let session_secret = crate::privacy::anti_fingerprint::generate_session_secret();
-
-        let work_user_content_manager = UserContentManager::new();
-        Self::setup_internal_handlers(&work_user_content_manager);
 
         let hardened_user_content_manager = UserContentManager::new();
         Self::setup_internal_handlers(&hardened_user_content_manager);
-
-        let private_work_user_content_manager = UserContentManager::new();
-        Self::setup_internal_handlers(&private_work_user_content_manager);
 
         let private_hardened_user_content_manager = UserContentManager::new();
         Self::setup_internal_handlers(&private_hardened_user_content_manager);
@@ -269,9 +263,7 @@ impl BrowserEngine {
         if test_mode {
             log::info!("engine: test_mode is ON, registering console interceptor handlers");
             for ucm in [
-                &work_user_content_manager,
                 &hardened_user_content_manager,
-                &private_work_user_content_manager,
                 &private_hardened_user_content_manager,
             ] {
                 Self::register_console_interceptor_handlers(ucm, test_mode);
@@ -345,9 +337,7 @@ impl BrowserEngine {
             compat_settings,
             internal_settings,
             profile: Rc::new(RefCell::new(profile)),
-            work_user_content_manager,
             hardened_user_content_manager,
-            private_work_user_content_manager,
             private_hardened_user_content_manager,
             content_filter,
             private_content_filter,
@@ -362,6 +352,7 @@ impl BrowserEngine {
             ephemeral_session_callback: Rc::new(RefCell::new(None)),
             ipc_token,
             action_token,
+            bridge_token,
             session_secret,
             test_mode,
             adblock_enabled: Rc::new(std::cell::Cell::new(config.adblock_enabled)),
@@ -446,20 +437,16 @@ impl BrowserEngine {
         );
     }
 
-    pub(super) fn ucms_with_privacy(&self) -> [(&UserContentManager, bool); 4] {
+    pub(super) fn ucms_with_privacy(&self) -> [(&UserContentManager, bool); 2] {
         [
-            (&self.work_user_content_manager, false),
             (&self.hardened_user_content_manager, false),
-            (&self.private_work_user_content_manager, true),
             (&self.private_hardened_user_content_manager, true),
         ]
     }
 
-    pub(super) fn all_ucms(&self) -> [&UserContentManager; 4] {
+    pub(super) fn all_ucms(&self) -> [&UserContentManager; 2] {
         [
-            &self.work_user_content_manager,
             &self.hardened_user_content_manager,
-            &self.private_work_user_content_manager,
             &self.private_hardened_user_content_manager,
         ]
     }
@@ -550,6 +537,11 @@ impl BrowserEngine {
     #[allow(dead_code)]
     pub fn action_token(&self) -> &str {
         &self.action_token
+    }
+
+    #[cfg(test)]
+    pub fn bridge_token(&self) -> &str {
+        &self.bridge_token
     }
 
     /// Creates a dedicated internal WebView running `take://translator/index.html`
@@ -673,13 +665,12 @@ impl BrowserEngine {
         session: &webkit6::NetworkSession,
         related: Option<&WebView>,
     ) -> WebView {
-        let active_profile = *self.profile.borrow();
+        let _active_profile = *self.profile.borrow();
         let is_ephemeral = session.is_ephemeral();
-        let ucm = match (active_profile, is_ephemeral) {
-            (BrowserProfile::Work, false) => &self.work_user_content_manager,
-            (BrowserProfile::Hardened, false) => &self.hardened_user_content_manager,
-            (BrowserProfile::Work, true) => &self.private_work_user_content_manager,
-            (BrowserProfile::Hardened, true) => &self.private_hardened_user_content_manager,
+        let ucm = if is_ephemeral {
+            &self.private_hardened_user_content_manager
+        } else {
+            &self.hardened_user_content_manager
         };
 
         let initial_settings = if let Some(opener) = related {

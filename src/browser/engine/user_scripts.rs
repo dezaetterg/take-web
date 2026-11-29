@@ -41,6 +41,37 @@ impl BrowserEngine {
             ucm.add_script(&action_token_script);
         }
 
+        // Isolated-world bridge for internal pages (`take://settings` and `take://start`),
+        // keeping `settingsChange` and `takeAction` messageHandlers hidden from web pages.
+        let internal_ipc_bridge_src = r#"(function() {
+            window.addEventListener('__take_internal_ipc', function(e) {
+                try {
+                    if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+                    const d = e.detail;
+                    if (!d || (d.channel !== 'settingsChange' && d.channel !== 'takeAction')) return;
+                    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[d.channel]) {
+                        window.webkit.messageHandlers[d.channel].postMessage(d.payload);
+                    }
+                } catch (_) {}
+            }, true);
+        })();"#;
+        let internal_ipc_bridge_script = UserScript::for_world(
+            internal_ipc_bridge_src,
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::Start,
+            IPC_WORLD,
+            &[
+                "take://settings/*",
+                "take://settings",
+                "take://start/*",
+                "take://start",
+            ],
+            &[],
+        );
+        for ucm in self.all_ucms() {
+            ucm.add_script(&internal_ipc_bridge_script);
+        }
+
         // Media listener is injected into the isolated IPC_WORLD to prevent web page script interference
         let media_script = UserScript::for_world(
             crate::browser::mpris::MEDIA_LISTENER_SCRIPT,
@@ -55,14 +86,14 @@ impl BrowserEngine {
         }
 
         // Bridge script running in IPC_WORLD to forward privacy/defense telemetry securely to Rust
-        let secret_prefix = if self.session_secret.len() >= 24 {
-            &self.session_secret[..24]
+        let bridge_prefix = if self.bridge_token.len() >= 24 {
+            &self.bridge_token[..24]
         } else {
-            &self.session_secret
+            &self.bridge_token
         };
         let bridge_script_src = format!(
             r#"(function() {{
-                const CH = '__take_bridge_{secret_prefix}';
+                const CH = '__take_bridge_{bridge_prefix}';
                 window.addEventListener(CH, function(e) {{
                     try {{
                         if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
@@ -94,13 +125,15 @@ impl BrowserEngine {
             let private_fp_disabled = self.private_fp_disabled_domains.borrow();
             let adblock_disabled = self.adblock_disabled_domains.borrow();
             let standardize_lang = self.standardize_language_enabled.get();
-            let fp_script = crate::privacy::anti_fingerprint::create_user_script_with_options(
-                &self.session_secret,
-                &fp_disabled,
-                &adblock_disabled,
-                standardize_lang,
-                self.strict_fp_enabled.get(),
-            );
+            let fp_script =
+                crate::privacy::anti_fingerprint::create_user_script_with_bridge_and_options(
+                    &self.session_secret,
+                    bridge_prefix,
+                    &fp_disabled,
+                    &adblock_disabled,
+                    standardize_lang,
+                    self.strict_fp_enabled.get(),
+                );
             self.hardened_user_content_manager.add_script(&fp_script);
             if private_fp_disabled.is_empty() {
                 self.private_hardened_user_content_manager
@@ -113,8 +146,9 @@ impl BrowserEngine {
                     }
                 }
                 let private_fp_script =
-                    crate::privacy::anti_fingerprint::create_user_script_with_options(
+                    crate::privacy::anti_fingerprint::create_user_script_with_bridge_and_options(
                         &self.session_secret,
+                        bridge_prefix,
                         &merged_fp,
                         &adblock_disabled,
                         standardize_lang,
@@ -356,7 +390,7 @@ impl BrowserEngine {
         *self.settings_callback.borrow_mut() = Some(callback.clone());
         let expected_token = self.ipc_token.clone();
         for ucm in self.all_ucms() {
-            ucm.register_script_message_handler("settingsChange", None);
+            ucm.register_script_message_handler("settingsChange", Some(IPC_WORLD));
             let cb = callback.clone();
             let token_clone = expected_token.clone();
             ucm.connect_script_message_received(Some("settingsChange"), move |_, val| {
@@ -437,7 +471,7 @@ impl BrowserEngine {
         *self.action_callback.borrow_mut() = Some(callback.clone());
         let expected_token = self.action_token.clone();
         for ucm in self.all_ucms() {
-            ucm.register_script_message_handler("takeAction", None);
+            ucm.register_script_message_handler("takeAction", Some(IPC_WORLD));
             let cb = callback.clone();
             let token_clone = expected_token.clone();
             ucm.connect_script_message_received(Some("takeAction"), move |_, val| {

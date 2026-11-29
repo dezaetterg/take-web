@@ -1,9 +1,14 @@
 // Take Web Start Page Controller
 
 function sendTakeAction(payload) {
+    const msg = Object.assign({ token: window.__TAKE_ACTION_TOKEN__ || '' }, payload);
+    const jsonPayload = JSON.stringify(msg);
     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.takeAction) {
-        const msg = Object.assign({ token: window.__TAKE_ACTION_TOKEN__ || '' }, payload);
-        window.webkit.messageHandlers.takeAction.postMessage(JSON.stringify(msg));
+        window.webkit.messageHandlers.takeAction.postMessage(jsonPayload);
+    } else {
+        window.dispatchEvent(new CustomEvent('__take_internal_ipc', {
+            detail: { channel: 'takeAction', payload: jsonPayload }
+        }));
     }
 }
 

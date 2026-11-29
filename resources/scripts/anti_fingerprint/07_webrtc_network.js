@@ -280,7 +280,7 @@
 
     function checkAndReportTracker(rawUrl, source) {
         if (!rawUrl || typeof rawUrl !== 'string') return false;
-        if (isCurrentDomainExcepted(ADBLOCK_DISABLED_DOMAINS)) return false;
+        if (IS_ADBLOCK_EXCEPTED) return false;
         try {
             const base = (typeof window !== 'undefined' && window.location && window.location.href) || 'https://localhost/';
             const parsed = new URL(rawUrl, base);

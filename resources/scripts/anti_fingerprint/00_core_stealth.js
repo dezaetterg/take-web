@@ -3,8 +3,8 @@
     // Injected by BrowserEngine at runtime or fallback seed
     const SESSION_SALT = "/*__TAKE_SESSION_SECRET__*/";
     const STRICT_FP_MODE = /*__TAKE_STRICT_FP_MODE__*/;
-    const FP_DISABLED_DOMAINS = /*__TAKE_FP_DISABLED_DOMAINS__*/[];
-    const ADBLOCK_DISABLED_DOMAINS = /*__TAKE_ADBLOCK_DISABLED_DOMAINS__*/[];
+    let __fpDisabled = /*__TAKE_FP_DISABLED_DOMAINS__*/[];
+    let __adblockDisabled = /*__TAKE_ADBLOCK_DISABLED_DOMAINS__*/[];
 
     function getEffectiveHostname() {
         try {
@@ -84,7 +84,11 @@
         return false;
     }
 
-    if (isCurrentDomainExcepted(FP_DISABLED_DOMAINS)) {
+    const IS_FP_EXCEPTED = isCurrentDomainExcepted(__fpDisabled);
+    const IS_ADBLOCK_EXCEPTED = isCurrentDomainExcepted(__adblockDisabled);
+    __fpDisabled = null;
+    __adblockDisabled = null;
+    if (IS_FP_EXCEPTED) {
         return;
     }
 

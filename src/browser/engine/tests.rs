@@ -209,8 +209,6 @@ fn test_ipc_token_and_filter_helpers() {
         )
     );
 
-    let work_defaults = StartupPrivacyConfig::default_for_profile(BrowserProfile::Work);
-    assert!(!work_defaults.anti_fp_enabled);
     let hardened_defaults = StartupPrivacyConfig::default_for_profile(BrowserProfile::Hardened);
     assert!(hardened_defaults.anti_fp_enabled);
 
@@ -252,9 +250,10 @@ fn test_engine_webkit_profiles_and_sessions() {
         return;
     }
 
-    let work_engine = BrowserEngine::new(BrowserProfile::Work, true);
-    assert_eq!(work_engine.ipc_token().len(), 36);
-    assert_eq!(work_engine.action_token().len(), 36);
+    let hardened = BrowserEngine::new(BrowserProfile::Hardened, true);
+    assert_eq!(hardened.ipc_token().len(), 36);
+    assert_eq!(hardened.action_token().len(), 36);
+    assert_eq!(hardened.bridge_token().len(), 64);
 
     // Verify GTK icon theme switching logic
     crate::ui::icons::apply_icon_theme_mode(&display, "takeweb");
@@ -263,14 +262,9 @@ fn test_engine_webkit_profiles_and_sessions() {
     crate::ui::icons::apply_icon_theme_mode(&display, "system");
     crate::ui::icons::apply_icon_theme_mode(&display, "takeweb");
     assert_eq!(s.gtk_icon_theme_name().as_deref(), Some("TakeWeb"));
-    assert_ne!(work_engine.ipc_token(), work_engine.action_token());
-    assert!(work_engine.is_fingerprint_disabled_for_url("https://accounts.google.com/"));
-    assert_eq!(
-        work_engine.settings_for_uri("https://accounts.google.com/"),
-        &work_engine.compat_settings
-    );
-
-    let hardened = BrowserEngine::new(BrowserProfile::Hardened, true);
+    assert_ne!(hardened.ipc_token(), hardened.action_token());
+    assert_ne!(hardened.bridge_token(), hardened.ipc_token());
+    assert_ne!(hardened.bridge_token(), hardened.action_token());
     assert!(!hardened.is_fingerprint_disabled_for_url("https://accounts.google.com/"));
     assert_eq!(
         hardened.settings_for_uri("https://accounts.google.com/"),

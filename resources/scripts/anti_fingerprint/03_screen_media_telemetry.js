@@ -159,21 +159,20 @@
     }
 
     // --- Defense Telemetry & Coalesced IPC Batching via Isolated World Bridge ---
-    const BRIDGE_CH = '__take_bridge_' + (SESSION_SALT && SESSION_SALT.length >= 24 ? SESSION_SALT.slice(0, 24) : 'fallback');
+    const BRIDGE_TOKEN = "/*__TAKE_BRIDGE_TOKEN__*/";
+    const BRIDGE_CH = '__take_bridge_' + (BRIDGE_TOKEN && BRIDGE_TOKEN.indexOf('__TAKE_') === -1 && BRIDGE_TOKEN.length >= 24 ? BRIDGE_TOKEN.slice(0, 24) : 'fallback');
+    const NativeCustomEvent = typeof CustomEvent === 'function' ? CustomEvent : null;
+    const nativeDispatchEvent = (typeof EventTarget !== 'undefined' && EventTarget.prototype && typeof EventTarget.prototype.dispatchEvent === 'function')
+        ? EventTarget.prototype.dispatchEvent
+        : (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' ? window.dispatchEvent : null);
 
     function sendInternalIpc(type, payload) {
-        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[type]) {
-            try {
-                window.webkit.messageHandlers[type].postMessage(JSON.stringify(payload));
-                return;
-            } catch (_) {}
-        }
         try {
-            if (typeof window !== 'undefined' && window.dispatchEvent && typeof CustomEvent === 'function') {
-                const ev = new CustomEvent(BRIDGE_CH, {
+            if (typeof window !== 'undefined' && nativeDispatchEvent && NativeCustomEvent) {
+                const ev = new NativeCustomEvent(BRIDGE_CH, {
                     detail: { type: type, payload: payload }
                 });
-                window.dispatchEvent(ev);
+                nativeDispatchEvent.call(window, ev);
             }
         } catch (_) {}
     }
