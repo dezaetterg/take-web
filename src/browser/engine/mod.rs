@@ -324,7 +324,6 @@ impl BrowserEngine {
         };
         Self::configure_scroll_and_compositing_features(&web_settings, force_compositing);
         Self::configure_scroll_and_compositing_features(&compat_settings, force_compositing);
-        Self::configure_scroll_and_compositing_features(&internal_settings, false);
 
         // Apply standardized Linux WebKit User-Agent strictly to fingerprinted views.
         // Compatibility views (anti-FP off globally or per-site) and internal views keep the
@@ -478,21 +477,6 @@ impl BrowserEngine {
     }
 
     fn configure_scroll_and_compositing_features(settings: &Settings, force_compositing: bool) {
-        let cap_60fps = std::env::var("TAKEWEB_CAP_60FPS")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false);
-        Self::configure_scroll_and_compositing_features_with_cap(
-            settings,
-            force_compositing,
-            cap_60fps,
-        );
-    }
-
-    pub(crate) fn configure_scroll_and_compositing_features_with_cap(
-        settings: &Settings,
-        force_compositing: bool,
-        cap_60fps: bool,
-    ) {
         let Some(features) = Settings::all_features() else {
             return;
         };
@@ -510,9 +494,6 @@ impl BrowserEngine {
                 }
                 "ForceCompositingMode" if force_compositing => {
                     settings.set_feature_enabled(&feat, true);
-                }
-                "PreferPageRenderingUpdatesNear60FPS" => {
-                    settings.set_feature_enabled(&feat, cap_60fps);
                 }
                 _ => {}
             }

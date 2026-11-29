@@ -377,23 +377,4 @@ fn test_engine_webkit_profiles_and_sessions() {
     assert!(!batched.is_https_only());
     assert!(batched.is_adblock_disabled_for_url("https://sub.example.com/"));
     assert!(batched.is_fingerprint_disabled_for_url("https://sub.example.com/"));
-
-    let features = Settings::all_features().expect("WebKit feature list available");
-    let cap_feature = (0..features.length())
-        .filter_map(|i| features.get(i))
-        .find(|f| f.identifier().as_deref() == Some("PreferPageRenderingUpdatesNear60FPS"))
-        .expect("PreferPageRenderingUpdatesNear60FPS feature present in WebKitGTK");
-    assert!(
-        !batched.web_settings.is_feature_enabled(&cap_feature)
-            && !batched.compat_settings.is_feature_enabled(&cap_feature)
-            && !batched.internal_settings.is_feature_enabled(&cap_feature),
-        "PreferPageRenderingUpdatesNear60FPS should be disabled by default for high-refresh displays"
-    );
-
-    let capped = Settings::new();
-    BrowserEngine::configure_scroll_and_compositing_features_with_cap(&capped, false, true);
-    assert!(
-        capped.is_feature_enabled(&cap_feature),
-        "PreferPageRenderingUpdatesNear60FPS should re-enable when explicitly capped"
-    );
 }
