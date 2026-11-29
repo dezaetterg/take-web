@@ -472,7 +472,7 @@ impl Inner {
         if self.is_private_mode.get() == is_private {
             if let Some(tab) = self.current_tab() {
                 let mut list = tab.blocked_trackers.borrow_mut();
-                if !list.iter().any(|d| d == domain) {
+                if list.len() < 512 && tab.blocked_tracker_set.borrow_mut().insert(domain.to_string()) {
                     list.push(domain.to_string());
                 }
             }
@@ -748,13 +748,11 @@ impl Inner {
             MediaCommand::PlayPause => {
                 if let Some(tab) = self.current_tab() {
                     if let Some(view) = tab.view() {
-                        let js = "if (window.__take_media_toggle__) { window.__take_media_toggle__(); } else { \
-                            const m = Array.from(document.querySelectorAll('video, audio')); \
+                        let js = "const m = Array.from(document.querySelectorAll('video, audio')); \
                             if (m.length > 0) { \
                                 const anyPlaying = m.some(el => !el.paused && !el.ended); \
                                 m.forEach(el => anyPlaying ? el.pause() : el.play()); \
-                            } \
-                        }";
+                            }";
                         view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
                     }
                 }
@@ -788,7 +786,7 @@ impl Inner {
             MediaCommand::Next => {
                 if let Some(tab) = self.current_tab() {
                     if let Some(view) = tab.view() {
-                        let js = "document.querySelector('.ytp-next-button, [aria-label*=\"Next\"], [aria-label*=\"Следующ\"], button[title*=\"Next\"]')?.click();";
+                        let js = "document.querySelector('.ytp-next-button')?.click();";
                         view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
                     }
                 }
@@ -796,7 +794,7 @@ impl Inner {
             MediaCommand::Previous => {
                 if let Some(tab) = self.current_tab() {
                     if let Some(view) = tab.view() {
-                        let js = "document.querySelector('.ytp-prev-button, [aria-label*=\"Previous\"], [aria-label*=\"Предыдущ\"], button[title*=\"Previous\"]')?.click();";
+                        let js = "document.querySelector('.ytp-prev-button')?.click();";
                         view.evaluate_javascript(js, None, None, None::<&gio::Cancellable>, |_| {});
                     }
                 }

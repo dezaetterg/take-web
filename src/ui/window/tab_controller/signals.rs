@@ -194,6 +194,7 @@ impl Inner {
             if event == LoadEvent::Started {
                 tab_load.clear_crashed();
                 tab_load.blocked_trackers.borrow_mut().clear();
+                tab_load.blocked_tracker_set.borrow_mut().clear();
                 if let Some(this) = weak.upgrade() {
                     let effective = tab_load.logical_url();
                     this.engine.borrow().apply_settings_for_uri(view, &effective);

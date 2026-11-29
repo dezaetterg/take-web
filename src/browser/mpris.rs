@@ -345,27 +345,36 @@ pub const MEDIA_LISTENER_SCRIPT: &str = r#"
                 if (navigator.mediaSession.metadata.artist) artist = navigator.mediaSession.metadata.artist;
             }
             let position = (target && typeof target.currentTime === 'number') ? target.currentTime : 0;
+            let cleanUrl = (window.location.origin || '') + (window.location.pathname || '');
             window.webkit.messageHandlers.takeMedia.postMessage(JSON.stringify({
                 event: event,
                 title: title,
                 artist: artist,
-                url: window.location.href,
+                url: cleanUrl,
                 position: position
             }));
         } catch (_) {}
     }
 
     document.addEventListener('play', (e) => {
-        if (e.target instanceof HTMLMediaElement) notifyMedia('play', e.target);
+        if (!e.isTrusted || !(e.target instanceof HTMLMediaElement)) return;
+        let now = Date.now();
+        if (e.target.__last_state_sync__ && now - e.target.__last_state_sync__ < 250) return;
+        e.target.__last_state_sync__ = now;
+        notifyMedia('play', e.target);
     }, true);
     document.addEventListener('pause', (e) => {
-        if (e.target instanceof HTMLMediaElement) notifyMedia('pause', e.target);
+        if (!e.isTrusted || !(e.target instanceof HTMLMediaElement)) return;
+        let now = Date.now();
+        if (e.target.__last_state_sync__ && now - e.target.__last_state_sync__ < 250) return;
+        e.target.__last_state_sync__ = now;
+        notifyMedia('pause', e.target);
     }, true);
     document.addEventListener('ended', (e) => {
-        if (e.target instanceof HTMLMediaElement) notifyMedia('ended', e.target);
+        if (e.isTrusted && e.target instanceof HTMLMediaElement) notifyMedia('ended', e.target);
     }, true);
     document.addEventListener('timeupdate', (e) => {
-        if (e.target instanceof HTMLMediaElement && !e.target.paused) {
+        if (e.isTrusted && e.target instanceof HTMLMediaElement && !e.target.paused) {
             let now = Date.now();
             if (!e.target.__last_pos_sync__ || now - e.target.__last_pos_sync__ > 4000) {
                 e.target.__last_pos_sync__ = now;

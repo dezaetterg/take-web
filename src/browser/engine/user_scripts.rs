@@ -220,7 +220,13 @@ impl BrowserEngine {
                         return true;
                     };
                     let raw = val.to_str();
-                    let Ok(req) = serde_json::from_str::<serde_json::Value>(raw.as_str()) else {
+                    let json_str = raw.as_str();
+                    if json_str.len() > 262_144 {
+                        let jsc_val = webkit6::javascriptcore::Value::new_string(&ctx, Some("{}"));
+                        reply.return_value(&jsc_val);
+                        return true;
+                    }
+                    let Ok(req) = serde_json::from_str::<serde_json::Value>(json_str) else {
                         let jsc_val = webkit6::javascriptcore::Value::new_string(
                             &ctx,
                             Some("{\"disabled\":true}"),
@@ -284,6 +290,7 @@ impl BrowserEngine {
                             .map(|arr| {
                                 arr.iter()
                                     .filter_map(|x| x.as_str().map(str::to_string))
+                                    .take(512)
                                     .collect()
                             })
                             .unwrap_or_default();
@@ -309,9 +316,22 @@ impl BrowserEngine {
         for (ucm, is_private) in self.ucms_with_privacy() {
             ucm.register_script_message_handler("trackerBlocked", Some(IPC_WORLD));
             let cb = callback.clone();
+            let rate = Rc::new(std::cell::Cell::new((std::time::Instant::now(), 0u32)));
             ucm.connect_script_message_received(Some("trackerBlocked"), move |_, val| {
                 let raw = val.to_str();
                 let json_str = raw.as_str();
+                if json_str.len() > 8_192 {
+                    return;
+                }
+                let now = std::time::Instant::now();
+                let (win_start, count) = rate.get();
+                if now.duration_since(win_start) >= std::time::Duration::from_secs(1) {
+                    rate.set((now, 1));
+                } else if count >= 60 {
+                    return;
+                } else {
+                    rate.set((win_start, count + 1));
+                }
                 if let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) {
                     if let Some(url) = obj.get("url").and_then(|u| u.as_str()) {
                         if url.len() > 2048 {
@@ -410,6 +430,9 @@ impl BrowserEngine {
             ucm.connect_script_message_received(Some("settingsChange"), move |_, val| {
                 let raw = val.to_str();
                 let json_str = raw.as_str();
+                if json_str.len() > 131_072 {
+                    return;
+                }
                 if let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) {
                     let msg_token = obj.get("token").and_then(|t| t.as_str()).unwrap_or("");
                     if msg_token.is_empty() || msg_token != token_clone.as_str() {
@@ -491,6 +514,9 @@ impl BrowserEngine {
             ucm.connect_script_message_received(Some("takeAction"), move |_, val| {
                 let raw = val.to_str();
                 let json_str = raw.as_str();
+                if json_str.len() > 131_072 {
+                    return;
+                }
                 if let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) {
                     let msg_token = obj.get("token").and_then(|t| t.as_str()).unwrap_or("");
                     if msg_token.is_empty() || msg_token != token_clone.as_str() {
@@ -515,9 +541,22 @@ impl BrowserEngine {
         for (ucm, is_private) in self.ucms_with_privacy() {
             ucm.register_script_message_handler("takeMedia", Some(IPC_WORLD));
             let cb = callback.clone();
+            let rate = Rc::new(std::cell::Cell::new((std::time::Instant::now(), 0u32)));
             ucm.connect_script_message_received(Some("takeMedia"), move |_, val| {
                 let raw = val.to_str();
                 let json_str = raw.as_str();
+                if json_str.len() > 16_384 {
+                    return;
+                }
+                let now = std::time::Instant::now();
+                let (win_start, count) = rate.get();
+                if now.duration_since(win_start) >= std::time::Duration::from_secs(1) {
+                    rate.set((now, 1));
+                } else if count >= 20 {
+                    return;
+                } else {
+                    rate.set((win_start, count + 1));
+                }
                 if let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) {
                     let event = obj.get("event").and_then(|v| v.as_str()).unwrap_or("");
                     let title = obj.get("title").and_then(|v| v.as_str()).unwrap_or("");

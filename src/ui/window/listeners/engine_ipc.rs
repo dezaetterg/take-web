@@ -391,13 +391,17 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                     return;
                 }
 
+                let clean_url = url.split(['?', '#']).next().unwrap_or("");
                 if let Some(pos) = position {
                     if pos > 0.0 {
                         let logical_target = BrowserEngine::logical_url(url);
+                        let clean_target = logical_target.split(['?', '#']).next().unwrap_or("");
                         let tabs = this.tabs.borrow();
                         for tab in tabs.iter() {
                             let tab_url = tab.logical_url();
+                            let clean_tab = tab_url.split(['?', '#']).next().unwrap_or("");
                             if tab_url == logical_target
+                                || (!clean_target.is_empty() && clean_tab == clean_target)
                                 || tab.view().and_then(|v| v.uri()).as_deref() == Some(url)
                             {
                                 tab.last_media_position.set(Some(pos));
@@ -409,14 +413,14 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
 
                 if let Some(ref mpris) = *this.mpris_controller.borrow() {
                     let status = match event {
-                        "play" => crate::browser::mpris::PlaybackStatus::Playing,
+                        "play" | "timeupdate" => crate::browser::mpris::PlaybackStatus::Playing,
                         "pause" => crate::browser::mpris::PlaybackStatus::Paused,
                         _ => crate::browser::mpris::PlaybackStatus::Stopped,
                     };
                     if is_private || this.is_private_mode.get() {
                         mpris.update_playback(status, "Private Media", "", "");
                     } else {
-                        mpris.update_playback(status, title, artist, url);
+                        mpris.update_playback(status, title, artist, clean_url);
                     }
                 }
             }

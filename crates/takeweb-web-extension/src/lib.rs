@@ -207,6 +207,20 @@ unsafe fn emit_blocked_event(extension_ptr: usize, ev: &BlockedRequestEvent) {
     if extension_ptr == 0 {
         return;
     }
+    static RATE: Mutex<Option<(std::time::Instant, u32)>> = Mutex::new(None);
+    {
+        let mut guard = RATE.lock().unwrap_or_else(|e| e.into_inner());
+        let now = std::time::Instant::now();
+        match *guard {
+            Some((start, count)) if now.duration_since(start) < std::time::Duration::from_secs(1) => {
+                if count >= 60 {
+                    return;
+                }
+                *guard = Some((start, count + 1));
+            }
+            _ => *guard = Some((now, 1)),
+        }
+    }
     let Ok(payload) = serde_json::to_string(ev) else {
         return;
     };
