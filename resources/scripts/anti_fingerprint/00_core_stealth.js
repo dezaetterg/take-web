@@ -3,6 +3,8 @@
     // Injected by BrowserEngine at runtime or fallback seed
     const SESSION_SALT = "/*__TAKE_SESSION_SECRET__*/";
     const STRICT_FP_MODE = /*__TAKE_STRICT_FP_MODE__*/;
+    const ADBLOCK_ENABLED = /*__TAKE_ADBLOCK_ENABLED__*/;
+    const WEB_EXTENSION_ACTIVE = /*__TAKE_WEB_EXTENSION_ACTIVE__*/;
     let __fpDisabled = /*__TAKE_FP_DISABLED_DOMAINS__*/[];
     let __adblockDisabled = /*__TAKE_ADBLOCK_DISABLED_DOMAINS__*/[];
 

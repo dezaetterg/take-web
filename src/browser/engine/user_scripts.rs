@@ -136,15 +136,20 @@ impl BrowserEngine {
             let adblock_disabled = self.adblock_disabled_domains.borrow();
             let private_adblock_disabled = self.private_adblock_disabled_domains.borrow();
             let standardize_lang = self.standardize_language_enabled.get();
-            let fp_script =
-                crate::privacy::anti_fingerprint::create_user_script_with_bridge_and_options(
-                    &self.session_secret,
-                    &bridge_prefix,
-                    &fp_disabled,
-                    &adblock_disabled,
-                    standardize_lang,
-                    self.strict_fp_enabled.get(),
-                );
+            let adblock_enabled =
+                self.adblock_enabled.get() && self.current_profile().enables_content_blocker();
+            let fp_script = crate::privacy::anti_fingerprint::create_user_script_with_options(
+                &crate::privacy::anti_fingerprint::AntiFpScriptOptions {
+                    secret: &self.session_secret,
+                    bridge_token: &bridge_prefix,
+                    fp_disabled_domains: &fp_disabled,
+                    adblock_disabled_domains: &adblock_disabled,
+                    standardize_language: standardize_lang,
+                    strict_fp_mode: self.strict_fp_enabled.get(),
+                    adblock_enabled,
+                    web_extension_active: self.web_extension_loaded,
+                },
+            );
             self.hardened_user_content_manager.add_script(&fp_script);
 
             let mut merged_fp = fp_disabled.clone();
@@ -161,13 +166,17 @@ impl BrowserEngine {
             }
             let private_secret = self.private_session_secret.borrow().clone();
             let private_fp_script =
-                crate::privacy::anti_fingerprint::create_user_script_with_bridge_and_options(
-                    &private_secret,
-                    &private_bridge_prefix,
-                    &merged_fp,
-                    &merged_adblock,
-                    standardize_lang,
-                    self.strict_fp_enabled.get(),
+                crate::privacy::anti_fingerprint::create_user_script_with_options(
+                    &crate::privacy::anti_fingerprint::AntiFpScriptOptions {
+                        secret: &private_secret,
+                        bridge_token: &private_bridge_prefix,
+                        fp_disabled_domains: &merged_fp,
+                        adblock_disabled_domains: &merged_adblock,
+                        standardize_language: standardize_lang,
+                        strict_fp_mode: self.strict_fp_enabled.get(),
+                        adblock_enabled,
+                        web_extension_active: self.web_extension_loaded,
+                    },
                 );
             self.private_hardened_user_content_manager
                 .add_script(&private_fp_script);

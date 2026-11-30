@@ -251,9 +251,9 @@
     } catch (_) {}
 
     // --- 14. Network Header Alignment Safeguard (Client-side XHR / Fetch) ---
-    // Normal HTTP header normalization runs in the WebKit WebProcess Extension; here we retain
-    // client-side telemetry detection on fetch/XHR.
-    if (typeof window !== 'undefined' && window.fetch) {
+    // Fallback tracker detection when the WebProcess extension is inactive.
+    const shouldInterceptFetchXhr = ADBLOCK_ENABLED && !IS_ADBLOCK_EXCEPTED && !WEB_EXTENSION_ACTIVE;
+    if (shouldInterceptFetchXhr && typeof window !== 'undefined' && window.fetch) {
         const origFetch = window.fetch;
         window.fetch = registerNative(function(input) {
             const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
@@ -295,7 +295,7 @@
 
     function checkAndReportTracker(rawUrl, source) {
         if (!rawUrl || typeof rawUrl !== 'string') return false;
-        if (IS_ADBLOCK_EXCEPTED) return false;
+        if (!ADBLOCK_ENABLED || IS_ADBLOCK_EXCEPTED) return false;
         try {
             const base = (typeof window !== 'undefined' && window.location && window.location.href) || 'https://localhost/';
             const parsed = new URL(rawUrl, base);
@@ -323,49 +323,48 @@
         return false;
     }
 
-    // Capture element load failures (blocked by WebKit UserContentFilter)
-    if (typeof window !== 'undefined') {
-        window.addEventListener('error', function(event) {
-            const target = event && event.target;
-            if (target) {
-                const src = target.src || target.href;
-                if (src) {
-                    checkAndReportTracker(src, 'WebKit Content Filter');
+    if (ADBLOCK_ENABLED && !IS_ADBLOCK_EXCEPTED) {
+        if (!WEB_EXTENSION_ACTIVE && typeof window !== 'undefined') {
+            window.addEventListener('error', function(event) {
+                const target = event && event.target;
+                if (target) {
+                    const src = target.src || target.href;
+                    if (src) {
+                        checkAndReportTracker(src, 'WebKit Content Filter');
+                    }
                 }
-            }
-        }, true);
-    }
+            }, true);
+        }
 
-    // Intercept navigator.sendBeacon on Navigator.prototype
-    if (typeof Navigator !== 'undefined' && Navigator.prototype && typeof Navigator.prototype.sendBeacon === 'function') {
-        const origSendBeacon = Navigator.prototype.sendBeacon;
-        Navigator.prototype.sendBeacon = registerNative(function(url, data) {
-            const isTracker = checkAndReportTracker(url, 'Beacon Telemetry');
-            if (isTracker) {
-                return true;
-            }
-            return origSendBeacon.apply(this, arguments);
-        }, 'sendBeacon', origSendBeacon);
-    } else if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
-        const origSendBeacon = navigator.sendBeacon;
-        navigator.sendBeacon = registerNative(function(url, data) {
-            const isTracker = checkAndReportTracker(url, 'Beacon Telemetry');
-            if (isTracker) {
-                return true;
-            }
-            return origSendBeacon.apply(this, arguments);
-        }, 'sendBeacon', origSendBeacon);
-    }
+        if (typeof Navigator !== 'undefined' && Navigator.prototype && typeof Navigator.prototype.sendBeacon === 'function') {
+            const origSendBeacon = Navigator.prototype.sendBeacon;
+            Navigator.prototype.sendBeacon = registerNative(function(url, data) {
+                const isTracker = checkAndReportTracker(url, 'Beacon Telemetry');
+                if (isTracker) {
+                    return true;
+                }
+                return origSendBeacon.apply(this, arguments);
+            }, 'sendBeacon', origSendBeacon);
+        } else if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
+            const origSendBeacon = navigator.sendBeacon;
+            navigator.sendBeacon = registerNative(function(url, data) {
+                const isTracker = checkAndReportTracker(url, 'Beacon Telemetry');
+                if (isTracker) {
+                    return true;
+                }
+                return origSendBeacon.apply(this, arguments);
+            }, 'sendBeacon', origSendBeacon);
+        }
 
-    // Intercept XMLHttpRequest for telemetry endpoints
-    if (typeof window !== 'undefined' && window.XMLHttpRequest) {
-        const origOpen = window.XMLHttpRequest.prototype.open;
-        window.XMLHttpRequest.prototype.open = registerNative(function(method, url) {
-            if (url && typeof url === 'string' && (url.includes('gen_204') || url.includes('client_204'))) {
-                checkAndReportTracker(url, 'Telemetry Intercept');
-            }
-            return origOpen.apply(this, arguments);
-        }, 'open', origOpen);
+        if (shouldInterceptFetchXhr && typeof window !== 'undefined' && window.XMLHttpRequest) {
+            const origOpen = window.XMLHttpRequest.prototype.open;
+            window.XMLHttpRequest.prototype.open = registerNative(function(method, url) {
+                if (url && typeof url === 'string' && (url.includes('gen_204') || url.includes('client_204'))) {
+                    checkAndReportTracker(url, 'Telemetry Intercept');
+                }
+                return origOpen.apply(this, arguments);
+            }, 'open', origOpen);
+        }
     }
 
     // --- 16. Cross-Origin Referrer Trimming ---
