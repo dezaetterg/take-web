@@ -16,13 +16,48 @@ const APP_ID: &str = "io.github.dezaetterg.TakeWeb";
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+fn normalize_graphics_backend(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "auto" => Some("auto"),
+        "wayland" => Some("wayland"),
+        "x11" => Some("x11"),
+        _ => None,
+    }
+}
+
+fn resolve_cli_graphics_backend(args: &[String]) -> Option<&'static str> {
+    let mut selected = None;
+    for arg in args.iter().skip(1) {
+        match arg.as_str() {
+            "--wayland" => selected = Some("wayland"),
+            "--x11" => selected = Some("x11"),
+            _ => {}
+        }
+    }
+    selected
+}
+
+fn resolve_set_graphics_backend_arg(args: &[String]) -> Option<&str> {
+    for (i, arg) in args.iter().enumerate().skip(1) {
+        if let Some(val) = arg.strip_prefix("--set-graphics-backend=") {
+            return Some(val);
+        }
+        if arg == "--set-graphics-backend" {
+            return args.get(i + 1).map(String::as_str).or(Some(""));
+        }
+    }
+    None
+}
+
 fn main() -> glib::ExitCode {
-    if std::env::args().any(|arg| arg == "--version" || arg == "-v") {
+    let args: Vec<String> = std::env::args().collect();
+
+    if args.iter().any(|arg| arg == "--version" || arg == "-v") {
         println!("takeweb {}", env!("CARGO_PKG_VERSION"));
         return glib::ExitCode::SUCCESS;
     }
 
-    if std::env::args().any(|arg| arg == "--help" || arg == "-h") {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
             "TakeWeb {} — Fast, privacy-focused open-source web browser for Linux\n",
             env!("CARGO_PKG_VERSION")
@@ -34,8 +69,67 @@ fn main() -> glib::ExitCode {
         println!("  -p, --private       Open a private browsing window");
         println!("  --new-window        Open a new browser window");
         println!("  --app=<URL>         Run web app in standalone chromeless mode");
+        println!(
+            "  --wayland           Use native Wayland backend (experimental, faster, less tested)"
+        );
+        println!("  --x11               Use X11/XWayland graphics backend");
         println!("  --test-suite        Run built-in browser test suite\n");
         return glib::ExitCode::SUCCESS;
+    }
+
+    let db_path = glib::user_data_dir().join("takeweb/browser.db");
+
+    if let Some(raw_backend) = resolve_set_graphics_backend_arg(&args) {
+        let Some(normalized) = normalize_graphics_backend(raw_backend) else {
+            eprintln!("Invalid graphics backend '{raw_backend}'. Expected: auto, wayland, or x11.");
+            return glib::ExitCode::FAILURE;
+        };
+        if let Some(parent) = db_path.parent() {
+            if let Err(err) = std::fs::create_dir_all(parent) {
+                eprintln!(
+                    "Failed to create data directory {}: {err}",
+                    parent.display()
+                );
+                return glib::ExitCode::FAILURE;
+            }
+        }
+        match storage::database::BrowserDatabase::open(&db_path) {
+            Ok(db) => {
+                if let Err(err) = db.set_setting("graphics_backend", normalized) {
+                    eprintln!("Failed to persist graphics_backend setting: {err}");
+                    return glib::ExitCode::FAILURE;
+                }
+                return glib::ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                eprintln!(
+                    "Failed to open browser database {}: {err}",
+                    db_path.display()
+                );
+                return glib::ExitCode::FAILURE;
+            }
+        }
+    }
+
+    let cli_backend = resolve_cli_graphics_backend(&args);
+    if let Some(backend) = cli_backend {
+        unsafe {
+            std::env::set_var("TAKEWEB_GDK_BACKEND", backend);
+        }
+    } else if std::env::var_os("TAKEWEB_GDK_BACKEND").is_none() && db_path.exists() {
+        if let Ok(Some(saved)) =
+            storage::database::BrowserDatabase::read_setting_readonly(&db_path, "graphics_backend")
+        {
+            match saved.trim().to_ascii_lowercase().as_str() {
+                "wayland" => unsafe {
+                    std::env::set_var("TAKEWEB_GDK_BACKEND", "wayland");
+                },
+                "x11" => unsafe {
+                    std::env::set_var("TAKEWEB_GDK_BACKEND", "x11");
+                },
+                _ => {}
+            }
+        }
     }
 
     glib::set_prgname(Some("takeweb"));
@@ -88,7 +182,6 @@ fn main() -> glib::ExitCode {
     browser::performance::apply_tuning();
 
     // Initialize locale based on saved user preference or system environment
-    let db_path = glib::user_data_dir().join("takeweb/browser.db");
     let configured_lang = if db_path.exists() {
         storage::database::BrowserDatabase::read_setting_readonly(&db_path, "ui_language")
             .ok()
@@ -98,7 +191,6 @@ fn main() -> glib::ExitCode {
     };
     i18n::init_locale(configured_lang.as_deref());
 
-    let args: Vec<String> = std::env::args().collect();
     let is_test_suite = args.iter().any(|arg| arg == "--test-suite");
     let is_private = args.iter().any(|arg| arg == "--private" || arg == "-p");
     let is_new_window = args.iter().any(|arg| arg == "--new-window");
@@ -135,6 +227,8 @@ fn main() -> glib::ExitCode {
             || arg == "--private"
             || arg == "-p"
             || arg == "--new-window"
+            || arg == "--wayland"
+            || arg == "--x11"
         {
             continue;
         }
@@ -142,7 +236,7 @@ fn main() -> glib::ExitCode {
     }
 
     let mut flags = gtk4::gio::ApplicationFlags::HANDLES_OPEN;
-    if is_test_suite || is_new_window || app_url.is_some() {
+    if is_test_suite || is_new_window || app_url.is_some() || cli_backend.is_some() {
         flags |= gtk4::gio::ApplicationFlags::NON_UNIQUE;
     }
 
@@ -234,4 +328,45 @@ fn main() -> glib::ExitCode {
     });
 
     app.run_with_args(&gtk_args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        normalize_graphics_backend, resolve_cli_graphics_backend, resolve_set_graphics_backend_arg,
+    };
+
+    #[test]
+    fn cli_graphics_backend_parsing_last_wins() {
+        let none = vec!["takeweb".into(), "--private".into()];
+        assert_eq!(resolve_cli_graphics_backend(&none), None);
+
+        let wl = vec![
+            "takeweb".into(),
+            "--wayland".into(),
+            "https://example.com".into(),
+        ];
+        assert_eq!(resolve_cli_graphics_backend(&wl), Some("wayland"));
+
+        let x11_override = vec!["takeweb".into(), "--wayland".into(), "--x11".into()];
+        assert_eq!(resolve_cli_graphics_backend(&x11_override), Some("x11"));
+    }
+
+    #[test]
+    fn set_graphics_backend_arg_and_normalization() {
+        assert_eq!(normalize_graphics_backend(" Wayland "), Some("wayland"));
+        assert_eq!(normalize_graphics_backend("X11"), Some("x11"));
+        assert_eq!(normalize_graphics_backend("auto"), Some("auto"));
+        assert_eq!(normalize_graphics_backend("mir"), None);
+
+        let eq_args = vec!["takeweb".into(), "--set-graphics-backend=wayland".into()];
+        assert_eq!(resolve_set_graphics_backend_arg(&eq_args), Some("wayland"));
+
+        let sep_args = vec![
+            "takeweb".into(),
+            "--set-graphics-backend".into(),
+            "x11".into(),
+        ];
+        assert_eq!(resolve_set_graphics_backend_arg(&sep_args), Some("x11"));
+    }
 }

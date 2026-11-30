@@ -385,32 +385,41 @@ pub fn calculate_desired_graphics_config_internal(
     let is_software_mode = force_software || (is_vm && !has_render_node);
 
     // 1. GDK Backend:
-    // User override takes highest priority.
-    // On NVIDIA hardware with X11 / Xwayland present, route through x11 for buttery-smooth
-    // 120-144 FPS scrolling and to bypass Wayland presentation stutter and jitter.
-    if let Ok(backend) = env::var("TAKEWEB_GDK_BACKEND") {
-        config.push(("GDK_BACKEND".into(), backend));
+    // User / CLI / DB override (`TAKEWEB_GDK_BACKEND`) takes highest priority.
+    // On NVIDIA hardware with X11 / Xwayland present and no override, default to x11 for stability.
+    // When `wayland` is explicitly requested, configure the verified native Wayland + NGL + DMA-BUF stack.
+    let explicit_backend = env::var("TAKEWEB_GDK_BACKEND").ok();
+    let explicit_wayland = explicit_backend
+        .as_deref()
+        .is_some_and(|b| b.eq_ignore_ascii_case("wayland"));
+    let explicit_x11 = explicit_backend
+        .as_deref()
+        .is_some_and(|b| b.eq_ignore_ascii_case("x11"));
+    let use_x11_nvidia = effective_nvidia && !explicit_wayland && (has_x || explicit_x11);
+    let use_wayland_nvidia_opt = effective_nvidia && explicit_wayland;
+
+    if let Some(ref backend) = explicit_backend {
+        config.push(("GDK_BACKEND".into(), backend.clone()));
     } else if effective_nvidia && has_x {
         config.push(("GDK_BACKEND".into(), "x11".into()));
     }
 
     // 2. GSK Renderer:
-    // When running under software rendering (LIBGL_ALWAYS_SOFTWARE=1 / llvmpipe / non-accelerated VMs),
-    // force 'cairo' 2D CPU renderer. This completely avoids llvmpipe software OpenGL overhead,
-    // which otherwise drops frame rates to ~20 FPS and locks up during window maximize/resize.
-    // On NVIDIA + native X11 hardware, 'gl' is the stable default.
-    // On native Wayland, allow GTK4 to use its optimal native renderer.
+    // Software fallback forces 'cairo'. NVIDIA on X11 uses 'gl'; NVIDIA on explicit Wayland uses
+    // 'ngl' (verified smoother than vulkan/gl on GNOME Wayland + NVIDIA 555+).
     if let Ok(renderer) = env::var("TAKEWEB_GSK_RENDERER") {
         config.push(("GSK_RENDERER".into(), renderer));
     } else if is_software_mode {
         config.push(("GSK_RENDERER".into(), "cairo".into()));
-    } else if effective_nvidia && has_x {
+    } else if use_x11_nvidia {
         config.push(("GSK_RENDERER".into(), "gl".into()));
+    } else if use_wayland_nvidia_opt {
+        config.push(("GSK_RENDERER".into(), "ngl".into()));
     }
 
     // 3. WebKit DMA-BUF:
-    // On NVIDIA + X11/XWayland (has_x), force zero-copy DMA-BUF so WebKitGTK does not fall back to
-    // SHM frame copies (which stutter on RTX GPUs). On pure Wayland (!has_x), default to SHM unless opted in.
+    // On NVIDIA (both X11/XWayland and explicit native Wayland), force zero-copy DMA-BUF so
+    // WebKitGTK does not fall back to SHM frame copies. Pure headless/non-X Wayland fallback stays SHM unless opted in.
     let dmabuf_opt_in = env::var("TAKEWEB_WEBKIT_DMABUF")
         .map(|v| v == "on" || v == "1")
         .unwrap_or(false);
@@ -429,15 +438,15 @@ pub fn calculate_desired_graphics_config_internal(
         && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none()
         && env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
     {
-        if dmabuf_force_shm || (!has_x && !dmabuf_opt_in) {
+        if dmabuf_force_shm || (!has_x && !explicit_wayland && !dmabuf_opt_in) {
             config.push(("WEBKIT_DMABUF_RENDERER_FORCE_SHM".into(), "1".into()));
-        } else if has_x {
+        } else if use_x11_nvidia || use_wayland_nvidia_opt {
             config.push(("WEBKIT_FORCE_DMABUF_RENDERER".into(), "1".into()));
         }
     }
 
     // 4. NVIDIA VSync, EGL alignment & Layer Tiling:
-    if effective_nvidia && has_x {
+    if use_x11_nvidia {
         if egl_is_wayland {
             config.push(("EGL_PLATFORM".into(), "x11".into()));
         }
@@ -447,9 +456,16 @@ pub fn calculate_desired_graphics_config_internal(
         if env::var_os("WEBKIT_LAYERS_TILE_SIZE").is_none() {
             config.push(("WEBKIT_LAYERS_TILE_SIZE".into(), "512".into()));
         }
+    } else if use_wayland_nvidia_opt {
+        if !egl_is_wayland && env::var_os("EGL_PLATFORM").is_none() {
+            config.push(("EGL_PLATFORM".into(), "wayland".into()));
+        }
+        if env::var_os("__GL_SYNC_TO_VBLANK").is_none() {
+            config.push(("__GL_SYNC_TO_VBLANK".into(), "0".into()));
+        }
     } else if effective_nvidia && is_wayland {
-        // Pure Wayland without XWayland on modern NVIDIA:
-        // Explicit sync protocol fallback to prevent syncobj acquisition crashes
+        // Unconfigured pure Wayland without XWayland:
+        // Explicit sync protocol fallback to prevent syncobj acquisition crashes on older drivers
         if env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none() {
             config.push(("__NV_DISABLE_EXPLICIT_SYNC".into(), "1".into()));
         }
@@ -485,9 +501,9 @@ pub fn calculate_desired_graphics_config_internal(
         if env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
             config.push(("WEBKIT_DISABLE_COMPOSITING_MODE".into(), "1".into()));
         }
-    } else if effective_nvidia && has_x {
-        // NVIDIA + X11/XWayland: keep GPU painting conservative (1 thread) to avoid libnvidia-eglcore
-        // races while enabling accelerated compositing so fullscreen scrolling stays fluid.
+    } else if use_x11_nvidia || use_wayland_nvidia_opt {
+        // NVIDIA (X11 or explicit Wayland): keep GPU painting conservative (1 thread) to avoid
+        // libnvidia-eglcore races while enabling accelerated compositing so fullscreen scrolling stays fluid.
         if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
             config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
         }
@@ -499,7 +515,7 @@ pub fn calculate_desired_graphics_config_internal(
             config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
         }
     } else if effective_nvidia {
-        // NVIDIA on pure Wayland without XWayland: paint Skia tiles on CPU threads with SHM
+        // Unconfigured pure Wayland without XWayland: paint Skia tiles on CPU threads with SHM
         // buffer transport to avoid Wayland explicit-sync/EGL blanking issues.
         if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
             config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "0".into()));
@@ -511,7 +527,7 @@ pub fn calculate_desired_graphics_config_internal(
 
     if !is_software_mode
         && has_render_node
-        && !(effective_nvidia && has_x)
+        && !(use_x11_nvidia || use_wayland_nvidia_opt)
         && env::var("TAKEWEB_FORCE_COMPOSITING_MODE")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false)

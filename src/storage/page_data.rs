@@ -166,6 +166,12 @@ pub fn settings_page_payload(db: &BrowserDatabase) -> Value {
             "site_privacy_exceptions".to_string(),
             Value::Array(exceptions_json),
         );
+        if !map.contains_key("graphics_backend") {
+            map.insert(
+                "graphics_backend".to_string(),
+                Value::String("auto".to_string()),
+            );
+        }
     }
     val
 }
@@ -194,5 +200,12 @@ mod tests {
         assert_eq!(trackers["fingerprint_total"], 7);
         assert_eq!(trackers["fingerprint_stats"]["canvas"], 5);
         assert_eq!(trackers["fingerprint_stats"]["webgl"], 2);
+
+        let settings_default = settings_page_payload(&db);
+        assert_eq!(settings_default["graphics_backend"], "auto");
+
+        db.set_setting("graphics_backend", "wayland").unwrap();
+        let settings_wayland = settings_page_payload(&db);
+        assert_eq!(settings_wayland["graphics_backend"], "wayland");
     }
 }

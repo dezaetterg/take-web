@@ -34,12 +34,33 @@ err()     { echo -e "  ${C_RED}[✗]${C_RESET} $*" >&2; }
 item()    { echo -e "  ${C_PURPLE}•${C_RESET} $*"; }
 section() { echo -e "\n${C_BOLD}${C_VIOLET}$*${C_RESET}"; }
 
-# --- Check non-interactive argument ---
+# --- Check CLI arguments ---
 AUTO_CONFIRM=false
+GRAPHICS_BACKEND_CHOICE=""
 for arg in "$@"; do
     case "$arg" in
         -y|--yes)
             AUTO_CONFIRM=true
+            ;;
+        --wayland)
+            GRAPHICS_BACKEND_CHOICE="wayland"
+            ;;
+        --x11)
+            GRAPHICS_BACKEND_CHOICE="x11"
+            ;;
+        -h|--help)
+            echo "Usage: ./install.sh [OPTIONS]"
+            echo
+            echo "Options:"
+            echo "  -y, --yes     Non-interactive installation (auto-confirm prompts)"
+            echo "  --wayland     Configure TakeWeb to use native Wayland backend (experimental, faster, less tested)"
+            echo "  --x11         Configure TakeWeb to use X11/XWayland backend by default"
+            echo "  -h, --help    Show this help message"
+            exit 0
+            ;;
+        *)
+            err "Unknown option: $arg (use --help for usage)"
+            exit 1
             ;;
     esac
 done
@@ -351,6 +372,9 @@ show_target_plan() {
     echo -e "  ${C_DIM}│${C_RESET}  ${C_BOLD}Application Icons${C_RESET}: ${C_WHITE}$ICON_DIR/scalable/apps/takeweb.svg${C_RESET}"
     echo -e "  ${C_DIM}│${C_RESET}  ${C_BOLD}Configuration${C_RESET}    : ${C_WHITE}$CONFIG_DIR${C_RESET}"
     echo -e "  ${C_DIM}│${C_RESET}  ${C_BOLD}SQLite Storage${C_RESET}   : ${C_WHITE}$USER_DATA_DIR/browser.db${C_RESET}"
+    if [ -n "$GRAPHICS_BACKEND_CHOICE" ]; then
+        echo -e "  ${C_DIM}│${C_RESET}  ${C_BOLD}Graphics Backend${C_RESET} : ${C_WHITE}$GRAPHICS_BACKEND_CHOICE${C_RESET}"
+    fi
     echo -e "  ${C_DIM}└───────────────────────────────────────────────────────────────────────────┘${C_RESET}"
     echo
 
@@ -457,6 +481,15 @@ perform_installation() {
     if command -v gtk-update-icon-cache > /dev/null 2>&1; then
         gtk-update-icon-cache -f -t "$ICON_DIR" 2>/dev/null && info "Icon cache updated." || true
     fi
+
+    # 7. Persist explicit installer graphics backend preference (if --wayland / --x11 passed)
+    if [ -n "$GRAPHICS_BACKEND_CHOICE" ]; then
+        if XDG_DATA_HOME="$DATA_DIR" "$INSTALL_DIR/takeweb" --set-graphics-backend="$GRAPHICS_BACKEND_CHOICE"; then
+            info "Default graphics backend set to '${GRAPHICS_BACKEND_CHOICE}' in $USER_DATA_DIR/browser.db"
+        else
+            warn "Could not persist graphics backend '${GRAPHICS_BACKEND_CHOICE}' into browser.db"
+        fi
+    fi
 }
 
 # --- Summary Card ---
@@ -470,6 +503,9 @@ print_summary() {
     echo -e "  ${C_BOLD}Active Runtime  ${C_RESET} : Rust 64-bit | GTK 4 | Libadwaita 1.5+ | WebKitGTK 6.0"
     echo -e "  ${C_BOLD}Storage Engine  ${C_RESET} : SQLite 3 with WAL & FTS5 full-text omnibox index"
     echo -e "  ${C_BOLD}Sandboxing      ${C_RESET} : ${C_GREEN}Bubblewrap Hardware Isolation Enabled${C_RESET}"
+    if [ -n "$GRAPHICS_BACKEND_CHOICE" ]; then
+        echo -e "  ${C_BOLD}Graphics Backend${C_RESET} : ${C_CYAN}${GRAPHICS_BACKEND_CHOICE}${C_RESET}"
+    fi
     echo -e "  ${C_PURPLE}========================================================================${C_RESET}"
 
     case ":$PATH:" in

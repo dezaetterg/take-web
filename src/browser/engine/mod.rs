@@ -314,7 +314,9 @@ impl BrowserEngine {
         } else {
             super::performance::gpu::is_nvidia()
                 && !super::performance::gpu::is_software_rendering_forced()
-                && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+                && (std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+                    || std::env::var("GDK_BACKEND")
+                        .is_ok_and(|b| b.eq_ignore_ascii_case("wayland")))
         };
         Self::configure_scroll_and_compositing_features(&web_settings, force_compositing);
         Self::configure_scroll_and_compositing_features(&compat_settings, force_compositing);
@@ -481,7 +483,9 @@ impl BrowserEngine {
             };
             match id.as_str() {
                 "AcceleratedCompositingForFixedPosition"
-                | "EventHandlerDrivenSmoothKeyboardScrolling" => {
+                | "EventHandlerDrivenSmoothKeyboardScrolling"
+                | "UseGiantTiles"
+                | "UseDamagingInformationForCompositing" => {
                     settings.set_feature_enabled(&feat, true);
                 }
                 "ForceCompositingMode" if force_compositing => {

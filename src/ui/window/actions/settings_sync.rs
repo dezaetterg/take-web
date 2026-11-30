@@ -219,6 +219,7 @@ impl Inner {
                 | "startup_action"
                 | "privacy_level"
                 | "ui_language"
+                | "graphics_backend"
                 | "delete_bergamot_model"
                 | "delete_all_bergamot_models"
                 | "set_site_privacy_exception"
@@ -286,6 +287,24 @@ impl Inner {
                 crate::i18n::set_language_from_code(value);
             }
             self.toast(crate::i18n::tr("settings.restart_required"));
+            return;
+        }
+
+        if key == "graphics_backend" {
+            let normalized = match value.trim().to_ascii_lowercase().as_str() {
+                "wayland" => "wayland",
+                "x11" => "x11",
+                "auto" => "auto",
+                _ => {
+                    log::warn!("Rejected invalid graphics_backend value: {value}");
+                    return;
+                }
+            };
+            let _ = self.db.set_setting("graphics_backend", normalized);
+            self.refresh_settings_pages();
+            self.toast(crate::i18n::tr(
+                "settings.graphics_backend_restart_required",
+            ));
             return;
         }
 

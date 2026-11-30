@@ -307,6 +307,11 @@
                         setTimeout(() => {
                             window.location.reload();
                         }, 500);
+                        return;
+                    }
+                    if (settingKey === 'graphics_backend') {
+                        showToast(tr('settings.graphics_backend_restart_required', 'Graphics backend updated. Restart TakeWeb for changes to take effect.'));
+                        return;
                     }
                     if (settingKey === 'default_search_engine') {
                         const customRow = document.getElementById('row-custom-search-url');
