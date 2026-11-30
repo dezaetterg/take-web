@@ -335,8 +335,8 @@ pub fn should_reclaim_web_process_cache(
     if live_tabs == 0 {
         return wp_count > 1;
     }
-    let soft_rss_budget_mb = (total_ram_mb / 8).clamp(768, 2048);
-    wp_count > live_tabs.saturating_add(2) || wp_rss_mb >= soft_rss_budget_mb
+    let soft_rss_budget_mb = (total_ram_mb / 12).clamp(512, 1280);
+    wp_count > live_tabs.saturating_add(1) || wp_rss_mb >= soft_rss_budget_mb
 }
 
 /// Coalesces and offloads Linux glibc `malloc_trim(0)` off the GTK UI thread to return

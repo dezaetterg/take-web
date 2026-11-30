@@ -722,8 +722,8 @@ fn test_proc_parsers_and_memory_pressure_evaluation() {
         2,
     ));
 
-    // WebProcessCache reclaim triggers gently before full low-memory mode
-    assert!(!should_reclaim_web_process_cache(32768, 3, 500, 1));
-    assert!(should_reclaim_web_process_cache(32768, 4, 500, 1));
-    assert!(should_reclaim_web_process_cache(16384, 3, 2100, 1));
+    // WebProcessCache reclaim keeps 1 spare process for instant Back while capping excess/RSS
+    assert!(!should_reclaim_web_process_cache(32768, 2, 500, 1));
+    assert!(should_reclaim_web_process_cache(32768, 3, 500, 1));
+    assert!(should_reclaim_web_process_cache(16384, 2, 1300, 1));
 }

@@ -83,12 +83,17 @@ impl Inner {
     }
 
     fn schedule_webprocess_reclaim_inner(self: &Rc<Self>, post_close: bool) {
+        // Bounded debounce: if a reclaim timer is already armed for a navigation burst,
+        // let it fire on schedule instead of starving reclamation across redirect chains.
+        if !post_close && self.reclaim_source.borrow().is_some() {
+            return;
+        }
         if let Some(prev) = self.reclaim_source.borrow_mut().take() {
             prev.remove();
         }
-        let min_delay = std::time::Duration::from_millis(1500);
+        let min_delay = std::time::Duration::from_millis(800);
         let delay = if let Some(last) = self.last_webprocess_reclaim.get() {
-            let cooldown = std::time::Duration::from_secs(3);
+            let cooldown = std::time::Duration::from_millis(1500);
             cooldown.saturating_sub(last.elapsed()).max(min_delay)
         } else {
             min_delay
