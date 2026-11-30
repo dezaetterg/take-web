@@ -283,6 +283,7 @@ impl Inner {
                                             h,
                                             "URL Tracking Protection",
                                             is_priv,
+                                            Some(view.page_id()),
                                         );
                                         if !is_priv {
                                             this.refresh_privacy_pages();

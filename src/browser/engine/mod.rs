@@ -31,7 +31,7 @@ pub use fontconfig::*;
 #[allow(unused_imports)]
 pub use url_resolver::*;
 
-pub type TrackerCallback = Rc<dyn Fn(&str, &str, bool)>;
+pub type TrackerCallback = Rc<dyn Fn(&str, &str, bool, Option<u64>)>;
 pub type FingerprintCallback = Rc<dyn Fn(&str, u64, bool)>;
 pub type SettingsChangeCallback = Rc<dyn Fn(&str, &str)>;
 pub type TranslateIpcCallback = Rc<dyn Fn(&str)>;
@@ -824,6 +824,7 @@ impl BrowserEngine {
                     };
                     if !adblock_excepted {
                         let uri_str = req_uri;
+                        let page_id = view.page_id();
                         let cb_slot = tracker_cb_slot.clone();
                         let adblock_flag = adblock_enabled_ref.clone();
                         resource.connect_failed(move |_res, error| {
@@ -837,12 +838,12 @@ impl BrowserEngine {
                                     crate::privacy::tracker_stats::classify_tracker(&uri_str)
                                 {
                                     if let Some(cb) = cb_slot.borrow().as_ref() {
-                                        cb(&domain, &rule, is_ephemeral);
+                                        cb(&domain, &rule, is_ephemeral, Some(page_id));
                                     }
                                 } else if let Ok(parsed) = url::Url::parse(&uri_str) {
                                     if let Some(host) = parsed.host_str() {
                                         if let Some(cb) = cb_slot.borrow().as_ref() {
-                                            cb(host, "Content Filter", is_ephemeral);
+                                            cb(host, "Content Filter", is_ephemeral, Some(page_id));
                                         }
                                     }
                                 }

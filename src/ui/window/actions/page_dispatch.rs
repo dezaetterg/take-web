@@ -468,20 +468,61 @@ impl Inner {
         );
     }
 
-    pub(crate) fn record_tracker_blocked(&self, domain: &str, rule: &str, is_private: bool) {
-        if self.is_private_mode.get() == is_private {
-            if let Some(tab) = self.current_tab() {
-                let mut list = tab.blocked_trackers.borrow_mut();
-                if list.len() < 512
-                    && tab
-                        .blocked_tracker_set
-                        .borrow_mut()
-                        .insert(domain.to_string())
-                {
-                    list.push(domain.to_string());
-                }
+    fn resolve_tracker_tab_id(
+        tabs: impl IntoIterator<Item = (u64, Option<u64>, bool)>,
+        page_id: Option<u64>,
+        current_tab_id: Option<u64>,
+        window_private_mode: bool,
+        event_is_private: bool,
+    ) -> Option<u64> {
+        if let Some(pid) = page_id {
+            return tabs
+                .into_iter()
+                .find(|(_, tab_pid, tab_priv)| {
+                    *tab_pid == Some(pid) && *tab_priv == event_is_private
+                })
+                .map(|(tab_id, _, _)| tab_id);
+        }
+        if window_private_mode == event_is_private {
+            current_tab_id
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn record_tracker_blocked(
+        &self,
+        domain: &str,
+        rule: &str,
+        is_private: bool,
+        page_id: Option<u64>,
+    ) {
+        let current = self.current_tab();
+        let current_id = current.as_ref().map(|t| t.id);
+        let target_tab = {
+            let tabs = self.tabs.borrow();
+            let target_id = Self::resolve_tracker_tab_id(
+                tabs.iter()
+                    .map(|t| (t.id, t.view().map(|v| v.page_id()), t.is_private)),
+                page_id,
+                current_id,
+                self.is_private_mode.get(),
+                is_private,
+            );
+            target_id.and_then(|tid| tabs.iter().find(|t| t.id == tid).cloned())
+        };
+
+        if let Some(tab) = target_tab {
+            let mut list = tab.blocked_trackers.borrow_mut();
+            if list.len() < 512
+                && tab
+                    .blocked_tracker_set
+                    .borrow_mut()
+                    .insert(domain.to_string())
+            {
+                list.push(domain.to_string());
             }
-            if self.shield_popover.popover().is_visible() {
+            if current_id == Some(tab.id) && self.shield_popover.popover().is_visible() {
                 self.refresh_shield_popover();
             }
         }
@@ -806,5 +847,44 @@ impl Inner {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Inner;
+
+    #[test]
+    fn test_resolve_tracker_tab_id_attributes_by_page_id() {
+        let tabs = [
+            (10, Some(100), false),
+            (11, Some(101), false),
+            (12, Some(200), true),
+        ];
+
+        assert_eq!(
+            Inner::resolve_tracker_tab_id(tabs, Some(101), Some(10), false, false),
+            Some(11)
+        );
+        assert_eq!(
+            Inner::resolve_tracker_tab_id(tabs, Some(999), Some(10), false, false),
+            None
+        );
+        assert_eq!(
+            Inner::resolve_tracker_tab_id(tabs, Some(200), Some(10), false, false),
+            None
+        );
+        assert_eq!(
+            Inner::resolve_tracker_tab_id(tabs, Some(200), Some(10), false, true),
+            Some(12)
+        );
+        assert_eq!(
+            Inner::resolve_tracker_tab_id(tabs, None, Some(10), false, false),
+            Some(10)
+        );
+        assert_eq!(
+            Inner::resolve_tracker_tab_id(tabs, None, Some(10), false, true),
+            None
+        );
     }
 }

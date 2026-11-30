@@ -8,9 +8,9 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
     inner
         .engine
         .borrow()
-        .setup_tracker_block_listener(move |domain, rule, is_private| {
+        .setup_tracker_block_listener(move |domain, rule, is_private, page_id| {
             if let Some(this) = weak_tracker.upgrade() {
-                this.record_tracker_blocked(domain, rule, is_private);
+                this.record_tracker_blocked(domain, rule, is_private, page_id);
                 if !is_private {
                     this.privacy_stats_changed();
                 }

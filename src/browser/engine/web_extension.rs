@@ -202,7 +202,7 @@ pub(super) fn attach_web_extension(
         if let Ok(ev) = serde_json::from_str::<BlockedRequestEvent>(json) {
             let is_priv = ev.is_private || private_page_ids.borrow().contains(&ev.page_id);
             if let Some(ref cb) = *tracker_callback.borrow() {
-                cb(&ev.domain, &ev.rule, is_priv);
+                cb(&ev.domain, &ev.rule, is_priv, Some(ev.page_id));
             }
         }
         true

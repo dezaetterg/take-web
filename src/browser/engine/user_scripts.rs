@@ -319,7 +319,10 @@ impl BrowserEngine {
     }
 
     /// Registers the trackerBlocked message handler to observe and record blocked tracker attempts.
-    pub fn setup_tracker_block_listener<F: Fn(&str, &str, bool) + 'static>(&self, callback: F) {
+    pub fn setup_tracker_block_listener<F: Fn(&str, &str, bool, Option<u64>) + 'static>(
+        &self,
+        callback: F,
+    ) {
         let callback = Rc::new(callback);
         *self.tracker_callback.borrow_mut() = Some(callback.clone());
         for (ucm, is_private) in self.ucms_with_privacy() {
@@ -359,22 +362,24 @@ impl BrowserEngine {
                         if let Some((domain, classified_rule)) =
                             crate::privacy::tracker_stats::classify_tracker(url)
                         {
-                            cb(&domain, &classified_rule, is_private);
+                            cb(&domain, &classified_rule, is_private, None);
                         } else if let Ok(parsed_url) = url::Url::parse(url) {
                             if let Some(host) = parsed_url.host_str() {
-                                cb(host, rule, is_private);
+                                cb(host, rule, is_private, None);
                             }
                         } else if url.contains("gen_204") {
                             cb(
                                 "google.com/gen_204",
                                 "Google Telemetry (gen_204)",
                                 is_private,
+                                None,
                             );
                         } else if url.contains("client_204") {
                             cb(
                                 "google.com/client_204",
                                 "Google Telemetry (client_204)",
                                 is_private,
+                                None,
                             );
                         }
                     }
