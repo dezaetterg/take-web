@@ -238,10 +238,15 @@ impl PrivateSessionGuard {
         self.has_prompted_for_setup.set(prompted);
     }
 
-    pub fn set_password(&self, password: &str) {
+    pub fn clear_password(&self) {
         self.clear_secrets();
         self.failed_attempts.set(0);
         self.locked_until.set(None);
+        self.is_locked.set(false);
+    }
+
+    pub fn set_password(&self, password: &str) {
+        self.clear_password();
         let trimmed = password.trim();
         if trimmed.is_empty() {
             return;
@@ -252,7 +257,6 @@ impl PrivateSessionGuard {
 
         *self.salt.borrow_mut() = Some(salt);
         *self.password_hash.borrow_mut() = Some(hash);
-        self.is_locked.set(false);
     }
 
     pub fn check_password(&self, password: &str) -> bool {
@@ -288,10 +292,7 @@ impl PrivateSessionGuard {
     }
 
     pub fn reset(&self) {
-        self.clear_secrets();
-        self.failed_attempts.set(0);
-        self.locked_until.set(None);
-        self.is_locked.set(false);
+        self.clear_password();
         self.has_prompted_for_setup.set(false);
     }
 
@@ -482,6 +483,12 @@ mod tests {
         assert!(guard.check_password("secret123"));
         assert!(!guard.check_password("wrong_password"));
         assert!(!guard.check_password(""));
+
+        guard.set_has_prompted(true);
+        guard.clear_password();
+        assert!(!guard.has_password());
+        assert!(!guard.is_locked());
+        assert!(guard.has_prompted());
     }
 
     #[test]

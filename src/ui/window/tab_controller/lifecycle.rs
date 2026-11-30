@@ -202,7 +202,7 @@ impl Inner {
                     this_set.do_enter_private_browsing();
                 },
                 move || {
-                    this_skip.session_guard.set_password("");
+                    this_skip.session_guard.clear_password();
                     this_skip.session_guard.set_has_prompted(true);
                     this_skip.do_enter_private_browsing();
                 },
