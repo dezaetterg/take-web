@@ -769,11 +769,6 @@
         clearHistoryBtn.addEventListener('click', () => {
             if (confirm(tr('settings.confirm_clear_history', 'Are you sure you want to delete all browsing history?'))) {
                 notifySettingChanged('clear_history', 'true');
-                try {
-                    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.clearHistory) {
-                        window.webkit.messageHandlers.clearHistory.postMessage({});
-                    }
-                } catch (_) { }
                 showToast(tr('settings.toast_history_cleared', 'Browsing history cleared'));
             }
         });
