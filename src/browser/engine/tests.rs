@@ -378,4 +378,17 @@ fn test_engine_webkit_profiles_and_sessions() {
     assert!(!batched.is_https_only());
     assert!(batched.is_adblock_disabled_for_url("https://sub.example.com/"));
     assert!(batched.is_fingerprint_disabled_for_url("https://sub.example.com/"));
+    assert_eq!(
+        batched.resolve_url_for("http://example.com/path?utm_source=x"),
+        "http://example.com/path"
+    );
+    assert_eq!(
+        batched.resolve_url_with_engine_for("http://example.com/login", "duckduckgo"),
+        "http://example.com/login"
+    );
+    batched.set_https_only(true);
+    assert_eq!(
+        batched.resolve_url_for("http://example.com/path?utm_source=x"),
+        "https://example.com/path"
+    );
 }

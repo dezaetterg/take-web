@@ -861,7 +861,7 @@ impl BrowserTab {
         }
     }
 
-    pub fn load_url(&self, target_url: &str) {
+    pub fn load_url(&self, target_url: &str, https_only: bool) {
         *self.requested_url.borrow_mut() = target_url.to_string();
 
         // Internal pages are served by the in-memory `take://` scheme handler.
@@ -900,9 +900,12 @@ impl BrowserTab {
                     view.load_uri(&url);
                 }
                 None => {
-                    let effective_url =
+                    let effective_url = if https_only {
                         crate::browser::NetworkManager::enforce_https_upgrade(target_url)
-                            .unwrap_or_else(|| target_url.to_string());
+                            .unwrap_or_else(|| target_url.to_string())
+                    } else {
+                        target_url.to_string()
+                    };
                     view.load_uri(&effective_url);
                 }
             }

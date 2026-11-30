@@ -1,11 +1,17 @@
 use crate::browser::network::NetworkManager;
 use crate::browser::scheme_handler;
 
+#[cfg(test)]
 pub fn resolve_url(input: &str) -> String {
     resolve_url_with_engine(input, "duckduckgo")
 }
 
+#[cfg(test)]
 pub fn resolve_url_with_engine(input: &str, engine: &str) -> String {
+    resolve_url_with_options(input, engine, true)
+}
+
+pub fn resolve_url_with_options(input: &str, engine: &str, https_only: bool) -> String {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return "take://start".to_string();
@@ -40,8 +46,8 @@ pub fn resolve_url_with_engine(input: &str, engine: &str) -> String {
             .get(..7)
             .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
     {
-        let candidate = if let Some(upgraded) = NetworkManager::enforce_https_upgrade(trimmed) {
-            upgraded
+        let candidate = if https_only {
+            NetworkManager::enforce_https_upgrade(trimmed).unwrap_or_else(|| trimmed.to_string())
         } else {
             trimmed.to_string()
         };

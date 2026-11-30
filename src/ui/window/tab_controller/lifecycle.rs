@@ -574,7 +574,8 @@ impl Inner {
             }
         }
         if new_view.uri().is_none() && !url.is_empty() && url != "about:blank" {
-            tab.load_url(&url);
+            let https_only = self.engine.borrow().is_https_only();
+            tab.load_url(&url, https_only);
         }
         new_view.set_visible(true);
         new_view.queue_draw();

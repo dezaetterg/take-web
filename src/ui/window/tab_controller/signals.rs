@@ -380,16 +380,18 @@ impl Inner {
                                 target_url
                             );
                         }
-                        if let Some(this) = weak_crash.upgrade() {
-                            this.engine
-                                .borrow()
-                                .apply_settings_for_uri(view, &target_url);
-                        }
+                        let https_only = if let Some(this) = weak_crash.upgrade() {
+                            let engine = this.engine.borrow();
+                            engine.apply_settings_for_uri(view, &target_url);
+                            engine.is_https_only()
+                        } else {
+                            true
+                        };
                         let tab_reload = Rc::clone(&tab_crash);
                         glib::timeout_add_local_once(
                             std::time::Duration::from_millis(30),
                             move || {
-                                tab_reload.load_url(&target_url);
+                                tab_reload.load_url(&target_url, https_only);
                             },
                         );
                         return;

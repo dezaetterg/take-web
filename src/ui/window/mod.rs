@@ -817,17 +817,17 @@ impl BrowserWindow {
                 let private_urls: Vec<String> = if !start_urls.is_empty() {
                     start_urls
                         .iter()
-                        .map(|u| BrowserEngine::resolve_url(u))
+                        .map(|u| inner.engine.borrow().resolve_url_for(u))
                         .collect()
                 } else if let Some(ref url) = test_url {
-                    vec![BrowserEngine::resolve_url(url)]
+                    vec![inner.engine.borrow().resolve_url_for(url)]
                 } else {
                     Vec::new()
                 };
                 inner.enter_private_browsing_with_urls(private_urls);
             } else {
                 let initial_url = match (target.as_deref(), is_test_suite) {
-                    (Some(url), _) => BrowserEngine::resolve_url(url),
+                    (Some(url), _) => inner.engine.borrow().resolve_url_for(url),
                     (None, true) => "take://test-suite".to_string(),
                     (None, false) => match startup_action.as_str() {
                         "blank" => "about:blank".to_string(),
@@ -838,7 +838,7 @@ impl BrowserWindow {
 
                 if start_urls.len() > 1 {
                     for extra_url in &start_urls[1..] {
-                        let resolved = BrowserEngine::resolve_url(extra_url);
+                        let resolved = inner.engine.borrow().resolve_url_for(extra_url);
                         inner.open_tab(&resolved, None, false);
                     }
                 }
@@ -981,7 +981,7 @@ impl BrowserWindow {
     }
 
     pub fn open_tab(&self, url: &str, switch_to: bool) {
-        let resolved = BrowserEngine::resolve_url(url);
+        let resolved = self.inner.engine.borrow().resolve_url_for(url);
         self.inner.open_tab(&resolved, None, switch_to);
     }
 
@@ -990,7 +990,10 @@ impl BrowserWindow {
     }
 
     pub fn open_private_tabs(&self, urls: &[String]) {
-        let resolved: Vec<String> = urls.iter().map(|u| BrowserEngine::resolve_url(u)).collect();
+        let resolved: Vec<String> = {
+            let engine = self.inner.engine.borrow();
+            urls.iter().map(|u| engine.resolve_url_for(u)).collect()
+        };
         self.inner.enter_private_browsing_with_urls(resolved);
     }
 }

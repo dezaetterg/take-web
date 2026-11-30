@@ -354,13 +354,19 @@ impl Inner {
         let text = self.header.address_entry.text().to_string();
         let trimmed = text.trim();
         if !trimmed.is_empty() {
-            let target = crate::browser::BrowserEngine::resolve_url_with_engine(trimmed, engine);
+            let (target, https_only) = {
+                let engine_ref = self.engine.borrow();
+                (
+                    engine_ref.resolve_url_with_engine_for(trimmed, engine),
+                    engine_ref.is_https_only(),
+                )
+            };
             if let Some(tab) = self.current_tab() {
                 if let Some(view) = tab.view() {
                     self.engine.borrow().apply_settings_for_uri(&view, &target);
                 }
                 self.sync_letterboxing_for_tab(&tab, Some(&target));
-                tab.load_url(&target);
+                tab.load_url(&target, https_only);
                 if let Some(view) = tab.view() {
                     view.grab_focus();
                 }
@@ -407,7 +413,13 @@ impl Inner {
         } else {
             self.current_search_engine()
         };
-        let target = BrowserEngine::resolve_url_with_engine(&entry.text(), &engine);
+        let (target, https_only) = {
+            let engine_ref = self.engine.borrow();
+            (
+                engine_ref.resolve_url_with_engine_for(&entry.text(), &engine),
+                engine_ref.is_https_only(),
+            )
+        };
         if self.split.active.get() && self.split.focused.get() {
             if let Some(ref view) = *self.split.web_view.borrow() {
                 self.navigate_split_view(view, &target);
@@ -420,7 +432,7 @@ impl Inner {
                 self.engine.borrow().apply_settings_for_uri(&view, &target);
             }
             self.sync_letterboxing_for_tab(&tab, Some(&target));
-            tab.load_url(&target);
+            tab.load_url(&target, https_only);
             if let Some(view) = tab.view() {
                 view.grab_focus();
             }
@@ -458,11 +470,15 @@ impl Inner {
         }
         match self.current_tab() {
             Some(tab) => {
-                if let Some(view) = tab.view() {
-                    self.engine.borrow().apply_settings_for_uri(&view, url);
-                }
+                let https_only = {
+                    let engine_ref = self.engine.borrow();
+                    if let Some(view) = tab.view() {
+                        engine_ref.apply_settings_for_uri(&view, url);
+                    }
+                    engine_ref.is_https_only()
+                };
                 self.sync_letterboxing_for_tab(&tab, Some(url));
-                tab.load_url(url);
+                tab.load_url(url, https_only);
             }
             None => {
                 self.open_tab(url, None, true);

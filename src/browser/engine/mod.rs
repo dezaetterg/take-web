@@ -864,12 +864,22 @@ impl BrowserEngine {
         *self.profile.borrow()
     }
 
+    #[cfg(test)]
     pub fn resolve_url(input: &str) -> String {
         url_resolver::resolve_url(input)
     }
 
+    #[cfg(test)]
     pub fn resolve_url_with_engine(input: &str, engine: &str) -> String {
         url_resolver::resolve_url_with_engine(input, engine)
+    }
+
+    pub fn resolve_url_for(&self, input: &str) -> String {
+        url_resolver::resolve_url_with_options(input, "duckduckgo", self.is_https_only())
+    }
+
+    pub fn resolve_url_with_engine_for(&self, input: &str, engine: &str) -> String {
+        url_resolver::resolve_url_with_options(input, engine, self.is_https_only())
     }
 
     pub fn logical_url(uri: &str) -> String {

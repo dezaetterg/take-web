@@ -8,9 +8,18 @@ use crate::ui::tab::BrowserTab;
 
 impl Inner {
     pub(crate) fn navigate_split_view(&self, view: &webkit6::WebView, url: &str) {
-        *self.split.requested_url.borrow_mut() = url.to_string();
-        self.engine.borrow().apply_settings_for_uri(view, url);
-        view.load_uri(url);
+        let effective_url = {
+            let engine = self.engine.borrow();
+            engine.apply_settings_for_uri(view, url);
+            if engine.is_https_only() {
+                crate::browser::NetworkManager::enforce_https_upgrade(url)
+                    .unwrap_or_else(|| url.to_string())
+            } else {
+                url.to_string()
+            }
+        };
+        *self.split.requested_url.borrow_mut() = effective_url.clone();
+        view.load_uri(&effective_url);
     }
     pub(crate) fn set_split_pane_focused(&self, right_focused: bool) {
         self.split.focused.set(right_focused);
@@ -331,9 +340,11 @@ impl Inner {
                     }
                 }
                 if let Some(this) = weak_self.upgrade() {
-                    let engine = this.current_search_engine();
-                    let target =
-                        crate::browser::BrowserEngine::resolve_url_with_engine(&text, &engine);
+                    let search_engine = this.current_search_engine();
+                    let target = this
+                        .engine
+                        .borrow()
+                        .resolve_url_with_engine_for(&text, &search_engine);
                     this.navigate_split_view(&view_clone, &target);
                     stack_clone.set_visible_child_name("webview");
                     sw_btn_clone.set_visible(true);

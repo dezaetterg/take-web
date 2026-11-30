@@ -54,14 +54,18 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
                         log::info!("Reloading crashed private tab #{}", tab.id);
                     }
                     if let Some(view) = tab.view() {
-                        this.engine.borrow().apply_settings_for_uri(&view, &logical);
+                        let https_only = {
+                            let engine = this.engine.borrow();
+                            engine.apply_settings_for_uri(&view, &logical);
+                            engine.is_https_only()
+                        };
                         if view
                             .uri()
                             .as_deref()
                             .is_none_or(|u| u.is_empty() || u == "about:blank")
                             && !logical.is_empty()
                         {
-                            tab.load_url(&logical);
+                            tab.load_url(&logical, https_only);
                         } else {
                             view.reload();
                         }

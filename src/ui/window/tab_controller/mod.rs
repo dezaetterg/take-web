@@ -7,7 +7,6 @@ use libadwaita as adw;
 use webkit6::prelude::*;
 
 use super::{tab_menu, BrowserWindow, Inner, START_URL};
-use crate::browser::BrowserEngine;
 use crate::ui::sidebar::{GroupEntry, TabEntry};
 use crate::ui::tab::BrowserTab;
 use crate::ui::window::session::{ClosedTab, MAX_CLOSED_TABS};
@@ -57,11 +56,15 @@ impl Inner {
         });
         self.is_creating_tab.set(false);
         self.register_tab(&tab);
-        if let Some(view) = tab.view() {
-            self.engine.borrow().apply_settings_for_uri(&view, url);
-        }
+        let https_only = {
+            let engine = self.engine.borrow();
+            if let Some(view) = tab.view() {
+                engine.apply_settings_for_uri(&view, url);
+            }
+            engine.is_https_only()
+        };
         self.sync_letterboxing_for_tab(&tab, Some(url));
-        tab.load_url(url);
+        tab.load_url(url, https_only);
         target_view.set_selected_page(&tab.page);
         self.enforce_max_live_tabs();
         tab
@@ -71,7 +74,7 @@ impl Inner {
         if let Ok(Some(custom)) = self.db.get_setting("custom_start_page_url") {
             let trimmed = custom.trim();
             if !trimmed.is_empty() && trimmed != "take://start" {
-                return BrowserEngine::resolve_url(trimmed);
+                return self.engine.borrow().resolve_url_for(trimmed);
             }
         }
         START_URL.to_string()
@@ -184,7 +187,7 @@ impl Inner {
                 return;
             } else {
                 if let Some(tab) = self.tab_for_page(page) {
-                    tab.load_url(START_URL);
+                    tab.load_url(START_URL, false);
                     self.header.focus_address();
                 }
                 self.normal_tab_view.close_page_finish(page, false);
