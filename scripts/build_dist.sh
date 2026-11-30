@@ -235,6 +235,12 @@ mkdir -p %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 install -m 755 bin/takeweb %{buildroot}%{_bindir}/takeweb
 install -m 755 bin/extensions/libtakeweb_web_extension.so %{buildroot}/usr/lib/takeweb/extensions/libtakeweb_web_extension.so
 install -m 644 share/applications/takeweb.desktop %{buildroot}%{_datadir}/applications/io.github.dezaetterg.TakeWeb.desktop
+for size in 16 22 24 32 48 64 96 128 256 512; do
+    if [ -f "share/icons/hicolor/\${size}x\${size}/apps/takeweb.png" ]; then
+        mkdir -p "%{buildroot}%{_datadir}/icons/hicolor/\${size}x\${size}/apps"
+        install -m 644 "share/icons/hicolor/\${size}x\${size}/apps/takeweb.png" "%{buildroot}%{_datadir}/icons/hicolor/\${size}x\${size}/apps/takeweb.png"
+    fi
+done
 install -m 644 share/icons/hicolor/scalable/apps/takeweb.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/takeweb.svg
 
 %files
