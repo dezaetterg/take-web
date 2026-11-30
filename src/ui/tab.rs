@@ -487,8 +487,8 @@ impl BrowserTab {
                         .uri()
                         .as_deref()
                         .is_some_and(|u| u.starts_with("take:") || u.starts_with("about:"));
+                    let is_dark = libadwaita::StyleManager::default().is_dark();
                     if err_state_load.get() || is_internal {
-                        let is_dark = libadwaita::StyleManager::default().is_dark();
                         let theme_str = if is_dark { "dark" } else { "light" };
                         let internal_guard = "document.documentElement && (location.protocol === 'take:' || location.protocol === 'about:' || document.documentElement.hasAttribute('data-take-error'))";
                         let js = if is_private {
@@ -498,6 +498,17 @@ impl BrowserTab {
                         };
                         view.evaluate_javascript(
                             &js,
+                            None,
+                            None,
+                            None::<&gtk4::gio::Cancellable>,
+                            |_| {},
+                        );
+                    } else if is_dark {
+                        // Ensure WebKitGTK synthetic wrappers for raw text/plain & JSON stay legible
+                        // on the dark WebView surface without altering HTML sites.
+                        let raw_js = "(() => { const ct = (document.contentType || '').toLowerCase(); if (ct !== 'text/plain' && ct !== 'application/json' && !ct.endsWith('+json')) return; if (document.styleSheets && document.styleSheets.length > 0) return; document.documentElement.style.colorScheme = 'dark'; document.documentElement.style.color = '#e6edf3'; if (document.body) { document.body.style.color = '#e6edf3'; } })();";
+                        view.evaluate_javascript(
+                            raw_js,
                             None,
                             None,
                             None::<&gtk4::gio::Cancellable>,
@@ -680,6 +691,16 @@ impl BrowserTab {
             .unwrap_or(false)
     }
 
+    fn resolve_web_title(title: Option<&str>, uri: Option<&str>) -> Option<String> {
+        title
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .or_else(|| {
+                uri.map(Self::display_title_for_url)
+                    .filter(|t| !t.is_empty())
+            })
+    }
+
     fn sync_title(page: &adw::TabPage, view: &WebView) {
         if Self::is_start_page(view) {
             page.set_title(crate::i18n::tr("tab.startpage_title"));
@@ -696,10 +717,10 @@ impl BrowserTab {
         if view.uri().as_deref() == Some("about:blank") {
             return;
         }
-        if let Some(title) = view.title() {
-            if !title.is_empty() {
-                page.set_title(&title);
-            }
+        let title_str = view.title().map(|t| t.to_string());
+        let uri_str = view.uri().map(|u| u.to_string());
+        if let Some(title) = Self::resolve_web_title(title_str.as_deref(), uri_str.as_deref()) {
+            page.set_title(&title);
         }
     }
 
@@ -910,6 +931,18 @@ mod tests {
         assert_eq!(
             BrowserTab::display_title_for_url("http://example.org:8080/path"),
             "example.org"
+        );
+        assert_eq!(
+            BrowserTab::resolve_web_title(Some(""), Some("https://httpbin.org/headers")).as_deref(),
+            Some("httpbin.org")
+        );
+        assert_eq!(
+            BrowserTab::resolve_web_title(
+                Some("  Example Title  "),
+                Some("https://httpbin.org/headers")
+            )
+            .as_deref(),
+            Some("Example Title")
         );
     }
 
