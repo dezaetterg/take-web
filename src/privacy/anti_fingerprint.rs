@@ -567,4 +567,24 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT
             .contains("cur.location && hostMatchesDomainList(cur.location.hostname, list)"));
     }
+
+    #[test]
+    fn test_known_tracker_domains_parity_with_privacy_crate() {
+        let (_, after_decl) = ANTI_FINGERPRINT_SCRIPT
+            .split_once("const KNOWN_TRACKER_DOMAINS = [")
+            .expect("KNOWN_TRACKER_DOMAINS present");
+        let (array_body, _) = after_decl
+            .split_once("];")
+            .expect("KNOWN_TRACKER_DOMAINS closing bracket");
+        let js_domains: std::collections::BTreeSet<&str> = array_body
+            .split('\'')
+            .enumerate()
+            .filter_map(|(idx, part)| (idx % 2 == 1).then_some(part))
+            .collect();
+        let crate_domains: std::collections::BTreeSet<&str> =
+            takeweb_privacy::tracker_classify::known_tracker_domains()
+                .into_iter()
+                .collect();
+        assert_eq!(js_domains, crate_domains);
+    }
 }

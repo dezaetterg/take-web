@@ -870,4 +870,53 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn private_exceptions_remain_isolated_and_headers_stay_hardened() {
+        let mut cfg = cfg_with_exception("normal-only.example");
+        cfg.private_fp_disabled_domains = vec!["private-only.example".to_string()];
+
+        // Normal view does not inherit private-only exceptions
+        assert_eq!(
+            evaluate_fp_header_exceptions(
+                &cfg,
+                false,
+                false,
+                "https://private-only.example/app",
+                "",
+                None,
+            ),
+            (false, false)
+        );
+        // Private view honors private-only exception on top-level navigation
+        assert_eq!(
+            evaluate_fp_header_exceptions(
+                &cfg,
+                true,
+                false,
+                "https://private-only.example/app",
+                "",
+                None,
+            ),
+            (true, true)
+        );
+        // Wire Accept-Encoding never advertises zstd and Strict trims cross-origin referer
+        assert!(!HARDENED_ACCEPT_ENCODING.contains("zstd"));
+        assert_eq!(
+            compute_referer_action(
+                "https://origin.example/secret/path?token=1",
+                "https://third.example/sub",
+                RefererPolicy::StripCrossOrigin,
+            ),
+            RefererAction::Remove
+        );
+        assert_eq!(
+            compute_referer_action(
+                "https://origin.example/secret/path?token=1",
+                "https://third.example/sub",
+                RefererPolicy::StrictOriginWhenCrossOrigin,
+            ),
+            RefererAction::Replace("https://origin.example/".to_string())
+        );
+    }
 }

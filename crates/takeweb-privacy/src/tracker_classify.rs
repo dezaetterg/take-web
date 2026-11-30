@@ -2,6 +2,152 @@
 
 const MAX_CLASSIFY_URL_BYTES: usize = 16 * 1024;
 
+/// Canonical domain-group rules shared between classification and JS tracker reporting.
+pub const TRACKER_DOMAIN_GROUPS: &[(&[&str], &str, &str)] = &[
+    (
+        &["google-analytics.com", "googletagmanager.com"],
+        "google-analytics.com",
+        "Google Analytics",
+    ),
+    (
+        &[
+            "doubleclick.net",
+            "googleadservices.com",
+            "googlesyndication.com",
+            "googletagservices.com",
+            "2mdn.net",
+            "admob.com",
+        ],
+        "doubleclick.net",
+        "Google Advertising",
+    ),
+    (
+        &["facebook.net", "connect.facebook.net", "pixel.facebook.com"],
+        "facebook.net",
+        "Meta Pixel & Social",
+    ),
+    (
+        &[
+            "mc.yandex.ru",
+            "mc.yandex.com",
+            "an.yandex.ru",
+            "awaps.yandex.net",
+        ],
+        "mc.yandex.ru",
+        "Yandex Metrika",
+    ),
+    (
+        &["hotjar.com", "hotjar.io"],
+        "hotjar.com",
+        "Hotjar Behavioral",
+    ),
+    (
+        &[
+            "fullstory.com",
+            "logrocket.io",
+            "logrocket.com",
+            "mouseflow.com",
+            "crazyegg.com",
+            "smartlook.com",
+        ],
+        "fullstory.com",
+        "Session Replay Telemetry",
+    ),
+    (&["clarity.ms"], "clarity.ms", "Microsoft Clarity"),
+    (
+        &["criteo.com", "criteo.net"],
+        "criteo.com",
+        "Criteo Retargeting",
+    ),
+    (
+        &["scorecardresearch.com", "comscore.com"],
+        "scorecardresearch.com",
+        "ScorecardResearch",
+    ),
+    (
+        &[
+            "adnxs.com",
+            "appnexus.com",
+            "rubiconproject.com",
+            "pubmatic.com",
+            "openx.net",
+            "casalemedia.com",
+            "smartadserver.com",
+            "adform.net",
+            "teads.tv",
+            "3lift.com",
+            "sharethrough.com",
+        ],
+        "adnxs.com",
+        "Programmatic Ad Exchange",
+    ),
+    (&["taboola.com"], "taboola.com", "Taboola Recommendations"),
+    (
+        &["outbrain.com"],
+        "outbrain.com",
+        "Outbrain Recommendations",
+    ),
+    (
+        &["amazon-adsystem.com"],
+        "amazon-adsystem.com",
+        "Amazon AdSystem",
+    ),
+    (&["adroll.com"], "adroll.com", "AdRoll Retargeting"),
+    (&["quantserve.com"], "quantserve.com", "Quantcast Analytics"),
+    (
+        &["segment.io", "segment.com"],
+        "segment.io",
+        "Segment Telemetry",
+    ),
+    (
+        &[
+            "mixpanel.com",
+            "amplitude.com",
+            "posthog.com",
+            "heapanalytics.com",
+            "braze.com",
+            "appsflyer.com",
+            "adjust.com",
+            "branch.io",
+            "chartbeat.com",
+            "chartbeat.net",
+            "parsely.com",
+            "optimizely.com",
+            "abtasty.com",
+        ],
+        "mixpanel.com",
+        "Product & Attribution Telemetry",
+    ),
+    (
+        &["analytics.twitter.com", "ads-twitter.com"],
+        "analytics.twitter.com",
+        "Twitter Conversion",
+    ),
+    (&["top-fwz1.mail.ru"], "mail.ru", "Mail.ru Analytics"),
+    (&["analytics.tiktok.com"], "tiktok.com", "TikTok Pixel"),
+    (&["bat.bing.com"], "bing.com", "Microsoft Bing Ads"),
+    (
+        &[
+            "newrelic.com",
+            "nr-data.net",
+            "bugsnag.com",
+            "browser-intake-datadoghq.com",
+        ],
+        "newrelic.com",
+        "New Relic & APM Telemetry",
+    ),
+    (&["sentry.io"], "sentry.io", "Sentry Telemetry"),
+];
+
+/// Returns all individual domain patterns covered by `TRACKER_DOMAIN_GROUPS`.
+pub fn known_tracker_domains() -> Vec<&'static str> {
+    let mut domains = vec!["ogads-pa.clients6.google.com"];
+    for (patterns, _, _) in TRACKER_DOMAIN_GROUPS {
+        domains.extend_from_slice(patterns);
+    }
+    domains
+}
+
 /// Classifies a resource URL against known tracker patterns and returns `(domain, rule_description)`.
 pub fn classify_tracker(url_str: &str) -> Option<(String, String)> {
     let trimmed = url_str.trim();
@@ -88,143 +234,7 @@ pub fn classify_tracker(url_str: &str) -> Option<(String, String)> {
         ));
     }
 
-    let trackers: &[(&[&str], &str, &str)] = &[
-        (
-            &["google-analytics.com", "googletagmanager.com"],
-            "google-analytics.com",
-            "Google Analytics",
-        ),
-        (
-            &[
-                "doubleclick.net",
-                "googleadservices.com",
-                "googlesyndication.com",
-                "googletagservices.com",
-                "2mdn.net",
-                "admob.com",
-            ],
-            "doubleclick.net",
-            "Google Advertising",
-        ),
-        (
-            &["facebook.net", "connect.facebook.net", "pixel.facebook.com"],
-            "facebook.net",
-            "Meta Pixel & Social",
-        ),
-        (
-            &[
-                "mc.yandex.ru",
-                "mc.yandex.com",
-                "an.yandex.ru",
-                "awaps.yandex.net",
-            ],
-            "mc.yandex.ru",
-            "Yandex Metrika",
-        ),
-        (
-            &["hotjar.com", "hotjar.io"],
-            "hotjar.com",
-            "Hotjar Behavioral",
-        ),
-        (
-            &[
-                "fullstory.com",
-                "logrocket.io",
-                "logrocket.com",
-                "mouseflow.com",
-                "crazyegg.com",
-                "smartlook.com",
-            ],
-            "fullstory.com",
-            "Session Replay Telemetry",
-        ),
-        (&["clarity.ms"], "clarity.ms", "Microsoft Clarity"),
-        (
-            &["criteo.com", "criteo.net"],
-            "criteo.com",
-            "Criteo Retargeting",
-        ),
-        (
-            &["scorecardresearch.com", "comscore.com"],
-            "scorecardresearch.com",
-            "ScorecardResearch",
-        ),
-        (
-            &[
-                "adnxs.com",
-                "appnexus.com",
-                "rubiconproject.com",
-                "pubmatic.com",
-                "openx.net",
-                "casalemedia.com",
-                "smartadserver.com",
-                "adform.net",
-                "teads.tv",
-                "3lift.com",
-                "sharethrough.com",
-            ],
-            "adnxs.com",
-            "Programmatic Ad Exchange",
-        ),
-        (&["taboola.com"], "taboola.com", "Taboola Recommendations"),
-        (
-            &["outbrain.com"],
-            "outbrain.com",
-            "Outbrain Recommendations",
-        ),
-        (
-            &["amazon-adsystem.com"],
-            "amazon-adsystem.com",
-            "Amazon AdSystem",
-        ),
-        (&["adroll.com"], "adroll.com", "AdRoll Retargeting"),
-        (&["quantserve.com"], "quantserve.com", "Quantcast Analytics"),
-        (
-            &["segment.io", "segment.com"],
-            "segment.io",
-            "Segment Telemetry",
-        ),
-        (
-            &[
-                "mixpanel.com",
-                "amplitude.com",
-                "posthog.com",
-                "heapanalytics.com",
-                "braze.com",
-                "appsflyer.com",
-                "adjust.com",
-                "branch.io",
-                "chartbeat.com",
-                "chartbeat.net",
-                "parsely.com",
-                "optimizely.com",
-                "abtasty.com",
-            ],
-            "mixpanel.com",
-            "Product & Attribution Telemetry",
-        ),
-        (
-            &["analytics.twitter.com", "ads-twitter.com"],
-            "analytics.twitter.com",
-            "Twitter Conversion",
-        ),
-        (&["top-fwz1.mail.ru"], "mail.ru", "Mail.ru Analytics"),
-        (&["analytics.tiktok.com"], "tiktok.com", "TikTok Pixel"),
-        (&["bat.bing.com"], "bing.com", "Microsoft Bing Ads"),
-        (
-            &[
-                "newrelic.com",
-                "nr-data.net",
-                "bugsnag.com",
-                "browser-intake-datadoghq.com",
-            ],
-            "newrelic.com",
-            "New Relic & APM Telemetry",
-        ),
-        (&["sentry.io"], "sentry.io", "Sentry Telemetry"),
-    ];
-
-    for (patterns, domain, rule) in trackers {
+    for (patterns, domain, rule) in TRACKER_DOMAIN_GROUPS {
         for pattern in *patterns {
             if host == *pattern
                 || (host.len() > pattern.len()
