@@ -256,7 +256,7 @@ impl BrowserEngine {
                         return true;
                     }
 
-                    let guard = engine_slot.read().unwrap();
+                    let guard = engine_slot.read().unwrap_or_else(|e| e.into_inner());
                     let Some(eng) = guard.as_ref() else {
                         let jsc_val = webkit6::javascriptcore::Value::new_string(&ctx, Some("{}"));
                         reply.return_value(&jsc_val);

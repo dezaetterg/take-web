@@ -773,7 +773,7 @@ impl BrowserEngine {
                     return;
                 }
                 let script = {
-                    let guard = adblock_engine_ref.read().unwrap();
+                    let guard = adblock_engine_ref.read().unwrap_or_else(|e| e.into_inner());
                     guard
                         .as_ref()
                         .map(|eng| eng.scriptlet_for_url(&uri))

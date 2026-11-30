@@ -149,7 +149,10 @@ impl BrowserEngine {
 
         let enabled_lists = self.enabled_filter_lists.borrow().clone();
         if !self.adblock_enabled.get() || enabled_lists.is_empty() {
-            *self.adblock_engine.write().unwrap() = None;
+            *self
+                .adblock_engine
+                .write()
+                .unwrap_or_else(|e| e.into_inner()) = None;
             *self.adblock_dat_path.borrow_mut() = None;
             self.adblock_rule_count.set(0);
             self.adblock_dat_version
@@ -189,7 +192,9 @@ impl BrowserEngine {
         glib::spawn_future_local(async move {
             if let Ok(Ok((eng, network_dat_path, rule_count))) = rx.await {
                 if gen_slot.get() == gen {
-                    *ctx.adblock_engine.write().unwrap() = Some(eng);
+                    *ctx.adblock_engine
+                        .write()
+                        .unwrap_or_else(|e| e.into_inner()) = Some(eng);
                     *ctx.adblock_dat_path.borrow_mut() =
                         Some(network_dat_path.to_string_lossy().into_owned());
                     ctx.adblock_rule_count.set(rule_count);
