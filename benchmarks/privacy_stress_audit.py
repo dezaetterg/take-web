@@ -345,17 +345,39 @@ async function runAllStressTests() {
         document.body.appendChild(srcdocIfr);
         const sw = srcdocIfr.contentWindow;
         const srcdocCores = sw.navigator.hardwareConcurrency;
+        const srcdocPluginsLen = sw.navigator.plugins.length;
         const srcdocTz = sw.Intl.DateTimeFormat().resolvedOptions().timeZone;
         const expectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
         const srcdocNative = sw.Function.prototype.toString.call(sw.Date.parse).includes('[native code]');
+
+        let itemBrandThrows = false;
+        try { PluginArray.prototype.item.call({}, 0); } catch (e) { itemBrandThrows = e instanceof TypeError; }
+        let navBrandThrows = false;
+        try { Object.getOwnPropertyDescriptor(Navigator.prototype, 'plugins').get.call({}); } catch (e) { navBrandThrows = e instanceof TypeError; }
+        const np = navigator.plugins;
+        const pluginsOk = (
+            np === navigator.plugins &&
+            np instanceof PluginArray &&
+            Object.prototype.toString.call(np) === '[object PluginArray]' &&
+            np.length >= 1 &&
+            Array.from(np).length === np.length &&
+            PluginArray.prototype.item.call(np, 0) === np[0] &&
+            PluginArray.prototype.namedItem.call(np, np[0].name) === np[0] &&
+            Function.prototype.toString.call(Object.getOwnPropertyDescriptor(Navigator.prototype, 'plugins').get).includes('[native code]') &&
+            srcdocPluginsLen === np.length &&
+            itemBrandThrows &&
+            navBrandThrows
+        );
 
         results.cross_realm_decompilation = {
             canvas_toDataURL_source_snippet: canvasSource.slice(0, 70).replace(/\\s+/g, ' '),
             perf_now_source_snippet: perfSource.slice(0, 70).replace(/\\s+/g, ' '),
             srcdoc_cores_match: srcdocCores === navigator.hardwareConcurrency,
+            srcdoc_plugins_match: srcdocPluginsLen === np.length,
+            plugins_webidl_ok: pluginsOk,
             srcdoc_tz_match: srcdocTz === expectedTz,
             srcdoc_native_toString: srcdocNative,
-            vulnerable: leaksCode || srcdocCores !== navigator.hardwareConcurrency || srcdocTz !== expectedTz || !srcdocNative
+            vulnerable: leaksCode || srcdocCores !== navigator.hardwareConcurrency || !pluginsOk || srcdocTz !== expectedTz || !srcdocNative
         };
         document.body.removeChild(ifr);
         document.body.removeChild(srcdocIfr);
