@@ -49,6 +49,7 @@
     "save": "Save",
     "delete": "Delete",
     "bookmark_saved": "Bookmark saved",
+    "bookmark_added": "Added to favorites",
     "bookmark_save_failed": "Failed to save bookmark",
     "cannot_add_reading_list": "This page cannot be added to reading list",
     "added_to_reading_list": "Added to reading list",

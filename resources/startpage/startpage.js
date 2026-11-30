@@ -491,8 +491,8 @@ function renderFavorites(favorites) {
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'favorite-delete-btn';
-        delBtn.title = tr('bookmarks.delete', 'Удалить');
-        delBtn.setAttribute('aria-label', tr('bookmarks.delete', 'Удалить'));
+        delBtn.title = tr('sidebar.remove_bookmark', 'Remove bookmark');
+        delBtn.setAttribute('aria-label', tr('sidebar.remove_bookmark', 'Remove bookmark'));
         delBtn.innerHTML = `
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
                 <line x1="18" y1="6" x2="6" y2="18"></line>

@@ -49,6 +49,7 @@
     "save": "Сохранить",
     "delete": "Удалить",
     "bookmark_saved": "Закладка сохранена",
+    "bookmark_added": "Добавлено в избранное",
     "bookmark_save_failed": "Не удалось сохранить закладку",
     "cannot_add_reading_list": "Эту страницу нельзя добавить в список для чтения",
     "added_to_reading_list": "Добавлено в список для чтения",

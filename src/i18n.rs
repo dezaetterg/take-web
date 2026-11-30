@@ -381,6 +381,18 @@ mod tests {
         );
         assert_eq!(tr_lang("menu.split_view", UiLanguage::En), "Split View");
         assert_eq!(tr_lang("menu_split_view", UiLanguage::En), "Split View");
+        assert_ne!(
+            tr_lang("app.bookmark_added", UiLanguage::En),
+            "app.bookmark_added"
+        );
+        assert_ne!(
+            tr_lang("app.bookmark_added", UiLanguage::Ru),
+            "app.bookmark_added"
+        );
+        assert_ne!(
+            tr_lang("sidebar.remove_bookmark", UiLanguage::En),
+            "sidebar.remove_bookmark"
+        );
     }
 
     #[test]
