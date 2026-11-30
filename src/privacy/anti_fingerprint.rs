@@ -565,6 +565,10 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("Path2D"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("wStealthToString"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("WorkerLocation"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("portProxy"));
+        assert!(ANTI_FINGERPRINT_SCRIPT
+            .contains("className !== 'Worker' && className !== 'SharedWorker'"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("className !== 'Worker' ||"));
         assert!(!ANTI_FINGERPRINT_SCRIPT.contains("<= 4 && canvasEl.height <= 4"));
         assert!(!ANTI_FINGERPRINT_SCRIPT.contains("i += 10"));
     }

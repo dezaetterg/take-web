@@ -514,8 +514,15 @@
                     && urlStr.length > 0
                     && (isSameOrigin || isDataUrl);
 
+                const hasOptions = arguments.length > 1 && options !== undefined;
+                const constructNative = (targetUrl) => nativeReflectConstruct(
+                    OrigClass,
+                    hasOptions ? [targetUrl, options] : [targetUrl],
+                    target
+                );
+
                 if (!canWrap) {
-                    return nativeReflectConstruct(OrigClass, [scriptURL, options], target);
+                    return constructNative(scriptURL);
                 }
 
                 let workerUrl = scriptURL;
@@ -527,7 +534,7 @@
                     if (isDataUrl) {
                         const rawCode = decodeDataWorkerUrl(urlStr);
                         if (rawCode === null) {
-                            return nativeReflectConstruct(OrigClass, [scriptURL, options], target);
+                            return constructNative(scriptURL);
                         }
                         const prefix = 'var __takeBaseHref = ' + JSON.stringify(workerBaseHref) + '; var __takeScriptHref = "";\n' + workerPrelude;
                         if (isModule) {
@@ -578,11 +585,11 @@
                     internalWorkerBlobUrls.add(createdBlobUrl);
                 } catch (_) {
                     if (innerModuleBlobUrl) { try { nativeRevokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
-                    return nativeReflectConstruct(OrigClass, [scriptURL, options], target);
+                    return constructNative(scriptURL);
                 }
 
                 try {
-                    const instance = nativeReflectConstruct(OrigClass, [workerUrl, options], target);
+                    const instance = constructNative(workerUrl);
                     if (createdBlobUrl) {
                         nativeSetTimeout(() => {
                             internalWorkerBlobUrls.delete(createdBlobUrl);
@@ -599,18 +606,22 @@
                             }
                         }, 2000);
                     }
-                    if (className !== 'Worker' || isDataUrl || isExternalBlob) {
+                    if ((className !== 'Worker' && className !== 'SharedWorker') || isDataUrl || isExternalBlob) {
                         return instance;
                     }
 
+                    const isShared = className === 'SharedWorker';
                     let active = instance;
+                    let activePort = isShared ? instance.port : instance;
                     let settled = false;
                     let switched = false;
-                    let onMsg = null;
                     let onErr = null;
+                    let onMsg = null;
                     let onMsgErr = null;
+                    let portStarted = false;
                     const pendingPosts = [];
                     const pendingListeners = [];
+                    const pendingPortListeners = [];
                     const listenerWrappers = new WeakMap();
                     let proxy = null;
 
@@ -618,47 +629,8 @@
                         settled = true;
                         pendingPosts.length = 0;
                         pendingListeners.length = 0;
+                        pendingPortListeners.length = 0;
                     };
-                    nativeSetTimeout(clearPending, 1500);
-                    instance.addEventListener('message', clearPending, { once: true });
-                    instance.addEventListener('error', function(ev) {
-                        if (cspBlocksBlobWorkers && !switched) {
-                            switched = true;
-                            settled = true;
-                            if (ev && typeof ev.stopImmediatePropagation === 'function') {
-                                ev.stopImmediatePropagation();
-                            }
-                            if (ev && typeof ev.preventDefault === 'function') {
-                                ev.preventDefault();
-                            }
-                            if (createdBlobUrl) {
-                                internalWorkerBlobUrls.delete(createdBlobUrl);
-                                try { nativeRevokeObjectURL(createdBlobUrl); } catch (_) {}
-                            }
-                            try { instance.terminate(); } catch (_) {}
-                            try {
-                                const fallback = nativeReflectConstruct(OrigClass, [scriptURL, options], target);
-                                if (onMsg) fallback.onmessage = onMsg;
-                                if (onErr) fallback.onerror = onErr;
-                                if (onMsgErr) fallback.onmessageerror = onMsgErr;
-                                for (let li = 0; li < pendingListeners.length; li++) {
-                                    const entry = pendingListeners[li];
-                                    try { fallback.addEventListener(entry[0], entry[1], entry[2]); } catch (_) {}
-                                }
-                                active = fallback;
-                                for (let pi = 0; pi < pendingPosts.length; pi++) {
-                                    try { fallback.postMessage.apply(fallback, pendingPosts[pi]); } catch (_) {}
-                                }
-                                pendingPosts.length = 0;
-                                pendingListeners.length = 0;
-                            } catch (_) {}
-                            return;
-                        }
-                        settled = true;
-                        if (typeof onErr === 'function') {
-                            return onErr.call(proxy || active, ev);
-                        }
-                    });
 
                     const wrapErrorListener = function(fn) {
                         if (!fn) return fn;
@@ -680,63 +652,165 @@
                         return wrapped;
                     };
 
-                    proxy = new Proxy(instance, {
-                        get(_, prop) {
+                    const bindEndpointProps = function(targetObj) {
+                        return {
+                            addEventListener(type, listener, opts) {
+                                if (!settled && listener) {
+                                    (targetObj === 'self' ? pendingListeners : pendingPortListeners).push([type, listener, opts]);
+                                }
+                                const receiver = targetObj === 'self' ? active : activePort;
+                                const targetListener = (targetObj === 'self' && type === 'error' && !switched && listener)
+                                    ? wrapErrorListener(listener)
+                                    : listener;
+                                return receiver.addEventListener(type, targetListener, opts);
+                            },
+                            removeEventListener(type, listener, opts) {
+                                const bucket = targetObj === 'self' ? pendingListeners : pendingPortListeners;
+                                for (let li = bucket.length - 1; li >= 0; li--) {
+                                    if (bucket[li][0] === type && bucket[li][1] === listener) {
+                                        bucket.splice(li, 1);
+                                    }
+                                }
+                                const receiver = targetObj === 'self' ? active : activePort;
+                                const targetListener = (targetObj === 'self' && type === 'error' && listener && listenerWrappers.has(listener))
+                                    ? listenerWrappers.get(listener)
+                                    : listener;
+                                return receiver.removeEventListener(type, targetListener, opts);
+                            }
+                        };
+                    };
+
+                    nativeSetTimeout(clearPending, 1500);
+                    activePort.addEventListener('message', clearPending, { once: true });
+                    instance.addEventListener('error', function(ev) {
+                        if (cspBlocksBlobWorkers && !switched) {
+                            switched = true;
+                            settled = true;
+                            if (ev && typeof ev.stopImmediatePropagation === 'function') {
+                                ev.stopImmediatePropagation();
+                            }
+                            if (ev && typeof ev.preventDefault === 'function') {
+                                ev.preventDefault();
+                            }
+                            if (createdBlobUrl) {
+                                internalWorkerBlobUrls.delete(createdBlobUrl);
+                                try { nativeRevokeObjectURL(createdBlobUrl); } catch (_) {}
+                            }
+                            try {
+                                if (isShared) {
+                                    instance.port.close();
+                                } else {
+                                    instance.terminate();
+                                }
+                            } catch (_) {}
+                            try {
+                                const fallback = constructNative(scriptURL);
+                                if (onErr) fallback.onerror = onErr;
+                                for (let li = 0; li < pendingListeners.length; li++) {
+                                    const entry = pendingListeners[li];
+                                    try { fallback.addEventListener(entry[0], entry[1], entry[2]); } catch (_) {}
+                                }
+                                active = fallback;
+                                activePort = isShared ? fallback.port : fallback;
+                                if (onMsg) activePort.onmessage = onMsg;
+                                if (onMsgErr) activePort.onmessageerror = onMsgErr;
+                                if (isShared) {
+                                    for (let pi = 0; pi < pendingPortListeners.length; pi++) {
+                                        const pEntry = pendingPortListeners[pi];
+                                        try { activePort.addEventListener(pEntry[0], pEntry[1], pEntry[2]); } catch (_) {}
+                                    }
+                                    if (portStarted) {
+                                        try { activePort.start(); } catch (_) {}
+                                    }
+                                }
+                                for (let mi = 0; mi < pendingPosts.length; mi++) {
+                                    try { activePort.postMessage.apply(activePort, pendingPosts[mi]); } catch (_) {}
+                                }
+                                clearPending();
+                            } catch (_) {}
+                            return;
+                        }
+                        settled = true;
+                        if (typeof onErr === 'function') {
+                            return onErr.call(proxy || active, ev);
+                        }
+                    });
+
+                    const makePortGet = function(targetObj, selfEvents) {
+                        return function(_, prop) {
                             if (prop === 'onmessage') return onMsg;
-                            if (prop === 'onerror') return onErr;
                             if (prop === 'onmessageerror') return onMsgErr;
                             if (prop === 'postMessage') {
                                 return function() {
                                     if (!settled && pendingPosts.length < 64 && (arguments.length < 2 || !arguments[1])) {
                                         pendingPosts.push(Array.prototype.slice.call(arguments));
                                     }
-                                    return active.postMessage.apply(active, arguments);
+                                    return activePort.postMessage.apply(activePort, arguments);
                                 };
                             }
-                            if (prop === 'addEventListener') {
-                                return function(type, listener, opts) {
-                                    if (!settled && listener) {
-                                        pendingListeners.push([type, listener, opts]);
-                                    }
-                                    const targetListener = (type === 'error' && !switched && listener)
-                                        ? wrapErrorListener(listener)
-                                        : listener;
-                                    return active.addEventListener(type, targetListener, opts);
+                            if (isShared && targetObj === 'port' && prop === 'start') {
+                                return function() {
+                                    portStarted = true;
+                                    return activePort.start();
                                 };
                             }
-                            if (prop === 'removeEventListener') {
-                                return function(type, listener, opts) {
-                                    for (let li = pendingListeners.length - 1; li >= 0; li--) {
-                                        if (pendingListeners[li][0] === type && pendingListeners[li][1] === listener) {
-                                            pendingListeners.splice(li, 1);
-                                        }
-                                    }
-                                    const targetListener = (type === 'error' && listener && listenerWrappers.has(listener))
-                                        ? listenerWrappers.get(listener)
-                                        : listener;
-                                    return active.removeEventListener(type, targetListener, opts);
-                                };
-                            }
-                            const val = Reflect.get(active, prop, active);
-                            return typeof val === 'function' ? val.bind(active) : val;
-                        },
-                        set(_, prop, value) {
+                            if (prop === 'addEventListener') return selfEvents.addEventListener;
+                            if (prop === 'removeEventListener') return selfEvents.removeEventListener;
+                            const receiver = targetObj === 'self' ? active : activePort;
+                            const val = Reflect.get(receiver, prop, receiver);
+                            return typeof val === 'function' ? val.bind(receiver) : val;
+                        };
+                    };
+
+                    const makePortSet = function(targetObj) {
+                        return function(_, prop, value) {
                             if (prop === 'onmessage') {
                                 onMsg = typeof value === 'function' ? value : null;
-                                active.onmessage = value;
+                                if (isShared) portStarted = true;
+                                activePort.onmessage = value;
                                 return true;
                             }
+                            if (prop === 'onmessageerror') {
+                                onMsgErr = typeof value === 'function' ? value : null;
+                                activePort.onmessageerror = value;
+                                return true;
+                            }
+                            const receiver = targetObj === 'self' ? active : activePort;
+                            return Reflect.set(receiver, prop, value, receiver);
+                        };
+                    };
+
+                    const selfEvents = bindEndpointProps('self');
+                    const portEvents = isShared ? bindEndpointProps('port') : selfEvents;
+                    const portProxy = isShared ? new Proxy(activePort, {
+                        get: makePortGet('port', portEvents),
+                        set: makePortSet('port')
+                    }) : null;
+                    const workerPortGet = makePortGet('self', selfEvents);
+                    const workerPortSet = makePortSet('self');
+
+                    proxy = new Proxy(instance, {
+                        get(_, prop) {
+                            if (isShared && prop === 'port') return portProxy;
+                            if (prop === 'onerror') return onErr;
+                            if (isShared) {
+                                if (prop === 'addEventListener') return selfEvents.addEventListener;
+                                if (prop === 'removeEventListener') return selfEvents.removeEventListener;
+                                const val = Reflect.get(active, prop, active);
+                                return typeof val === 'function' ? val.bind(active) : val;
+                            }
+                            return workerPortGet(_, prop);
+                        },
+                        set(_, prop, value) {
                             if (prop === 'onerror') {
                                 onErr = typeof value === 'function' ? value : null;
                                 if (switched) active.onerror = value;
                                 return true;
                             }
-                            if (prop === 'onmessageerror') {
-                                onMsgErr = typeof value === 'function' ? value : null;
-                                active.onmessageerror = value;
-                                return true;
+                            if (isShared) {
+                                return Reflect.set(active, prop, value, active);
                             }
-                            return Reflect.set(active, prop, value, active);
+                            return workerPortSet(_, prop, value);
                         }
                     });
                     return proxy;
@@ -754,7 +828,7 @@
                         }
                     }
                     cspBlocksBlobWorkers = true;
-                    return nativeReflectConstruct(OrigClass, [scriptURL, options], target);
+                    return constructNative(scriptURL);
                 }
             };
             try {
