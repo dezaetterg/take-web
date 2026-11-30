@@ -564,8 +564,11 @@ function renderFavorites(favorites) {
                 <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
         </div>
-        <span class="favorite-label">${tr('startpage.add_favorite', 'Add')}</span>
     `;
+    const addLabel = document.createElement('span');
+    addLabel.className = 'favorite-label';
+    addLabel.textContent = tr('startpage.add_favorite', 'Add');
+    addBtn.appendChild(addLabel);
     addBtn.addEventListener('click', (e) => {
         e.preventDefault();
         openAddFavoriteModal();
@@ -573,14 +576,41 @@ function renderFavorites(favorites) {
     grid.appendChild(addBtn);
 }
 
-function escapeHtml(str) {
-    if (!str) return '';
-    return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
+function createReadingCard({ title, preview, domain, emptyIds }) {
+    const card = document.createElement('div');
+    card.className = 'glass-card reading-item';
+    card.innerHTML = `
+        <div class="reading-thumb">
+            <svg viewBox="0 0 24 24">
+                <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>
+            </svg>
+        </div>
+    `;
+
+    const details = document.createElement('div');
+    details.className = 'reading-details';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'reading-title';
+    titleEl.textContent = title;
+
+    const previewEl = document.createElement('div');
+    previewEl.className = 'reading-preview';
+    previewEl.textContent = preview;
+
+    const domainEl = document.createElement('div');
+    domainEl.className = 'reading-domain';
+    domainEl.textContent = domain;
+
+    if (emptyIds) {
+        titleEl.id = 'reading-title';
+        previewEl.id = 'reading-preview';
+        domainEl.id = 'reading-domain';
+    }
+
+    details.append(titleEl, previewEl, domainEl);
+    card.appendChild(details);
+    return card;
 }
 
 function renderReadingList(items) {
@@ -592,40 +622,24 @@ function renderReadingList(items) {
     const list = Array.isArray(items) ? items.filter(it => it && it.url && /^https?:\/\//i.test(it.url)) : [];
 
     if (list.length === 0) {
-        const card = document.createElement('div');
-        card.className = 'glass-card reading-item';
+        const card = createReadingCard({
+            title: tr('startpage.reading_list_empty', 'Список для чтения пуст'),
+            preview: tr('startpage.reading_list_empty_hint', 'Сохраняйте страницы через Ctrl+Shift+D.'),
+            domain: '',
+            emptyIds: true,
+        });
         card.id = 'reading-card';
         card.style.cursor = 'default';
-        card.innerHTML = `
-            <div class="reading-thumb">
-                <svg viewBox="0 0 24 24">
-                    <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>
-                </svg>
-            </div>
-            <div class="reading-details">
-                <div class="reading-title" id="reading-title">${tr('startpage.reading_list_empty', 'Список для чтения пуст')}</div>
-                <div class="reading-preview" id="reading-preview">${tr('startpage.reading_list_empty_hint', 'Сохраняйте страницы через Ctrl+Shift+D.')}</div>
-                <div class="reading-domain" id="reading-domain"></div>
-            </div>
-        `;
         container.appendChild(card);
     } else {
         for (const item of list) {
-            const card = document.createElement('div');
-            card.className = 'glass-card reading-item';
+            const card = createReadingCard({
+                title: item.title || item.domain || item.url,
+                preview: item.preview_text || '',
+                domain: item.domain || '',
+                emptyIds: false,
+            });
             card.style.cursor = 'pointer';
-            card.innerHTML = `
-                <div class="reading-thumb">
-                    <svg viewBox="0 0 24 24">
-                        <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>
-                    </svg>
-                </div>
-                <div class="reading-details">
-                    <div class="reading-title">${escapeHtml(item.title || item.domain || item.url)}</div>
-                    <div class="reading-preview">${escapeHtml(item.preview_text || '')}</div>
-                    <div class="reading-domain">${escapeHtml(item.domain || '')}</div>
-                </div>
-            `;
             card.addEventListener('click', () => {
                 window.location.href = item.url;
             });
