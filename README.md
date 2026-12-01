@@ -18,8 +18,9 @@ A lightweight Linux browser built with GTK4, Libadwaita, and WebKitGTK. Vertical
 
 I wanted a browser that could handle a dozen tabs without chewing through all available RAM and without phoning home to telemetry endpoints. Other WebKit browsers for Linux were either unmaintained or missing basic features I use daily. TakeWeb fits my workflow: vertical tabs, minimal trust in sites, and native GTK4 controls.
 
-**Status: Beta (`0.1.2-beta`).** I use it as a daily driver, and it has been tested manually across four Linux setups:
+**Status: Beta (`0.1.2-beta`).** I use it as a daily driver, and it has been tested manually across five Linux setups:
 - Intel Core i7-3520M + Intel HD Graphics 4000 (Linux Mint, Cinnamon on X11)
+- Intel Core i5-5300U + Intel HD Graphics 5500, 16 GiB DDR3 RAM (Arch Linux, GNOME 51.1 on Wayland)
 - AMD Radeon R7 360 (Debian 13 Trixie, GNOME on Wayland)
 - NVIDIA RTX 3070 (Arch Linux, GNOME on Wayland)
 - NVIDIA RTX 4060, Ryzen 5 5600, 32 GiB RAM (PikaOS / Debian Sid, GNOME on Wayland)
@@ -45,13 +46,13 @@ Wider hardware and distro combinations are still untested. Expect bugs in page c
 | <img src="assets/screenshots/tab_overview.png" width="420" alt="Tab Overview"> | <img src="assets/screenshots/reader_mode.png" width="420" alt="Reader Mode"> |
 
 **Privacy and Security**
-- Ad and tracker blocking via native WebKit content filtering (`WebKitUserContentFilter`). Rules compile into bytecode and filter requests before page parsing. Take Shield lists blocked trackers per site and lets you toggle adblock and anti-fingerprinting independently.
-- Built-in anti-fingerprinting (`Balanced` by default, `Strict` optional): Canvas and WebGL readback noise seeded per domain and session, coarsened `performance.now()`, masked media devices, `America/New_York` timezone alignment, Linux WebKit User-Agent alignment, and restricted font visibility (`document.fonts.check` / `Strict` CSS font shield).
-- Per-site compatibility controls: a dismissible banner offers a one-click fingerprint exemption for `facebook.com` if a session lags or fails checks; private windows also support session-only exemptions that wipe on close.
-- Automatic query parameter stripping: removes `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, and `_openstat` (among others) on navigation and copy.
-- Third-party cookies disabled by default. Private windows use an ephemeral in-memory context and can be password-locked (`Ctrl+Shift+L`).
-- Language synchronization: HTTP `Accept-Language`, `navigator.languages`, and search engine query parameters match your configured UI language.
-- No built-in telemetry. Background network connections are limited to optional AdBlock filter list updates (every 48 hours when enabled in settings), manual update checks against GitHub Releases, and on-demand Bergamot translation model downloads.
+- Ad and tracker blocking via split `adblock-rust` engines (`~179k` bundled rules: lazy `network.dat` in `libtakeweb_web_extension.so` + off-thread `cosmetic.dat` in UI) and WebKit content filtering. Take Shield lists blocked trackers per site and lets you toggle adblock and anti-fingerprinting independently, while the `Work` profile explicitly disables blocking/anti-FP.
+- Built-in anti-fingerprinting (`Balanced` by default, `Strict` optional): Canvas and WebGL readback noise seeded per domain and session (`OffscreenCanvas`, cross-realm `readPixels` & WebGL2 `PIXEL_PACK_BUFFER`, `1x1`/`4x4` bursts), `copyFromChannel`-safe AudioContext masking (including `getByteTimeDomainData`), coarsened `Performance.prototype.now()`, masked WebIDL `MediaDeviceInfo`, coherent `plugins`/`mimeTypes`/`pdfViewerEnabled`, native host timezone in `Balanced` or `UTC` in `Strict`, `en-US` `.toLocaleString()` alignment, Linux WebKit User-Agent alignment, prototype-hooked `Worker`/`SharedWorker` `DOMAIN_SEED` isolation (including `srcdoc`/`about:blank` and navigated iframes), and DOM-invalidated `MutationObserver`-silent `<style>` + `FontFaceSet.check` font shielding.
+- Hardened core & isolation: HTTPS-Only upgrades across redirects, forms, JS navigations, subframes, and OAuth URLs; internal IPC isolated in the `takeweb-ipc` world with CSPRNG tokens and rate limits; display-isolated `take://` (`CORP: same-origin`, bounded custom wallpapers served separately for normal/ephemeral views) and host-verified `take-bergamot://`; profile files with `0700`/`0600` permissions; `PrivateSessionGuard` (`Ctrl+Shift+L`) using 600k-iteration PBKDF2 with exponential lockout and memory zeroization.
+- Per-site compatibility controls: a dismissible banner offers a one-click fingerprint exemption for `facebook.com` if a session lags or fails checks; private windows use an ephemeral in-memory context with a separate rotating session secret and RAM-only exemptions that wipe on close.
+- Automatic query parameter stripping: removes `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, and `_openstat` (among others) in O(1) time on navigation and copy.
+- Third-party cookies disabled by default; HTTP `Accept-Language`, `navigator.languages`, and search engine query parameters match your configured UI language.
+- No built-in telemetry. Background network connections are limited to optional streaming 25 MB-capped AdBlock filter list updates (every 48 hours when enabled in settings), manual update checks against GitHub Releases, and on-demand Bergamot translation model downloads.
 
 **Offline Translations**
 - Page and selected text translations run locally using Mozilla Bergamot (WASM). Text is not sent to external translation APIs. Language models download on demand into `~/.local/share/takeweb/models/bergamot/`.
@@ -80,7 +81,7 @@ For full technical specifications on fingerprint masking, WebRTC leak mitigation
 ## Requirements
 
 - Linux x86_64.
-- **Wayland or X11.** Tested on GNOME (Wayland) across NVIDIA RTX 4060 / 3070 and AMD Radeon R7 360, and on Linux Mint Cinnamon (X11) with Intel HD Graphics 4000. On NVIDIA proprietary drivers with Wayland + XWayland available, TakeWeb routes the GTK window through XWayland (`GDK_BACKEND=x11`, `GSK_RENDERER=gl`) to avoid a Mutter/WebKitGTK sync stall. Pure X11 behavior can vary depending on compositor and GPU driver.
+- **Wayland or X11.** Tested on GNOME (Wayland) across Intel HD Graphics 5500, AMD Radeon R7 360, and NVIDIA RTX 4060 / 3070, and on Linux Mint Cinnamon (X11) with Intel HD Graphics 4000. On NVIDIA proprietary drivers in Wayland sessions, TakeWeb defaults to native Wayland (`GDK_BACKEND=wayland`, `GSK_RENDERER=ngl`, `WEBKIT_FORCE_DMABUF_RENDERER=1`, `EGL_PLATFORM=wayland`), with an explicit X11/XWayland compatibility fallback (`--x11` or `graphics_backend = x11`). Pure X11 behavior can vary depending on compositor and GPU driver.
 - GTK 4.12+, Libadwaita 1.5+, WebKitGTK 6.0 (2.52+), SQLite 3.40+, GStreamer 1.22+ (plugins good, bad, ugly, and libav for video decoding).
 - Build requirements: Rust 1.92+ and header files for the libraries above.
 - Bubblewrap (`bwrap`) for the sandboxed WebProcess.
@@ -116,7 +117,7 @@ TakeWeb runs across three separate process tiers: the native GTK4 UI process, th
 ## Testing and Benchmarks
 
 All tests on `0.1.2-beta` run in three layers:
-1. **CI and unit tests (`cargo test`):** 169 Rust unit tests (`145` in `takeweb` + `24` in `takeweb-privacy`) check URL cleaning, tracker rules, split network/cosmetic `adblock-rust` engines, `takeweb-reap-idle` rules, GnuTLS cipher strings, anti-fingerprinting script flags, SQLite/FTS5 operations, async database writes, memory pressure heuristics, `/proc` parsers, and `en.json`/`ru.json` key parity. CI also enforces `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
+1. **CI and unit tests (`cargo test --workspace`):** 214 Rust unit tests (`183` in `takeweb` + `26` in `takeweb-privacy` + `5` in `takeweb-web-extension`) check URL cleaning, tracker rules, split network/cosmetic `adblock-rust` engines, `takeweb-reap-idle` rules, GnuTLS cipher strings, anti-fingerprinting script flags, SQLite/FTS5 operations, non-starving async database writes, memory pressure heuristics, `/proc` parsers, `PrivateSessionGuard` lockout/zeroize, NVIDIA Wayland/X11 config, and `en.json`/`ru.json` key parity. CI also enforces `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
 2. **Engine integration suite (`takeweb --test-suite`):** launches WebKitGTK in an isolated mode and checks `backdrop-filter`, custom fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`.
 3. **Isolated process-tree benchmarks and stress tests:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) spawns TakeWeb and Google Chrome in clean temporary `XDG_*` / `--user-data-dir` directories and sums `PSS` (and `RSS`) directly from `/proc/<pid>/smaps_rollup` across all child processes (`takeweb`, `WebKitNetworkProcess`, `WebKitWebProcess`, `bwrap`, `xdg-dbus-proxy`). Alongside `--offline` local HTML/Canvas fixtures, we ran adversarial stress tests covering 8-hop cross-origin redirect chains, 15 cross-origin `<iframe>` embeds, rapid `title`/`history.replaceState` storms, and live sites (Wikipedia, Reddit) on the RTX 4060 PikaOS machine:
 
@@ -131,7 +132,7 @@ All tests on `0.1.2-beta` run in three layers:
 | Wikipedia Linux / Reddit (9s live) | `651.0` / `534.5 MiB` PSS | `676.2` / `600.4 MiB` PSS |
 | Warm Startup (`/ping` local server) | `583.6 ms` (Cold `1727.7 ms`) | `294.5 ms` (Cold `314.6 ms`) |
 
-Chrome starts faster, while TakeWeb keeps lower idle/single-tab PSS/RSS and sheds background tab memory through lazy stubs and discarding. Full tables, hardware details, and caveats are in [BENCHMARKS.md](BENCHMARKS.md).
+Chrome starts faster, while TakeWeb keeps lower idle/single-tab PSS/RSS and sheds background tab memory through lazy stubs and discarding. Full tables, hardware details (including Arch Linux / GNOME 51.1 / Wayland benchmarks on Intel Core i5-5300U + HD Graphics 5500 + 16 GiB DDR3), and caveats are in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Environment Variables
 
@@ -161,7 +162,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 target/release/takeweb --test-suite
 ```
 
-The GitHub Actions workflow runs formatting, `clippy -D warnings`, and the workspace unit tests (`169` total).
+The GitHub Actions workflow runs formatting, `clippy -D warnings`, and the workspace unit tests (`214` total).
 
 ## License
 

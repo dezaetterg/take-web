@@ -18,8 +18,9 @@
 
 Я хотел браузер, который держит десяток вкладок без лишнего расхода памяти и не отправляет телеметрию на сторонние серверы. Другие WebKit-браузеры под Linux либо заброшены, либо не доведены до повседневного использования. TakeWeb сделан под мой сценарий: вертикальные вкладки, минимум доверия к сайтам и интерфейс на GTK4.
 
-**Статус: бета (`0.1.2-beta`).** Я пользуюсь им каждый день, но проект ещё сырой и может содержать баги (включая проблемы совместимости с отдельными сайтами, композиторами и утечки памяти в редких сценариях). Вручную браузер проверялся на четырёх конфигурациях Linux:
+**Статус: бета (`0.1.2-beta`).** Я пользуюсь им каждый день, но проект ещё сырой и может содержать баги (включая проблемы совместимости с отдельными сайтами, композиторами и утечки памяти в редких сценариях). Вручную браузер проверялся на пяти конфигурациях Linux:
 - Intel Core i7-3520M + Intel HD Graphics 4000 (Linux Mint Cinnamon, X11)
+- Intel Core i5-5300U + Intel HD Graphics 5500, 16 ГБ DDR3 RAM (Arch Linux, GNOME 51.1 на Wayland)
 - AMD Radeon R7 360 (Debian 13 Trixie, GNOME на Wayland)
 - NVIDIA RTX 3070 (Arch Linux, GNOME на Wayland)
 - NVIDIA RTX 4060, Ryzen 5 5600, 32 GiB RAM (PikaOS / Debian Sid, GNOME на Wayland)
@@ -44,14 +45,14 @@
 | :---: | :---: |
 | <img src="assets/screenshots/tab_overview.png" width="420" alt="Обзор вкладок"> | <img src="assets/screenshots/reader_mode.png" width="420" alt="Режим чтения"> |
 
-**Приватность**
-- Блокировка рекламы и трекеров на уровне WebKit через скомпилированные правила `WebKitUserContentFilter` до парсинга страницы. В Take Shield видно заблокированные трекеры, а блокировщик и anti-fingerprinting можно отключать раздельно для каждого сайта.
-- Скрипт против фингерпринтинга (`Balanced` по умолчанию и `Strict` как опция): шум в Canvas и WebGL с привязкой к домену и сессии, огрублённый `performance.now()`, маскировка аудиоустройств, нормализация таймзоны под `America/New_York`, выравнивание Linux WebKit User-Agent и ограничение перебора шрифтов (`document.fonts.check` / строгий CSS-фильтр в `Strict`).
-- Исключения совместимости: для `facebook.com` показывается баннер с кнопками отключения anti-FP или скрытия; в приватных окнах исключения живут только до закрытия сессии.
-- Очистка ссылок: вырезаются `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, `_openstat` и другие трекинговые параметры при переходе и копировании.
-- Сторонние cookie отключены по умолчанию. Приватные окна работают в эфемерном хранилище в памяти и блокируются паролем (`Ctrl+Shift+L`).
-- Язык `Accept-Language`, `navigator.languages` и поисковых запросов привязан к выбранному языку браузера.
-- Встроенной телеметрии нет. Внешние запросы без действия пользователя ограничиваются проверкой релизов на GitHub и ручной загрузкой моделей перевода.
+**Приватность и безопасность**
+- Блокировка рекламы и трекеров на разделённом движке `adblock-rust` (`~179k` правил: ленивый `network.dat` в `libtakeweb_web_extension.so` и фоновый `cosmetic.dat` в UI) + WebKit Content Filter. В Take Shield видно заблокированные трекеры, блокировщик и anti-FP отключаются раздельно по домену, а профиль `Work` явно показывает отключение защиты.
+- Встроенный anti-fingerprinting (`Balanced` по умолчанию, `Strict` опционально): шум в Canvas/WebGL с привязкой к домену и сессии (`OffscreenCanvas`, кросс-контекстный `readPixels` и WebGL2 `PIXEL_PACK_BUFFER`, пробы `1x1`/`4x4`), защита AudioContext с `copyFromChannel` и `getByteTimeDomainData`, огрубление `Performance.prototype.now()`, WebIDL-совместимые `MediaDeviceInfo`, согласованные `plugins`/`mimeTypes`/`pdfViewerEnabled`, хостовая таймзона в `Balanced` или `UTC` в `Strict`, локализация `en-US` в `.toLocaleString()`, выравнивание Linux WebKit User-Agent, прототипная изоляция `Worker`/`SharedWorker` с `DOMAIN_SEED` (включая `srcdoc`/`about:blank` и навигации во фреймах) и фильтр шрифтов с инвалидацией по DOM-мутациям.
+- Усиление ядра и изоляции: HTTPS-Only на редиректах, формах, JS-переходах, сабфреймах и OAuth; внутренний IPC изолирован в мире `takeweb-ipc` с CSPRNG-токенами и rate-limit; схемы `take://` (`display_isolated`, `CORP: same-origin`, раздельные кастомные обои с проверкой magic/размера для обычных и эфемерных вкладок) и `take-bergamot://` с проверкой хоста; права `0700`/`0600` на профили; блокировка `PrivateSessionGuard` (`Ctrl+Shift+L`) на PBKDF2 600k с задержкой перебора и занулением секретов.
+- Исключения совместимости: для `facebook.com` показывается баннер быстрого отключения anti-FP; приватные окна используют эфемерное хранилище в памяти, отдельный ротируемый сессионный ключ и RAM-исключения до закрытия.
+- Очистка ссылок за O(1): вырезаются `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, `_openstat` и другие трекинговые параметры при переходе и копировании.
+- Сторонние cookie отключены по умолчанию; `Accept-Language`, `navigator.languages` и поисковые запросы привязаны к выбранному языку браузера.
+- Встроенной телеметрии нет. Фоновые запросы возможны только при включённом автообновлении списков фильтров (потоково до 25 МБ раз в 48 часов), ручной проверке релизов на GitHub и скачивании моделей перевода.
 
 **Перевод**
 - Страницы и выделенный текст переводятся локально движком Mozilla Bergamot (WASM). Текст никуда не отправляется. Модели скачиваются по запросу в `~/.local/share/takeweb/models/bergamot/`.
@@ -59,7 +60,7 @@
 **Память**
 - Ленивая загрузка вкладок: фоновые и восстановленные вкладки создаются как лёгкие заглушки без запуска `WebKitWebProcess` до первого клика.
 - Выгрузка вкладок (Tab Discarding) и адаптивный LRU-лимит: неактивные вкладки выгружают WebView с сохранением истории переходов, позиции прокрутки и `currentTime` медиа, а вкладки с несохранёнными формами или звуком/видео защищены. Лимит живых вкладок зависит от ОЗУ (`4` при <=4 GiB, `6` при <=8 GiB, `8` при <=16 GiB, `10` при >16 GiB; в режиме дефицита ОЗУ сжимается до `(cap / 2).max(3)`, переопределяется через `TAKEWEB_MAX_LIVE_TABS`).
-- Сброс кросс-доменного кэша процессов `WebProcessCache`: браузер отслеживает число и RSS дочерних `WebKitWebProcess` в `/proc` и вызывает `WTF::MemoryPressureHandler::releaseMemory(No, No)` после серий переходов и закрытий вкладок.
+- Очистка кросс-доменного кэша процессов `WebProcessCache`: браузер в фоновом потоке отслеживает число и RSS дочерних `WebKitWebProcess` в `/proc` и рассылает `takeweb-reap-idle` в `libtakeweb_web_extension.so`, чтобы неиспользуемые процессы завершались сами без влияния на активные вкладки.
 - Аллокатор `mimalloc`, тюнинг glibc через `mallopt` / env для дочерних процессов, кэш SQLite ~2 МБ на соединение и дисковый кэш HTTP до 500 МБ с LRU-очисткой.
 
 **Прочее**
@@ -80,7 +81,7 @@
 ## Требования
 
 - Linux x86_64.
-- **Wayland или X11.** Ручная проверка проводилась на GNOME (Wayland) с NVIDIA RTX 4060 / 3070 и AMD Radeon R7 360, а также на Linux Mint Cinnamon (X11) с Intel HD Graphics 4000. На Wayland с проприетарным драйвером NVIDIA и доступным XWayland браузер запускает GTK через XWayland (`GDK_BACKEND=x11`, `GSK_RENDERER=gl`) для обхода заиканий синхронизации WebKitGTK и Mutter. На других X11-композиторах и драйверах возможны артефакты и просадки FPS.
+- **Wayland или X11.** Ручная проверка проводилась на GNOME (Wayland) с Intel HD Graphics 5500, AMD Radeon R7 360 и NVIDIA RTX 4060 / 3070, а также на Linux Mint Cinnamon (X11) с Intel HD Graphics 4000. На проприетарном драйвере NVIDIA в сессии Wayland по умолчанию используется чистый нативный Wayland (`GDK_BACKEND=wayland`, `GSK_RENDERER=ngl`, `WEBKIT_FORCE_DMABUF_RENDERER=1`, `EGL_PLATFORM=wayland`), а режим совместимости X11/XWayland (`--x11` или `graphics_backend = x11`) остаётся как фолбэк. На других X11-композиторах и драйверах возможны артефакты и просадки FPS.
 - GTK 4.12+, Libadwaita 1.5+, WebKitGTK 6.0 (2.52+), SQLite 3.40+, GStreamer 1.22+ с plugins-good, bad, ugly и libav для видео.
 - Для сборки: Rust 1.92+ (требование gtk4-rs) и заголовки перечисленных библиотек.
 - Песочница веб-процесса использует `bwrap` (Bubblewrap).
@@ -116,7 +117,7 @@ cd take-web
 ## Как проводятся тесты и замеры
 
 Проверка сборки `0.1.2-beta` состоит из трёх уровней:
-1. **Юнит-тесты и линтеры (`cargo test`):** 143 модульных теста проверяют очистку URL, классификатор трекеров, строку TLS-приоритетов, флаги anti-FP скрипта, жизненный цикл SQLite и FTS5, фоновый `AsyncDb`, расчёты лимитов памяти, парсеры `/proc` и полное совпадение ключей `en.json` / `ru.json`. CI прогоняет `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` и `cargo test`.
+1. **Юнит-тесты и линтеры (`cargo test --workspace`):** 214 модульных тестов (`183` в `takeweb` + `26` в `takeweb-privacy` + `5` в `takeweb-web-extension`) проверяют очистку URL, классификатор трекеров, разделённый движок `adblock-rust`, строку TLS-приоритетов, флаги anti-FP скрипта, жизненный цикл SQLite и FTS5, фоновый `AsyncDb`, расчёты лимитов памяти, парсеры `/proc`, защиту `PrivateSessionGuard`, графические профили NVIDIA Wayland/X11 и полное совпадение ключей `en.json` / `ru.json`. CI прогоняет `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` и `cargo test`.
 2. **Интеграционная проверка движка (`takeweb --test-suite`):** открывает реальный `WebKitWebView` в тестовом режиме и проверяет работу CSS `backdrop-filter`, шрифтов, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`.
 3. **Замеры памяти, скорости и стресс-тесты против Google Chrome:** скрипт [`benchmarks/benchmark.py`](benchmarks/benchmark.py) запускает оба браузера во временных изолированных профилях (`XDG_*` / `--user-data-dir`, отдельный `TAKEWEB_APP_ID`), обходит всё дерево процессов через `/proc/<pid>/stat` и суммирует физическую память (`PSS` и `RSS` из `/proc/<pid>/smaps_rollup`, включая `takeweb`, `WebKitNetworkProcess`, `WebKitWebProcess`, `bwrap` и `xdg-dbus-proxy`). Помимо воспроизводимого локального стенда `--offline`, отдельно гонялись стресс-сценарии с цепочкой из 8 кросс-ориджин редиректов, 15 кросс-доменными iframe, штормом `document.title`/`replaceState` и живыми сайтами (`Wikipedia`, `Reddit`) на ПК с RTX 4060 / PikaOS:
 
@@ -131,7 +132,7 @@ cd take-web
 | Wikipedia Linux / Reddit (9s на реальной сети) | `651.0` / `534.5 MiB` PSS | `676.2` / `600.4 MiB` PSS |
 | Тёплый запуск (`/ping` локальный сервер) | `583.6 ms` (холодный `1727.7 ms`) | `294.5 ms` (холодный `314.6 ms`) |
 
-Chrome заметно быстрее запускается, а TakeWeb потребляет меньше памяти на старте, в одиночных/ленивых вкладках и после усыпления. Подробная методика, полные таблицы и оговорки приведены в [BENCHMARKS.ru.md](BENCHMARKS.ru.md) (английская версия: [BENCHMARKS.md](BENCHMARKS.md)).
+Chrome заметно быстрее запускается, а TakeWeb потребляет меньше памяти на старте, в одиночных/ленивых вкладках и после усыпления. Подробная методика, полные таблицы (включая замеры на ноутбуке с Intel Core i5-5300U, Intel HD Graphics 5500, 16 ГБ DDR3 под Arch Linux и GNOME 51.1 на Wayland) и оговорки приведены в [BENCHMARKS.ru.md](BENCHMARKS.ru.md) (английская версия: [BENCHMARKS.md](BENCHMARKS.md)).
 
 ## Переменные окружения
 
@@ -161,7 +162,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 target/release/takeweb --test-suite
 ```
 
-CI на GitHub Actions запускает форматирование, `clippy -D warnings` и 143 юнит-теста.
+CI на GitHub Actions запускает форматирование, `clippy -D warnings` и 214 юнит-тестов.
 
 ## Лицензия
 

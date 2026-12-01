@@ -32,19 +32,20 @@ TakeWeb построен на базе многопроцессной архит
 Является координатором приложения. Выполняет:
 * Рендеринг элементов графического окружения средствами GTK4 и Libadwaita.
 * Маршрутизацию действий пользователя между вкладками.
-* Управление состоянием браузера через локальную БД SQLite. Запись истории, настроек, масштаба и счётчиков трекеров вынесена из потока UI в фоновый поток `AsyncDb` по каналу `std::sync::mpsc`, а частые чтения UI (закладки, zoom по доменам, счётчики групп вкладок, настройки автоперевода, исключения щита) кэшируются в памяти. Подписи контент-фильтра на cache hit проверяются без парсинга `default_rules.json`, а кодирование PNG-фавиконок выполняется в фоновом потоке.
+* Управление состоянием браузера через локальную БД SQLite (`browser.db`). Запись истории, настроек, масштаба и счётчиков трекеров вынесена из потока UI в фоновый поток `AsyncDb` по ограниченному каналу `sync_channel(4096)` (неблокирующий `try_send` для телеметрии, жёсткий дедлайн сброса `next_flush_at` без голодания и разовый `prune_tracker_stats()` на транзакцию), а горячие чтения UI (закладки, zoom по доменам, счётчики групп вкладок, настройки автоперевода, исключения щита) кэшируются в памяти. Загрузка и компиляция разделённых списков `adblock-rust` полностью вынесены в фон со счётчиком поколений `adblock_reload_gen`, на `LoadEvent::Committed` вызывается лёгкий `scriptlet_for_url()`, обновления списков фильтров (`adblock_updater.rs`) скачиваются потоково с инкрементальным лимитом `25 МБ`, а кодирование PNG-фавиконок (`<= 256x256`, `<= 512 КБ`) выполняется единым фоновым воркером с каналом `sync_channel(64)`.
 
 ### 1.2. Сетевой процесс (WebKitNetworkProcess)
 Выполняет обработку сетевых протоколов отдельно от парсинга веб-страниц:
 * Хранит кеш DNS, TLS-сессии и дисковый кеш HTTP.
 * Ограничивает размер дискового кеша жестким лимитом 500 МБ. Фоновый поток выполняет асинхронную ротацию каталога кеша по алгоритму LRU.
-* Содержит скомпилированные байткод-правила блокировки трекеров и рекламы (`WebKitUserContentFilterStore`). Фильтрация выполняется на фазе сетевого запроса до передачи тела ответа в процесс рендеринга.
+* Через расширение `libtakeweb_web_extension.so` (`on_send_request`) выполняет сетевую фильтрацию `adblock-rust` (лениво подгружаемый `engine-*-network.dat` при первом HTTP(S)-запросе) и очистку URL за O(1) с лимитом 16 КБ в `takeweb-privacy`, а в качестве резерва использует скомпилированные правила `WebKitUserContentFilterStore`. Системные пути расширений (`/usr/lib/takeweb/extensions`, `/usr/local/lib/takeweb/extensions`) проверяются раньше пользовательских каталогов.
 
 ### 1.3. Процесс веб-содержимого (WebKitWebProcess)
 Исполняет недоверенный сетевой код страниц. Защищен песочницей Bubblewrap (`bwrap`):
-* Доступ к локальной файловой системе изолирован. Допускается чтение только разрешенных системных путей (шрифты, иконки, темы оформления, библиотеки DRI).
-* Прямые переходы на локальные адреса `file://` со страниц Интернета блокируются движком.
-* Доступ к внутренним протоколам браузера (`take://*`) защищен валидацией криптографически стойкого сессионного токена, предотвращающего спуфинг служебных страниц со стороны открытых сайтов.
+* Доступ к локальной файловой системе изолирован: открыты только системные пути (шрифты, иконки, темы, DRI/OpenGL), а изоляция личных шрифтов загружается напрямую в `libtakeweb_web_extension.so` через `FcConfigParseAndLoad`/`FcConfigSetCurrent` без записи `FONTCONFIG_FILE` в окружение процесса. Переменные часового пояса/локали в процессе применяются однократно при инициализации через `OnceLock`.
+* Переходы с внешних сайтов на `file://` и `take://` заблокированы для обычных кликов, средней кнопки мыши, контекстного меню и `window.open("")`, а запросы выбора файла проверяют принадлежность `WebView` к активной вкладке/split-панели и текущему режиму, отображая origin-домен в заголовке диалога.
+* `take://` зарегистрирована как `display_isolated` + `local` с `Cross-Origin-Resource-Policy: same-origin`; кастомные обои стартовой страницы декодируются в UI с проверкой magic-байтов/IHDR против pixel-bomb и раздаются через `take://start/custom_wallpaper` (`0o600` на диске, запрет с эфемерного профиля) и `take://start/private_custom_wallpaper` (только RAM, только в эфемерных вкладках). Схема `take-bergamot://` проверяет точный хост `take://translator`, а `take://test-suite` доступен только с флагом `--test-suite`.
+* Все внутренние IPC-обработчики (`takeCosmetic`, `trackerBlocked`, `fingerprintDefended`, `settingsChange`, `takeAction`, `takeMedia`, `takeTranslate`, `takeReaderMode`) изолированы в мире `takeweb-ipc` с CSPRNG-токенами, лимитами размера JSON и ограничением частоты (rate-limit).
 
 ## 2. Управление оперативной памятью
 
@@ -70,17 +71,17 @@ TakeWeb использует аллокатор `mimalloc` от Microsoft (`#[gl
 7. При переходе на вкладку `restore_tab` воссоздает `WebView`, вызывает `restore_session_state` и восстанавливает позицию `list.current_item()`, возвращая историю Назад/Вперед, позицию прокрутки и таймкод медиа.
 
 ### 2.4. LRU-лимит, защита несохраненных форм и инварианты стабильности
-Для ограничения расхода памяти без потери открытой работы используется адаптивный LRU-лимит в [`src/ui/window/tab_controller.rs`](src/ui/window/tab_controller.rs):
+Для ограничения расхода памяти без потери открытой работы используется адаптивный LRU-лимит в [`src/ui/window/tab_controller/lifecycle.rs`](src/ui/window/tab_controller/lifecycle.rs):
 * **Адаптивный лимит живых вкладок:** если `TAKEWEB_MAX_LIVE_TABS` не задана, функция `calculate_max_live_tabs_for_ram` выбирает порог по ОЗУ: `4` (<=4 GiB), `6` (<=8 GiB), `8` (<=16 GiB) и `10` (>16 GiB), уменьшая его до `(cap / 2).max(3)` при включённом режиме нехватки памяти.
-* **Защита несохранённых форм (`has_dirty_form`):** ввод в `input`, `textarea` и `contenteditable` отслеживается через IPC `takeMedia`. Вкладки с несохранённым текстом не выгружаются при обычной многозадачности.
-* **Пороги простоя до выгрузки:** `5s` (при явном `TAKEWEB_MAX_LIVE_TABS` или `total_live > max_live_tabs * 2`), `10s` (в режиме дефицита памяти или `total_live > max_live_tabs`) и `45s` в обычном состоянии (переопределяется через `TAKEWEB_MIN_INACTIVE_AGE_SECS`).
+* **Защита несохранённых форм (`has_dirty_form`) и кулдаун:** ввод в `input`, `textarea` и `contenteditable` отслеживается через IPC `takeMedia`. Вкладки с несохранённым текстом не выгружаются при обычной многозадачности, а при отклонении выгрузки `MemoryManager` ставит кулдаун `60s` (`discard_cooldown_until`) вместо повторов каждые 5 секунд.
+* **Пороги простоя до выгрузки:** `5s` (при явном `TAKEWEB_MAX_LIVE_TABS` или `total_live > max_live_tabs * 2`), и `10s` в остальных случаях (переопределяется через `TAKEWEB_MIN_INACTIVE_AGE_SECS`).
 * **Синхронизация URL навигации:** переходы и редиректы обновляют `requested_url` по `connect_uri_notify` и `LoadEvent::Committed`, чтобы пробуждаемая вкладка возвращалась на актуальный адрес.
 * **Инвариант безопасности:** активная вкладка и вкладки, воспроизводящие аудио или видео (`view.is_playing_audio()`), защищены от выгрузки.
 
 ### 2.5. Ленивая инжекция скриптов, кэши и сброс `WebProcessCache`
-* **Ленивые скрипты:** скрипты режима чтения и Bergamot WASM запускаются только по запросу; на `LoadEvent::Finished` вызов `detectPageLanguage()` пропускается, если переводчик не внедрялся во вкладку.
+* **Ленивые скрипты и ограниченные структуры:** скрипты режима чтения и Bergamot WASM запускаются только по запросу (`translator.inflight_requests` использует композитные ключи `tab_id:request_id` с лимитом `256` и очищается при закрытии вкладки); на `LoadEvent::Finished` вызов `detectPageLanguage()` пропускается, если переводчик не внедрялся; список `blocked_trackers` вкладки дедуплицируется через `HashSet` и ограничен `512` доменами.
 * **Кэш SQLite и диска:** кэш страниц SQLite ограничен через `PRAGMA cache_size = -2000` (~2 МБ на соединение), HTTP-кэш на диске ограничен 500 МБ с фоновой LRU-очисткой.
-* **PageCache и кросс-доменные процессы:** `enable_page_cache` по умолчанию выключен (включается через `TAKEWEB_ENABLE_PAGE_CACHE=1`). Так как в WebKitGTK 2.52 включён `ProcessSwapOnCrossSiteNavigation`, старые процессы при редиректах оседают в `WebProcessCache`. Отложенная проверка (`1.5s` дебаунс, `3s` cooldown) считывает число и RSS дочерних `WebKitWebProcess` под `bwrap` в `/proc` и вызывает `WTF::MemoryPressureHandler::releaseMemory(Critical::No, Synchronous::No)`, очищая кэшированные процессы без перезагрузки живых вкладок.
+* **PageCache и кросс-доменные процессы:** `enable_page_cache` по умолчанию выключен (включается через `TAKEWEB_ENABLE_PAGE_CACHE=1`). Так как в WebKitGTK 2.52+ включён `ProcessSwapOnCrossSiteNavigation`, старые процессы при редиректах оседают в `WebProcessCache`. Отложенная проверка (`1.5s` задержка/cooldown, флаг `reclaim_inflight` и пропуск при `is_loading()` в любой вкладке или Split View) в фоновом потоке считывает число и RSS дочерних `WebKitWebProcess` в `/proc`, масштабирует бюджет RSS под количество живых вкладок (включая Split View и виджет переводчика, никогда не трогая процессы при `wp_count <= live_tabs`) и рассылает `takeweb-reap-idle` в `libtakeweb_web_extension.so` для безопасного самозавершения (`_exit(0)`) осиротевших процессов.
 
 ### 2.6. Калибровка WebKit MemoryPressure
 При запуске `detect_memory_pressure_plan` и `detect_web_process_memory_pressure_plan` читают `/proc/meminfo` и задают пороги для `NetworkSession` и `WebContext`:
@@ -95,7 +96,7 @@ TakeWeb использует аллокатор `mimalloc` от Microsoft (`#[gl
 
 ## 3. Графический конвейер и аппаратные профили
 
-Конфигурация графики рассчитывается до инициализации GTK в [`src/browser/performance.rs`](src/browser/performance.rs):
+Конфигурация графики рассчитывается до инициализации GTK в [`src/browser/performance/`](src/browser/performance/):
 
 ```text
 [Запуск takeweb]
@@ -123,9 +124,8 @@ TakeWeb сканирует `/sys/class/drm/card*`, определяет драй
 | `IntelModern` | Intel Iris Xe, ARC, Gen 12+ (`xe`, `i915`) | `WEBKIT_FORCE_DMABUF_RENDERER=1`, многопоточная загрузка текстур Skia GPU активна |
 | `IntelLegacy` | Intel Gen 7 до 9 Haswell/Skylake (`i915`) | `LIBVA_DRIVER_NAME=i965`, `WEBKIT_SKIA_GPU_PAINTING_THREADS=1` для исключения блокировок контекста EGL |
 | `AmdRadeon` | AMD Radeon RDNA/GCN (`amdgpu`, `radeon`) | `WEBKIT_FORCE_DMABUF_RENDERER=1`, zero-copy DMA-BUF в Wayland/X11, `LIBVA_DRIVER_NAME=radeonsi` |
-| `NvidiaProprietaryWaylandX11` | Проприетарный драйвер NVIDIA в Wayland с XWayland | `GDK_BACKEND=x11`, `GSK_RENDERER=gl`, `WEBKIT_FORCE_DMABUF_RENDERER=1`, `__GL_SYNC_TO_VBLANK=0` |
-| `NvidiaProprietaryPureWayland` | Проприетарный драйвер NVIDIA в чистом Wayland без X11 | `__NV_DISABLE_EXPLICIT_SYNC=1`, `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` для защиты от сбоев Protocol Error 71 |
-| `NvidiaProprietaryX11` | Проприетарный драйвер NVIDIA в нативном X11 | `GSK_RENDERER=gl`, `WEBKIT_FORCE_DMABUF_RENDERER=1` |
+| `NvidiaProprietaryWayland` | Проприетарный драйвер NVIDIA в Wayland (`auto` или `--wayland`) | `GDK_BACKEND=wayland`, `GSK_RENDERER=ngl`, `WEBKIT_FORCE_DMABUF_RENDERER=1`, `EGL_PLATFORM=wayland`, `__GL_SYNC_TO_VBLANK=0`, `WEBKIT_SKIA_GPU_PAINTING_THREADS=1`, `WEBKIT_FORCE_COMPOSITING_MODE=1` |
+| `NvidiaProprietaryX11Compat` | Проприетарный драйвер NVIDIA в X11 или XWayland (`--x11` / `graphics_backend=x11`) | `GDK_BACKEND=x11`, `GSK_RENDERER=gl`, `WEBKIT_FORCE_DMABUF_RENDERER=1`, `EGL_PLATFORM=x11`, `__GL_SYNC_TO_VBLANK=0`, `WEBKIT_SKIA_GPU_PAINTING_THREADS=1`, `WEBKIT_FORCE_COMPOSITING_MODE=1` |
 | `NvidiaNouveau` | Открытый драйвер NVIDIA (`nouveau`) | `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` для защиты от зависаний буферов Gallium |
 | `ArmModern` | Современные ARM64, Apple Silicon Asahi (`asahi`, `panfrost`) | Нативное DMA-BUF zero-copy ускорение, адаптивное масштабирование рабочих потоков |
 | `ArmLowPower` | Raspberry Pi Broadcom VideoCore (`v3d`, `vc4`, `<=4` ядер) | `WEBKIT_DISABLE_TBS=1` для предотвращения падений в потоках скролла, потоки CPU ограничены до 2 |
@@ -139,20 +139,20 @@ TakeWeb сканирует `/sys/class/drm/card*`, определяет драй
 3. При наличии флагов PRIME offload (`DRI_PRIME=1`, `__NV_PRIME_RENDER_OFFLOAD=1`) TakeWeb автоматически задействует дискретную видеокарту.
 
 ### 3.3. Исправления специфичных сбоев композиторов и WebKitGTK
-* **Компенсация явной синхронизации NVIDIA на Wayland**: В сессиях Wayland с проприетарными драйверами механизм `linux-drm-syncobj-v1` может приводить к аварийному завершению `Protocol error: explicit sync is used, but no acquire point is set`. Принудительное включение `__NV_DISABLE_EXPLICIT_SYNC=1` и `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` в чистом Wayland устраняет данный сбой.
-* **Обход задержек синхронизации Mutter:** на Wayland с проприетарным драйвером NVIDIA и доступным XWayland окно открывается через мост X11 (`GDK_BACKEND=x11`, `GSK_RENDERER=gl`) при `__GL_SYNC_TO_VBLANK=0`, что убирает заикания на частоте ~20 FPS.
+* **Нативный Wayland по умолчанию на NVIDIA и X11 fallback:** в Wayland-сессиях с проприетарным драйвером NVIDIA режимы `auto` и `--wayland` по умолчанию запускают чистый Wayland (`GDK_BACKEND=wayland`, `GSK_RENDERER=ngl`, `WEBKIT_FORCE_DMABUF_RENDERER=1`, перекрывая устаревший `EGL_PLATFORM=x11` на `wayland`, `__GL_SYNC_TO_VBLANK=0`, `WEBKIT_FORCE_COMPOSITING_MODE=1`), автоматически откатываясь на X11/XWayland в чистых X11-сессиях или при явном выборе режима совместимости (`--x11` / `graphics_backend=x11`).
 * **Буферизация в виртуальных машинах:** драйверы ускорения в ВМ (`virgl`, `vmwgfx`) нестабильны при экспорте DMA-BUF. Использование `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` сохраняет работу через разделяемую память.
 * **Защита скролла на ARM:** на Broadcom VideoCore (Raspberry Pi) параметр `WEBKIT_DISABLE_TBS=1` отключает проблемный поток отскока прокрутки.
 
 ### 3.4. Потоки растеризации и лимит кадров
 * `WEBKIT_SKIA_CPU_PAINTING_THREADS`: масштабируется через `painting_threads_for(cpu_count)` (`1` до 2 ядер, `2` до 5, `3` до 11, `4` от 12 ядер).
-* `WEBKIT_SKIA_GPU_PAINTING_THREADS=1`: один поток загрузки текстур на GPU для снижения риска гонок EGL (`0` при программном рендеринге или чистом NVIDIA Wayland без XWayland).
+* `WEBKIT_SKIA_GPU_PAINTING_THREADS=1`: один поток загрузки текстур на GPU для снижения риска гонок EGL (`0` при программном рендеринге).
 * `WEBKIT_LAYERS_TILE_SIZE=512`: фиксированный размер тайла 512px на NVIDIA + X11/XWayland.
-* `WEBKIT_DISABLE_FRAME_RATE_LIMIT`: по умолчанию выключен, чтобы не перегружать очередь GPU; принудительное отключение лимита кадров включается через `TAKEWEB_DISABLE_FRAME_RATE_LIMIT=1`.
+* Публичные флаги `WebKitSettings` (`AcceleratedCompositingForFixedPosition`, `EventHandlerDrivenSmoothKeyboardScrolling`, `UseDamagingInformationForCompositing`, плюс `UseGiantTiles` только при `is_hardware_compositing_active()` и `ForceCompositingMode` по `should_force_compositing_mode()`) совместно с опциональным `TAKEWEB_FORCE_VBLANK_TIMER=1` стабилизируют композитинг и прокрутку.
+* **Тёмная тема для raw-документов:** для ответов `text/plain` и `*+json` оформление применяется в мире `takeweb-ipc` только после проверки `mime_type` у `main_resource` в Rust и корректно сбрасывается при переключении в светлую тему (включая Split View).
 
 ## 4. Подсистема хранения данных
 
-Вся информация пользователя хранится локально в базе данных SQLite:
+Вся информация пользователя хранится локально в базе данных SQLite в `~/.local/share/takeweb/` (права `0700` на каталоги и `0600` на `browser.db`, `session.json` и оффлайн-экспорт):
 * Путь к файлу: `~/.local/share/takeweb/browser.db`.
 * Режим журнала: WAL (Write-Ahead Logging). Обеспечивает одновременное чтение из нескольких потоков без блокировки потока записи.
 * Синхронизация: `PRAGMA synchronous = NORMAL` для баланса между сохранностью данных при сбоях питания и скоростью транзакций.
@@ -160,9 +160,9 @@ TakeWeb сканирует `/sys/class/drm/card*`, определяет драй
 
 ## 5. Хранение Cookie и изоляция данных сайтов
 
-* **Физическое расположение**: Все файлы cookies, localStorage, IndexedDB и HSTS-записи сохраняются изолированно системным менеджером `WebKitWebsiteDataManager` в каталоге `~/.local/share/takeweb/` (в файле SQLite `cookies.db`).
-* **Абсолютная изоляция от репозитория (Zero-Repo)**: Каталог с профилем пользователя находится за пределами рабочей директории браузера в системном дереве XDG. Кроме того, все файлы баз данных, сессий и кешей строго исключены в `.gitignore`. Утечка куки в git-репозиторий исключена архитектурно.
-* **Приватный режим (RAM Only)**: Для приватных окон создается полностью эфемерный контекст `WebKitWebsiteDataManager(is_ephemeral = true)`. Данные куки и кэша хранятся строго в оперативной памяти и безвозвратно уничтожаются при закрытии вкладки.
+* **Физическое расположение**: Все файлы cookies, localStorage, IndexedDB и HSTS-записи сохраняются изолированно системным менеджером `WebKitWebsiteDataManager` в каталоге `~/.local/share/takeweb/` (с правами `0700` / `0600`).
+* **Абсолютная изоляция от репозитория (Zero-Repo)**: Каталог с профилем пользователя находится за пределами рабочей директории браузера в системном дереве XDG и строго исключён в `.gitignore`.
+* **Приватный режим (RAM Only и несвязываемость)**: Для приватных окон создаётся эфемерный контекст `WebKitWebsiteDataManager(is_ephemeral = true)` с отдельными ротируемыми `private_session_secret` / `private_bridge_token` (исключения приватных сайтов не утекают в обычные процессы), а блокировка `PrivateSessionGuard` использует PBKDF2-HMAC-SHA256 (`600 000` итераций в release), задержку после 3 ошибок, `write_volatile` зануление и явные D-Bus интерфейсы блокировки экрана.
 * **Политика защиты от трекеров**: Браузер форсирует `WebKitCookieAcceptPolicy::NoThirdParty`, предотвращая межсайтовое отслеживание (ITP).
 
 ## 6. Локальный нейросетевой переводчик Bergamot WASM
@@ -177,4 +177,5 @@ TakeWeb сканирует `/sys/class/drm/card*`, определяет драй
 * **Split View (Разделенный экран, F3 / Ctrl+\)**: Векторное разбиение рабочего пространства через `GtkPaned` с независимыми процессами и возможностью быстрого выбора вкладки.
 * **PWA / App Mode (`--app=<URL>`)**: Компактный запуск веб-приложений без панелей навигации и генератор системных ярлыков `.desktop` в `~/.local/share/applications/`.
 * **Локализация (i18n)**: Встроенные ресурсы `en.json` и `ru.json` со сквозным контролем паритета ключей через модульные тесты и динамическим определением системного языка.
-* **Встроенная тема иконок TakeWeb**: 63 символьных SVG-иконки встроены в бинарник и автоматически распаковываются/регистрируются для GTK4, гарантируя одинаковый и полный вид интерфейса на любом DE и оконном менеджере (Hyprland, Sway, KDE, i3, XFCE).
+* **Встроенная тема иконок TakeWeb**: 64 символьных SVG-иконки встроены в бинарник и автоматически распаковываются/регистрируются для GTK4, гарантируя одинаковый и полный вид интерфейса на любом DE и оконном менеджере (Hyprland, Sway, KDE, i3, XFCE, GNOME).
+* **Интеграция MPRIS D-Bus**: управление воспроизведением на `org.mpris.MediaPlayer2.takeweb` (Waybar, виджеты KDE, `playerctl`) с проверкой `e.isTrusted`, троттлингом событий, обрезкой query/fragment (`origin + pathname`) и прямым управлением `<video>`/`<audio>` без доверия глобальным хукам страницы.
