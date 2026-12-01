@@ -260,8 +260,29 @@
 
                 ${createPrng.toString()}
                 ${applyRgbaPixelNoise.toString()}
+                ${applyWebGLReadbackNoise.toString()}
                 ${spoofWebGLParameter.toString()}
                 ${isBlockedWebGLExtension.toString()}
+
+                const wPrecisionOverrides = new WeakMap();
+                if (typeof WebGLShaderPrecisionFormat !== 'undefined' && WebGLShaderPrecisionFormat.prototype) {
+                    const wSpfProto = WebGLShaderPrecisionFormat.prototype;
+                    for (const prop of ['rangeMin', 'rangeMax', 'precision']) {
+                        const d = Object.getOwnPropertyDescriptor(wSpfProto, prop);
+                        if (d && d.get && d.configurable) {
+                            const origG = d.get;
+                            Object.defineProperty(wSpfProto, prop, {
+                                get: wRegNative(function() {
+                                    const raw = origG.call(this);
+                                    const ov = wPrecisionOverrides.get(this);
+                                    return ov ? ov[prop] : raw;
+                                }, 'get ' + prop, origG),
+                                enumerable: d.enumerable,
+                                configurable: d.configurable
+                            });
+                        }
+                    }
+                }
 
                 const hookWorkerWebGL = function(proto, isWebGL2) {
                     if (!proto) return;
@@ -314,14 +335,8 @@
                             const rMin = isFloat ? (isHigh ? 127 : 15) : (isHigh ? 31 : 15);
                             const rMax = isFloat ? (isHigh ? 127 : 15) : (isHigh ? 30 : 14);
                             const prec = isFloat ? (isHigh ? 23 : (isMed ? 10 : 8)) : 0;
-                            const protoObj = Object.getPrototypeOf(res);
-                            const wrapped = protoObj ? Object.create(protoObj) : {};
-                            Object.defineProperties(wrapped, {
-                                rangeMin: { value: rMin, enumerable: false, configurable: true },
-                                rangeMax: { value: rMax, enumerable: false, configurable: true },
-                                precision: { value: prec, enumerable: false, configurable: true }
-                            });
-                            return wrapped;
+                            wPrecisionOverrides.set(res, { rangeMin: rMin, rangeMax: rMax, precision: prec });
+                            return res;
                         }, 'getShaderPrecisionFormat', origPrec);
                     }
                     if (proto.readPixels) {
@@ -329,23 +344,28 @@
                         proto.readPixels = wRegNative(function(x, y, width, height, format, type, pixels) {
                             origReadPixels.apply(this, arguments);
                             try {
-                                const isByteBuffer = (pixels instanceof Uint8Array) || (pixels instanceof Uint8ClampedArray);
                                 const isTiny = (this.drawingBufferWidth <= 0 || this.drawingBufferHeight <= 0);
-                                if (isByteBuffer && pixels.length >= 4 && !isTiny) {
+                                if (!isTiny && pixels && ArrayBuffer.isView(pixels)) {
                                     const seed = (DOMAIN_SEED ^ nativeImul(x | 0, 19) ^ nativeImul(y | 0, 43) ^ nativeImul(width | 0, 109) ^ nativeImul(height | 0, 307)) >>> 0;
-                                    if (format === 0x1908) {
-                                        applyRgbaPixelNoise(pixels, seed);
-                                    } else {
-                                        const prng = createPrng(seed);
-                                        const cnt = nativeMin(256, nativeMax(1, nativeFloor(pixels.length / 4)));
-                                        for (let k = 0; k < cnt; k++) {
-                                            const idx = nativeFloor(prng() * pixels.length);
-                                            pixels[idx] = nativeMax(0, nativeMin(255, pixels[idx] + (prng() < 0.5 ? 1 : -1)));
-                                        }
-                                    }
+                                    applyWebGLReadbackNoise(pixels, format, seed, 0, undefined);
                                 }
                             } catch (_) {}
                         }, 'readPixels', origReadPixels);
+                    }
+                    if (isWebGL2 && proto.getBufferSubData) {
+                        const origGetBufferSubData = proto.getBufferSubData;
+                        proto.getBufferSubData = wRegNative(function(target, srcByteOffset, dstBuffer, dstOffset, length) {
+                            origGetBufferSubData.apply(this, arguments);
+                            try {
+                                if (target === 0x88EB && dstBuffer && ArrayBuffer.isView(dstBuffer)) {
+                                    const isTiny = (this.drawingBufferWidth <= 0 || this.drawingBufferHeight <= 0);
+                                    if (!isTiny) {
+                                        const seed = (DOMAIN_SEED ^ nativeImul(srcByteOffset | 0, 131) ^ 0x50424F31) >>> 0;
+                                        applyWebGLReadbackNoise(dstBuffer, 0, seed, dstOffset || 0, length);
+                                    }
+                                }
+                            } catch (_) {}
+                        }, 'getBufferSubData', origGetBufferSubData);
                     }
                 };
                 if (typeof WebGLRenderingContext !== 'undefined') hookWorkerWebGL(WebGLRenderingContext.prototype, false);

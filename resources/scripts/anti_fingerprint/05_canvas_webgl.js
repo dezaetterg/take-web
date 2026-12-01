@@ -251,12 +251,69 @@
         return [(prng() - 0.5) * 0.0005, (prng() - 0.5) * 0.0005];
     }
 
+    function applyWebGLReadbackNoise(pixels, format, seed, startOffset, maxLength) {
+        if (!pixels || typeof ArrayBuffer === 'undefined' || !ArrayBuffer.isView(pixels)) {
+            return false;
+        }
+        const tag = Object.prototype.toString.call(pixels);
+        const start = typeof startOffset === 'number' && startOffset > 0 ? nativeFloor(startOffset) : 0;
+        if (tag === '[object DataView]') {
+            const avail = nativeMax(0, pixels.byteLength - start);
+            const len = typeof maxLength === 'number' && maxLength > 0 ? nativeMin(avail, nativeFloor(maxLength)) : avail;
+            if (len < 4) return false;
+            const prng = createPrng(seed);
+            const count = nativeMin(32, nativeMax(1, nativeFloor(len / 4)));
+            for (let k = 0; k < count; k++) {
+                const byteIdx = start + nativeFloor(prng() * len);
+                const cur = pixels.getUint8(byteIdx);
+                pixels.setUint8(byteIdx, nativeMax(0, nativeMin(255, cur + (prng() < 0.5 ? 1 : -1))));
+            }
+            return true;
+        }
+        const avail = nativeMax(0, (pixels.length || 0) - start);
+        const len = typeof maxLength === 'number' && maxLength > 0 ? nativeMin(avail, nativeFloor(maxLength)) : avail;
+        if (len < 4) return false;
+        if (tag === '[object Uint8Array]' || tag === '[object Uint8ClampedArray]') {
+            const view = start === 0 && len === pixels.length ? pixels : pixels.subarray(start, start + len);
+            if (format === 0x1908) {
+                return applyRgbaPixelNoise(view, seed);
+            }
+            const prng = createPrng(seed);
+            const count = nativeMin(256, nativeMax(1, nativeFloor(len / 4)));
+            for (let k = 0; k < count; k++) {
+                const idx = nativeFloor(prng() * len);
+                view[idx] = nativeMax(0, nativeMin(255, view[idx] + (prng() < 0.5 ? 1 : -1)));
+            }
+            return true;
+        }
+        if (tag === '[object Float32Array]' || tag === '[object Float64Array]') {
+            const prng = createPrng(seed);
+            const count = nativeMin(32, nativeMax(4, nativeFloor(len / 4)));
+            let modified = false;
+            for (let k = 0; k < count * 4 && !modified || k < count; k++) {
+                const idx = start + nativeFloor(prng() * len);
+                if (format === 0x1908 && (idx % 4 === 3 || pixels[idx - (idx % 4) + 3] === 0)) continue;
+                pixels[idx] += (prng() - 0.5) * 1e-3;
+                modified = true;
+            }
+            return modified;
+        }
+        if (/^\[object (?:Uint16Array|Int16Array|Int8Array|Int32Array|Uint32Array)\]$/.test(tag)) {
+            const prng = createPrng(seed);
+            const count = nativeMin(32, nativeMax(1, nativeFloor(len / 4)));
+            for (let k = 0; k < count; k++) {
+                const idx = start + nativeFloor(prng() * len);
+                pixels[idx] += (prng() < 0.5 ? 1 : -1);
+            }
+            return true;
+        }
+        return false;
+    }
+
     function hookWebGL(proto, isWebGL2, targetWin) {
         if (!proto) return;
         const ctxEnabledExts = new WeakMap();
         const emptyExtSet = new Set();
-        const wUint8 = targetWin && targetWin.Uint8Array;
-        const wClamped = targetWin && targetWin.Uint8ClampedArray;
         if (proto.getParameter) {
             const origGetParam = proto.getParameter;
             const hookedGetParam = function(pname) {
@@ -314,37 +371,39 @@
                 return res;
             }, 'getExtension', origGetExt);
         }
-        if (!proto.readPixels) return;
-        const RGBA = 0x1908;
-        const origReadPixels = proto.readPixels;
-        const hookedReadPixels = function(x, y, width, height, format, type, pixels) {
-            origReadPixels.apply(this, arguments);
-            try {
-                const isByteBuffer = (pixels instanceof NativeUint8Array) ||
-                    (pixels instanceof Uint8ClampedArray) ||
-                    (wUint8 && pixels instanceof wUint8) ||
-                    (wClamped && pixels instanceof wClamped);
-                const isCanvasTiny = (this.drawingBufferWidth <= 0 || this.drawingBufferHeight <= 0);
-                if (isByteBuffer && pixels.length >= 4 && !isCanvasTiny) {
-                    const seed = (getDomainSeed() ^ nativeImul(x | 0, 19) ^ nativeImul(y | 0, 43) ^ nativeImul(width | 0, 109) ^ nativeImul(height | 0, 307)) >>> 0;
-                    if (format === RGBA) {
-                        if (applyRgbaPixelNoise(pixels, seed)) {
+        if (proto.readPixels) {
+            const origReadPixels = proto.readPixels;
+            const hookedReadPixels = function(x, y, width, height, format, type, pixels) {
+                origReadPixels.apply(this, arguments);
+                try {
+                    const isCanvasTiny = (this.drawingBufferWidth <= 0 || this.drawingBufferHeight <= 0);
+                    if (!isCanvasTiny && pixels && ArrayBuffer.isView(pixels)) {
+                        const seed = (getDomainSeed() ^ nativeImul(x | 0, 19) ^ nativeImul(y | 0, 43) ^ nativeImul(width | 0, 109) ^ nativeImul(height | 0, 307)) >>> 0;
+                        if (applyWebGLReadbackNoise(pixels, format, seed, 0, undefined)) {
                             recordDefense('webgl', 1);
                         }
-                    } else {
-                        const prng = createPrng(seed);
-                        const count = nativeMin(256, nativeMax(1, nativeFloor(pixels.length / 4)));
-                        for (let k = 0; k < count; k++) {
-                            const idx = nativeFloor(prng() * pixels.length);
-                            const delta = prng() < 0.5 ? 1 : -1;
-                            pixels[idx] = nativeMax(0, nativeMin(255, pixels[idx] + delta));
-                        }
-                        recordDefense('webgl', 1);
                     }
-                }
-            } catch (_) {}
-        };
-        proto.readPixels = registerNative(hookedReadPixels, 'readPixels', origReadPixels);
+                } catch (_) {}
+            };
+            proto.readPixels = registerNative(hookedReadPixels, 'readPixels', origReadPixels);
+        }
+        if (isWebGL2 && proto.getBufferSubData) {
+            const origGetBufferSubData = proto.getBufferSubData;
+            proto.getBufferSubData = registerNative(function(target, srcByteOffset, dstBuffer, dstOffset, length) {
+                origGetBufferSubData.apply(this, arguments);
+                try {
+                    if (target === 0x88EB && dstBuffer && ArrayBuffer.isView(dstBuffer)) {
+                        const isCanvasTiny = (this.drawingBufferWidth <= 0 || this.drawingBufferHeight <= 0);
+                        if (!isCanvasTiny) {
+                            const seed = (getDomainSeed() ^ nativeImul(srcByteOffset | 0, 131) ^ 0x50424F31) >>> 0;
+                            if (applyWebGLReadbackNoise(dstBuffer, 0, seed, dstOffset || 0, length)) {
+                                recordDefense('webgl', 1);
+                            }
+                        }
+                    }
+                } catch (_) {}
+            }, 'getBufferSubData', origGetBufferSubData);
+        }
     }
 
     function applyCanvasAndWebGLPatch(w) {
@@ -422,7 +481,7 @@
                 const origToDataURL = hcp.toDataURL;
                 hcp.toDataURL = registerNative(function(type) {
                     const isWebpProbe = type && typeof type === 'string' && nativeStrToLower.call(type) === 'image/webp' && this.width <= 2 && this.height <= 2;
-                    const target = (!isWebpProbe && this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this, localOrigGet, localOrigPut)) || this;
+                    const target = (this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this, localOrigGet, localOrigPut)) || this;
                     if (isWebpProbe) {
                         const res = origToDataURL.apply(target, arguments);
                         if (res && res.startsWith('data:image/webp')) return res;
@@ -434,7 +493,7 @@
                 const origToBlob = hcp.toBlob;
                 hcp.toBlob = registerNative(function(callback, type) {
                     const isWebpProbe = typeof callback === 'function' && type && typeof type === 'string' && nativeStrToLower.call(type) === 'image/webp' && this.width <= 2 && this.height <= 2;
-                    const target = (!isWebpProbe && this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this, localOrigGet, localOrigPut)) || this;
+                    const target = (this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this, localOrigGet, localOrigPut)) || this;
                     if (isWebpProbe) {
                         const args = Array.prototype.slice.call(arguments);
                         args[0] = function(blob) {

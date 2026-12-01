@@ -185,7 +185,54 @@
                     }, 'removeEventListener', origTargetRemoveEventListener);
                 }
 
+                const sanitizedStatsMaps = new WeakMap();
+                const patchRTCStatsReportProto = (proto) => {
+                    if (!proto || iceOrAudioPatched.has(proto)) return;
+                    iceOrAudioPatched.add(proto);
+                    const sizeDesc = nativeGetOwnPropertyDescriptor(proto, 'size');
+                    if (sizeDesc && typeof sizeDesc.get === 'function') {
+                        const origSize = sizeDesc.get;
+                        nativeDefineProperty(proto, 'size', {
+                            get: registerNative(function() {
+                                const m = sanitizedStatsMaps.get(this);
+                                return m ? m.size : origSize.call(this);
+                            }, 'get size', origSize),
+                            enumerable: sizeDesc.enumerable,
+                            configurable: sizeDesc.configurable
+                        });
+                    }
+                    for (const methodName of ['get', 'has', 'entries', 'keys', 'values']) {
+                        if (typeof proto[methodName] === 'function') {
+                            const origMethod = proto[methodName];
+                            proto[methodName] = registerNative(function() {
+                                const m = sanitizedStatsMaps.get(this);
+                                return m ? m[methodName].apply(m, arguments) : origMethod.apply(this, arguments);
+                            }, methodName, origMethod);
+                        }
+                    }
+                    if (typeof proto.forEach === 'function') {
+                        const origForEach = proto.forEach;
+                        proto.forEach = registerNative(function(cb, thisArg) {
+                            const m = sanitizedStatsMaps.get(this);
+                            if (!m) return origForEach.apply(this, arguments);
+                            const reportObj = this;
+                            m.forEach(function(val, key) {
+                                cb.call(thisArg, val, key, reportObj);
+                            });
+                        }, 'forEach', origForEach);
+                    }
+                    if (typeof Symbol !== 'undefined' && Symbol.iterator && typeof proto[Symbol.iterator] === 'function') {
+                        const origIter = proto[Symbol.iterator];
+                        proto[Symbol.iterator] = registerNative(function() {
+                            const m = sanitizedStatsMaps.get(this);
+                            return m ? m[Symbol.iterator]() : origIter.call(this);
+                        }, 'entries', origIter);
+                    }
+                };
+
                 if (rpcProto.getStats) {
+                    const statsProto = w.RTCStatsReport && w.RTCStatsReport.prototype ? w.RTCStatsReport.prototype : null;
+                    patchRTCStatsReportProto(statsProto);
                     const origGetStats = rpcProto.getStats;
                     rpcProto.getStats = registerNative(function() {
                         const ret = origGetStats.apply(this, arguments);
@@ -205,6 +252,11 @@
                                 });
                                 if (redacted) {
                                     recordDefense('webrtc', 1);
+                                    if (statsProto) {
+                                        const wrappedReport = nativeCreate(statsProto);
+                                        sanitizedStatsMaps.set(wrappedReport, sanitized);
+                                        return wrappedReport;
+                                    }
                                     return sanitized;
                                 }
                                 return report;
@@ -325,8 +377,8 @@
         return false;
     }
 
-    if (ADBLOCK_ENABLED && !IS_ADBLOCK_EXCEPTED) {
-        if (!WEB_EXTENSION_ACTIVE && typeof window !== 'undefined') {
+    if (ADBLOCK_ENABLED && !IS_ADBLOCK_EXCEPTED && !WEB_EXTENSION_ACTIVE) {
+        if (typeof window !== 'undefined') {
             window.addEventListener('error', function(event) {
                 const target = event && event.target;
                 if (target) {
@@ -338,11 +390,16 @@
             }, true);
         }
 
+        const coerceBeaconUrl = (url) => {
+            if (typeof url === 'string') return url;
+            if (url && typeof url.href === 'string') return url.href;
+            return url == null ? '' : String(url);
+        };
+
         if (typeof Navigator !== 'undefined' && Navigator.prototype && typeof Navigator.prototype.sendBeacon === 'function') {
             const origSendBeacon = Navigator.prototype.sendBeacon;
             Navigator.prototype.sendBeacon = registerNative(function(url, data) {
-                const isTracker = checkAndReportTracker(url, 'Beacon Telemetry');
-                if (isTracker) {
+                if (checkAndReportTracker(coerceBeaconUrl(url), 'Beacon Telemetry')) {
                     return true;
                 }
                 return origSendBeacon.apply(this, arguments);
@@ -350,8 +407,7 @@
         } else if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
             const origSendBeacon = navigator.sendBeacon;
             navigator.sendBeacon = registerNative(function(url, data) {
-                const isTracker = checkAndReportTracker(url, 'Beacon Telemetry');
-                if (isTracker) {
+                if (checkAndReportTracker(coerceBeaconUrl(url), 'Beacon Telemetry')) {
                     return true;
                 }
                 return origSendBeacon.apply(this, arguments);

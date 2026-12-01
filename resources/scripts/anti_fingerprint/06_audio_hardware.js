@@ -274,6 +274,22 @@
                         } catch (_) {}
                     }, 'getFloatTimeDomainData', origGetFloatTime);
                 }
+                if (anProto.getByteTimeDomainData) {
+                    const origGetByteTime = anProto.getByteTimeDomainData;
+                    anProto.getByteTimeDomainData = registerNative(function(array) {
+                        origGetByteTime.apply(this, arguments);
+                        try {
+                            if (array && array.length > 0) {
+                                recordDefense('audio', 1);
+                                const seed = (getDomainSeed() ^ 0x69696969) >>> 0;
+                                const prng = createPrng(seed);
+                                for (let i = 0; i < array.length; i++) {
+                                    array[i] = nativeMax(0, nativeMin(255, array[i] + (prng() < 0.5 ? 1 : -1)));
+                                }
+                            }
+                        } catch (_) {}
+                    }, 'getByteTimeDomainData', origGetByteTime);
+                }
             }
 
             if (w.navigator && 'getBattery' in w.navigator) {
@@ -330,6 +346,21 @@
                                 configurable: desc.configurable
                             });
                         }
+                    }
+                    if (typeof mdiProto.toJSON === 'function') {
+                        const origToJson = mdiProto.toJSON;
+                        mdiProto.toJSON = registerNative(function() {
+                            const synth = syntheticMediaDevices.get(this);
+                            if (synth) {
+                                return {
+                                    deviceId: synth.deviceId,
+                                    kind: synth.kind,
+                                    label: synth.label,
+                                    groupId: synth.groupId
+                                };
+                            }
+                            return origToJson.call(this);
+                        }, 'toJSON', origToJson);
                     }
                 }
                 const makeSyntheticMediaDevice = function(kind) {
