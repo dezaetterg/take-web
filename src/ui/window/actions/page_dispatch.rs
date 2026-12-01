@@ -1074,6 +1074,11 @@ impl Inner {
                     Ok(Some((buf, mime))) => {
                         let ts = glib::real_time() / 1000;
                         let url = if is_private {
+                            let has_private_view = this.tabs.borrow().iter().any(|t| t.is_private)
+                                || (this.split.active.get() && this.is_private_mode.get());
+                            if !has_private_view {
+                                return;
+                            }
                             crate::browser::scheme_handler::set_private_custom_wallpaper(buf, mime);
                             format!("take://start/private_custom_wallpaper?v={ts}")
                         } else {

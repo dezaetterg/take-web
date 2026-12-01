@@ -53,8 +53,8 @@ for arg in "$@"; do
             echo
             echo "Options:"
             echo "  -y, --yes     Non-interactive installation (auto-confirm prompts)"
-            echo "  --wayland     Configure TakeWeb to use native Wayland backend (experimental, faster, less tested)"
-            echo "  --x11         Configure TakeWeb to use X11/XWayland backend by default"
+            echo "  --wayland     Configure TakeWeb to use native Wayland backend"
+            echo "  --x11         Configure TakeWeb to use X11/XWayland compatibility backend"
             echo "  -h, --help    Show this help message"
             exit 0
             ;;

@@ -27,13 +27,17 @@ impl Inner {
     }
 
     fn live_tab_count(&self) -> usize {
-        self.tabs
+        let tabs_live = self
+            .tabs
             .borrow()
             .iter()
             .filter(|t| {
                 !t.is_discarded() && t.web_view.try_borrow().map(|v| v.is_some()).unwrap_or(true)
             })
-            .count()
+            .count();
+        let split_live = usize::from(self.split.web_view.borrow().is_some());
+        let translator_live = usize::from(self.translator.view.borrow().is_some());
+        tabs_live + split_live + translator_live
     }
 
     fn collect_active_page_refs(&self) -> Vec<takeweb_privacy::ext_protocol::ActivePageRef> {

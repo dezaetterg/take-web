@@ -503,8 +503,6 @@ pub fn calculate_desired_graphics_config_internal(
             config.push(("WEBKIT_DISABLE_COMPOSITING_MODE".into(), "1".into()));
         }
     } else if use_x11_nvidia || use_wayland_nvidia_opt {
-        // NVIDIA (X11 or explicit Wayland): keep GPU painting conservative (1 thread) to avoid
-        // libnvidia-eglcore races while enabling accelerated compositing so fullscreen scrolling stays fluid.
         if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
             config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "1".into()));
         }
@@ -516,8 +514,6 @@ pub fn calculate_desired_graphics_config_internal(
             config.push(("WEBKIT_FORCE_COMPOSITING_MODE".into(), "1".into()));
         }
     } else if effective_nvidia {
-        // Unconfigured pure Wayland without XWayland: paint Skia tiles on CPU threads with SHM
-        // buffer transport to avoid Wayland explicit-sync/EGL blanking issues.
         if env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
             config.push(("WEBKIT_SKIA_GPU_PAINTING_THREADS".into(), "0".into()));
         }

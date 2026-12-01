@@ -70,9 +70,9 @@ fn main() -> glib::ExitCode {
         println!("  --new-window        Open a new browser window");
         println!("  --app=<URL>         Run web app in standalone chromeless mode");
         println!(
-            "  --wayland           Use native Wayland backend (experimental, faster, less tested)"
+            "  --wayland           Use native Wayland backend (default on Wayland sessions)"
         );
-        println!("  --x11               Use X11/XWayland graphics backend");
+        println!("  --x11               Use X11/XWayland compatibility backend");
         println!("  --test-suite        Run built-in browser test suite\n");
         return glib::ExitCode::SUCCESS;
     }

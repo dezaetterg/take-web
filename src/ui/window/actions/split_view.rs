@@ -417,9 +417,14 @@ impl Inner {
                         } else if logical == SETTINGS_URL || logical.starts_with("take://settings")
                         {
                             this.push_settings_page_data(view);
-                        } else if logical.starts_with("http://") || logical.starts_with("https://")
-                        {
-                            this.schedule_excess_webprocess_reclaim();
+                        } else if !raw_uri.starts_with("take:") && !raw_uri.starts_with("about:") {
+                            crate::ui::tab::BrowserTab::apply_raw_document_theme(
+                                view,
+                                this.is_dark(),
+                            );
+                            if logical.starts_with("http://") || logical.starts_with("https://") {
+                                this.schedule_excess_webprocess_reclaim();
+                            }
                         }
                     }
                 }

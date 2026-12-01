@@ -222,11 +222,17 @@ pub fn save_normal_custom_wallpaper(bytes: &[u8]) -> std::io::Result<()> {
         }
     }
     let tmp = dest.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp)?;
+        file.write_all(bytes)?;
     }
     std::fs::rename(&tmp, &dest)?;
     Ok(())
@@ -269,6 +275,20 @@ pub fn detect_raster_wallpaper_mime(bytes: &[u8]) -> Option<&'static str> {
 }
 
 fn respond_normal_custom_wallpaper_async(request: &URISchemeRequest) {
+    let is_ephemeral = request
+        .web_view()
+        .is_some_and(|v| v.network_session().is_some_and(|s| s.is_ephemeral()));
+    if is_ephemeral {
+        respond(
+            request,
+            403,
+            "Forbidden",
+            "text/plain; charset=utf-8",
+            INTERNAL_CSP,
+            b"403 Forbidden",
+        );
+        return;
+    }
     let path = normal_custom_wallpaper_path();
     let req = request.clone();
     glib::spawn_future_local(async move {
