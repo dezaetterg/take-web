@@ -75,16 +75,30 @@ impl Inner {
         refs
     }
 
-    /// Trailing-edge debounced post-navigation / post-close check that evicts orphaned
-    /// cross-site `WebProcessCache` processes cleanly via WebProcess extension IPC when
-    /// process count or RSS exceeds normal bounds, respecting a 3s cooldown.
+    fn has_loading_web_view(&self) -> bool {
+        if self
+            .tabs
+            .borrow()
+            .iter()
+            .any(|tab| tab.view().is_some_and(|v| v.is_loading()))
+        {
+            return true;
+        }
+        self.split
+            .web_view
+            .borrow()
+            .as_ref()
+            .is_some_and(|v| v.is_loading())
+    }
+
+    /// Bounded-debounce post-navigation / post-close check that evicts orphaned
+    /// cross-site `WebProcessCache` processes via WebProcess extension IPC when
+    /// process count or RSS exceeds bounds, respecting a 1.5s cooldown.
     pub(crate) fn schedule_excess_webprocess_reclaim(self: &Rc<Self>) {
         self.schedule_webprocess_reclaim_inner(false);
     }
 
     fn schedule_webprocess_reclaim_inner(self: &Rc<Self>, post_close: bool) {
-        // Bounded debounce: if a reclaim timer is already armed for a navigation burst,
-        // let it fire on schedule instead of starving reclamation across redirect chains.
         if !post_close && self.reclaim_source.borrow().is_some() {
             return;
         }
@@ -107,6 +121,7 @@ impl Inner {
 
             if super::DETACHED_TABS.with(|dt| !dt.borrow().is_empty())
                 || this.reclaim_inflight.get()
+                || this.has_loading_web_view()
             {
                 return;
             }
@@ -125,7 +140,9 @@ impl Inner {
                     return;
                 };
                 this.reclaim_inflight.set(false);
-                if super::DETACHED_TABS.with(|dt| !dt.borrow().is_empty()) {
+                if super::DETACHED_TABS.with(|dt| !dt.borrow().is_empty())
+                    || this.has_loading_web_view()
+                {
                     return;
                 }
                 let live_tabs = this.live_tab_count().min(live_tabs.max(1));

@@ -335,7 +335,14 @@ pub fn should_reclaim_web_process_cache(
     if live_tabs == 0 {
         return wp_count > 1;
     }
-    let soft_rss_budget_mb = (total_ram_mb / 12).clamp(512, 1280);
+    if wp_count <= live_tabs {
+        return false;
+    }
+    let base_budget_mb = (total_ram_mb / 8).clamp(768, 2048);
+    let per_tab_budget_mb = (live_tabs as u64).saturating_mul(384);
+    let soft_rss_budget_mb = base_budget_mb
+        .max(per_tab_budget_mb)
+        .min((total_ram_mb / 2).max(1024));
     wp_count > live_tabs.saturating_add(1) || wp_rss_mb >= soft_rss_budget_mb
 }
 
