@@ -200,9 +200,10 @@ fn respond_owned_with_cache(
     request.finish_with_response(&response);
 }
 
-static PRIVATE_CUSTOM_WALLPAPER: std::sync::OnceLock<
-    std::sync::RwLock<Option<(Vec<u8>, &'static str)>>,
-> = std::sync::OnceLock::new();
+type PrivateWallpaperSlot = std::sync::RwLock<Option<(Vec<u8>, &'static str)>>;
+
+static PRIVATE_CUSTOM_WALLPAPER: std::sync::OnceLock<PrivateWallpaperSlot> =
+    std::sync::OnceLock::new();
 
 pub fn normal_custom_wallpaper_path() -> std::path::PathBuf {
     glib::user_data_dir()
