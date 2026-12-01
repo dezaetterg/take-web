@@ -1101,7 +1101,9 @@ mod tests {
             "application/problem+json; charset=utf-8"
         ));
         assert!(!BrowserTab::is_raw_text_or_json_mime("text/html"));
-        assert!(!BrowserTab::is_raw_text_or_json_mime("application/javascript"));
+        assert!(!BrowserTab::is_raw_text_or_json_mime(
+            "application/javascript"
+        ));
         assert!(!BrowserTab::is_raw_text_or_json_mime("image/png"));
         assert!(!BrowserTab::is_raw_text_or_json_mime(""));
     }

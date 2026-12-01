@@ -632,7 +632,9 @@ pub fn resolve_bergamot_file(uri: &str) -> Option<(std::path::PathBuf, &'static 
 
 fn is_translator_url(raw: &str) -> bool {
     url::Url::parse(raw).is_ok_and(|u| {
-        u.scheme() == SCHEME && u.host_str().is_some_and(|h| h.eq_ignore_ascii_case("translator"))
+        u.scheme() == SCHEME
+            && u.host_str()
+                .is_some_and(|h| h.eq_ignore_ascii_case("translator"))
     })
 }
 

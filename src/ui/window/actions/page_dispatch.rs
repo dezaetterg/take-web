@@ -1223,12 +1223,9 @@ mod tests {
 
         // Forged 20000x20000 PNG IHDR pixel-bomb must be rejected before decoding full raster
         let forged_big_png: &[u8] = &[
-            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A,
-            0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R',
-            0x00, 0x00, 0x4E, 0x20,
-            0x00, 0x00, 0x4E, 0x20,
-            0x08, 0x02, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00,
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x4E, 0x20, 0x00, 0x00, 0x4E, 0x20, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00,
         ];
         assert!(encode_custom_wallpaper_data_url(forged_big_png).is_none());
 
@@ -1236,18 +1233,18 @@ mod tests {
         let encoded = encode_custom_wallpaper_data_url(png).expect("should encode PNG wallpaper");
         assert!(encoded.starts_with("data:image/png;base64,"));
 
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "takeweb-wp-test-{}",
-            std::process::id()
-        ));
+        let tmp_dir = std::env::temp_dir().join(format!("takeweb-wp-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&tmp_dir);
         let big_file = tmp_dir.join("oversize.bin");
         let ok_file = tmp_dir.join("valid.png");
         std::fs::write(&big_file, vec![0u8; 32]).unwrap();
         std::fs::write(&ok_file, png).unwrap();
-        assert!(super::read_regular_file_bounded(&gtk4::gio::File::for_path(&big_file), 16).is_none());
-        let read_back = super::read_regular_file_bounded(&gtk4::gio::File::for_path(&ok_file), 1024 * 1024)
-            .expect("valid regular file read");
+        assert!(
+            super::read_regular_file_bounded(&gtk4::gio::File::for_path(&big_file), 16).is_none()
+        );
+        let read_back =
+            super::read_regular_file_bounded(&gtk4::gio::File::for_path(&ok_file), 1024 * 1024)
+                .expect("valid regular file read");
         assert_eq!(read_back.len(), png.len());
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
