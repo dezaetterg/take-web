@@ -195,10 +195,47 @@
         return ctorProxy;
     }
 
-    function findForeignToString(fn, ownFnProto) {
+    const installedToStrings = new WeakSet();
+    const patchedNavigators = new WeakSet();
+
+    function findTopSameOriginWindow() {
+        let cur = typeof window !== 'undefined' ? window : null;
+        for (let depth = 0; depth < 8 && cur; depth++) {
+            try {
+                if (!cur.parent || cur.parent === cur) break;
+                if (!cur.parent.Function) break;
+                cur = cur.parent;
+            } catch (_) {
+                break;
+            }
+        }
+        return cur;
+    }
+
+    function syncDescendantRealms(rootWin, depth) {
+        if (!rootWin || depth >= 4) return;
+        try {
+            const len = rootWin.length;
+            for (let i = 0; i < len; i++) {
+                try {
+                    const child = rootWin[i];
+                    protectRealm(child);
+                    syncDescendantRealms(child, depth + 1);
+                } catch (_) {}
+            }
+        } catch (_) {}
+    }
+
+    function resolveForeignToString(fn, ownFnProto) {
         let p = nativeGetPrototypeOf(fn);
+        let synced = false;
         for (let depth = 0; depth < 8 && p; depth++) {
-            if (p !== ownFnProto) {
+            if (p !== ownFnProto && nativeHasOwn.call(p, 'apply')) {
+                const protoTs = p.toString;
+                if (typeof protoTs === 'function' && !installedToStrings.has(protoTs) && !synced) {
+                    synced = true;
+                    syncDescendantRealms(findTopSameOriginWindow(), 0);
+                }
                 const ts = realmToStrings.get(p);
                 if (ts) return ts;
             }
@@ -216,7 +253,7 @@
                 return overriddenFns.get(this);
             }
             if (!inCrossRealmToString) {
-                const foreignTs = findForeignToString(this, Function.prototype);
+                const foreignTs = resolveForeignToString(this, Function.prototype);
                 if (foreignTs) {
                     inCrossRealmToString = true;
                     try {
@@ -230,6 +267,7 @@
         }
     }.toString;
 
+    installedToStrings.add(stealthToString);
     overriddenFns.set(stealthToString, formatNativeFn('toString'));
 
     try {
@@ -243,8 +281,18 @@
         Function.prototype.toString = stealthToString;
     }
 
-    const protectedRealms = new WeakSet();
-    protectedRealms.add(Function.prototype);
+    try {
+        let anc = typeof window !== 'undefined' ? window : null;
+        for (let depth = 0; depth < 8 && anc; depth++) {
+            if (!anc.parent || anc.parent === anc) break;
+            anc = anc.parent;
+            const ancFnProto = anc.Function && anc.Function.prototype;
+            if (ancFnProto && ancFnProto !== Function.prototype && typeof ancFnProto.toString === 'function') {
+                realmToStrings.set(ancFnProto, ancFnProto.toString);
+            }
+        }
+    } catch (_) {}
+
     const realmPatchers = [];
 
     function hookFrameRealmGetters(FrameCtor) {
@@ -357,11 +405,10 @@
         } catch (_) {
             return;
         }
-        if (!wFnProto || protectedRealms.has(wFnProto)) return;
-        protectedRealms.add(wFnProto);
+        if (!wFnProto || wFnProto === Function.prototype) return;
         try {
             const wOrig = wFnProto.toString;
-            if (typeof wOrig === 'function' && !overriddenFns.has(wOrig)) {
+            if (typeof wOrig === 'function' && !installedToStrings.has(wOrig)) {
                 realmToStrings.set(wFnProto, wOrig);
                 const WTypeError = w.TypeError || TypeError;
                 const wStealth = {
@@ -373,7 +420,7 @@
                             return overriddenFns.get(this);
                         }
                         if (!inCrossRealmToString) {
-                            const foreignTs = findForeignToString(this, wFnProto);
+                            const foreignTs = resolveForeignToString(this, wFnProto);
                             if (foreignTs) {
                                 inCrossRealmToString = true;
                                 try {
@@ -386,6 +433,7 @@
                         return wOrig.apply(this, arguments);
                     }
                 }.toString;
+                installedToStrings.add(wStealth);
                 overriddenFns.set(wStealth, formatNativeFn('toString'));
                 overriddenFns.set(wOrig, formatNativeFn('toString'));
                 nativeDefineProperty(wFnProto, 'toString', {
@@ -398,12 +446,15 @@
         } catch (_) {}
         try {
             let hasOwnScript = false;
+            let nav = null;
             try {
-                hasOwnScript = Boolean(w.navigator && w.navigator.globalPrivacyControl === true);
+                nav = w.navigator || null;
+                hasOwnScript = Boolean(nav && nav.globalPrivacyControl === true);
             } catch (_) {
                 return;
             }
-            if (!hasOwnScript) {
+            if (!hasOwnScript && (!nav || !patchedNavigators.has(nav))) {
+                if (nav) patchedNavigators.add(nav);
                 for (let i = 0; i < realmPatchers.length; i++) {
                     try {
                         realmPatchers[i](w);
@@ -447,6 +498,7 @@
         try {
             if (typeof window.addEventListener === 'function') {
                 window.addEventListener('DOMContentLoaded', syncFrameRealms, true);
+                window.addEventListener('load', syncFrameRealms, true);
             }
             if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document) {
                 const frameObserver = new MutationObserver(() => {

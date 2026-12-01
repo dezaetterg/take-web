@@ -341,14 +341,20 @@ async function runAllStressTests() {
         const leaksCode = !canvasSource.includes('[native code]');
 
         const srcdocIfr = document.createElement('iframe');
-        srcdocIfr.srcdoc = '<!doctype html><script>window.__p = 1;<' + '/script>';
+        srcdocIfr.srcdoc = '<!doctype html><script>window.__p = 1; window.__inlineParentToStr = Function.prototype.toString.call(parent.HTMLCanvasElement.prototype.toDataURL);<' + '/script>';
         document.body.appendChild(srcdocIfr);
+        await new Promise(resolve => {
+            if (srcdocIfr.contentWindow && srcdocIfr.contentWindow.__p === 1) return resolve();
+            srcdocIfr.addEventListener('load', resolve, { once: true });
+            setTimeout(resolve, 500);
+        });
         const sw = srcdocIfr.contentWindow;
         const srcdocCores = sw.navigator.hardwareConcurrency;
         const srcdocPluginsLen = sw.navigator.plugins.length;
         const srcdocTz = sw.Intl.DateTimeFormat().resolvedOptions().timeZone;
         const expectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
         const srcdocNative = sw.Function.prototype.toString.call(sw.Date.parse).includes('[native code]');
+        const inlineSrcdocParentNative = Boolean(sw.__inlineParentToStr && sw.__inlineParentToStr.includes('[native code]'));
 
         let itemBrandThrows = false;
         try { PluginArray.prototype.item.call({}, 0); } catch (e) { itemBrandThrows = e instanceof TypeError; }
@@ -425,12 +431,22 @@ async function runAllStressTests() {
             childWorkerData = { err: String(err) };
         }
         w0.URL.revokeObjectURL(cwBlobUrl);
+
+        const gIfr = w0.document.createElement('iframe');
+        w0.document.body.appendChild(gIfr);
+        const wg = w0[0];
+        const grandchildToTopNative = wg.Function.prototype.toString.call(HTMLCanvasElement.prototype.toDataURL).includes('[native code]');
+        const topToGrandchildNative = Function.prototype.toString.call(wg.HTMLCanvasElement.prototype.toDataURL).includes('[native code]');
+
         document.body.removeChild(blankIfr);
 
         results.srcdoc_full_realm_isolation = {
             parent_reads_child_native: parentReadsChildNative,
             parent_reads_child_worker_ctor_native: parentReadsChildWorkerCtorNative,
             child_reads_parent_native: childReadsParentNative,
+            inline_srcdoc_parent_native: inlineSrcdocParentNative,
+            grandchild_to_top_native: grandchildToTopNative,
+            top_to_grandchild_native: topToGrandchildNative,
             child_canvas_noisy: childCanvasNoisy,
             child_webgl_debug_null: childDebugNull,
             child_webgl_vendor_webkit: childVendorWebkit,
@@ -440,6 +456,9 @@ async function runAllStressTests() {
                 !parentReadsChildNative ||
                 !parentReadsChildWorkerCtorNative ||
                 !childReadsParentNative ||
+                !inlineSrcdocParentNative ||
+                !grandchildToTopNative ||
+                !topToGrandchildNative ||
                 !childCanvasNoisy ||
                 !childDebugNull ||
                 !childVendorWebkit ||
@@ -706,6 +725,33 @@ def run_worker_http_and_csp_audit():
                 self.wfile.write(
                     b"self.onconnect = ce => { const p = ce.ports[0]; p.onmessage = e => p.postMessage({echo: e.data, href: self.location.href}); };"
                 )
+            elif self.path == "/child.html":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b"<!doctype html><body>child</body>")
+            elif self.path == "/iframe-test":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(
+                    b"""<!doctype html><body><script>
+                    (async () => {
+                        const ifr = document.createElement('iframe');
+                        ifr.src = '/child.html';
+                        document.body.appendChild(ifr);
+                        const cw = window[0];
+                        await new Promise(r => { ifr.onload = r; });
+                        window.webkit.messageHandlers.auditResults.postMessage({
+                            parentToChildMethod: Function.prototype.toString.call(cw.HTMLCanvasElement.prototype.toDataURL).includes('[native code]'),
+                            parentToChildWorker: Function.prototype.toString.call(cw.Worker).includes('[native code]'),
+                            parentToChildToString: Function.prototype.toString.call(cw.Function.prototype.toString).includes('[native code]'),
+                            childToParentMethod: cw.Function.prototype.toString.call(HTMLCanvasElement.prototype.toDataURL).includes('[native code]'),
+                            childToParentWorker: cw.Function.prototype.toString.call(Worker).includes('[native code]')
+                        });
+                    })().catch(err => window.webkit.messageHandlers.auditResults.postMessage({error: String(err)}));
+                    </script></body>"""
+                )
             elif self.path in ("/sw", "/csp-sw"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
@@ -801,6 +847,7 @@ def run_worker_http_and_csp_audit():
         csp_res = load_path("/csp")
         sw_res = load_path("/sw")
         csp_sw_res = load_path("/csp-sw")
+        iframe_res = load_path("/iframe-test")
     finally:
         srv.shutdown()
 
@@ -842,6 +889,21 @@ def run_worker_http_and_csp_audit():
             "csp_echo": csp_sw_res.get("echo"),
             "csp_href": csp_sw_res.get("href"),
             "vulnerable": csp_sw_res.get("echo") != "ok" or "error" in csp_sw_res,
+        },
+        "navigated_http_iframe_tostring": {
+            "parentToChildMethod": iframe_res.get("parentToChildMethod"),
+            "parentToChildWorker": iframe_res.get("parentToChildWorker"),
+            "parentToChildToString": iframe_res.get("parentToChildToString"),
+            "childToParentMethod": iframe_res.get("childToParentMethod"),
+            "childToParentWorker": iframe_res.get("childToParentWorker"),
+            "vulnerable": (
+                not iframe_res.get("parentToChildMethod")
+                or not iframe_res.get("parentToChildWorker")
+                or not iframe_res.get("parentToChildToString")
+                or not iframe_res.get("childToParentMethod")
+                or not iframe_res.get("childToParentWorker")
+                or "error" in iframe_res
+            ),
         },
     }
 
