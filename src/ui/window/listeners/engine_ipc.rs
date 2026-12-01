@@ -380,6 +380,8 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                 }
             } else if action == "pick_custom_wallpaper" {
                 this.open_custom_wallpaper_picker();
+            } else if action == "delete_custom_wallpaper" {
+                this.delete_custom_wallpaper();
             }
         });
 

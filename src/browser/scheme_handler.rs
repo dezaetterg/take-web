@@ -164,6 +164,18 @@ fn respond_owned(
     csp: &str,
     body: Vec<u8>,
 ) {
+    respond_owned_with_cache(request, status, reason, mime, csp, body, None);
+}
+
+fn respond_owned_with_cache(
+    request: &URISchemeRequest,
+    status: u32,
+    reason: &str,
+    mime: &str,
+    csp: &str,
+    body: Vec<u8>,
+    cache_control: Option<&str>,
+) {
     let len = body.len() as i64;
     let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(body));
     let response = URISchemeResponse::new(&stream, len);
@@ -176,7 +188,9 @@ fn respond_owned(
     headers.append("X-Content-Type-Options", "nosniff");
     headers.append("Referrer-Policy", "no-referrer");
     headers.append("Cross-Origin-Resource-Policy", "same-origin");
-    if mime == PNG || mime == WEBP || mime == CSS || mime == JS {
+    if let Some(cc) = cache_control {
+        headers.append("Cache-Control", cc);
+    } else if mime == PNG || mime == WEBP || mime == CSS || mime == JS {
         headers.append("Cache-Control", "public, max-age=86400");
     } else {
         headers.append("Cache-Control", "no-cache");
@@ -184,6 +198,147 @@ fn respond_owned(
     response.set_http_headers(headers);
 
     request.finish_with_response(&response);
+}
+
+static PRIVATE_CUSTOM_WALLPAPER: std::sync::OnceLock<
+    std::sync::RwLock<Option<(Vec<u8>, &'static str)>>,
+> = std::sync::OnceLock::new();
+
+pub fn normal_custom_wallpaper_path() -> std::path::PathBuf {
+    glib::user_data_dir()
+        .join("takeweb")
+        .join("custom_wallpaper")
+}
+
+pub fn save_normal_custom_wallpaper(bytes: &[u8]) -> std::io::Result<()> {
+    let dest = normal_custom_wallpaper_path();
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    let tmp = dest.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, &dest)?;
+    Ok(())
+}
+
+pub fn delete_normal_custom_wallpaper() {
+    let _ = std::fs::remove_file(normal_custom_wallpaper_path());
+}
+
+pub fn set_private_custom_wallpaper(bytes: Vec<u8>, mime: &'static str) {
+    let lock = PRIVATE_CUSTOM_WALLPAPER.get_or_init(|| std::sync::RwLock::new(None));
+    let mut guard = lock.write().unwrap_or_else(|e| e.into_inner());
+    *guard = Some((bytes, mime));
+}
+
+pub fn clear_private_custom_wallpaper() {
+    if let Some(lock) = PRIVATE_CUSTOM_WALLPAPER.get() {
+        let mut guard = lock.write().unwrap_or_else(|e| e.into_inner());
+        *guard = None;
+    }
+}
+
+pub fn detect_raster_wallpaper_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && matches!(&bytes[8..12], b"avif" | b"avis")
+    {
+        Some("image/avif")
+    } else {
+        None
+    }
+}
+
+fn respond_normal_custom_wallpaper_async(request: &URISchemeRequest) {
+    let path = normal_custom_wallpaper_path();
+    let req = request.clone();
+    glib::spawn_future_local(async move {
+        let res = gio::spawn_blocking(move || std::fs::read(&path)).await;
+        match res {
+            Ok(Ok(bytes)) if !bytes.is_empty() => {
+                if let Some(mime) = detect_raster_wallpaper_mime(&bytes) {
+                    respond_owned_with_cache(
+                        &req,
+                        200,
+                        "OK",
+                        mime,
+                        INTERNAL_CSP,
+                        bytes,
+                        Some("no-store"),
+                    );
+                    return;
+                }
+            }
+            _ => {}
+        }
+        respond(
+            &req,
+            404,
+            "Not Found",
+            "text/plain; charset=utf-8",
+            INTERNAL_CSP,
+            b"404 Not Found",
+        );
+    });
+}
+
+fn respond_private_custom_wallpaper(request: &URISchemeRequest) {
+    let is_ephemeral = request
+        .web_view()
+        .is_some_and(|v| v.network_session().is_some_and(|s| s.is_ephemeral()));
+    if !is_ephemeral {
+        respond(
+            request,
+            403,
+            "Forbidden",
+            "text/plain; charset=utf-8",
+            INTERNAL_CSP,
+            b"403 Forbidden",
+        );
+        return;
+    }
+    let data = PRIVATE_CUSTOM_WALLPAPER
+        .get()
+        .and_then(|lock| lock.read().unwrap_or_else(|e| e.into_inner()).clone());
+    match data {
+        Some((bytes, mime)) if !bytes.is_empty() => {
+            respond_owned_with_cache(
+                request,
+                200,
+                "OK",
+                mime,
+                INTERNAL_CSP,
+                bytes,
+                Some("no-store"),
+            );
+        }
+        _ => respond(
+            request,
+            404,
+            "Not Found",
+            "text/plain; charset=utf-8",
+            INTERNAL_CSP,
+            b"404 Not Found",
+        ),
+    }
 }
 
 fn respond_translator_file_async(
@@ -350,6 +505,17 @@ fn handle(request: &URISchemeRequest) {
     }
 
     if let Some((host, path)) = parse(&uri) {
+        if host == "start" {
+            let clean = path.trim_start_matches('/');
+            if clean == "custom_wallpaper" {
+                respond_normal_custom_wallpaper_async(request);
+                return;
+            }
+            if clean == "private_custom_wallpaper" {
+                respond_private_custom_wallpaper(request);
+                return;
+            }
+        }
         if host == "translator" {
             handle_translator_host(request, &path);
             return;

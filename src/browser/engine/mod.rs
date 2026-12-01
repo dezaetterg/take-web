@@ -645,6 +645,7 @@ impl BrowserEngine {
             }
         }
         *self.ephemeral_network_manager.borrow_mut() = None;
+        crate::browser::scheme_handler::clear_private_custom_wallpaper();
         let had_private_fp = !self.private_fp_disabled_domains.borrow().is_empty();
         let had_private_adblock = !self.private_adblock_disabled_domains.borrow().is_empty();
         if had_private_fp {

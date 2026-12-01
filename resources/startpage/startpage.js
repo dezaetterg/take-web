@@ -175,6 +175,12 @@ function initCustomization() {
         });
     }
 
+    function isValidCustomWallpaperUrl(value) {
+        if (typeof value !== 'string') return false;
+        return /^take:\/\/start\/(?:private_)?custom_wallpaper(?:\?v=\d+)?$/.test(value)
+            || /^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/.test(value);
+    }
+
     function applyWallpaper(type, value) {
         if (type === 'none') {
             wallpaperEl.style.backgroundImage = '';
@@ -182,7 +188,7 @@ function initCustomization() {
             document.body.classList.remove('has-wallpaper');
             localStorage.setItem('takeweb_wallpaper_type', 'none');
             updateActiveCard('none');
-        } else if (type === 'custom' && value) {
+        } else if (type === 'custom' && isValidCustomWallpaperUrl(value)) {
             wallpaperEl.style.backgroundImage = `url("${value}")`;
             wallpaperEl.classList.add('active');
             document.body.classList.add('has-wallpaper');
@@ -203,9 +209,8 @@ function initCustomization() {
         }
     }
 
-    // Restore custom photo state if exists
     function refreshCustomThumbnail(dataUrl) {
-        if (dataUrl && customThumb) {
+        if (isValidCustomWallpaperUrl(dataUrl) && customThumb) {
             customThumb.style.backgroundImage = `url("${dataUrl}")`;
             customThumb.innerHTML = '';
             if (customCardLabel) customCardLabel.textContent = 'Мое фото';
@@ -254,8 +259,8 @@ function initCustomization() {
     }
 
     function applyCustomWallpaperDataUrl(rawData, allowDirectSave) {
-        if (!rawData) return;
-        if (allowDirectSave) {
+        if (!isValidCustomWallpaperUrl(rawData)) return;
+        if (allowDirectSave || rawData.startsWith('take://start/')) {
             try {
                 localStorage.setItem('takeweb_custom_wallpaper', rawData);
                 refreshCustomThumbnail(rawData);
@@ -263,6 +268,7 @@ function initCustomization() {
                 return;
             } catch (err) {
                 console.warn('Direct custom wallpaper save failed, downscaling:', err);
+                if (rawData.startsWith('take://start/')) return;
             }
         }
         const img = new Image();
@@ -364,6 +370,9 @@ function initCustomization() {
             refreshCustomThumbnail(null);
             if (localStorage.getItem('takeweb_wallpaper_type') === 'custom') {
                 applyWallpaper('none');
+            }
+            if (window.__TAKE_ACTION_TOKEN__) {
+                sendTakeAction({ action: 'delete_custom_wallpaper' });
             }
         });
     }
