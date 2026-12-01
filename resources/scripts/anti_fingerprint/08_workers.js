@@ -2,9 +2,51 @@
     (function() {
         if (typeof window === 'undefined' || !window.Worker) return;
 
-        const workerBaseHref = (typeof window !== 'undefined' && window.location && window.location.href)
-            ? window.location.href
-            : 'https://localhost/';
+        function getEffectiveWorkerContext(targetWin) {
+            const w = targetWin || window;
+            try {
+                if (w.location && w.location.origin && w.location.origin !== 'null' && /^https?:/i.test(w.location.href)) {
+                    return { baseHref: w.location.href, origin: w.location.origin };
+                }
+            } catch (_) {}
+            let ancestorOrigin = '';
+            try {
+                const ancestors = w.location && w.location.ancestorOrigins;
+                if (ancestors && ancestors.length > 0) {
+                    for (let i = 0; i < ancestors.length; i++) {
+                        if (ancestors[i] && ancestors[i] !== 'null') {
+                            ancestorOrigin = ancestors[i];
+                            break;
+                        }
+                    }
+                }
+            } catch (_) {}
+            try {
+                let cur = w;
+                for (let d = 0; d < 8 && cur && cur.parent && cur.parent !== cur; d++) {
+                    cur = cur.parent;
+                    try {
+                        if (cur.location && cur.location.origin && cur.location.origin !== 'null' && /^https?:/i.test(cur.location.href)) {
+                            return { baseHref: cur.location.href, origin: cur.location.origin };
+                        }
+                    } catch (_) {
+                        break;
+                    }
+                }
+            } catch (_) {}
+            if (ancestorOrigin) {
+                return { baseHref: ancestorOrigin + '/', origin: ancestorOrigin };
+            }
+            try {
+                if (w.location && w.location.href) {
+                    return { baseHref: w.location.href, origin: '' };
+                }
+            } catch (_) {}
+            return { baseHref: 'https://localhost/', origin: '' };
+        }
+
+        const effectiveWorkerCtx = getEffectiveWorkerContext(window);
+        const workerBaseHref = effectiveWorkerCtx.baseHref;
 
         const workerPrelude = `(function __takeWorkerInit(BASE_HREF, SCRIPT_HREF, DEPTH) {
             try {
@@ -918,14 +960,15 @@
                     ? scriptURL
                     : (NativeURL && scriptURL instanceof NativeURL ? scriptURL.href : (scriptURL != null ? String(scriptURL) : ''));
                 const isDataUrl = /^data:/i.test(urlStr);
+                const effCtx = getEffectiveWorkerContext(window);
                 let resolvedAbs = null;
                 try {
-                    if (!isDataUrl && urlStr.length > 0 && typeof window.location === 'object' && window.location.href && NativeURL) {
-                        resolvedAbs = new NativeURL(urlStr, window.location.href);
+                    if (!isDataUrl && urlStr.length > 0 && effCtx.baseHref && NativeURL) {
+                        resolvedAbs = new NativeURL(urlStr, effCtx.baseHref);
                     }
                 } catch (_) {}
                 const isSameOrigin = Boolean(
-                    resolvedAbs && typeof window.location === 'object' && resolvedAbs.origin === window.location.origin
+                    resolvedAbs && effCtx.origin && resolvedAbs.origin === effCtx.origin
                 );
                 const isModule = Boolean(options && options.type === 'module');
                 const isInternalWrap = internalWorkerBlobUrls.has(urlStr);
@@ -968,7 +1011,7 @@
                             if (rawCode === null) {
                                 return constructNative(scriptURL);
                             }
-                            const prefix = buildWorkerPrelude(workerBaseHref, '');
+                            const prefix = buildWorkerPrelude(effCtx.baseHref, '');
                             if (isModule) {
                                 innerModuleBlobUrl = nativeCreateObjectURL(new NativeBlob([rawCode], { type: 'application/javascript' }));
                                 bootstrap = buildModuleBootstrap(prefix, innerModuleBlobUrl);
@@ -980,7 +1023,7 @@
                             if (isExternalBlob) {
                                 activeWorkerBlobTargets.add(absUrl);
                             }
-                            const baseHrefForWorker = isExternalBlob ? workerBaseHref : absUrl;
+                            const baseHrefForWorker = isExternalBlob ? effCtx.baseHref : absUrl;
                             const scriptHrefForWorker = isExternalBlob ? '' : absUrl;
                             const prefix = buildWorkerPrelude(baseHrefForWorker, scriptHrefForWorker);
                             bootstrap = isModule
@@ -1254,5 +1297,6 @@
         }
 
         applyWorkerPatch(window);
+        realmPatchers.push(applyWorkerPatch);
     })();
 })();

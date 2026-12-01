@@ -539,16 +539,20 @@
                 }
                 sanitizedCleanStyles.set(el, raw);
             }
-            if (nativeGetComputedStyle && nativeGetPropertyValue && nativeSetProperty && st && typeof Element !== 'undefined' && el instanceof Element) {
+            if (nativeGetComputedStyle && nativeGetPropertyValue && nativeSetProperty && st && el && el.nodeType === 1) {
                 try {
-                    const sheetsLen = (typeof document !== 'undefined' && document.styleSheets) ? document.styleSheets.length : 0;
+                    const ownerDoc = el.ownerDocument || (typeof document !== 'undefined' ? document : null);
+                    const ownerWin = ownerDoc && ownerDoc.defaultView;
+                    const sheetsLen = (ownerDoc && ownerDoc.styleSheets) ? ownerDoc.styleSheets.length : 0;
                     const cls = typeof el.className === 'string' ? el.className : '';
                     const id = el.id || '';
                     const cached = cleanComputedFontCache.get(el);
                     if (cached && cached.epoch === computedFontEpoch && cached.sheets === sheetsLen && cached.cls === cls && cached.id === id) {
                         return origFn.call(owner);
                     }
-                    const cs = nativeGetComputedStyle(el);
+                    const cs = (ownerWin && typeof ownerWin.getComputedStyle === 'function')
+                        ? ownerWin.getComputedStyle(el)
+                        : nativeGetComputedStyle(el);
                     const compFamily = cs ? nativeGetPropertyValue.call(cs, 'font-family') : '';
                     if (compFamily) {
                         const loaded = getLoadedFontFamilies();
@@ -586,46 +590,75 @@
             return origFn.call(owner);
         };
 
-        if (typeof HTMLElement !== 'undefined' && HTMLElement.prototype) {
-            const owDesc = nativeGetOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
-            if (owDesc && owDesc.get && owDesc.configurable) {
-                const origOW = owDesc.get;
-                nativeDefineProperty(HTMLElement.prototype, 'offsetWidth', {
-                    get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origOW); }, 'get offsetWidth', origOW),
-                    enumerable: owDesc.enumerable,
-                    configurable: true,
-                });
-            }
-            const ohDesc = nativeGetOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-            if (ohDesc && ohDesc.get && ohDesc.configurable) {
-                const origOH = ohDesc.get;
-                nativeDefineProperty(HTMLElement.prototype, 'offsetHeight', {
-                    get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origOH); }, 'get offsetHeight', origOH),
-                    enumerable: ohDesc.enumerable,
-                    configurable: true,
-                });
-            }
-        }
-        if (typeof Element !== 'undefined' && Element.prototype) {
-            const cwDesc = nativeGetOwnPropertyDescriptor(Element.prototype, 'clientWidth');
-            if (cwDesc && cwDesc.get && cwDesc.configurable) {
-                const origCW = cwDesc.get;
-                nativeDefineProperty(Element.prototype, 'clientWidth', {
-                    get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origCW); }, 'get clientWidth', origCW),
-                    enumerable: cwDesc.enumerable,
-                    configurable: true,
-                });
-            }
-            const chDesc = nativeGetOwnPropertyDescriptor(Element.prototype, 'clientHeight');
-            if (chDesc && chDesc.get && chDesc.configurable) {
-                const origCH = chDesc.get;
-                nativeDefineProperty(Element.prototype, 'clientHeight', {
-                    get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origCH); }, 'get clientHeight', origCH),
-                    enumerable: chDesc.enumerable,
-                    configurable: true,
-                });
-            }
-        }
+        const patchStrictMetricsOnWindow = (w) => {
+            if (!w) return;
+            try {
+                if (w.HTMLElement && w.HTMLElement.prototype) {
+                    const owDesc = nativeGetOwnPropertyDescriptor(w.HTMLElement.prototype, 'offsetWidth');
+                    if (owDesc && owDesc.get && owDesc.configurable) {
+                        const origOW = owDesc.get;
+                        nativeDefineProperty(w.HTMLElement.prototype, 'offsetWidth', {
+                            get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origOW); }, 'get offsetWidth', origOW),
+                            enumerable: owDesc.enumerable,
+                            configurable: true,
+                        });
+                    }
+                    const ohDesc = nativeGetOwnPropertyDescriptor(w.HTMLElement.prototype, 'offsetHeight');
+                    if (ohDesc && ohDesc.get && ohDesc.configurable) {
+                        const origOH = ohDesc.get;
+                        nativeDefineProperty(w.HTMLElement.prototype, 'offsetHeight', {
+                            get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origOH); }, 'get offsetHeight', origOH),
+                            enumerable: ohDesc.enumerable,
+                            configurable: true,
+                        });
+                    }
+                }
+                if (w.Element && w.Element.prototype) {
+                    const cwDesc = nativeGetOwnPropertyDescriptor(w.Element.prototype, 'clientWidth');
+                    if (cwDesc && cwDesc.get && cwDesc.configurable) {
+                        const origCW = cwDesc.get;
+                        nativeDefineProperty(w.Element.prototype, 'clientWidth', {
+                            get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origCW); }, 'get clientWidth', origCW),
+                            enumerable: cwDesc.enumerable,
+                            configurable: true,
+                        });
+                    }
+                    const chDesc = nativeGetOwnPropertyDescriptor(w.Element.prototype, 'clientHeight');
+                    if (chDesc && chDesc.get && chDesc.configurable) {
+                        const origCH = chDesc.get;
+                        nativeDefineProperty(w.Element.prototype, 'clientHeight', {
+                            get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origCH); }, 'get clientHeight', origCH),
+                            enumerable: chDesc.enumerable,
+                            configurable: true,
+                        });
+                    }
+                }
+                if (w.CanvasRenderingContext2D && w.CanvasRenderingContext2D.prototype && w.CanvasRenderingContext2D.prototype.measureText) {
+                    const c2dProto = w.CanvasRenderingContext2D.prototype;
+                    const cFontDesc = nativeGetOwnPropertyDescriptor(c2dProto, 'font');
+                    const origMT = c2dProto.measureText;
+                    c2dProto.measureText = registerNative(function() {
+                        try {
+                            if (cFontDesc && cFontDesc.get && cFontDesc.set) {
+                                const origFont = cFontDesc.get.call(this);
+                                if (origFont && hasDisallowedFont(origFont)) {
+                                    recordDefense('fonts', 1);
+                                    cFontDesc.set.call(this, sanitizeFontString(origFont));
+                                    try {
+                                        return origMT.apply(this, arguments);
+                                    } finally {
+                                        cFontDesc.set.call(this, origFont);
+                                    }
+                                }
+                            }
+                        } catch (_) {}
+                        return origMT.apply(this, arguments);
+                    }, 'measureText', origMT);
+                }
+            } catch (_) {}
+        };
+
+        if (typeof window !== 'undefined') patchStrictMetricsOnWindow(window);
 
         const getRangeEl = (r) => {
             try {
@@ -634,32 +667,11 @@
             } catch (_) { return null; }
         };
         sanitizeRectTarget = (owner, origFn) => {
-            const el = (typeof Range !== 'undefined' && owner instanceof Range)
+            const el = (owner && ((typeof Range !== 'undefined' && owner instanceof Range) || 'commonAncestorContainer' in owner))
                 ? getRangeEl(owner)
                 : owner;
             return callWithSanitizedInlineFont(el, owner, origFn);
         };
-
-        if (origMeasureText) {
-            const hookedMeasureText = function() {
-                try {
-                    if (ctxFontDesc && ctxFontDesc.get && ctxFontDesc.set) {
-                        const origFont = ctxFontDesc.get.call(this);
-                        if (origFont && hasDisallowedFont(origFont)) {
-                            recordDefense('fonts', 1);
-                            ctxFontDesc.set.call(this, sanitizeFontString(origFont));
-                            try {
-                                return origMeasureText.apply(this, arguments);
-                            } finally {
-                                ctxFontDesc.set.call(this, origFont);
-                            }
-                        }
-                    }
-                } catch (_) {}
-                return origMeasureText.apply(this, arguments);
-            };
-            CanvasRenderingContext2D.prototype.measureText = registerNative(hookedMeasureText, 'measureText', origMeasureText);
-        }
 
         const makeStrictFontCheck = (origFn) => function(font) {
             try {
@@ -673,33 +685,64 @@
             } catch (_) {}
             return origFn.apply(this, arguments);
         };
-        if (typeof FontFaceSet !== 'undefined' && FontFaceSet.prototype && FontFaceSet.prototype.check) {
-            const origFontCheck = FontFaceSet.prototype.check;
-            FontFaceSet.prototype.check = registerNative(makeStrictFontCheck(origFontCheck), 'check', origFontCheck);
-        } else if (typeof document !== 'undefined' && document.fonts && document.fonts.check) {
-            const origDocCheck = document.fonts.check;
-            document.fonts.check = registerNative(makeStrictFontCheck(origDocCheck), 'check', origDocCheck);
-        }
+        const patchStrictFontFaceSet = (w) => {
+            try {
+                if (w.FontFaceSet && w.FontFaceSet.prototype && w.FontFaceSet.prototype.check) {
+                    const origFontCheck = w.FontFaceSet.prototype.check;
+                    w.FontFaceSet.prototype.check = registerNative(makeStrictFontCheck(origFontCheck), 'check', origFontCheck);
+                } else if (w.document && w.document.fonts && w.document.fonts.check) {
+                    const origDocCheck = w.document.fonts.check;
+                    w.document.fonts.check = registerNative(makeStrictFontCheck(origDocCheck), 'check', origDocCheck);
+                }
+            } catch (_) {}
+        };
+        if (typeof window !== 'undefined') patchStrictFontFaceSet(window);
+        realmPatchers.push(function(w) {
+            try {
+                if ('queryLocalFonts' in w) {
+                    w.queryLocalFonts = registerNative(function() {
+                        recordDefense('fonts', 1);
+                        return w.Promise ? w.Promise.resolve([]) : Promise.resolve([]);
+                    }, 'queryLocalFonts');
+                }
+            } catch (_) {}
+            patchStrictMetricsOnWindow(w);
+            patchStrictFontFaceSet(w);
+        });
     } else {
+        const makeBalancedFontCheck = (origFontCheck) => function(font) {
+            try {
+                const families = extractCheckedFontFamilies(font);
+                const explicit = families.filter(f => !GENERIC_FONT_FAMILIES.has(f));
+                if (explicit.length > 0) {
+                    const loaded = getLoadedFontFamilies(this);
+                    const allowed = explicit.some(f => loaded.has(f) || ALLOWED_LINUX_FONTS.has(f));
+                    if (!allowed) {
+                        recordDefense('fonts', 1);
+                        return false;
+                    }
+                }
+            } catch (_) {}
+            return origFontCheck.apply(this, arguments);
+        };
         if (typeof FontFaceSet !== 'undefined' && FontFaceSet.prototype && FontFaceSet.prototype.check) {
             const origFontCheck = FontFaceSet.prototype.check;
-            const hookedFontCheck = function(font) {
-                try {
-                    const families = extractCheckedFontFamilies(font);
-                    const explicit = families.filter(f => !GENERIC_FONT_FAMILIES.has(f));
-                    if (explicit.length > 0) {
-                        const loaded = getLoadedFontFamilies(this);
-                        const allowed = explicit.some(f => loaded.has(f) || ALLOWED_LINUX_FONTS.has(f));
-                        if (!allowed) {
-                            recordDefense('fonts', 1);
-                            return false;
-                        }
-                    }
-                } catch (_) {}
-                return origFontCheck.apply(this, arguments);
-            };
-            FontFaceSet.prototype.check = registerNative(hookedFontCheck, 'check', origFontCheck);
+            FontFaceSet.prototype.check = registerNative(makeBalancedFontCheck(origFontCheck), 'check', origFontCheck);
         }
+        realmPatchers.push(function(w) {
+            try {
+                if (w && 'queryLocalFonts' in w) {
+                    w.queryLocalFonts = registerNative(function() {
+                        recordDefense('fonts', 1);
+                        return w.Promise ? w.Promise.resolve([]) : Promise.resolve([]);
+                    }, 'queryLocalFonts');
+                }
+                if (w && w.FontFaceSet && w.FontFaceSet.prototype && w.FontFaceSet.prototype.check) {
+                    const origWCheck = w.FontFaceSet.prototype.check;
+                    w.FontFaceSet.prototype.check = registerNative(makeBalancedFontCheck(origWCheck), 'check', origWCheck);
+                }
+            } catch (_) {}
+        });
     }
 
     // --- 5b. ClientRects Fingerprinting Protection ---
@@ -719,7 +762,7 @@
             return sign * steps * 0.015625;
         };
 
-        const perturbDomRect = (rect) => {
+        const perturbDomRect = (rect, DomRectCtor) => {
             if (!rect) return rect;
             const rx = rect.x;
             const ry = rect.y;
@@ -731,8 +774,9 @@
             const ny = ry === 0 ? 0 : ry + rectDelta(baseSeed, 0x52435432, ry);
             const nw = rw === 0 ? 0 : nativeMax(0.001, rw + rectDelta(baseSeed, 0x52435433, rw));
             const nh = rh === 0 ? 0 : nativeMax(0.001, rh + rectDelta(baseSeed, 0x52435434, rh));
-            if (typeof DOMRect === 'function') {
-                return new DOMRect(nx, ny, nw, nh);
+            const Ctor = DomRectCtor || (typeof DOMRect === 'function' ? DOMRect : null);
+            if (typeof Ctor === 'function') {
+                return new Ctor(nx, ny, nw, nh);
             }
             return {
                 x: nx, y: ny, width: nw, height: nh,
@@ -744,9 +788,9 @@
         };
 
         const domRectListItems = typeof WeakMap === 'function' ? new WeakMap() : null;
-        let hasDomRectListProtoHooks = false;
-        if (typeof DOMRectList !== 'undefined' && DOMRectList.prototype && domRectListItems) {
-            const rectListProto = DOMRectList.prototype;
+        const hookDomRectListProto = (rectListProto) => {
+            if (!rectListProto || !domRectListItems) return false;
+            let ok = false;
             const origListLenDesc = nativeGetOwnPropertyDescriptor(rectListProto, 'length');
             if (origListLenDesc && origListLenDesc.get && origListLenDesc.configurable) {
                 const origListLen = origListLenDesc.get;
@@ -759,7 +803,7 @@
                     enumerable: origListLenDesc.enumerable,
                     configurable: true
                 });
-                hasDomRectListProtoHooks = true;
+                ok = true;
             }
             if (typeof rectListProto.item === 'function') {
                 const origListItem = rectListProto.item;
@@ -772,7 +816,7 @@
                     return origListItem.call(this, idx);
                 }, 'item', origListItem);
             } else {
-                hasDomRectListProtoHooks = false;
+                ok = false;
             }
             if (typeof Symbol !== 'undefined' && Symbol.iterator && typeof rectListProto[Symbol.iterator] === 'function') {
                 const origListIter = rectListProto[Symbol.iterator];
@@ -795,20 +839,21 @@
                     return iterObj;
                 }, 'values', origListIter);
             }
-        }
+            return ok;
+        };
 
-        const perturbDomRectList = (rectList) => {
+        const perturbDomRectList = (rectList, DomRectCtor, RectListProto, hasProtoHooks) => {
             if (!rectList || typeof rectList.length !== 'number') return rectList;
             const items = [];
             for (let i = 0; i < rectList.length; i++) {
-                items.push(perturbDomRect(rectList[i]));
+                items.push(perturbDomRect(rectList[i], DomRectCtor));
             }
-            const proto = (typeof DOMRectList !== 'undefined' && DOMRectList.prototype) ? DOMRectList.prototype : Array.prototype;
+            const proto = RectListProto || ((typeof DOMRectList !== 'undefined' && DOMRectList.prototype) ? DOMRectList.prototype : Array.prototype);
             const out = nativeCreate(proto);
             for (let i = 0; i < items.length; i++) {
                 nativeDefineProperty(out, i, { value: items[i], enumerable: true, configurable: true });
             }
-            if (hasDomRectListProtoHooks && proto === DOMRectList.prototype) {
+            if (hasProtoHooks && proto === RectListProto && domRectListItems) {
                 domRectListItems.set(out, items);
                 return out;
             }
@@ -835,36 +880,45 @@
             return out;
         };
 
-        for (const ProtoOwner of [typeof Element !== 'undefined' ? Element.prototype : null, typeof Range !== 'undefined' ? Range.prototype : null]) {
-            if (!ProtoOwner) continue;
-            if (ProtoOwner.getBoundingClientRect) {
-                const origGetRect = ProtoOwner.getBoundingClientRect;
-                ProtoOwner.getBoundingClientRect = registerNative(
-                    STRICT_FP_MODE
-                        ? function() {
-                            return perturbDomRect(sanitizeRectTarget(this, origGetRect));
-                        }
-                        : function() {
-                            return perturbDomRect(origGetRect.call(this));
-                        },
-                    'getBoundingClientRect',
-                    origGetRect
-                );
+        const installRectHooksOnWindow = (w) => {
+            if (!w) return;
+            const wDomRect = typeof w.DOMRect === 'function' ? w.DOMRect : null;
+            const wRectListProto = (w.DOMRectList && w.DOMRectList.prototype) ? w.DOMRectList.prototype : null;
+            const hasProtoHooks = hookDomRectListProto(wRectListProto);
+            for (const ProtoOwner of [w.Element ? w.Element.prototype : null, w.Range ? w.Range.prototype : null]) {
+                if (!ProtoOwner) continue;
+                if (ProtoOwner.getBoundingClientRect) {
+                    const origGetRect = ProtoOwner.getBoundingClientRect;
+                    ProtoOwner.getBoundingClientRect = registerNative(
+                        STRICT_FP_MODE
+                            ? function() {
+                                return perturbDomRect(sanitizeRectTarget(this, origGetRect), wDomRect);
+                            }
+                            : function() {
+                                return perturbDomRect(origGetRect.call(this), wDomRect);
+                            },
+                        'getBoundingClientRect',
+                        origGetRect
+                    );
+                }
+                if (ProtoOwner.getClientRects) {
+                    const origGetRects = ProtoOwner.getClientRects;
+                    ProtoOwner.getClientRects = registerNative(
+                        STRICT_FP_MODE
+                            ? function() {
+                                return perturbDomRectList(sanitizeRectTarget(this, origGetRects), wDomRect, wRectListProto, hasProtoHooks);
+                            }
+                            : function() {
+                                return perturbDomRectList(origGetRects.call(this), wDomRect, wRectListProto, hasProtoHooks);
+                            },
+                        'getClientRects',
+                        origGetRects
+                    );
+                }
             }
-            if (ProtoOwner.getClientRects) {
-                const origGetRects = ProtoOwner.getClientRects;
-                ProtoOwner.getClientRects = registerNative(
-                    STRICT_FP_MODE
-                        ? function() {
-                            return perturbDomRectList(sanitizeRectTarget(this, origGetRects));
-                        }
-                        : function() {
-                            return perturbDomRectList(origGetRects.call(this));
-                        },
-                    'getClientRects',
-                    origGetRects
-                );
-            }
-        }
+        };
+
+        if (typeof window !== 'undefined') installRectHooksOnWindow(window);
+        realmPatchers.push(installRectHooksOnWindow);
     } catch (_) {}
 

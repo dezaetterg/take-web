@@ -557,6 +557,12 @@ mod tests {
         // Cross-realm iframe hooks
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("protectRealm"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("realmPatchers"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("realmToStrings"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("syncFrameRealms"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("applyCanvasAndWebGLPatch"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("applyAudioAndHardwarePatch"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("applyWebRTCAndDevicePatch"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("applyWorkerPatch"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("HTMLIFrameElement.prototype"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("iframeContentWindowDesc.get"));
 

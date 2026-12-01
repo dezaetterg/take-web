@@ -66,84 +66,21 @@
         };
     }
 
-    if (typeof CanvasRenderingContext2D !== 'undefined') {
-        origGetImageData = CanvasRenderingContext2D.prototype.getImageData;
-        origPutImageData = CanvasRenderingContext2D.prototype.putImageData;
-        const hookedGetImageData = wrapGetImageData(origGetImageData);
-        CanvasRenderingContext2D.prototype.getImageData = registerNative(hookedGetImageData, 'getImageData', origGetImageData);
-
-        function computeSubpixelJitter(x, y, salt) {
-            if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) {
-                return null;
-            }
-            const hasSubpixel = (nativeAbs(x - nativeRound(x)) > 0.0001) || (nativeAbs(y - nativeRound(y)) > 0.0001);
-            if (!hasSubpixel) return null;
-            const prng = createPrng((getDomainSeed() ^ salt) >>> 0);
-            return [(prng() - 0.5) * 0.0005, (prng() - 0.5) * 0.0005];
-        }
-
-        const hasPath2D = typeof Path2D !== 'undefined';
-
-        if (CanvasRenderingContext2D.prototype.isPointInPath) {
-            const origPointInPath = CanvasRenderingContext2D.prototype.isPointInPath;
-            const hookedPointInPath = function(firstArg, yArg, thirdArg, fourthArg) {
-                if (hasPath2D && firstArg instanceof Path2D && arguments.length >= 3) {
-                    const jitter = computeSubpixelJitter(yArg, thirdArg, 0x50415448);
-                    if (jitter) {
-                        return arguments.length >= 4
-                            ? origPointInPath.call(this, firstArg, yArg + jitter[0], thirdArg + jitter[1], fourthArg)
-                            : origPointInPath.call(this, firstArg, yArg + jitter[0], thirdArg + jitter[1]);
-                    }
-                } else if (arguments.length >= 2) {
-                    const jitter = computeSubpixelJitter(firstArg, yArg, 0x50415448);
-                    if (jitter) {
-                        return arguments.length >= 3
-                            ? origPointInPath.call(this, firstArg + jitter[0], yArg + jitter[1], thirdArg)
-                            : origPointInPath.call(this, firstArg + jitter[0], yArg + jitter[1]);
-                    }
-                }
-                return origPointInPath.apply(this, arguments);
-            };
-            CanvasRenderingContext2D.prototype.isPointInPath = registerNative(hookedPointInPath, 'isPointInPath', origPointInPath);
-        }
-
-        if (CanvasRenderingContext2D.prototype.isPointInStroke) {
-            const origPointInStroke = CanvasRenderingContext2D.prototype.isPointInStroke;
-            const hookedPointInStroke = function(firstArg, yArg, thirdArg) {
-                if (hasPath2D && firstArg instanceof Path2D && arguments.length >= 3) {
-                    const jitter = computeSubpixelJitter(yArg, thirdArg, 0x5354524B);
-                    if (jitter) {
-                        return origPointInStroke.call(this, firstArg, yArg + jitter[0], thirdArg + jitter[1]);
-                    }
-                } else if (arguments.length >= 2) {
-                    const jitter = computeSubpixelJitter(firstArg, yArg, 0x5354524B);
-                    if (jitter) {
-                        return origPointInStroke.call(this, firstArg + jitter[0], yArg + jitter[1]);
-                    }
-                }
-                return origPointInStroke.apply(this, arguments);
-            };
-            CanvasRenderingContext2D.prototype.isPointInStroke = registerNative(hookedPointInStroke, 'isPointInStroke', origPointInStroke);
-        }
-    }
-
-    if (typeof OffscreenCanvasRenderingContext2D !== 'undefined') {
-        origOffscreenGetImageData = OffscreenCanvasRenderingContext2D.prototype.getImageData;
-        origOffscreenPutImageData = OffscreenCanvasRenderingContext2D.prototype.putImageData;
-        const hookedOffscreenGetImageData = wrapGetImageData(origOffscreenGetImageData);
-        OffscreenCanvasRenderingContext2D.prototype.getImageData = registerNative(hookedOffscreenGetImageData, 'getImageData', origOffscreenGetImageData);
-    }
-
-    function createPerturbedCanvasClone(sourceCanvas) {
+    function createPerturbedCanvasClone(sourceCanvas, c2dOrigGet, c2dOrigPut) {
         if (!sourceCanvas || sourceCanvas.width <= 0 || sourceCanvas.height <= 0) return null;
-        if (!origGetImageData) return null;
+        const readFn2d = c2dOrigGet || origGetImageData;
+        if (!readFn2d) return null;
         try {
-            const isOffscreen = Boolean(NativeOffscreenCanvas && sourceCanvas instanceof NativeOffscreenCanvas);
+            const isOffscreen = Boolean(NativeOffscreenCanvas && sourceCanvas instanceof NativeOffscreenCanvas) ||
+                Boolean(sourceCanvas.constructor && sourceCanvas.constructor.name === 'OffscreenCanvas');
             let clone = null;
+            const ownerDoc = sourceCanvas.ownerDocument || (typeof document !== 'undefined' ? document : null);
+            const ownerWin = ownerDoc && ownerDoc.defaultView;
             if (isOffscreen) {
-                clone = new NativeOffscreenCanvas(sourceCanvas.width, sourceCanvas.height);
-            } else if (typeof document !== 'undefined' && nativeCreateElement) {
-                clone = nativeCreateElement.call(document, 'canvas');
+                const OffCtor = (ownerWin && ownerWin.OffscreenCanvas) || NativeOffscreenCanvas;
+                if (OffCtor) clone = new OffCtor(sourceCanvas.width, sourceCanvas.height);
+            } else if (ownerDoc && nativeCreateElement) {
+                clone = nativeCreateElement.call(ownerDoc, 'canvas');
                 clone.width = sourceCanvas.width;
                 clone.height = sourceCanvas.height;
             }
@@ -159,8 +96,10 @@
                 nativeDrawImage.call(cloneCtx, sourceCanvas, 0, 0);
             }
 
-            const readFn = isOffscreen ? (origOffscreenGetImageData || cloneCtx.getImageData) : origGetImageData;
-            const writeFn = isOffscreen ? (origOffscreenPutImageData || cloneCtx.putImageData) : (origPutImageData || cloneCtx.putImageData);
+            const readFn = isOffscreen ? (origOffscreenGetImageData || cloneCtx.getImageData) : readFn2d;
+            const writeFn = isOffscreen
+                ? (origOffscreenPutImageData || cloneCtx.putImageData)
+                : (c2dOrigPut || origPutImageData || cloneCtx.putImageData);
             const baseSeed = (getDomainSeed() ^ nativeImul(sourceCanvas.width | 0, 31) ^ nativeImul(sourceCanvas.height | 0, 7919)) >>> 0;
             const w = clone.width;
             const h = clone.height;
@@ -194,75 +133,8 @@
         }
     }
 
-    if (typeof HTMLCanvasElement !== 'undefined') {
-        const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
-        const hookedToDataURL = function(type) {
-            const isWebpProbe = type && typeof type === 'string' && nativeStrToLower.call(type) === 'image/webp' && this.width <= 2 && this.height <= 2;
-            const target = (!isWebpProbe && this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this)) || this;
-            if (isWebpProbe) {
-                const res = origToDataURL.apply(target, arguments);
-                if (res && res.startsWith('data:image/webp')) {
-                    return res;
-                }
-                return 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==';
-            }
-            return origToDataURL.apply(target, arguments);
-        };
-        HTMLCanvasElement.prototype.toDataURL = registerNative(hookedToDataURL, 'toDataURL', origToDataURL);
-
-        const origToBlob = HTMLCanvasElement.prototype.toBlob;
-        const hookedToBlob = function(callback, type) {
-            const isWebpProbe = typeof callback === 'function' && type && typeof type === 'string' && nativeStrToLower.call(type) === 'image/webp' && this.width <= 2 && this.height <= 2;
-            const target = (!isWebpProbe && this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this)) || this;
-            if (isWebpProbe) {
-                const args = Array.prototype.slice.call(arguments);
-                args[0] = function(blob) {
-                    if (blob && blob.type === 'image/webp') {
-                        callback(blob);
-                        return;
-                    }
-                    try {
-                        const raw = atob('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==');
-                        const bytes = new NativeUint8Array(raw.length);
-                        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-                        callback(new NativeBlob([bytes], { type: 'image/webp' }));
-                        return;
-                    } catch (_) {}
-                    callback(blob);
-                };
-                return origToBlob.apply(target, args);
-            }
-            return origToBlob.apply(target, arguments);
-        };
-        HTMLCanvasElement.prototype.toBlob = registerNative(hookedToBlob, 'toBlob', origToBlob);
-    }
-
-    if (typeof OffscreenCanvas !== 'undefined' && OffscreenCanvas.prototype.convertToBlob) {
-        const origConvertToBlob = OffscreenCanvas.prototype.convertToBlob;
-        const hookedConvertToBlob = function() {
-            const target = (this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this)) || this;
-            return origConvertToBlob.apply(target, arguments);
-        };
-        OffscreenCanvas.prototype.convertToBlob = registerNative(hookedConvertToBlob, 'convertToBlob', origConvertToBlob);
-    }
-
-    if (typeof window !== 'undefined' && typeof window.createImageBitmap === 'function') {
-        const origCreateImageBitmap = window.createImageBitmap;
-        const hookedCreateImageBitmap = function(image) {
-            const isCanvas = (typeof HTMLCanvasElement !== 'undefined' && image instanceof HTMLCanvasElement) ||
-                (typeof OffscreenCanvas !== 'undefined' && image instanceof OffscreenCanvas);
-            if (isCanvas && image.width > 0 && image.height > 0) {
-                const clone = createPerturbedCanvasClone(image);
-                if (clone) {
-                    const args = Array.prototype.slice.call(arguments);
-                    args[0] = clone;
-                    return origCreateImageBitmap.apply(this, args);
-                }
-            }
-            return origCreateImageBitmap.apply(this, arguments);
-        };
-        window.createImageBitmap = registerNative(hookedCreateImageBitmap, 'createImageBitmap', origCreateImageBitmap);
-    }
+    const hookedPrecisionProtos = new WeakSet();
+    const precisionOverrides = new WeakMap();
 
     // --- 7. WebGL Spoofing & Readback Farbling ---
     // Coherent Safari/WebKit Apple GPU persona: normalizes WebGL1 + WebGL2 hardware limits,
@@ -369,29 +241,22 @@
         return !Object.prototype.hasOwnProperty.call(allowed, lower);
     }
 
-    const precisionOverrides = new WeakMap();
-    if (typeof WebGLShaderPrecisionFormat !== 'undefined' && WebGLShaderPrecisionFormat.prototype) {
-        for (const prop of ['rangeMin', 'rangeMax', 'precision']) {
-            const d = nativeGetOwnPropertyDescriptor(WebGLShaderPrecisionFormat.prototype, prop);
-            if (d && d.get && d.configurable) {
-                const origG = d.get;
-                nativeDefineProperty(WebGLShaderPrecisionFormat.prototype, prop, {
-                    get: registerNative(function() {
-                        const raw = origG.call(this);
-                        const ov = precisionOverrides.get(this);
-                        return ov ? ov[prop] : raw;
-                    }, 'get ' + prop, origG),
-                    enumerable: d.enumerable,
-                    configurable: d.configurable
-                });
-            }
+    function computeSubpixelJitter(x, y, salt) {
+        if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) {
+            return null;
         }
+        const hasSubpixel = (nativeAbs(x - nativeRound(x)) > 0.0001) || (nativeAbs(y - nativeRound(y)) > 0.0001);
+        if (!hasSubpixel) return null;
+        const prng = createPrng((getDomainSeed() ^ salt) >>> 0);
+        return [(prng() - 0.5) * 0.0005, (prng() - 0.5) * 0.0005];
     }
 
-    function hookWebGL(proto, isWebGL2) {
+    function hookWebGL(proto, isWebGL2, targetWin) {
         if (!proto) return;
         const ctxEnabledExts = new WeakMap();
         const emptyExtSet = new Set();
+        const wUint8 = targetWin && targetWin.Uint8Array;
+        const wClamped = targetWin && targetWin.Uint8ClampedArray;
         if (proto.getParameter) {
             const origGetParam = proto.getParameter;
             const hookedGetParam = function(pname) {
@@ -455,7 +320,10 @@
         const hookedReadPixels = function(x, y, width, height, format, type, pixels) {
             origReadPixels.apply(this, arguments);
             try {
-                const isByteBuffer = (pixels instanceof NativeUint8Array) || (pixels instanceof Uint8ClampedArray);
+                const isByteBuffer = (pixels instanceof NativeUint8Array) ||
+                    (pixels instanceof Uint8ClampedArray) ||
+                    (wUint8 && pixels instanceof wUint8) ||
+                    (wClamped && pixels instanceof wClamped);
                 const isCanvasTiny = (this.drawingBufferWidth <= 0 || this.drawingBufferHeight <= 0);
                 if (isByteBuffer && pixels.length >= 4 && !isCanvasTiny) {
                     const seed = (getDomainSeed() ^ nativeImul(x | 0, 19) ^ nativeImul(y | 0, 43) ^ nativeImul(width | 0, 109) ^ nativeImul(height | 0, 307)) >>> 0;
@@ -479,10 +347,171 @@
         proto.readPixels = registerNative(hookedReadPixels, 'readPixels', origReadPixels);
     }
 
-    if (typeof WebGLRenderingContext !== 'undefined') {
-        hookWebGL(WebGLRenderingContext.prototype, false);
+    function applyCanvasAndWebGLPatch(w) {
+        if (!w) return;
+        let localOrigGet = null;
+        let localOrigPut = null;
+        try {
+            if (w.CanvasRenderingContext2D && w.CanvasRenderingContext2D.prototype) {
+                const c2d = w.CanvasRenderingContext2D.prototype;
+                localOrigGet = c2d.getImageData;
+                localOrigPut = c2d.putImageData;
+                if (w === window) {
+                    origGetImageData = localOrigGet;
+                    origPutImageData = localOrigPut;
+                }
+                c2d.getImageData = registerNative(wrapGetImageData(localOrigGet), 'getImageData', localOrigGet);
+
+                const isPath2DObj = (arg) => (typeof Path2D !== 'undefined' && arg instanceof Path2D) ||
+                    (w.Path2D && arg instanceof w.Path2D);
+
+                if (c2d.isPointInPath) {
+                    const origPointInPath = c2d.isPointInPath;
+                    c2d.isPointInPath = registerNative(function(firstArg, yArg, thirdArg, fourthArg) {
+                        if (isPath2DObj(firstArg) && arguments.length >= 3) {
+                            const jitter = computeSubpixelJitter(yArg, thirdArg, 0x50415448);
+                            if (jitter) {
+                                return arguments.length >= 4
+                                    ? origPointInPath.call(this, firstArg, yArg + jitter[0], thirdArg + jitter[1], fourthArg)
+                                    : origPointInPath.call(this, firstArg, yArg + jitter[0], thirdArg + jitter[1]);
+                            }
+                        } else if (arguments.length >= 2) {
+                            const jitter = computeSubpixelJitter(firstArg, yArg, 0x50415448);
+                            if (jitter) {
+                                return arguments.length >= 3
+                                    ? origPointInPath.call(this, firstArg + jitter[0], yArg + jitter[1], thirdArg)
+                                    : origPointInPath.call(this, firstArg + jitter[0], yArg + jitter[1]);
+                            }
+                        }
+                        return origPointInPath.apply(this, arguments);
+                    }, 'isPointInPath', origPointInPath);
+                }
+
+                if (c2d.isPointInStroke) {
+                    const origPointInStroke = c2d.isPointInStroke;
+                    c2d.isPointInStroke = registerNative(function(firstArg, yArg, thirdArg) {
+                        if (isPath2DObj(firstArg) && arguments.length >= 3) {
+                            const jitter = computeSubpixelJitter(yArg, thirdArg, 0x5354524B);
+                            if (jitter) {
+                                return origPointInStroke.call(this, firstArg, yArg + jitter[0], thirdArg + jitter[1]);
+                            }
+                        } else if (arguments.length >= 2) {
+                            const jitter = computeSubpixelJitter(firstArg, yArg, 0x5354524B);
+                            if (jitter) {
+                                return origPointInStroke.call(this, firstArg + jitter[0], yArg + jitter[1]);
+                            }
+                        }
+                        return origPointInStroke.apply(this, arguments);
+                    }, 'isPointInStroke', origPointInStroke);
+                }
+            }
+
+            if (w.OffscreenCanvasRenderingContext2D && w.OffscreenCanvasRenderingContext2D.prototype) {
+                const o2d = w.OffscreenCanvasRenderingContext2D.prototype;
+                const localOffGet = o2d.getImageData;
+                const localOffPut = o2d.putImageData;
+                if (w === window) {
+                    origOffscreenGetImageData = localOffGet;
+                    origOffscreenPutImageData = localOffPut;
+                }
+                o2d.getImageData = registerNative(wrapGetImageData(localOffGet), 'getImageData', localOffGet);
+            }
+
+            if (w.HTMLCanvasElement && w.HTMLCanvasElement.prototype) {
+                const hcp = w.HTMLCanvasElement.prototype;
+                const origToDataURL = hcp.toDataURL;
+                hcp.toDataURL = registerNative(function(type) {
+                    const isWebpProbe = type && typeof type === 'string' && nativeStrToLower.call(type) === 'image/webp' && this.width <= 2 && this.height <= 2;
+                    const target = (!isWebpProbe && this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this, localOrigGet, localOrigPut)) || this;
+                    if (isWebpProbe) {
+                        const res = origToDataURL.apply(target, arguments);
+                        if (res && res.startsWith('data:image/webp')) return res;
+                        return 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==';
+                    }
+                    return origToDataURL.apply(target, arguments);
+                }, 'toDataURL', origToDataURL);
+
+                const origToBlob = hcp.toBlob;
+                hcp.toBlob = registerNative(function(callback, type) {
+                    const isWebpProbe = typeof callback === 'function' && type && typeof type === 'string' && nativeStrToLower.call(type) === 'image/webp' && this.width <= 2 && this.height <= 2;
+                    const target = (!isWebpProbe && this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this, localOrigGet, localOrigPut)) || this;
+                    if (isWebpProbe) {
+                        const args = Array.prototype.slice.call(arguments);
+                        args[0] = function(blob) {
+                            if (blob && blob.type === 'image/webp') {
+                                callback(blob);
+                                return;
+                            }
+                            try {
+                                const raw = atob('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==');
+                                const bytes = new NativeUint8Array(raw.length);
+                                for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+                                callback(new NativeBlob([bytes], { type: 'image/webp' }));
+                                return;
+                            } catch (_) {}
+                            callback(blob);
+                        };
+                        return origToBlob.apply(target, args);
+                    }
+                    return origToBlob.apply(target, arguments);
+                }, 'toBlob', origToBlob);
+            }
+
+            if (w.OffscreenCanvas && w.OffscreenCanvas.prototype && w.OffscreenCanvas.prototype.convertToBlob) {
+                const origConvertToBlob = w.OffscreenCanvas.prototype.convertToBlob;
+                w.OffscreenCanvas.prototype.convertToBlob = registerNative(function() {
+                    const target = (this.width > 0 && this.height > 0 && createPerturbedCanvasClone(this, localOrigGet, localOrigPut)) || this;
+                    return origConvertToBlob.apply(target, arguments);
+                }, 'convertToBlob', origConvertToBlob);
+            }
+
+            if (typeof w.createImageBitmap === 'function') {
+                const origCreateImageBitmap = w.createImageBitmap;
+                w.createImageBitmap = registerNative(function(image) {
+                    const isCanvas = (typeof HTMLCanvasElement !== 'undefined' && image instanceof HTMLCanvasElement) ||
+                        (w.HTMLCanvasElement && image instanceof w.HTMLCanvasElement) ||
+                        (typeof OffscreenCanvas !== 'undefined' && image instanceof OffscreenCanvas) ||
+                        (w.OffscreenCanvas && image instanceof w.OffscreenCanvas);
+                    if (isCanvas && image.width > 0 && image.height > 0) {
+                        const clone = createPerturbedCanvasClone(image, localOrigGet, localOrigPut);
+                        if (clone) {
+                            const args = Array.prototype.slice.call(arguments);
+                            args[0] = clone;
+                            return origCreateImageBitmap.apply(this, args);
+                        }
+                    }
+                    return origCreateImageBitmap.apply(this, arguments);
+                }, 'createImageBitmap', origCreateImageBitmap);
+            }
+
+            if (w.WebGLShaderPrecisionFormat && w.WebGLShaderPrecisionFormat.prototype && !hookedPrecisionProtos.has(w.WebGLShaderPrecisionFormat.prototype)) {
+                const spfProto = w.WebGLShaderPrecisionFormat.prototype;
+                hookedPrecisionProtos.add(spfProto);
+                for (const prop of ['rangeMin', 'rangeMax', 'precision']) {
+                    const d = nativeGetOwnPropertyDescriptor(spfProto, prop);
+                    if (d && d.get && d.configurable) {
+                        const origG = d.get;
+                        nativeDefineProperty(spfProto, prop, {
+                            get: registerNative(function() {
+                                const raw = origG.call(this);
+                                const ov = precisionOverrides.get(this);
+                                return ov ? ov[prop] : raw;
+                            }, 'get ' + prop, origG),
+                            enumerable: d.enumerable,
+                            configurable: d.configurable
+                        });
+                    }
+                }
+            }
+            if (w.WebGLRenderingContext) {
+                hookWebGL(w.WebGLRenderingContext.prototype, false, w);
+            }
+            if (w.WebGL2RenderingContext) {
+                hookWebGL(w.WebGL2RenderingContext.prototype, true, w);
+            }
+        } catch (_) {}
     }
-    if (typeof WebGL2RenderingContext !== 'undefined') {
-        hookWebGL(WebGL2RenderingContext.prototype, true);
-    }
+
+    if (typeof window !== 'undefined') applyCanvasAndWebGLPatch(window);
+    realmPatchers.push(applyCanvasAndWebGLPatch);
 

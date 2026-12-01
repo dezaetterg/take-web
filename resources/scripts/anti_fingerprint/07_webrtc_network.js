@@ -1,254 +1,256 @@
     // --- 12. WebRTC Local IP & Host ICE Candidate Masking ---
-    // Strips private LAN IPv4/IPv6 and .local mDNS addresses across SDP methods, descriptions, and ICE events.
-    if (typeof RTCPeerConnection !== 'undefined') {
-        const PRIV_V4_RE = /(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/;
-        const PRIV_V6_RE = /(?:^|[\s:])(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+|(?:^|[\s:])::1(?=$|[\s:])/i;
-        const MDNS_RE = /[a-z0-9-]+\.local\b/i;
+    function applyWebRTCAndDevicePatch(w) {
+        if (!w) return;
+        try {
+            if (w.RTCPeerConnection && w.RTCPeerConnection.prototype) {
+                const PRIV_V4_RE = /(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/;
+                const PRIV_V6_RE = /(?:^|[\s:])(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+|(?:^|[\s:])::1(?=$|[\s:])/i;
+                const MDNS_RE = /[a-z0-9-]+\.local\b/i;
 
-        function isSensitiveIceText(str) {
-            if (!str || typeof str !== 'string') return false;
-            return nativeRegExpTest.call(PRIV_V4_RE, str) || nativeRegExpTest.call(PRIV_V6_RE, str) || nativeRegExpTest.call(MDNS_RE, str);
-        }
-
-        function isHostIceCandidateObj(c) {
-            if (!c) return false;
-            return c.type === 'host' || (typeof c.candidate === 'string' && /\btyp\s+host\b/i.test(c.candidate));
-        }
-
-        function shouldDropIceEvent(event) {
-            const c = event && event.candidate;
-            if (!c) return false;
-            if ((STRICT_FP_MODE && isHostIceCandidateObj(c)) || isSensitiveIceText(c.candidate) || isSensitiveIceText(c.address)) {
-                recordDefense('webrtc', 1);
-                return true;
-            }
-            return false;
-        }
-
-        function sanitizeSdp(sdp) {
-            if (!sdp || typeof sdp !== 'string') return sdp;
-            const sep = sdp.includes('\r\n') ? '\r\n' : '\n';
-            const lines = nativeStrSplit.call(sdp, sep);
-            const kept = [];
-            let changed = false;
-
-            for (let i = 0; i < lines.length; i++) {
-                const line = lines[i];
-                if (nativeRegExpTest.call(/^a=candidate:/i, line) && (isSensitiveIceText(line) || (STRICT_FP_MODE && /\btyp\s+host\b/i.test(line)))) {
-                    changed = true;
-                    continue;
+                function isSensitiveIceText(str) {
+                    if (!str || typeof str !== 'string') return false;
+                    return nativeRegExpTest.call(PRIV_V4_RE, str) || nativeRegExpTest.call(PRIV_V6_RE, str) || nativeRegExpTest.call(MDNS_RE, str);
                 }
-                let updated = nativeStrReplace.call(
-                    line,
-                    /(^|[\s:])(IP4\s+)(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/g,
-                    '$1$20.0.0.0'
-                );
-                updated = nativeStrReplace.call(updated, /(^|[\s:])(IP6\s+)(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+/ig, '$1$2::');
-                updated = nativeStrReplace.call(updated, /(^|[\s:])(IP6\s+)::1(?=$|[\s:])/ig, '$1$2::');
-                updated = nativeStrReplace.call(updated, /[a-z0-9-]+\.local\b/ig, '0.0.0.0');
-                if (updated !== line) changed = true;
-                kept.push(updated);
-            }
 
-            if (changed) {
-                recordDefense('webrtc', 1);
-                return kept.join(sep);
-            }
-            return sdp;
-        }
-
-        function sanitizeSessionDesc(desc) {
-            if (!desc || !desc.sdp) return desc;
-            const cleanSdp = sanitizeSdp(desc.sdp);
-            if (cleanSdp === desc.sdp) return desc;
-            try {
-                if (typeof RTCSessionDescription !== 'undefined') {
-                    return new RTCSessionDescription({ type: desc.type, sdp: cleanSdp });
+                function isHostIceCandidateObj(c) {
+                    if (!c) return false;
+                    return c.type === 'host' || (typeof c.candidate === 'string' && /\btyp\s+host\b/i.test(c.candidate));
                 }
-            } catch (_) {}
-            return {
-                type: desc.type,
-                sdp: cleanSdp,
-                toJSON: function() { return { type: this.type, sdp: this.sdp }; }
-            };
-        }
 
-        function wrapSdpMethod(proto, methodName) {
-            const origMethod = proto[methodName];
-            if (!origMethod) return;
-            const hookedMethod = function(firstArg) {
-                if (typeof firstArg === 'function') {
-                    const args = Array.prototype.slice.call(arguments);
-                    const origSuccess = args[0];
-                    args[0] = function(desc) {
-                        return origSuccess.call(this, sanitizeSessionDesc(desc));
-                    };
-                    return origMethod.apply(this, args);
-                }
-                const ret = origMethod.apply(this, arguments);
-                if (ret && typeof ret.then === 'function') {
-                    return ret.then(sanitizeSessionDesc);
-                }
-                return ret;
-            };
-            proto[methodName] = registerNative(hookedMethod, methodName, origMethod);
-        }
-
-        wrapSdpMethod(RTCPeerConnection.prototype, 'createOffer');
-        wrapSdpMethod(RTCPeerConnection.prototype, 'createAnswer');
-
-        const sdpProps = ['localDescription', 'currentLocalDescription', 'pendingLocalDescription'];
-        for (let i = 0; i < sdpProps.length; i++) {
-            const propName = sdpProps[i];
-            const desc = Object.getOwnPropertyDescriptor(RTCPeerConnection.prototype, propName);
-            if (desc && desc.get) {
-                const origGet = desc.get;
-                Object.defineProperty(RTCPeerConnection.prototype, propName, {
-                    get: registerNative(function() {
-                        return sanitizeSessionDesc(origGet.call(this));
-                    }, 'get ' + propName),
-                    enumerable: desc.enumerable,
-                    configurable: desc.configurable
-                });
-            }
-        }
-
-        const iceCandidateDesc = nativeGetOwnPropertyDescriptor(RTCPeerConnection.prototype, 'onicecandidate');
-        const iceCandidateHandlers = new WeakMap();
-        if (iceCandidateDesc && iceCandidateDesc.set) {
-            const origGetIceCandidate = iceCandidateDesc.get;
-            const origSetIceCandidate = iceCandidateDesc.set;
-            const hookedGetIceCandidate = function() {
-                if (origGetIceCandidate) origGetIceCandidate.call(this);
-                return iceCandidateHandlers.has(this) ? iceCandidateHandlers.get(this) : null;
-            };
-            const hookedSetIceCandidate = function(handler) {
-                iceCandidateHandlers.set(this, typeof handler === 'function' ? handler : null);
-                if (typeof handler === 'function') {
-                    const wrappedHandler = function(event) {
-                        if (shouldDropIceEvent(event)) return;
-                        return handler.apply(this, arguments);
-                    };
-                    return origSetIceCandidate.call(this, wrappedHandler);
-                }
-                return origSetIceCandidate.call(this, handler);
-            };
-            nativeDefineProperty(RTCPeerConnection.prototype, 'onicecandidate', {
-                get: registerNative(hookedGetIceCandidate, 'get onicecandidate', origGetIceCandidate),
-                set: registerNative(hookedSetIceCandidate, 'set onicecandidate', origSetIceCandidate),
-                enumerable: iceCandidateDesc.enumerable,
-                configurable: iceCandidateDesc.configurable
-            });
-        }
-
-        const listenerTargetProto = (typeof EventTarget !== 'undefined' && EventTarget.prototype) ? EventTarget.prototype : RTCPeerConnection.prototype;
-        const origTargetAddEventListener = listenerTargetProto.addEventListener;
-        const origTargetRemoveEventListener = listenerTargetProto.removeEventListener;
-        const iceListenerWrappers = new WeakMap();
-
-        if (origTargetAddEventListener) {
-            const hookedAddEventListener = function(type, listener, options) {
-                if (type === 'icecandidate' && this instanceof RTCPeerConnection && listener && (typeof listener === 'function' || typeof listener.handleEvent === 'function')) {
-                    let wrapped = iceListenerWrappers.get(listener);
-                    if (!wrapped) {
-                        wrapped = typeof listener === 'function'
-                            ? function(event) {
-                                if (shouldDropIceEvent(event)) return;
-                                return listener.apply(this, arguments);
-                            }
-                            : {
-                                handleEvent: function(event) {
-                                    if (shouldDropIceEvent(event)) return;
-                                    return listener.handleEvent(event);
-                                }
-                            };
-                        iceListenerWrappers.set(listener, wrapped);
+                function shouldDropIceEvent(event) {
+                    const c = event && event.candidate;
+                    if (!c) return false;
+                    if ((STRICT_FP_MODE && isHostIceCandidateObj(c)) || isSensitiveIceText(c.candidate) || isSensitiveIceText(c.address)) {
+                        recordDefense('webrtc', 1);
+                        return true;
                     }
-                    return origTargetAddEventListener.call(this, type, wrapped, options);
+                    return false;
                 }
-                return origTargetAddEventListener.apply(this, arguments);
-            };
-            listenerTargetProto.addEventListener = registerNative(hookedAddEventListener, 'addEventListener', origTargetAddEventListener);
-        }
 
-        if (origTargetRemoveEventListener) {
-            const hookedRemoveEventListener = function(type, listener, options) {
-                if (type === 'icecandidate' && this instanceof RTCPeerConnection && listener) {
-                    const wrapped = iceListenerWrappers.get(listener);
-                    if (wrapped) {
-                        return origTargetRemoveEventListener.call(this, type, wrapped, options);
-                    }
-                }
-                return origTargetRemoveEventListener.apply(this, arguments);
-            };
-            listenerTargetProto.removeEventListener = registerNative(hookedRemoveEventListener, 'removeEventListener', origTargetRemoveEventListener);
-        }
+                function sanitizeSdp(sdp) {
+                    if (!sdp || typeof sdp !== 'string') return sdp;
+                    const sep = sdp.includes('\r\n') ? '\r\n' : '\n';
+                    const lines = nativeStrSplit.call(sdp, sep);
+                    const kept = [];
+                    let changed = false;
 
-        if (RTCPeerConnection.prototype.getStats) {
-            const origGetStats = RTCPeerConnection.prototype.getStats;
-            const hookedGetStats = function() {
-                const ret = origGetStats.apply(this, arguments);
-                if (ret && typeof ret.then === 'function') {
-                    return ret.then(function(report) {
-                        if (!report || typeof report.forEach !== 'function') return report;
-                        let redacted = false;
-                        const sanitized = new Map();
-                        report.forEach(function(stat, id) {
-                            if (stat && (stat.type === 'local-candidate' || stat.type === 'remote-candidate')) {
-                                if ((STRICT_FP_MODE && stat.candidateType === 'host') || isSensitiveIceText(stat.ip) || isSensitiveIceText(stat.address) || isSensitiveIceText(stat.url)) {
-                                    redacted = true;
-                                    return;
-                                }
-                            }
-                            sanitized.set(id, stat);
-                        });
-                        if (redacted) {
-                            recordDefense('webrtc', 1);
-                            return sanitized;
+                    for (let i = 0; i < lines.length; i++) {
+                        const line = lines[i];
+                        if (nativeRegExpTest.call(/^a=candidate:/i, line) && (isSensitiveIceText(line) || (STRICT_FP_MODE && /\btyp\s+host\b/i.test(line)))) {
+                            changed = true;
+                            continue;
                         }
-                        return report;
+                        let updated = nativeStrReplace.call(
+                            line,
+                            /(^|[\s:])(IP4\s+)(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/g,
+                            '$1$20.0.0.0'
+                        );
+                        updated = nativeStrReplace.call(updated, /(^|[\s:])(IP6\s+)(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+/ig, '$1$2::');
+                        updated = nativeStrReplace.call(updated, /(^|[\s:])(IP6\s+)::1(?=$|[\s:])/ig, '$1$2::');
+                        updated = nativeStrReplace.call(updated, /[a-z0-9-]+\.local\b/ig, '0.0.0.0');
+                        if (updated !== line) changed = true;
+                        kept.push(updated);
+                    }
+
+                    if (changed) {
+                        recordDefense('webrtc', 1);
+                        return kept.join(sep);
+                    }
+                    return sdp;
+                }
+
+                const RtcSdpCtor = w.RTCSessionDescription || (typeof RTCSessionDescription !== 'undefined' ? RTCSessionDescription : null);
+                function sanitizeSessionDesc(desc) {
+                    if (!desc || !desc.sdp) return desc;
+                    const cleanSdp = sanitizeSdp(desc.sdp);
+                    if (cleanSdp === desc.sdp) return desc;
+                    try {
+                        if (RtcSdpCtor) {
+                            return new RtcSdpCtor({ type: desc.type, sdp: cleanSdp });
+                        }
+                    } catch (_) {}
+                    return {
+                        type: desc.type,
+                        sdp: cleanSdp,
+                        toJSON: function() { return { type: this.type, sdp: this.sdp }; }
+                    };
+                }
+
+                function wrapSdpMethod(proto, methodName) {
+                    const origMethod = proto[methodName];
+                    if (!origMethod) return;
+                    proto[methodName] = registerNative(function(firstArg) {
+                        if (typeof firstArg === 'function') {
+                            const args = Array.prototype.slice.call(arguments);
+                            const origSuccess = args[0];
+                            args[0] = function(desc) {
+                                return origSuccess.call(this, sanitizeSessionDesc(desc));
+                            };
+                            return origMethod.apply(this, args);
+                        }
+                        const ret = origMethod.apply(this, arguments);
+                        if (ret && typeof ret.then === 'function') {
+                            return ret.then(sanitizeSessionDesc);
+                        }
+                        return ret;
+                    }, methodName, origMethod);
+                }
+
+                const rpcProto = w.RTCPeerConnection.prototype;
+                wrapSdpMethod(rpcProto, 'createOffer');
+                wrapSdpMethod(rpcProto, 'createAnswer');
+
+                const sdpProps = ['localDescription', 'currentLocalDescription', 'pendingLocalDescription'];
+                for (let i = 0; i < sdpProps.length; i++) {
+                    const propName = sdpProps[i];
+                    const desc = nativeGetOwnPropertyDescriptor(rpcProto, propName);
+                    if (desc && desc.get) {
+                        const origGet = desc.get;
+                        nativeDefineProperty(rpcProto, propName, {
+                            get: registerNative(function() {
+                                return sanitizeSessionDesc(origGet.call(this));
+                            }, 'get ' + propName),
+                            enumerable: desc.enumerable,
+                            configurable: desc.configurable
+                        });
+                    }
+                }
+
+                const iceCandidateDesc = nativeGetOwnPropertyDescriptor(rpcProto, 'onicecandidate');
+                const iceCandidateHandlers = new WeakMap();
+                if (iceCandidateDesc && iceCandidateDesc.set) {
+                    const origGetIceCandidate = iceCandidateDesc.get;
+                    const origSetIceCandidate = iceCandidateDesc.set;
+                    nativeDefineProperty(rpcProto, 'onicecandidate', {
+                        get: registerNative(function() {
+                            if (origGetIceCandidate) origGetIceCandidate.call(this);
+                            return iceCandidateHandlers.has(this) ? iceCandidateHandlers.get(this) : null;
+                        }, 'get onicecandidate', origGetIceCandidate),
+                        set: registerNative(function(handler) {
+                            iceCandidateHandlers.set(this, typeof handler === 'function' ? handler : null);
+                            if (typeof handler === 'function') {
+                                const wrappedHandler = function(event) {
+                                    if (shouldDropIceEvent(event)) return;
+                                    return handler.apply(this, arguments);
+                                };
+                                return origSetIceCandidate.call(this, wrappedHandler);
+                            }
+                            return origSetIceCandidate.call(this, handler);
+                        }, 'set onicecandidate', origSetIceCandidate),
+                        enumerable: iceCandidateDesc.enumerable,
+                        configurable: iceCandidateDesc.configurable
                     });
                 }
-                return ret;
-            };
-            RTCPeerConnection.prototype.getStats = registerNative(hookedGetStats, 'getStats', origGetStats);
-        }
+
+                const listenerTargetProto = (w.EventTarget && w.EventTarget.prototype) ? w.EventTarget.prototype : rpcProto;
+                const origTargetAddEventListener = listenerTargetProto.addEventListener;
+                const origTargetRemoveEventListener = listenerTargetProto.removeEventListener;
+                const iceListenerWrappers = new WeakMap();
+                const isRtcInst = (obj) => (w.RTCPeerConnection && obj instanceof w.RTCPeerConnection) ||
+                    (typeof RTCPeerConnection !== 'undefined' && obj instanceof RTCPeerConnection);
+
+                if (origTargetAddEventListener) {
+                    listenerTargetProto.addEventListener = registerNative(function(type, listener, options) {
+                        if (type === 'icecandidate' && isRtcInst(this) && listener && (typeof listener === 'function' || typeof listener.handleEvent === 'function')) {
+                            let wrapped = iceListenerWrappers.get(listener);
+                            if (!wrapped) {
+                                wrapped = typeof listener === 'function'
+                                    ? function(event) {
+                                        if (shouldDropIceEvent(event)) return;
+                                        return listener.apply(this, arguments);
+                                    }
+                                    : {
+                                        handleEvent: function(event) {
+                                            if (shouldDropIceEvent(event)) return;
+                                            return listener.handleEvent(event);
+                                        }
+                                    };
+                                iceListenerWrappers.set(listener, wrapped);
+                            }
+                            return origTargetAddEventListener.call(this, type, wrapped, options);
+                        }
+                        return origTargetAddEventListener.apply(this, arguments);
+                    }, 'addEventListener', origTargetAddEventListener);
+                }
+
+                if (origTargetRemoveEventListener) {
+                    listenerTargetProto.removeEventListener = registerNative(function(type, listener, options) {
+                        if (type === 'icecandidate' && isRtcInst(this) && listener) {
+                            const wrapped = iceListenerWrappers.get(listener);
+                            if (wrapped) {
+                                return origTargetRemoveEventListener.call(this, type, wrapped, options);
+                            }
+                        }
+                        return origTargetRemoveEventListener.apply(this, arguments);
+                    }, 'removeEventListener', origTargetRemoveEventListener);
+                }
+
+                if (rpcProto.getStats) {
+                    const origGetStats = rpcProto.getStats;
+                    rpcProto.getStats = registerNative(function() {
+                        const ret = origGetStats.apply(this, arguments);
+                        if (ret && typeof ret.then === 'function') {
+                            return ret.then(function(report) {
+                                if (!report || typeof report.forEach !== 'function') return report;
+                                let redacted = false;
+                                const sanitized = new Map();
+                                report.forEach(function(stat, id) {
+                                    if (stat && (stat.type === 'local-candidate' || stat.type === 'remote-candidate')) {
+                                        if ((STRICT_FP_MODE && stat.candidateType === 'host') || isSensitiveIceText(stat.ip) || isSensitiveIceText(stat.address) || isSensitiveIceText(stat.url)) {
+                                            redacted = true;
+                                            return;
+                                        }
+                                    }
+                                    sanitized.set(id, stat);
+                                });
+                                if (redacted) {
+                                    recordDefense('webrtc', 1);
+                                    return sanitized;
+                                }
+                                return report;
+                            });
+                        }
+                        return ret;
+                    }, 'getStats', origGetStats);
+                }
+            }
+
+            try {
+                if (w.Navigator && w.Navigator.prototype && w.Navigator.prototype.getGamepads) {
+                    w.Navigator.prototype.getGamepads = registerNative(function() {
+                        return [null, null, null, null];
+                    }, 'getGamepads', w.Navigator.prototype.getGamepads);
+                }
+                if (w.navigator && Object.prototype.hasOwnProperty.call(w.navigator, 'getGamepads')) {
+                    w.navigator.getGamepads = registerNative(function() {
+                        return [null, null, null, null];
+                    }, 'getGamepads', w.navigator.getGamepads);
+                }
+            } catch (_) {}
+
+            try {
+                if (w.SpeechSynthesis && w.SpeechSynthesis.prototype && typeof w.SpeechSynthesis.prototype.getVoices === 'function') {
+                    const origGetVoices = w.SpeechSynthesis.prototype.getVoices;
+                    w.SpeechSynthesis.prototype.getVoices = registerNative(function() {
+                        origGetVoices.call(this);
+                        return [];
+                    }, 'getVoices', origGetVoices);
+                } else if (w.speechSynthesis && typeof w.speechSynthesis.getVoices === 'function') {
+                    w.speechSynthesis.getVoices = registerNative(function() {
+                        return [];
+                    }, 'getVoices', w.speechSynthesis.getVoices);
+                }
+            } catch (_) {}
+
+            try {
+                if (w.Navigator && w.Navigator.prototype) delete w.Navigator.prototype.userAgentData;
+                if (w.navigator) delete w.navigator.userAgentData;
+            } catch (_) {}
+        } catch (_) {}
     }
 
-    // --- 12b. Gamepad & SpeechSynthesis Enumeration Neutralization ---
-    try {
-        if (typeof Navigator !== 'undefined' && Navigator.prototype.getGamepads) {
-            Navigator.prototype.getGamepads = registerNative(function() {
-                return [null, null, null, null];
-            }, 'getGamepads', Navigator.prototype.getGamepads);
-        }
-        if (typeof navigator !== 'undefined' && Object.prototype.hasOwnProperty.call(navigator, 'getGamepads')) {
-            navigator.getGamepads = registerNative(function() {
-                return [null, null, null, null];
-            }, 'getGamepads', navigator.getGamepads);
-        }
-    } catch (_) {}
-
-    try {
-        if (typeof SpeechSynthesis !== 'undefined' && SpeechSynthesis.prototype && typeof SpeechSynthesis.prototype.getVoices === 'function') {
-            const origGetVoices = SpeechSynthesis.prototype.getVoices;
-            SpeechSynthesis.prototype.getVoices = registerNative(function() {
-                origGetVoices.call(this);
-                return [];
-            }, 'getVoices', origGetVoices);
-        } else if (typeof speechSynthesis !== 'undefined' && speechSynthesis && typeof speechSynthesis.getVoices === 'function') {
-            speechSynthesis.getVoices = registerNative(function() {
-                return [];
-            }, 'getVoices', speechSynthesis.getVoices);
-        }
-    } catch (_) {}
-
-    // --- 13. Client Hints (Sec-CH-UA) Suppression ---
-    // Ensure Client Hints cannot leak Chromium internals under standard Linux WebKit persona
-    try {
-        delete Navigator.prototype.userAgentData;
-        delete navigator.userAgentData;
-    } catch (_) {}
+    if (typeof window !== 'undefined') applyWebRTCAndDevicePatch(window);
+    realmPatchers.push(applyWebRTCAndDevicePatch);
 
     // --- 14. Network Header Alignment Safeguard (Client-side XHR / Fetch) ---
     // Fallback tracker detection when the WebProcess extension is inactive.

@@ -381,6 +381,75 @@ async function runAllStressTests() {
         };
         document.body.removeChild(ifr);
         document.body.removeChild(srcdocIfr);
+
+        const blankIfr = document.createElement('iframe');
+        document.body.appendChild(blankIfr);
+        const w0 = window[window.length - 1];
+        const parentReadsChildNative = Function.prototype.toString.call(w0.HTMLCanvasElement.prototype.toDataURL).includes('[native code]');
+        const parentReadsChildWorkerCtorNative = Function.prototype.toString.call(w0.Worker).includes('[native code]');
+        const childReadsParentNative = w0.Function.prototype.toString.call(HTMLCanvasElement.prototype.toDataURL).includes('[native code]');
+
+        const cc = w0.document.createElement('canvas');
+        cc.width = 16; cc.height = 16;
+        const cctx = cc.getContext('2d');
+        cctx.fillStyle = '#808080';
+        cctx.fillRect(0, 0, 16, 16);
+        const cpx = cctx.getImageData(0, 0, 16, 16).data;
+        let childCanvasNoisy = false;
+        for (let i = 0; i < cpx.length; i += 4) {
+            if (cpx[i] !== 128 || cpx[i + 1] !== 128 || cpx[i + 2] !== 128) {
+                childCanvasNoisy = true;
+                break;
+            }
+        }
+
+        const cglc = w0.document.createElement('canvas');
+        cglc.width = 8; cglc.height = 8;
+        const cgl = cglc.getContext('webgl');
+        const childDebugNull = !cgl || cgl.getExtension('WEBGL_debug_shaders') === null;
+        const childVendorWebkit = !cgl || cgl.getParameter(0x1F00) === 'WebKit';
+
+        const childWorkerCtorOk = w0.Worker.prototype.constructor === w0.Worker;
+        const cwBlobUrl = w0.URL.createObjectURL(new w0.Blob([`self.onmessage = () => self.postMessage({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone, cores: navigator.hardwareConcurrency });`], { type: 'application/javascript' }));
+        let childWorkerData = null;
+        try {
+            const cw = new w0.Worker(cwBlobUrl);
+            childWorkerData = await new Promise((resolve, reject) => {
+                const t = setTimeout(() => reject('timeout'), 1500);
+                cw.onmessage = e => { clearTimeout(t); resolve(e.data); };
+                cw.onerror = e => { clearTimeout(t); reject(e.message); };
+                cw.postMessage('ping');
+            });
+            cw.terminate();
+        } catch (err) {
+            childWorkerData = { err: String(err) };
+        }
+        w0.URL.revokeObjectURL(cwBlobUrl);
+        document.body.removeChild(blankIfr);
+
+        results.srcdoc_full_realm_isolation = {
+            parent_reads_child_native: parentReadsChildNative,
+            parent_reads_child_worker_ctor_native: parentReadsChildWorkerCtorNative,
+            child_reads_parent_native: childReadsParentNative,
+            child_canvas_noisy: childCanvasNoisy,
+            child_webgl_debug_null: childDebugNull,
+            child_webgl_vendor_webkit: childVendorWebkit,
+            child_worker_ctor_ok: childWorkerCtorOk,
+            child_worker_data: childWorkerData,
+            vulnerable: (
+                !parentReadsChildNative ||
+                !parentReadsChildWorkerCtorNative ||
+                !childReadsParentNative ||
+                !childCanvasNoisy ||
+                !childDebugNull ||
+                !childVendorWebkit ||
+                !childWorkerCtorOk ||
+                !childWorkerData ||
+                Boolean(childWorkerData.err) ||
+                childWorkerData.tz !== expectedTz ||
+                childWorkerData.cores !== navigator.hardwareConcurrency
+            )
+        };
     } catch (e) {
         results.cross_realm_decompilation = { error: String(e) };
     }

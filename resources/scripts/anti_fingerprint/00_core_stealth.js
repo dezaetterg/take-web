@@ -138,6 +138,8 @@
     const nativeRevokeObjectURL = NativeURL && typeof NativeURL.revokeObjectURL === 'function' ? NativeURL.revokeObjectURL.bind(NativeURL) : null;
 
     const overriddenFns = new WeakMap();
+    const realmToStrings = new WeakMap();
+    let inCrossRealmToString = false;
     const origToString = Function.prototype.toString;
     const nativeToStringTemplate = origToString.call(origToString);
     const formatNativeFn = (name) => nativeStrReplace.call(nativeToStringTemplate, 'toString', name);
@@ -193,6 +195,18 @@
         return ctorProxy;
     }
 
+    function findForeignToString(fn, ownFnProto) {
+        let p = nativeGetPrototypeOf(fn);
+        for (let depth = 0; depth < 8 && p; depth++) {
+            if (p !== ownFnProto) {
+                const ts = realmToStrings.get(p);
+                if (ts) return ts;
+            }
+            p = nativeGetPrototypeOf(p);
+        }
+        return null;
+    }
+
     const stealthToString = {
         toString() {
             if (typeof this !== 'function') {
@@ -200,6 +214,17 @@
             }
             if (overriddenFns.has(this)) {
                 return overriddenFns.get(this);
+            }
+            if (!inCrossRealmToString) {
+                const foreignTs = findForeignToString(this, Function.prototype);
+                if (foreignTs) {
+                    inCrossRealmToString = true;
+                    try {
+                        return foreignTs.call(this);
+                    } finally {
+                        inCrossRealmToString = false;
+                    }
+                }
             }
             return origToString.apply(this, arguments);
         }
@@ -222,6 +247,108 @@
     protectedRealms.add(Function.prototype);
     const realmPatchers = [];
 
+    function hookFrameRealmGetters(FrameCtor) {
+        if (!FrameCtor || !FrameCtor.prototype) return;
+        try {
+            const iframeContentWindowDesc = nativeGetOwnPropertyDescriptor(FrameCtor.prototype, 'contentWindow');
+            if (iframeContentWindowDesc && iframeContentWindowDesc.get) {
+                const origGetContentWindow = iframeContentWindowDesc.get;
+                nativeDefineProperty(FrameCtor.prototype, 'contentWindow', {
+                    get: registerNative(function() {
+                        const win = origGetContentWindow.call(this);
+                        if (win) protectRealm(win);
+                        return win;
+                    }, 'get contentWindow', origGetContentWindow),
+                    enumerable: iframeContentWindowDesc.enumerable,
+                    configurable: iframeContentWindowDesc.configurable
+                });
+            }
+            const iframeContentDocumentDesc = nativeGetOwnPropertyDescriptor(FrameCtor.prototype, 'contentDocument');
+            if (iframeContentDocumentDesc && iframeContentDocumentDesc.get) {
+                const origGetContentDocument = iframeContentDocumentDesc.get;
+                nativeDefineProperty(FrameCtor.prototype, 'contentDocument', {
+                    get: registerNative(function() {
+                        const doc = origGetContentDocument.call(this);
+                        if (doc && doc.defaultView) protectRealm(doc.defaultView);
+                        return doc;
+                    }, 'get contentDocument', origGetContentDocument),
+                    enumerable: iframeContentDocumentDesc.enumerable,
+                    configurable: iframeContentDocumentDesc.configurable
+                });
+            }
+        } catch (_) {}
+    }
+
+    let lastKnownFrameCount = 0;
+
+    function syncWinFrames(w) {
+        try {
+            const len = w.length;
+            for (let i = 0; i < len; i++) {
+                try {
+                    protectRealm(w[i]);
+                } catch (_) {}
+            }
+            return len;
+        } catch (_) {
+            return 0;
+        }
+    }
+
+    function syncFrameRealms() {
+        lastKnownFrameCount = syncWinFrames(window);
+    }
+
+    function hookDomFrameMutators(targetWin) {
+        if (!targetWin) return;
+        let knownLen = targetWin === window ? lastKnownFrameCount : 0;
+        const afterMutate = () => {
+            try {
+                if (targetWin.length !== knownLen) {
+                    knownLen = syncWinFrames(targetWin);
+                    if (targetWin === window) lastKnownFrameCount = knownLen;
+                }
+            } catch (_) {}
+        };
+        const wrapMethod = (proto, prop) => {
+            if (!proto || typeof proto[prop] !== 'function') return;
+            const orig = proto[prop];
+            proto[prop] = registerNative(function() {
+                const ret = orig.apply(this, arguments);
+                afterMutate();
+                return ret;
+            }, prop, orig);
+        };
+        if (targetWin.Node && targetWin.Node.prototype) {
+            wrapMethod(targetWin.Node.prototype, 'appendChild');
+            wrapMethod(targetWin.Node.prototype, 'insertBefore');
+            wrapMethod(targetWin.Node.prototype, 'replaceChild');
+        }
+        if (targetWin.Element && targetWin.Element.prototype) {
+            for (const m of ['append', 'prepend', 'after', 'before', 'replaceWith', 'insertAdjacentElement', 'insertAdjacentHTML']) {
+                wrapMethod(targetWin.Element.prototype, m);
+            }
+            const ihDesc = nativeGetOwnPropertyDescriptor(targetWin.Element.prototype, 'innerHTML');
+            if (ihDesc && ihDesc.set && ihDesc.configurable) {
+                const origSet = ihDesc.set;
+                nativeDefineProperty(targetWin.Element.prototype, 'innerHTML', {
+                    get: ihDesc.get,
+                    set: registerNative(function(val) {
+                        const ret = origSet.call(this, val);
+                        afterMutate();
+                        return ret;
+                    }, 'set innerHTML', origSet),
+                    enumerable: ihDesc.enumerable,
+                    configurable: ihDesc.configurable
+                });
+            }
+        }
+        if (targetWin.Document && targetWin.Document.prototype) {
+            wrapMethod(targetWin.Document.prototype, 'write');
+            wrapMethod(targetWin.Document.prototype, 'writeln');
+        }
+    }
+
     function protectRealm(w) {
         if (!w || typeof w !== 'object') return;
         let wFnProto = null;
@@ -235,6 +362,7 @@
         try {
             const wOrig = wFnProto.toString;
             if (typeof wOrig === 'function' && !overriddenFns.has(wOrig)) {
+                realmToStrings.set(wFnProto, wOrig);
                 const WTypeError = w.TypeError || TypeError;
                 const wStealth = {
                     toString() {
@@ -243,6 +371,17 @@
                         }
                         if (overriddenFns.has(this)) {
                             return overriddenFns.get(this);
+                        }
+                        if (!inCrossRealmToString) {
+                            const foreignTs = findForeignToString(this, wFnProto);
+                            if (foreignTs) {
+                                inCrossRealmToString = true;
+                                try {
+                                    return foreignTs.call(this);
+                                } finally {
+                                    inCrossRealmToString = false;
+                                }
+                            }
                         }
                         return wOrig.apply(this, arguments);
                     }
@@ -270,38 +409,19 @@
                         realmPatchers[i](w);
                     } catch (_) {}
                 }
-            }
-        } catch (_) {}
-    }
-
-    function hookFrameRealmGetters(FrameCtor) {
-        if (!FrameCtor || !FrameCtor.prototype) return;
-        try {
-            const iframeContentWindowDesc = Object.getOwnPropertyDescriptor(FrameCtor.prototype, 'contentWindow');
-            if (iframeContentWindowDesc && iframeContentWindowDesc.get) {
-                const origGetContentWindow = iframeContentWindowDesc.get;
-                Object.defineProperty(FrameCtor.prototype, 'contentWindow', {
-                    get: registerNative(function() {
-                        const win = origGetContentWindow.call(this);
-                        if (win) protectRealm(win);
-                        return win;
-                    }, 'get contentWindow', origGetContentWindow),
-                    enumerable: iframeContentWindowDesc.enumerable,
-                    configurable: iframeContentWindowDesc.configurable
-                });
-            }
-            const iframeContentDocumentDesc = Object.getOwnPropertyDescriptor(FrameCtor.prototype, 'contentDocument');
-            if (iframeContentDocumentDesc && iframeContentDocumentDesc.get) {
-                const origGetContentDocument = iframeContentDocumentDesc.get;
-                Object.defineProperty(FrameCtor.prototype, 'contentDocument', {
-                    get: registerNative(function() {
-                        const doc = origGetContentDocument.call(this);
-                        if (doc && doc.defaultView) protectRealm(doc.defaultView);
-                        return doc;
-                    }, 'get contentDocument', origGetContentDocument),
-                    enumerable: iframeContentDocumentDesc.enumerable,
-                    configurable: iframeContentDocumentDesc.configurable
-                });
+                hookFrameRealmGetters(w.HTMLIFrameElement);
+                hookFrameRealmGetters(w.HTMLFrameElement);
+                hookDomFrameMutators(w);
+                if (typeof w.open === 'function') {
+                    try {
+                        const origWOpen = w.open;
+                        w.open = registerNative(function() {
+                            const popupWin = origWOpen.apply(this, arguments);
+                            if (popupWin) protectRealm(popupWin);
+                            return popupWin;
+                        }, 'open', origWOpen);
+                    } catch (_) {}
+                }
             }
         } catch (_) {}
     }
@@ -312,14 +432,33 @@
     if (typeof HTMLFrameElement !== 'undefined' && HTMLFrameElement.prototype) {
         hookFrameRealmGetters(HTMLFrameElement);
     }
-    if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    if (typeof window !== 'undefined') {
+        hookDomFrameMutators(window);
+        if (typeof window.open === 'function') {
+            try {
+                const origWindowOpen = window.open;
+                window.open = registerNative(function() {
+                    const popupWin = origWindowOpen.apply(this, arguments);
+                    if (popupWin) protectRealm(popupWin);
+                    return popupWin;
+                }, 'open', origWindowOpen);
+            } catch (_) {}
+        }
         try {
-            const origWindowOpen = window.open;
-            window.open = registerNative(function() {
-                const popupWin = origWindowOpen.apply(this, arguments);
-                if (popupWin) protectRealm(popupWin);
-                return popupWin;
-            }, 'open', origWindowOpen);
+            if (typeof window.addEventListener === 'function') {
+                window.addEventListener('DOMContentLoaded', syncFrameRealms, true);
+            }
+            if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document) {
+                const frameObserver = new MutationObserver(() => {
+                    if (window.length !== lastKnownFrameCount) {
+                        syncFrameRealms();
+                    }
+                });
+                const startTarget = document.documentElement || document;
+                if (startTarget) {
+                    frameObserver.observe(startTarget, { childList: true, subtree: true });
+                }
+            }
         } catch (_) {}
     }
 
