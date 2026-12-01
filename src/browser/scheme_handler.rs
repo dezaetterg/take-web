@@ -74,7 +74,9 @@ fn lookup_with_test_mode(host: &str, path: &str, test_mode: bool) -> Option<Asse
         ("start", "" | "index.html") => asset!(HTML, "startpage/index.html"),
         ("start", "startpage.css") => asset!(CSS, "startpage/startpage.css"),
         ("start", "startpage.js") => asset!(JS, "startpage/startpage.js"),
-        ("start", "raccoon.png" | "raccoon.webp") => asset!(WEBP, "startpage/raccoon.webp"),
+        ("start", "takeweb.png" | "raccoon.png" | "raccoon.webp") => {
+            asset!(PNG, "icons/takeweb_256.png")
+        }
         ("start", "purple_hills.png" | "purple_hills.webp") => {
             asset!(WEBP, "startpage/purple_hills.webp")
         }
@@ -82,7 +84,9 @@ fn lookup_with_test_mode(host: &str, path: &str, test_mode: bool) -> Option<Asse
         ("settings", "" | "index.html") => asset!(HTML, "settings/index.html"),
         ("settings", "settings.css") => asset!(CSS, "settings/settings.css"),
         ("settings", "settings.js") => asset!(JS, "settings/settings.js"),
-        ("settings", "raccoon.png" | "raccoon.webp") => asset!(WEBP, "startpage/raccoon.webp"),
+        ("settings", "takeweb.png" | "raccoon.png" | "raccoon.webp") => {
+            asset!(PNG, "icons/takeweb_256.png")
+        }
 
         ("trackers" | "privacy", "" | "index.html") => asset!(HTML, "trackers/index.html"),
         ("trackers" | "privacy", "trackers.css") => asset!(CSS, "trackers/trackers.css"),

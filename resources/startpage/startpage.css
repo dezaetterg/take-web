@@ -153,19 +153,15 @@ body.has-wallpaper .favorite-label {
 }
 
 body.has-wallpaper .glass-card {
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: var(--tile-blur, blur(12px));
+    -webkit-backdrop-filter: var(--tile-blur, blur(12px));
 }
 
 :root[data-theme="light"] body.has-wallpaper .glass-card {
-    background: rgba(255, 255, 255, 0.88);
-    border-color: rgba(0, 0, 0, 0.08);
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.12);
 }
 
 :root[data-theme="dark"] body.has-wallpaper .glass-card {
-    background: rgba(18, 22, 28, 0.75);
-    border-color: rgba(255, 255, 255, 0.12);
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
 }
 
@@ -313,8 +309,10 @@ body.has-wallpaper .glass-card {
 
 /* Glass Cards */
 .glass-card {
-    background: var(--bg-card);
-    border: 1px solid var(--border-card);
+    background: var(--tile-bg, var(--bg-card));
+    border: 1px solid var(--tile-border, var(--border-card));
+    backdrop-filter: var(--tile-blur, blur(12px));
+    -webkit-backdrop-filter: var(--tile-blur, blur(12px));
     border-radius: 20px;
     padding: 20px 24px;
     box-shadow: var(--shadow-soft);
@@ -322,7 +320,7 @@ body.has-wallpaper .glass-card {
 }
 
 .glass-card:hover {
-    background: var(--bg-card-hover);
+    background: var(--tile-hover-bg, var(--bg-card-hover));
     border-color: var(--border-card-hover);
 }
 
@@ -336,7 +334,7 @@ body.has-wallpaper .glass-card {
 }
 
 .privacy-card:hover {
-    background: var(--bg-card-hover);
+    background: var(--tile-hover-bg, var(--bg-card-hover));
     border-color: rgba(94, 92, 230, 0.5);
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2), 0 0 20px rgba(94, 92, 230, 0.25);
 }
