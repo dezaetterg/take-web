@@ -26,6 +26,7 @@
 
     const fontSetCache = new WeakMap();
     let fontSetEpoch = 0;
+    let bumpComputedFontEpoch = null;
 
     function getLoadedFontFamilies(fontSet) {
         const target = fontSet || (typeof document !== 'undefined' && document.fonts ? document.fonts : null);
@@ -50,6 +51,9 @@
                 const markDirty = () => {
                     cached.dirty = true;
                     fontSetEpoch++;
+                    if (typeof bumpComputedFontEpoch === 'function') {
+                        bumpComputedFontEpoch();
+                    }
                 };
                 try {
                     target.addEventListener('loadingdone', markDirty);
@@ -168,6 +172,7 @@
 
             if (nativeSetProperty) {
                 const hookedSetProperty = function(prop, val, priority) {
+                    bumpComputedFontEpoch();
                     try {
                         if (typeof prop === 'string' && typeof val === 'string' && prop.length >= 4 && /font/i.test(prop)) {
                             const pLower = prop.trim().toLowerCase();
@@ -188,6 +193,7 @@
                 if (!desc || !desc.set || !desc.configurable) return;
                 const origSet = desc.set;
                 const hookedSet = function(val) {
+                    bumpComputedFontEpoch();
                     try {
                         if (typeof val === 'string' && hasDisallowedFont(val)) {
                             recordDefense('fonts', 1);
@@ -212,6 +218,7 @@
             if (cssTextDesc && cssTextDesc.set && cssTextDesc.configurable) {
                 const origCssTextSet = cssTextDesc.set;
                 const hookedCssTextSet = function(val) {
+                    bumpComputedFontEpoch();
                     try {
                         if (typeof val === 'string' && /font/i.test(val)) {
                             const res = sanitizeCssText(val);
@@ -236,55 +243,163 @@
 
         const cleanComputedFontCache = new WeakMap();
         let computedFontEpoch = 0;
-        let computedFontEpochQueued = false;
-        const bumpComputedFontEpoch = () => { computedFontEpoch++; };
+        bumpComputedFontEpoch = () => { computedFontEpoch++; };
+        const invalidationPatchedProtos = new WeakSet();
 
-        try {
-            if (typeof CSSStyleSheet !== 'undefined' && CSSStyleSheet.prototype) {
-                if (typeof CSSStyleSheet.prototype.insertRule === 'function') {
-                    const origInsertRule = CSSStyleSheet.prototype.insertRule;
-                    CSSStyleSheet.prototype.insertRule = registerNative(function() {
-                        bumpComputedFontEpoch();
-                        return origInsertRule.apply(this, arguments);
-                    }, 'insertRule', origInsertRule);
-                }
-                if (typeof CSSStyleSheet.prototype.deleteRule === 'function') {
-                    const origDeleteRule = CSSStyleSheet.prototype.deleteRule;
-                    CSSStyleSheet.prototype.deleteRule = registerNative(function() {
-                        bumpComputedFontEpoch();
-                        return origDeleteRule.apply(this, arguments);
-                    }, 'deleteRule', origDeleteRule);
-                }
-            }
-        } catch (_) {}
-
-        if (typeof Element !== 'undefined' && Element.prototype && Element.prototype.setAttribute) {
-            const origSetAttr = Element.prototype.setAttribute;
-            const hookedSetAttr = function(name, value) {
-                try {
-                    if (typeof name === 'string') {
-                        const lname = name === 'style' || name === 'class' || name === 'id' ? name : name.toLowerCase();
-                        if (lname === 'style' || lname === 'class' || lname === 'id') {
-                            bumpComputedFontEpoch();
-                        }
-                        if (
-                            lname === 'style' &&
-                            typeof value === 'string' &&
-                            /font/i.test(value)
-                        ) {
-                            const res = sanitizeCssText(value);
-                            if (res.changed) {
-                                recordDefense('fonts', 1);
-                                return origSetAttr.call(this, name, res.cssText);
-                            }
+        const installFontInvalidationHooks = (w) => {
+            if (!w) return;
+            try {
+                if (w.CSSStyleSheet && w.CSSStyleSheet.prototype && !invalidationPatchedProtos.has(w.CSSStyleSheet.prototype)) {
+                    const sheetProto = w.CSSStyleSheet.prototype;
+                    invalidationPatchedProtos.add(sheetProto);
+                    for (const methodName of ['insertRule', 'deleteRule', 'replace', 'replaceSync']) {
+                        if (typeof sheetProto[methodName] === 'function') {
+                            const origMethod = sheetProto[methodName];
+                            sheetProto[methodName] = registerNative(function() {
+                                bumpComputedFontEpoch();
+                                return origMethod.apply(this, arguments);
+                            }, methodName, origMethod);
                         }
                     }
-                } catch (_) {}
-                return arguments.length === 2
-                    ? origSetAttr.call(this, name, value)
-                    : origSetAttr.apply(this, arguments);
-            };
-            Element.prototype.setAttribute = registerNative(hookedSetAttr, 'setAttribute', origSetAttr);
+                }
+            } catch (_) {}
+
+            try {
+                if (w.DOMTokenList && w.DOMTokenList.prototype && !invalidationPatchedProtos.has(w.DOMTokenList.prototype)) {
+                    const dtlProto = w.DOMTokenList.prototype;
+                    invalidationPatchedProtos.add(dtlProto);
+                    for (const methodName of ['add', 'remove', 'toggle', 'replace']) {
+                        if (typeof dtlProto[methodName] === 'function') {
+                            const origMethod = dtlProto[methodName];
+                            dtlProto[methodName] = registerNative(function() {
+                                bumpComputedFontEpoch();
+                                return origMethod.apply(this, arguments);
+                            }, methodName, origMethod);
+                        }
+                    }
+                    const valDesc = nativeGetOwnPropertyDescriptor(dtlProto, 'value');
+                    if (valDesc && valDesc.set && valDesc.configurable) {
+                        const origValSet = valDesc.set;
+                        nativeDefineProperty(dtlProto, 'value', {
+                            get: valDesc.get,
+                            set: registerNative(function(v) {
+                                bumpComputedFontEpoch();
+                                return origValSet.call(this, v);
+                            }, 'set value', origValSet),
+                            enumerable: valDesc.enumerable,
+                            configurable: true,
+                        });
+                    }
+                }
+            } catch (_) {}
+
+            try {
+                if (w.Element && w.Element.prototype && !invalidationPatchedProtos.has(w.Element.prototype)) {
+                    const elProto = w.Element.prototype;
+                    invalidationPatchedProtos.add(elProto);
+                    if (typeof elProto.setAttribute === 'function') {
+                        const origSetAttr = elProto.setAttribute;
+                        elProto.setAttribute = registerNative(function(name, value) {
+                            bumpComputedFontEpoch();
+                            try {
+                                if (typeof name === 'string') {
+                                    const lname = name === 'style' ? name : name.toLowerCase();
+                                    if (lname === 'style' && typeof value === 'string' && /font/i.test(value)) {
+                                        const res = sanitizeCssText(value);
+                                        if (res.changed) {
+                                            recordDefense('fonts', 1);
+                                            return origSetAttr.call(this, name, res.cssText);
+                                        }
+                                    }
+                                }
+                            } catch (_) {}
+                            return arguments.length === 2
+                                ? origSetAttr.call(this, name, value)
+                                : origSetAttr.apply(this, arguments);
+                        }, 'setAttribute', origSetAttr);
+                    }
+                    for (const attrMethod of ['removeAttribute', 'setAttributeNS', 'removeAttributeNS', 'toggleAttribute']) {
+                        if (typeof elProto[attrMethod] === 'function') {
+                            const origMethod = elProto[attrMethod];
+                            elProto[attrMethod] = registerNative(function() {
+                                bumpComputedFontEpoch();
+                                return origMethod.apply(this, arguments);
+                            }, attrMethod, origMethod);
+                        }
+                    }
+                    for (const htmlProp of ['innerHTML', 'outerHTML']) {
+                        const desc = nativeGetOwnPropertyDescriptor(elProto, htmlProp);
+                        if (desc && desc.set && desc.configurable) {
+                            const origSet = desc.set;
+                            nativeDefineProperty(elProto, htmlProp, {
+                                get: desc.get,
+                                set: registerNative(function(v) {
+                                    bumpComputedFontEpoch();
+                                    return origSet.call(this, v);
+                                }, 'set ' + htmlProp, origSet),
+                                enumerable: desc.enumerable,
+                                configurable: true,
+                            });
+                        }
+                    }
+                }
+            } catch (_) {}
+
+            try {
+                if (w.Node && w.Node.prototype && !invalidationPatchedProtos.has(w.Node.prototype)) {
+                    const nodeProto = w.Node.prototype;
+                    invalidationPatchedProtos.add(nodeProto);
+                    for (const domMethod of ['appendChild', 'insertBefore', 'replaceChild', 'removeChild']) {
+                        if (typeof nodeProto[domMethod] === 'function') {
+                            const origDomMethod = nodeProto[domMethod];
+                            nodeProto[domMethod] = registerNative(function(node) {
+                                if (node && (node.nodeType === 1 || (this && this.tagName === 'STYLE'))) {
+                                    bumpComputedFontEpoch();
+                                }
+                                return origDomMethod.apply(this, arguments);
+                            }, domMethod, origDomMethod);
+                        }
+                    }
+                    const tcDesc = nativeGetOwnPropertyDescriptor(nodeProto, 'textContent');
+                    if (tcDesc && tcDesc.set && tcDesc.configurable) {
+                        const origTcSet = tcDesc.set;
+                        nativeDefineProperty(nodeProto, 'textContent', {
+                            get: tcDesc.get,
+                            set: registerNative(function(v) {
+                                if (this && (this.tagName === 'STYLE' || (this.parentElement && this.parentElement.tagName === 'STYLE'))) {
+                                    bumpComputedFontEpoch();
+                                }
+                                return origTcSet.call(this, v);
+                            }, 'set textContent', origTcSet),
+                            enumerable: tcDesc.enumerable,
+                            configurable: true,
+                        });
+                    }
+                }
+                if (w.CharacterData && w.CharacterData.prototype && !invalidationPatchedProtos.has(w.CharacterData.prototype)) {
+                    const cdProto = w.CharacterData.prototype;
+                    invalidationPatchedProtos.add(cdProto);
+                    const dataDesc = nativeGetOwnPropertyDescriptor(cdProto, 'data');
+                    if (dataDesc && dataDesc.set && dataDesc.configurable) {
+                        const origDataSet = dataDesc.set;
+                        nativeDefineProperty(cdProto, 'data', {
+                            get: dataDesc.get,
+                            set: registerNative(function(v) {
+                                if (this && this.parentElement && this.parentElement.tagName === 'STYLE') {
+                                    bumpComputedFontEpoch();
+                                }
+                                return origDataSet.call(this, v);
+                            }, 'set data', origDataSet),
+                            enumerable: dataDesc.enumerable,
+                            configurable: true,
+                        });
+                    }
+                }
+            } catch (_) {}
+        };
+
+        if (typeof window !== 'undefined') {
+            installFontInvalidationHooks(window);
         }
 
         const sanitizedCleanStyles = new WeakMap();
@@ -437,8 +552,31 @@
 
         let fontProbeCtx = null;
         const compFamilySwapCache = new Map();
-        const FONT_PROBE_SAMPLE = 'mmmmmmmmmmlli\u0410\u042f\u0416MW123';
+        const FONT_PROBE_SAMPLE = 'mmmmmmmmmmlli\u0410\u042f\u0416MW123\u4e2d\u6587\u65e5\u672c\u8a9e\u0627\u0644\u0639\u0631\u0628\u064a\u0629\u221e\u222b\u2211\u{1F600}';
         const FONT_PROBE_PREFIXES = ['72px ', 'italic 700 72px '];
+
+        const metricsDiffer = (a, b) => {
+            if (!a || !b) return true;
+            if (!Number.isFinite(a.width) || !Number.isFinite(b.width) || a.width <= 0 || b.width <= 0) {
+                return true;
+            }
+            if (Math.abs(a.width - b.width) > 1e-4) return true;
+            const fields = [
+                'actualBoundingBoxAscent',
+                'actualBoundingBoxDescent',
+                'fontBoundingBoxAscent',
+                'fontBoundingBoxDescent'
+            ];
+            for (let i = 0; i < fields.length; i++) {
+                const f = fields[i];
+                const va = a[f];
+                const vb = b[f];
+                if (Number.isFinite(va) && Number.isFinite(vb) && Math.abs(va - vb) > 1e-4) {
+                    return true;
+                }
+            }
+            return false;
+        };
 
         const getFontProbeCtx = () => {
             if (fontProbeCtx) return fontProbeCtx;
@@ -471,15 +609,7 @@
                         const rawMetrics = origMeasureText.call(ctx, FONT_PROBE_SAMPLE);
                         ctxFontDesc.set.call(ctx, prefix + sanitized);
                         const sanMetrics = origMeasureText.call(ctx, FONT_PROBE_SAMPLE);
-                        const rawW = rawMetrics ? rawMetrics.width : NaN;
-                        const sanW = sanMetrics ? sanMetrics.width : NaN;
-                        if (
-                            !Number.isFinite(rawW) ||
-                            !Number.isFinite(sanW) ||
-                            rawW <= 0 ||
-                            sanW <= 0 ||
-                            Math.abs(rawW - sanW) > 1e-4
-                        ) {
+                        if (metricsDiffer(rawMetrics, sanMetrics)) {
                             needsSwap = true;
                             break;
                         }
@@ -546,44 +676,51 @@
                     const sheetsLen = (ownerDoc && ownerDoc.styleSheets) ? ownerDoc.styleSheets.length : 0;
                     const cls = typeof el.className === 'string' ? el.className : '';
                     const id = el.id || '';
+                    const swapWithFont = (targetFamily) => {
+                        recordDefense('fonts', 1);
+                        const prevVal = nativeGetPropertyValue.call(st, 'font-family');
+                        const prevPrio = nativeGetPropertyPriority ? nativeGetPropertyPriority.call(st, 'font-family') : '';
+                        return runWithSuppressedStyleMutations(el, () => {
+                            nativeSetProperty.call(st, 'font-family', targetFamily, 'important');
+                            try {
+                                return origFn.call(owner);
+                            } finally {
+                                if (prevVal) {
+                                    nativeSetProperty.call(st, 'font-family', prevVal, prevPrio);
+                                } else if (nativeRemoveProperty) {
+                                    nativeRemoveProperty.call(st, 'font-family');
+                                }
+                            }
+                        });
+                    };
                     const cached = cleanComputedFontCache.get(el);
-                    if (cached && cached.epoch === computedFontEpoch && cached.sheets === sheetsLen && cached.cls === cls && cached.id === id) {
-                        return origFn.call(owner);
+                    if (cached && cached.epoch === computedFontEpoch && cached.fontEpoch === fontSetEpoch && cached.sheets === sheetsLen && cached.cls === cls && cached.id === id) {
+                        return cached.sanitized ? swapWithFont(cached.sanitized) : origFn.call(owner);
                     }
                     const cs = (ownerWin && typeof ownerWin.getComputedStyle === 'function')
                         ? ownerWin.getComputedStyle(el)
                         : nativeGetComputedStyle(el);
                     const compFamily = cs ? nativeGetPropertyValue.call(cs, 'font-family') : '';
+                    let resolvedSanitized = null;
                     if (compFamily) {
                         const loaded = getLoadedFontFamilies();
                         if (hasDisallowedFont(compFamily, loaded)) {
                             const sanitized = sanitizeFontFamilyList(compFamily, loaded);
                             if (compFamilyRequiresSwap(compFamily, sanitized, loaded)) {
-                                recordDefense('fonts', 1);
-                                const prevVal = nativeGetPropertyValue.call(st, 'font-family');
-                                const prevPrio = nativeGetPropertyPriority ? nativeGetPropertyPriority.call(st, 'font-family') : '';
-                                return runWithSuppressedStyleMutations(el, () => {
-                                    nativeSetProperty.call(st, 'font-family', sanitized, 'important');
-                                    try {
-                                        return origFn.call(owner);
-                                    } finally {
-                                        if (prevVal) {
-                                            nativeSetProperty.call(st, 'font-family', prevVal, prevPrio);
-                                        } else if (nativeRemoveProperty) {
-                                            nativeRemoveProperty.call(st, 'font-family');
-                                        }
-                                    }
-                                });
+                                resolvedSanitized = sanitized;
                             }
                         }
                     }
-                    cleanComputedFontCache.set(el, { epoch: computedFontEpoch, sheets: sheetsLen, cls, id });
-                    if (!computedFontEpochQueued && typeof queueMicrotask === 'function') {
-                        computedFontEpochQueued = true;
-                        queueMicrotask(() => {
-                            computedFontEpoch++;
-                            computedFontEpochQueued = false;
-                        });
+                    cleanComputedFontCache.set(el, {
+                        epoch: computedFontEpoch,
+                        fontEpoch: fontSetEpoch,
+                        sheets: sheetsLen,
+                        cls,
+                        id,
+                        sanitized: resolvedSanitized,
+                    });
+                    if (resolvedSanitized) {
+                        return swapWithFont(resolvedSanitized);
                     }
                 } catch (_) {}
             }
@@ -592,6 +729,7 @@
 
         const patchStrictMetricsOnWindow = (w) => {
             if (!w) return;
+            installFontInvalidationHooks(w);
             try {
                 if (w.HTMLElement && w.HTMLElement.prototype) {
                     const owDesc = nativeGetOwnPropertyDescriptor(w.HTMLElement.prototype, 'offsetWidth');
