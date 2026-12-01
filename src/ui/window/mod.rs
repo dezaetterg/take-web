@@ -79,29 +79,43 @@ impl ActionBanner {
         label.set_halign(gtk4::Align::Center);
         label.set_margin_start(12);
         label.set_margin_end(12);
+        label.set_can_target(false);
+
+        let left_spacer = GtkBox::new(Orientation::Horizontal, 0);
+        left_spacer.set_hexpand(true);
+        left_spacer.set_can_target(false);
+
+        let right_spacer = GtkBox::new(Orientation::Horizontal, 0);
+        right_spacer.set_hexpand(true);
+        right_spacer.set_can_target(false);
 
         let dismiss_button = gtk4::Button::with_label(dismiss_text);
         dismiss_button.add_css_class("take-restore-dismiss-btn");
+        dismiss_button.set_focus_on_click(false);
 
         let primary_button = gtk4::Button::with_label(primary_text);
         primary_button.add_css_class(primary_btn_class);
+        primary_button.set_focus_on_click(false);
 
         let actions_box = GtkBox::new(Orientation::Horizontal, 8);
         actions_box.set_valign(gtk4::Align::Center);
         actions_box.append(&dismiss_button);
         actions_box.append(&primary_button);
 
-        let bar = gtk4::CenterBox::new();
+        let bar = GtkBox::new(Orientation::Horizontal, 8);
         bar.add_css_class(banner_class);
         bar.set_hexpand(true);
-        bar.set_center_widget(Some(&label));
-        bar.set_end_widget(Some(&actions_box));
+        bar.append(&left_spacer);
+        bar.append(&label);
+        bar.append(&right_spacer);
+        bar.append(&actions_box);
 
         let revealer = gtk4::Revealer::new();
         revealer.set_transition_type(gtk4::RevealerTransitionType::SlideDown);
         revealer.set_transition_duration(150);
         revealer.set_child(Some(&bar));
         revealer.set_reveal_child(false);
+        revealer.set_can_target(false);
         revealer.set_visible(false);
 
         Self {
@@ -111,8 +125,9 @@ impl ActionBanner {
         }
     }
 
-    /// Shows or collapses the banner without leaving residual height.
+    /// Shows or collapses the banner without leaving residual height or stale input targets.
     pub(super) fn set_visible_revealed(&self, visible: bool) {
+        self.revealer.set_can_target(visible);
         self.revealer.set_visible(visible);
         self.revealer.set_reveal_child(visible);
     }

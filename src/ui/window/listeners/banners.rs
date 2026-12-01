@@ -3,7 +3,9 @@ use crate::privacy::session_guard::PrivateSessionGuard;
 use gtk4::gdk::Key;
 use gtk4::prelude::*;
 use gtk4::EventControllerKey;
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 use webkit6::prelude::*;
 
 pub(super) fn connect_banners(inner: &Rc<Inner>) {
@@ -15,8 +17,12 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
             .primary_button
             .connect_clicked(move |_| {
                 if let Some(this) = weak_restore.upgrade() {
+                    this.close_all_popovers();
                     this.restore_banner.set_visible_revealed(false);
                     if let Some(session) = this.session.last_crashed.borrow_mut().take() {
+                        if this.is_private_mode.get() {
+                            this.exit_private_browsing();
+                        }
                         this.restore_session(&session);
                         this.toast(crate::i18n::tr("app.session_restored"));
                     }
@@ -30,6 +36,7 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
             .dismiss_button
             .connect_clicked(move |_| {
                 if let Some(this) = weak_dismiss.upgrade() {
+                    this.close_all_popovers();
                     this.restore_banner.set_visible_revealed(false);
                     let _ = this.session.last_crashed.borrow_mut().take();
                     let has_tabs = !this.snapshot_open_tabs().is_empty();
@@ -271,6 +278,29 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
     inner.window.connect_unmap(move |_| {
         if let Some(this) = weak_unmap.upgrade() {
             this.close_all_popovers();
+        }
+    });
+
+    // Debounced window deactivation check: closes floating popovers when switching apps via Dock
+    // without dismissing newly mapped Wayland popovers during their brief transient focus handoff.
+    let active_dismiss_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+    let weak_active = Rc::downgrade(inner);
+    inner.window.connect_is_active_notify(move |win| {
+        if let Some(id) = active_dismiss_timer.borrow_mut().take() {
+            id.remove();
+        }
+        if !win.is_active() {
+            let weak = weak_active.clone();
+            let timer_slot = Rc::clone(&active_dismiss_timer);
+            let id = glib::timeout_add_local_once(Duration::from_millis(120), move || {
+                *timer_slot.borrow_mut() = None;
+                if let Some(this) = weak.upgrade() {
+                    if !this.window.is_active() {
+                        this.close_all_popovers();
+                    }
+                }
+            });
+            *active_dismiss_timer.borrow_mut() = Some(id);
         }
     });
 
