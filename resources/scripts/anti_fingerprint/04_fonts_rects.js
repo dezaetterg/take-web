@@ -245,6 +245,9 @@
         let computedFontEpoch = 0;
         bumpComputedFontEpoch = () => { computedFontEpoch++; };
         const invalidationPatchedProtos = new WeakSet();
+        const datasetProxyCache = new WeakMap();
+        const nativeReflectSet = Reflect.set;
+        const nativeReflectDelete = Reflect.deleteProperty;
 
         const installFontInvalidationHooks = (w) => {
             if (!w) return;
@@ -318,7 +321,7 @@
                                 : origSetAttr.apply(this, arguments);
                         }, 'setAttribute', origSetAttr);
                     }
-                    for (const attrMethod of ['removeAttribute', 'setAttributeNS', 'removeAttributeNS', 'toggleAttribute']) {
+                    for (const attrMethod of ['removeAttribute', 'setAttributeNS', 'removeAttributeNS', 'toggleAttribute', 'setAttributeNode', 'setAttributeNodeNS', 'removeAttributeNode']) {
                         if (typeof elProto[attrMethod] === 'function') {
                             const origMethod = elProto[attrMethod];
                             elProto[attrMethod] = registerNative(function() {
@@ -327,16 +330,16 @@
                             }, attrMethod, origMethod);
                         }
                     }
-                    for (const htmlProp of ['innerHTML', 'outerHTML']) {
-                        const desc = nativeGetOwnPropertyDescriptor(elProto, htmlProp);
+                    for (const elProp of ['className', 'id', 'innerHTML', 'outerHTML']) {
+                        const desc = nativeGetOwnPropertyDescriptor(elProto, elProp);
                         if (desc && desc.set && desc.configurable) {
                             const origSet = desc.set;
-                            nativeDefineProperty(elProto, htmlProp, {
+                            nativeDefineProperty(elProto, elProp, {
                                 get: desc.get,
                                 set: registerNative(function(v) {
                                     bumpComputedFontEpoch();
                                     return origSet.call(this, v);
-                                }, 'set ' + htmlProp, origSet),
+                                }, 'set ' + elProp, origSet),
                                 enumerable: desc.enumerable,
                                 configurable: true,
                             });
@@ -344,6 +347,43 @@
                     }
                 }
             } catch (_) {}
+
+            for (const ElemCtor of [w.HTMLElement, w.SVGElement]) {
+                try {
+                    const elemProto = ElemCtor && ElemCtor.prototype;
+                    if (!elemProto || invalidationPatchedProtos.has(elemProto)) continue;
+                    invalidationPatchedProtos.add(elemProto);
+                    const dsDesc = nativeGetOwnPropertyDescriptor(elemProto, 'dataset');
+                    if (dsDesc && dsDesc.get && dsDesc.configurable) {
+                        const origDsGet = dsDesc.get;
+                        nativeDefineProperty(elemProto, 'dataset', {
+                            get: registerNative(function() {
+                                const rawDs = origDsGet.call(this);
+                                if (!rawDs || (typeof rawDs !== 'object' && typeof rawDs !== 'function')) {
+                                    return rawDs;
+                                }
+                                let wrapped = datasetProxyCache.get(rawDs);
+                                if (!wrapped) {
+                                    wrapped = new Proxy(rawDs, {
+                                        set(target, prop, value) {
+                                            bumpComputedFontEpoch();
+                                            return nativeReflectSet(target, prop, value, target);
+                                        },
+                                        deleteProperty(target, prop) {
+                                            bumpComputedFontEpoch();
+                                            return nativeReflectDelete(target, prop);
+                                        }
+                                    });
+                                    datasetProxyCache.set(rawDs, wrapped);
+                                }
+                                return wrapped;
+                            }, 'get dataset', origDsGet),
+                            enumerable: dsDesc.enumerable,
+                            configurable: true,
+                        });
+                    }
+                } catch (_) {}
+            }
 
             try {
                 if (w.Node && w.Node.prototype && !invalidationPatchedProtos.has(w.Node.prototype)) {
