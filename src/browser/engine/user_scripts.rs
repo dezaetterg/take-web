@@ -204,6 +204,20 @@ impl BrowserEngine {
                 ucm.add_script(&console_script);
             }
         }
+
+        static SHORTS_SMOOTH_WHEEL_SCRIPT: &str =
+            include_str!("../../../resources/scripts/youtube_shorts_smooth_scroll.js");
+        let shorts_wheel_script = UserScript::for_world(
+            SHORTS_SMOOTH_WHEEL_SCRIPT,
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::Start,
+            IPC_WORLD,
+            &["https://*.youtube.com/*", "https://youtube.com/*"],
+            &[],
+        );
+        for ucm in self.all_ucms() {
+            ucm.add_script(&shorts_wheel_script);
+        }
     }
 
     /// Registers the message handlers used by first-party pages.

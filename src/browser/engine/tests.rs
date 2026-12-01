@@ -392,3 +392,14 @@ fn test_engine_webkit_profiles_and_sessions() {
         "https://example.com/path"
     );
 }
+
+#[test]
+fn test_youtube_shorts_smooth_scroll_script_guards() {
+    let script = include_str!("../../../resources/scripts/youtube_shorts_smooth_scroll.js");
+    assert!(script.contains("isShortsPage"));
+    assert!(script.contains("hasInnerScrollable"));
+    assert!(script.contains("prefers-reduced-motion: reduce"));
+    assert!(script.contains("scrollIntoView"));
+    assert!(script.contains("#shorts-container"));
+    assert!(script.contains("ytd-engagement-panel-section-list-renderer"));
+}
