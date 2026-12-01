@@ -5,12 +5,13 @@
 
     let lastStepAt = 0;
     let lastTouchpadAt = 0;
+    let wheelAttached = false;
 
     function isShortsPage() {
         try {
             const h = location.hostname || '';
             const p = location.pathname || '';
-            return (h === 'www.youtube.com' || h === 'm.youtube.com' || h.endsWith('.youtube.com')) &&
+            return (h === 'youtube.com' || h === 'www.youtube.com' || h === 'm.youtube.com' || h.endsWith('.youtube.com')) &&
                 (p === '/shorts' || p.startsWith('/shorts/'));
         } catch (_) {
             return false;
@@ -39,8 +40,11 @@
         return false;
     }
 
-    window.addEventListener('wheel', function(e) {
-        if (!isShortsPage()) return;
+    function onWheel(e) {
+        if (!isShortsPage()) {
+            syncWheelListener();
+            return;
+        }
         if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
         const dy = e.deltaY;
         const dx = e.deltaX || 0;
@@ -69,6 +73,11 @@
         if (!activeRoot) return;
         if (hasInnerScrollable(path, activeRoot, dy)) return;
 
+        if (now - lastStepAt < 260) {
+            e.preventDefault();
+            return;
+        }
+
         const dir = dy > 0 ? 1 : -1;
         const reducedMotion = typeof window.matchMedia === 'function' &&
             window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -80,26 +89,31 @@
                 scroller.scrollHeight > scroller.clientHeight + 20 &&
                 (scStyle.scrollSnapType || '').indexOf('y') !== -1;
             if (scScrollable) {
-                const reels = Array.from(scroller.querySelectorAll('.reel-video-in-sequence-new'))
-                    .filter((el) => el.offsetHeight > 50)
-                    .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
-                if (reels.length >= 2) {
+                const nodes = scroller.querySelectorAll('.reel-video-in-sequence-new');
+                const measured = [];
+                for (let i = 0; i < nodes.length; i++) {
+                    const rect = nodes[i].getBoundingClientRect();
+                    if (rect.height > 50) {
+                        measured.push({ el: nodes[i], top: rect.top });
+                    }
+                }
+                if (measured.length >= 2) {
+                    measured.sort((a, b) => a.top - b.top);
                     e.preventDefault();
-                    if (now - lastStepAt < 260) return;
                     const scTop = scroller.getBoundingClientRect().top;
                     let curIdx = 0;
                     let bestDist = Infinity;
-                    for (let i = 0; i < reels.length; i++) {
-                        const d = Math.abs(reels[i].getBoundingClientRect().top - scTop);
+                    for (let i = 0; i < measured.length; i++) {
+                        const d = Math.abs(measured[i].top - scTop);
                         if (d < bestDist) {
                             bestDist = d;
                             curIdx = i;
                         }
                     }
-                    const nextIdx = Math.max(0, Math.min(reels.length - 1, curIdx + dir));
+                    const nextIdx = Math.max(0, Math.min(measured.length - 1, curIdx + dir));
                     if (nextIdx !== curIdx) {
                         lastStepAt = now;
-                        reels[nextIdx].scrollIntoView({ behavior: behavior, block: 'nearest', inline: 'center' });
+                        measured[nextIdx].el.scrollIntoView({ behavior: behavior, block: 'nearest', inline: 'center' });
                     }
                     return;
                 }
@@ -109,9 +123,37 @@
         const btn = document.querySelector(dir > 0 ? '#navigation-button-down button' : '#navigation-button-up button');
         if (btn) {
             e.preventDefault();
-            if (now - lastStepAt < 260) return;
             lastStepAt = now;
             btn.click();
         }
-    }, { capture: true, passive: false });
+    }
+
+    function syncWheelListener() {
+        const onShorts = isShortsPage();
+        if (onShorts && !wheelAttached) {
+            window.addEventListener('wheel', onWheel, { capture: true, passive: false });
+            wheelAttached = true;
+        } else if (!onShorts && wheelAttached) {
+            window.removeEventListener('wheel', onWheel, { capture: true });
+            wheelAttached = false;
+        }
+    }
+
+    syncWheelListener();
+    window.addEventListener('yt-navigate-start', syncWheelListener, true);
+    window.addEventListener('yt-navigate-finish', syncWheelListener, true);
+    window.addEventListener('yt-page-data-updated', syncWheelListener, true);
+    window.addEventListener('popstate', syncWheelListener, true);
+    if (window.navigation && typeof window.navigation.addEventListener === 'function') {
+        window.navigation.addEventListener('navigatesuccess', syncWheelListener);
+    }
+    if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('click', function(e) {
+            const t = e && e.target;
+            if (t && typeof t.closest === 'function' && t.closest('a, ytd-guide-entry-renderer, ytd-mini-guide-entry-renderer, ytd-reel-item-renderer, ytd-rich-item-renderer')) {
+                setTimeout(syncWheelListener, 0);
+                setTimeout(syncWheelListener, 300);
+            }
+        }, { capture: true, passive: true });
+    }
 })();
