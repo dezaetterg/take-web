@@ -445,16 +445,13 @@ pub fn calculate_desired_graphics_config_internal(
         }
     }
 
-    // 4. NVIDIA VSync, EGL alignment & Layer Tiling:
+    // 4. NVIDIA VSync & EGL alignment:
     if use_x11_nvidia {
         if egl_is_wayland {
             config.push(("EGL_PLATFORM".into(), "x11".into()));
         }
         if env::var_os("__GL_SYNC_TO_VBLANK").is_none() {
             config.push(("__GL_SYNC_TO_VBLANK".into(), "0".into()));
-        }
-        if env::var_os("WEBKIT_LAYERS_TILE_SIZE").is_none() {
-            config.push(("WEBKIT_LAYERS_TILE_SIZE".into(), "512".into()));
         }
     } else if use_wayland_nvidia_opt {
         if !egl_is_wayland && env::var_os("EGL_PLATFORM").is_none() {

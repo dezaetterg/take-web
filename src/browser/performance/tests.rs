@@ -152,7 +152,6 @@ fn test_nvidia_with_x11_requests_x11_and_gl() {
             ("WEBKIT_FORCE_DMABUF_RENDERER".to_string(), "1".to_string()),
             ("EGL_PLATFORM".to_string(), "x11".to_string()),
             ("__GL_SYNC_TO_VBLANK".to_string(), "0".to_string()),
-            ("WEBKIT_LAYERS_TILE_SIZE".to_string(), "512".to_string()),
             (
                 "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
                 "3".to_string(),
@@ -170,6 +169,7 @@ fn test_nvidia_with_x11_requests_x11_and_gl() {
             ),
         ]
     );
+    assert!(!cfg.iter().any(|(k, _)| k == "WEBKIT_LAYERS_TILE_SIZE"));
 }
 
 #[test]
