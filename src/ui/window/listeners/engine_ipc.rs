@@ -378,6 +378,8 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                     this.toast(crate::i18n::tr("app.bookmark_deleted"));
                     this.library_changed();
                 }
+            } else if action == "pick_custom_wallpaper" {
+                this.open_custom_wallpaper_picker();
             }
         });
 

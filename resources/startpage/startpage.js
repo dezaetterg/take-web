@@ -16,7 +16,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const privacyCard = document.getElementById('privacy-card');
     if (privacyCard) {
         privacyCard.addEventListener('click', () => {
-            window.location.href = 'take://trackers';
+            window.location.href = 'take://trackers/';
         });
     }
 
@@ -189,16 +189,17 @@ function initCustomization() {
             localStorage.setItem('takeweb_wallpaper_type', 'custom');
             updateActiveCard('custom');
         } else if (type === 'preset' && value) {
-            if (value.startsWith('gradient:')) {
-                wallpaperEl.style.backgroundImage = value.substring('gradient:'.length);
+            const normalized = value === 'purple_hills.png' ? 'purple_hills.webp' : value;
+            if (normalized.startsWith('gradient:')) {
+                wallpaperEl.style.backgroundImage = normalized.substring('gradient:'.length);
             } else {
-                wallpaperEl.style.backgroundImage = `url("${value}")`;
+                wallpaperEl.style.backgroundImage = `url("${normalized}")`;
             }
             wallpaperEl.classList.add('active');
             document.body.classList.add('has-wallpaper');
             localStorage.setItem('takeweb_wallpaper_type', 'preset');
-            localStorage.setItem('takeweb_wallpaper_preset_url', value);
-            updateActiveCard('preset', value);
+            localStorage.setItem('takeweb_wallpaper_preset_url', normalized);
+            updateActiveCard('preset', normalized);
         }
     }
 
@@ -252,6 +253,73 @@ function initCustomization() {
         applyWallpaper('none');
     }
 
+    function applyCustomWallpaperDataUrl(rawData, allowDirectSave) {
+        if (!rawData) return;
+        if (allowDirectSave) {
+            try {
+                localStorage.setItem('takeweb_custom_wallpaper', rawData);
+                refreshCustomThumbnail(rawData);
+                applyWallpaper('custom', rawData);
+                return;
+            } catch (err) {
+                console.warn('Direct custom wallpaper save failed, downscaling:', err);
+            }
+        }
+        const img = new Image();
+        img.onload = () => {
+            const attempts = [
+                [2560, 0.90],
+                [2560, 0.78],
+                [1920, 0.78],
+                [1600, 0.70],
+                [1280, 0.62],
+            ];
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            let savedData = null;
+
+            for (const [maxDim, quality] of attempts) {
+                let w = img.width;
+                let h = img.height;
+                if (w > maxDim || h > maxDim) {
+                    if (w > h) {
+                        h = Math.round((h * maxDim) / w);
+                        w = maxDim;
+                    } else {
+                        w = Math.round((w * maxDim) / h);
+                        h = maxDim;
+                    }
+                }
+                canvas.width = Math.max(1, w);
+                canvas.height = Math.max(1, h);
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                const candidate = canvas.toDataURL('image/jpeg', quality);
+                try {
+                    localStorage.setItem('takeweb_custom_wallpaper', candidate);
+                    savedData = candidate;
+                    break;
+                } catch (err) {
+                    console.warn('Wallpaper attempt failed:', maxDim, quality, err);
+                }
+            }
+
+            if (!savedData) {
+                return;
+            }
+
+            refreshCustomThumbnail(savedData);
+            applyWallpaper('custom', savedData);
+        };
+        img.onerror = () => {
+            console.warn('Could not decode selected custom wallpaper image');
+        };
+        img.src = rawData;
+    }
+
+    window.__takeApplyCustomWallpaper = (dataUrl) => {
+        applyCustomWallpaperDataUrl(dataUrl, true);
+    };
+
     // Card click handlers
     allCards.forEach(card => {
         card.addEventListener('click', () => {
@@ -260,8 +328,10 @@ function initCustomization() {
                 applyWallpaper('none');
             } else if (val === 'custom') {
                 const currentCustom = localStorage.getItem('takeweb_custom_wallpaper');
-                if (currentCustom) {
+                if (currentCustom && !card.classList.contains('active')) {
                     applyWallpaper('custom', currentCustom);
+                } else if (window.__TAKE_ACTION_TOKEN__) {
+                    sendTakeAction({ action: 'pick_custom_wallpaper' });
                 } else if (fileInput) {
                     fileInput.click();
                 }
@@ -271,7 +341,7 @@ function initCustomization() {
         });
     });
 
-    // File input change for custom photo
+    // File input fallback outside take:// protocol
     if (fileInput) {
         fileInput.addEventListener('change', (e) => {
             const file = e.target.files && e.target.files[0];
@@ -279,38 +349,7 @@ function initCustomization() {
 
             const reader = new FileReader();
             reader.onload = (loadEvent) => {
-                const rawData = loadEvent.target.result;
-                const img = new Image();
-                img.onload = () => {
-                    const maxDim = 2560;
-                    let w = img.width;
-                    let h = img.height;
-                    if (w > maxDim || h > maxDim) {
-                        if (w > h) {
-                            h = Math.round((h * maxDim) / w);
-                            w = maxDim;
-                        } else {
-                            w = Math.round((w * maxDim) / h);
-                            h = maxDim;
-                        }
-                    }
-                    const canvas = document.createElement('canvas');
-                    canvas.width = w;
-                    canvas.height = h;
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(img, 0, 0, w, h);
-                    const optimizedData = canvas.toDataURL('image/jpeg', 0.90);
-
-                    try {
-                        localStorage.setItem('takeweb_custom_wallpaper', optimizedData);
-                    } catch (err) {
-                        console.warn('Could not save wallpaper to localStorage:', err);
-                    }
-
-                    refreshCustomThumbnail(optimizedData);
-                    applyWallpaper('custom', optimizedData);
-                };
-                img.src = rawData;
+                applyCustomWallpaperDataUrl(loadEvent.target.result, false);
             };
             reader.readAsDataURL(file);
             fileInput.value = '';

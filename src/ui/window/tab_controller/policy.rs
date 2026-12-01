@@ -1,5 +1,7 @@
 use std::rc::Rc;
 
+use gtk4::gio;
+use gtk4::prelude::*;
 use webkit6::prelude::*;
 use webkit6::{NavigationPolicyDecision, PolicyDecisionType, ResponsePolicyDecision};
 
@@ -10,6 +12,96 @@ use crate::privacy::url_cleaner::UrlCleaner;
 use crate::ui::tab::BrowserTab;
 
 impl Inner {
+    pub(crate) fn canonicalize_internal_navigation_uri(uri: &str) -> Option<String> {
+        let parsed = url::Url::parse(uri).ok()?;
+        if parsed.scheme() != crate::browser::scheme_handler::SCHEME {
+            return None;
+        }
+        let host = parsed.host_str()?.to_ascii_lowercase();
+        let path = parsed.path();
+        if path == "/" {
+            if host == "privacy" {
+                let mut rewritten = parsed;
+                let _ = rewritten.set_host(Some("trackers"));
+                return Some(rewritten.to_string());
+            }
+            return None;
+        }
+        if !path.is_empty() {
+            return None;
+        }
+        crate::browser::scheme_handler::canonical_load_url(uri)?;
+        let mut rewritten = parsed;
+        if host == "privacy" {
+            let _ = rewritten.set_host(Some("trackers"));
+        }
+        rewritten.set_path("/");
+        let canonical = rewritten.to_string();
+        (canonical != uri).then_some(canonical)
+    }
+
+    fn handle_file_chooser_request(&self, request: &webkit6::FileChooserRequest) {
+        let primary_filter = if !request.mime_types().is_empty() {
+            let mimes = request.mime_types();
+            request.mime_types_filter().inspect(|mime_filter| {
+                if mime_filter.name().is_none() {
+                    let is_image = mimes.iter().any(|m| m.starts_with("image/"));
+                    mime_filter.set_name(Some(if is_image {
+                        "Images"
+                    } else {
+                        "Supported Files"
+                    }));
+                }
+            })
+        } else {
+            None
+        };
+        let dialog = Self::create_filtered_file_dialog(primary_filter);
+
+        let req = request.clone();
+        if request.selects_multiple() {
+            dialog.open_multiple(
+                Some(&self.window),
+                None::<&gio::Cancellable>,
+                move |res| match res {
+                    Ok(model) => {
+                        let paths: Vec<String> = (0..model.n_items())
+                            .filter_map(|i| {
+                                model
+                                    .item(i)
+                                    .and_downcast::<gio::File>()
+                                    .and_then(|f| f.path())
+                                    .map(|p| p.to_string_lossy().into_owned())
+                            })
+                            .collect();
+                        if paths.is_empty() {
+                            req.cancel();
+                        } else {
+                            let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+                            req.select_files(&refs);
+                        }
+                    }
+                    Err(_) => req.cancel(),
+                },
+            );
+        } else {
+            dialog.open(
+                Some(&self.window),
+                None::<&gio::Cancellable>,
+                move |res| match res {
+                    Ok(file) => {
+                        if let Some(path) = file.path() {
+                            let p = path.to_string_lossy();
+                            req.select_files(&[p.as_ref()]);
+                        } else {
+                            req.cancel();
+                        }
+                    }
+                    Err(_) => req.cancel(),
+                },
+            );
+        }
+    }
     /// Connects shared navigation policy filtering (HTTPS-Only, URL tracker cleaning,
     /// internal scheme isolation, file:// blocking) and permission prompts for either
     /// a regular `BrowserTab` or the right-hand Split View pane (`tab = None`).
@@ -213,6 +305,22 @@ impl Inner {
                             }
                             decision.ignore();
                             return true;
+                        }
+                        if nav_type != Some(webkit6::NavigationType::BackForward) {
+                            if let Some(canonical) = Self::canonicalize_internal_navigation_uri(&uri)
+                            {
+                                if let Some(ref t) = tab_ref {
+                                    t.set_requested_url(&canonical);
+                                }
+                                if let Some(this) = weak_policy.upgrade() {
+                                    this.engine
+                                        .borrow()
+                                        .apply_settings_for_uri(view, &canonical);
+                                }
+                                decision.ignore();
+                                view.load_uri(&canonical);
+                                return true;
+                            }
                         }
                     }
 
@@ -424,5 +532,52 @@ impl Inner {
 
             true
         });
+
+        let weak_fc = Rc::downgrade(self);
+        view.connect_run_file_chooser(move |_, request| {
+            let Some(this) = weak_fc.upgrade() else {
+                request.cancel();
+                return true;
+            };
+            this.handle_file_chooser_request(request);
+            true
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Inner;
+
+    #[test]
+    fn canonicalize_internal_navigation_uri_adds_trailing_slash_when_missing() {
+        assert_eq!(
+            Inner::canonicalize_internal_navigation_uri("take://start").as_deref(),
+            Some("take://start/")
+        );
+        assert_eq!(
+            Inner::canonicalize_internal_navigation_uri("take://start?private=1").as_deref(),
+            Some("take://start/?private=1")
+        );
+        assert_eq!(
+            Inner::canonicalize_internal_navigation_uri("take://privacy#section").as_deref(),
+            Some("take://trackers/#section")
+        );
+        assert_eq!(
+            Inner::canonicalize_internal_navigation_uri("take://privacy/").as_deref(),
+            Some("take://trackers/")
+        );
+        assert_eq!(
+            Inner::canonicalize_internal_navigation_uri("take://start/"),
+            None
+        );
+        assert_eq!(
+            Inner::canonicalize_internal_navigation_uri("take://start/startpage.css"),
+            None
+        );
+        assert_eq!(
+            Inner::canonicalize_internal_navigation_uri("https://example.com"),
+            None
+        );
     }
 }

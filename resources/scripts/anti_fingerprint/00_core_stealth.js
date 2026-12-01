@@ -1,5 +1,12 @@
 (function() {
     'use strict';
+    if (
+        typeof window !== 'undefined' &&
+        window.location &&
+        (window.location.protocol === 'take:' || window.location.protocol === 'take-bergamot:')
+    ) {
+        return;
+    }
     // Injected by BrowserEngine at runtime or fallback seed
     const SESSION_SALT = "/*__TAKE_SESSION_SECRET__*/";
     const STRICT_FP_MODE = /*__TAKE_STRICT_FP_MODE__*/;

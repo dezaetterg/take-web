@@ -1,3 +1,4 @@
+use gtk4::gdk_pixbuf;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use std::rc::Rc;
@@ -11,7 +12,117 @@ use crate::storage::page_data;
 use crate::storage::BrowserDatabase;
 use crate::ui::tab::BrowserTab;
 
+const MAX_WALLPAPER_INPUT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_WALLPAPER_ENCODED_BYTES: usize = 2_500_000;
+const MAX_WALLPAPER_RAW_FALLBACK_BYTES: usize = 3_500_000;
+
+fn detect_raster_wallpaper_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && matches!(&bytes[8..12], b"avif" | b"avis")
+    {
+        Some("image/avif")
+    } else {
+        None
+    }
+}
+
+fn scale_pixbuf_max_dim(pixbuf: &gdk_pixbuf::Pixbuf, max_dim: i32) -> Option<gdk_pixbuf::Pixbuf> {
+    let w = pixbuf.width();
+    let h = pixbuf.height();
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    if w <= max_dim && h <= max_dim {
+        return Some(pixbuf.clone());
+    }
+    let (tw, th) = if w >= h {
+        let scaled_h = (((h as i64) * (max_dim as i64)) + (w as i64 / 2)) / (w as i64);
+        (max_dim, (scaled_h as i32).max(1))
+    } else {
+        let scaled_w = (((w as i64) * (max_dim as i64)) + (h as i64 / 2)) / (h as i64);
+        ((scaled_w as i32).max(1), max_dim)
+    };
+    pixbuf.scale_simple(tw, th, gdk_pixbuf::InterpType::Bilinear)
+}
+
+pub(crate) fn encode_custom_wallpaper_data_url(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > MAX_WALLPAPER_INPUT_BYTES {
+        return None;
+    }
+
+    let gbytes = glib::Bytes::from(bytes);
+    let stream = gio::MemoryInputStream::from_bytes(&gbytes);
+    if let Ok(decoded) = gdk_pixbuf::Pixbuf::from_stream(&stream, None::<&gio::Cancellable>) {
+        let oriented = decoded.apply_embedded_orientation().unwrap_or(decoded);
+        if oriented.has_alpha() {
+            if let Some(scaled) = scale_pixbuf_max_dim(&oriented, 2560) {
+                if let Ok(png_buf) = scaled.save_to_bufferv("png", &[]) {
+                    if png_buf.len() <= MAX_WALLPAPER_ENCODED_BYTES {
+                        return Some(format!(
+                            "data:image/png;base64,{}",
+                            glib::base64_encode(&png_buf)
+                        ));
+                    }
+                }
+            }
+        }
+        for &(max_dim, quality) in &[
+            (2560, "88"),
+            (2560, "76"),
+            (1920, "78"),
+            (1600, "70"),
+            (1280, "62"),
+        ] {
+            if let Some(scaled) = scale_pixbuf_max_dim(&oriented, max_dim) {
+                if let Ok(jpg_buf) = scaled.save_to_bufferv("jpeg", &[("quality", quality)]) {
+                    if jpg_buf.len() <= MAX_WALLPAPER_ENCODED_BYTES {
+                        return Some(format!(
+                            "data:image/jpeg;base64,{}",
+                            glib::base64_encode(&jpg_buf)
+                        ));
+                    }
+                }
+            }
+        }
+        return None;
+    }
+
+    if bytes.len() <= MAX_WALLPAPER_RAW_FALLBACK_BYTES {
+        if let Some(mime) = detect_raster_wallpaper_mime(bytes) {
+            return Some(format!("data:{mime};base64,{}", glib::base64_encode(bytes)));
+        }
+    }
+    None
+}
+
 impl Inner {
+    pub(crate) fn create_filtered_file_dialog(
+        primary_filter: Option<gtk4::FileFilter>,
+    ) -> gtk4::FileDialog {
+        let dialog = gtk4::FileDialog::new();
+        dialog.set_modal(true);
+        if let Some(filter) = primary_filter {
+            let all_filter = gtk4::FileFilter::new();
+            all_filter.set_name(Some("All Files"));
+            all_filter.add_pattern("*");
+
+            let filters = gio::ListStore::new::<gtk4::FileFilter>();
+            filters.append(&filter);
+            filters.append(&all_filter);
+            dialog.set_filters(Some(&filters));
+            dialog.set_default_filter(Some(&filter));
+        }
+        dialog
+    }
     pub(crate) fn print_current_tab(self: &Rc<Self>) {
         if let Some(tab) = self.current_tab() {
             let Some(view) = tab.view() else {
@@ -490,6 +601,17 @@ impl Inner {
         }
     }
 
+    fn record_unique_domain(
+        list_cell: &std::cell::RefCell<Vec<String>>,
+        set_cell: &std::cell::RefCell<std::collections::HashSet<String>>,
+        domain: &str,
+    ) {
+        let mut list = list_cell.borrow_mut();
+        if list.len() < 512 && set_cell.borrow_mut().insert(domain.to_string()) {
+            list.push(domain.to_string());
+        }
+    }
+
     pub(crate) fn record_tracker_blocked(
         &self,
         domain: &str,
@@ -513,15 +635,7 @@ impl Inner {
         };
 
         if let Some(tab) = target_tab {
-            let mut list = tab.blocked_trackers.borrow_mut();
-            if list.len() < 512
-                && tab
-                    .blocked_tracker_set
-                    .borrow_mut()
-                    .insert(domain.to_string())
-            {
-                list.push(domain.to_string());
-            }
+            Self::record_unique_domain(&tab.blocked_trackers, &tab.blocked_tracker_set, domain);
             if current_id == Some(tab.id) && self.shield_popover.popover().is_visible() {
                 self.refresh_shield_popover();
             }
@@ -848,11 +962,100 @@ impl Inner {
             }
         }
     }
+
+    pub(crate) fn open_custom_wallpaper_picker(self: &Rc<Self>) {
+        let split_is_start = self.split.active.get()
+            && self.split.web_view.borrow().as_ref().is_some_and(|v| {
+                v.uri()
+                    .is_some_and(|u| crate::browser::BrowserEngine::logical_url(&u) == START_URL)
+            });
+        let has_tab_start = self
+            .tabs
+            .borrow()
+            .iter()
+            .any(|t| t.logical_url() == START_URL);
+        if !has_tab_start && !split_is_start {
+            return;
+        }
+
+        let is_private = if self.split.active.get() && self.split.focused.get() && split_is_start {
+            self.is_private_mode.get()
+        } else {
+            self.current_tab().is_some_and(|t| t.is_private)
+        };
+
+        let img_filter = gtk4::FileFilter::new();
+        img_filter.set_name(Some("Images"));
+        img_filter.add_mime_type("image/*");
+        let dialog = Self::create_filtered_file_dialog(Some(img_filter));
+
+        let weak = Rc::downgrade(self);
+        dialog.open(Some(&self.window), None::<&gio::Cancellable>, move |res| {
+            let Ok(file) = res else {
+                return;
+            };
+            let weak_task = weak.clone();
+            glib::MainContext::default().spawn_local(async move {
+                let bytes = match file.load_bytes_future().await {
+                    Ok((bytes, _)) => bytes,
+                    Err(err) => {
+                        log::warn!("Failed to read custom wallpaper file: {err}");
+                        return;
+                    }
+                };
+                if bytes.is_empty() || bytes.len() > MAX_WALLPAPER_INPUT_BYTES {
+                    log::warn!(
+                        "Custom wallpaper file size invalid or exceeds limit ({} bytes)",
+                        bytes.len()
+                    );
+                    return;
+                }
+                let encoded =
+                    gio::spawn_blocking(move || encode_custom_wallpaper_data_url(bytes.as_ref()))
+                        .await;
+                let Some(this) = weak_task.upgrade() else {
+                    return;
+                };
+                match encoded {
+                    Ok(Some(data_url)) => {
+                        this.dispatch_custom_wallpaper(&data_url, is_private);
+                    }
+                    Ok(None) => {
+                        log::warn!(
+                            "Selected file could not be decoded as a supported wallpaper image"
+                        );
+                    }
+                    Err(err) => {
+                        log::warn!("Wallpaper encoding task failed: {err:?}");
+                    }
+                }
+            });
+        });
+    }
+
+    fn dispatch_custom_wallpaper(&self, data_url: &str, is_private: bool) {
+        let payload = serde_json::Value::String(data_url.to_string());
+        for tab in self.tabs.borrow().iter() {
+            if tab.is_private == is_private && tab.logical_url() == START_URL {
+                if let Some(view) = tab.view() {
+                    Self::dispatch_payload(&view, "__takeApplyCustomWallpaper", payload.clone());
+                }
+            }
+        }
+        if self.split.active.get() && self.is_private_mode.get() == is_private {
+            if let Some(ref view) = *self.split.web_view.borrow() {
+                let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+                if crate::browser::BrowserEngine::logical_url(&uri) == START_URL {
+                    Self::dispatch_payload(view, "__takeApplyCustomWallpaper", payload);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Inner;
+    use super::{detect_raster_wallpaper_mime, encode_custom_wallpaper_data_url, Inner};
 
     #[test]
     fn test_resolve_tracker_tab_id_attributes_by_page_id() {
@@ -886,5 +1089,47 @@ mod tests {
             Inner::resolve_tracker_tab_id(tabs, None, Some(10), false, true),
             None
         );
+    }
+
+    #[test]
+    fn test_record_unique_domain_releases_borrow_for_immediate_reads() {
+        let list = std::cell::RefCell::new(Vec::new());
+        let set = std::cell::RefCell::new(std::collections::HashSet::new());
+        let simulate_refresh = |l: &std::cell::RefCell<Vec<String>>| l.borrow().clone();
+
+        Inner::record_unique_domain(&list, &set, "tracker.example");
+        assert_eq!(simulate_refresh(&list), vec!["tracker.example"]);
+
+        Inner::record_unique_domain(&list, &set, "tracker.example");
+        assert_eq!(simulate_refresh(&list), vec!["tracker.example"]);
+
+        Inner::record_unique_domain(&list, &set, "ads.example");
+        assert_eq!(
+            simulate_refresh(&list),
+            vec!["tracker.example", "ads.example"]
+        );
+    }
+
+    #[test]
+    fn test_custom_wallpaper_mime_and_encode_rejects_svg_and_encodes_png() {
+        assert_eq!(detect_raster_wallpaper_mime(b"<svg></svg>"), None);
+        assert_eq!(detect_raster_wallpaper_mime(b""), None);
+        assert_eq!(
+            detect_raster_wallpaper_mime(b"RIFF\x00\x00\x00\x00WEBPVP8 "),
+            Some("image/webp")
+        );
+        assert_eq!(
+            detect_raster_wallpaper_mime(b"\xFF\xD8\xFF\xE0\x00\x10JFIF"),
+            Some("image/jpeg")
+        );
+        assert_eq!(
+            detect_raster_wallpaper_mime(b"\x00\x00\x00\x20ftypavif\x00\x00"),
+            Some("image/avif")
+        );
+
+        assert!(encode_custom_wallpaper_data_url(b"<svg onload=alert(1)/>").is_none());
+        let png = include_bytes!("../../../../resources/icons/takeweb_256.png");
+        let encoded = encode_custom_wallpaper_data_url(png).expect("should encode PNG wallpaper");
+        assert!(encoded.starts_with("data:image/png;base64,"));
     }
 }
