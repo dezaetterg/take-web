@@ -335,12 +335,15 @@ impl Inner {
         };
         for tab in self.tabs.borrow().iter() {
             if let Some(view) = tab.view() {
+                view.set_background_color(&bg);
                 view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+                BrowserTab::apply_raw_document_theme(&view, is_dark);
             }
         }
         if let Some(ref view) = *self.split.web_view.borrow() {
             view.set_background_color(&bg);
             view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+            BrowserTab::apply_raw_document_theme(view, is_dark);
         }
     }
 

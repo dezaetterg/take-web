@@ -503,17 +503,8 @@ impl BrowserTab {
                             None::<&gtk4::gio::Cancellable>,
                             |_| {},
                         );
-                    } else if is_dark {
-                        // Ensure WebKitGTK synthetic wrappers for raw text/plain & JSON stay legible
-                        // on the dark WebView surface without altering HTML sites.
-                        let raw_js = "(() => { const ct = (document.contentType || '').toLowerCase(); if (ct !== 'text/plain' && ct !== 'application/json' && !ct.endsWith('+json')) return; if (document.styleSheets && document.styleSheets.length > 0) return; document.documentElement.style.colorScheme = 'dark'; document.documentElement.style.color = '#e6edf3'; if (document.body) { document.body.style.color = '#e6edf3'; } })();";
-                        view.evaluate_javascript(
-                            raw_js,
-                            None,
-                            None,
-                            None::<&gtk4::gio::Cancellable>,
-                            |_| {},
-                        );
+                    } else {
+                        Self::apply_raw_document_theme(view, is_dark);
                     }
                 }
             }
@@ -911,6 +902,37 @@ impl BrowserTab {
             }
         }
     }
+    pub(crate) fn is_raw_text_or_json_mime(mime: &str) -> bool {
+        let base = mime
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        base == "text/plain" || base == "application/json" || base.ends_with("+json")
+    }
+
+    pub(crate) fn apply_raw_document_theme(view: &WebView, is_dark: bool) {
+        let mime = view
+            .main_resource()
+            .and_then(|r| r.response())
+            .and_then(|resp| resp.mime_type());
+        if !mime.as_deref().is_some_and(Self::is_raw_text_or_json_mime) {
+            return;
+        }
+        let raw_js = if is_dark {
+            "(() => { if (document.styleSheets && document.styleSheets.length > 0) return; document.documentElement.style.colorScheme = 'dark'; document.documentElement.style.color = '#e6edf3'; if (document.body) document.body.style.color = '#e6edf3'; })();"
+        } else {
+            "(() => { if (document.styleSheets && document.styleSheets.length > 0) return; document.documentElement.style.colorScheme = ''; document.documentElement.style.color = ''; if (document.body) document.body.style.color = ''; })();"
+        };
+        view.evaluate_javascript(
+            raw_js,
+            None,
+            Some(crate::browser::engine::IPC_WORLD),
+            None::<&gtk4::gio::Cancellable>,
+            |_| {},
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1065,5 +1087,22 @@ mod tests {
             true,
             "https://example.com"
         ));
+    }
+
+    #[test]
+    fn test_is_raw_text_or_json_mime() {
+        assert!(BrowserTab::is_raw_text_or_json_mime("text/plain"));
+        assert!(BrowserTab::is_raw_text_or_json_mime(
+            "text/plain; charset=utf-8"
+        ));
+        assert!(BrowserTab::is_raw_text_or_json_mime("TEXT/PLAIN"));
+        assert!(BrowserTab::is_raw_text_or_json_mime("application/json"));
+        assert!(BrowserTab::is_raw_text_or_json_mime(
+            "application/problem+json; charset=utf-8"
+        ));
+        assert!(!BrowserTab::is_raw_text_or_json_mime("text/html"));
+        assert!(!BrowserTab::is_raw_text_or_json_mime("application/javascript"));
+        assert!(!BrowserTab::is_raw_text_or_json_mime("image/png"));
+        assert!(!BrowserTab::is_raw_text_or_json_mime(""));
     }
 }

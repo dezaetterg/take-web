@@ -40,7 +40,39 @@ impl Inner {
         (canonical != uri).then_some(canonical)
     }
 
-    fn handle_file_chooser_request(&self, request: &webkit6::FileChooserRequest) {
+    fn is_active_file_chooser_view(&self, view: &webkit6::WebView) -> bool {
+        let is_active_tab = self.current_tab().is_some_and(|t| {
+            t.is_private == self.is_private_mode.get() && t.view().as_ref() == Some(view)
+        });
+        let is_active_split =
+            self.split.active.get() && self.split.web_view.borrow().as_ref() == Some(view);
+        is_active_tab || is_active_split
+    }
+
+    pub(crate) fn format_file_chooser_title(uri: Option<&str>) -> String {
+        let Some(parsed) = uri.and_then(|u| url::Url::parse(u).ok()) else {
+            return "Select file".to_string();
+        };
+        match parsed.scheme() {
+            "http" | "https" => parsed
+                .host_str()
+                .filter(|h| !h.is_empty())
+                .map(|h| format!("Select file \u{2014} {h}"))
+                .unwrap_or_else(|| "Select file".to_string()),
+            "take" => "Select file \u{2014} TakeWeb".to_string(),
+            _ => "Select file".to_string(),
+        }
+    }
+
+    fn handle_file_chooser_request(
+        &self,
+        view: &webkit6::WebView,
+        request: &webkit6::FileChooserRequest,
+    ) {
+        if !self.is_active_file_chooser_view(view) {
+            request.cancel();
+            return;
+        }
         let primary_filter = if !request.mime_types().is_empty() {
             let mimes = request.mime_types();
             request.mime_types_filter().inspect(|mime_filter| {
@@ -57,6 +89,7 @@ impl Inner {
             None
         };
         let dialog = Self::create_filtered_file_dialog(primary_filter);
+        dialog.set_title(&Self::format_file_chooser_title(view.uri().as_deref()));
 
         let req = request.clone();
         if request.selects_multiple() {
@@ -311,6 +344,8 @@ impl Inner {
                             {
                                 if let Some(ref t) = tab_ref {
                                     t.set_requested_url(&canonical);
+                                } else if let Some(this) = weak_policy.upgrade() {
+                                    *this.split.requested_url.borrow_mut() = canonical.clone();
                                 }
                                 if let Some(this) = weak_policy.upgrade() {
                                     this.engine
@@ -406,11 +441,13 @@ impl Inner {
 
                         let final_target = cleaned_uri.unwrap_or(effective_uri);
                         if is_main_frame || is_from_internal_page || is_redirect {
-                            if let Some(ref t) = tab_ref {
-                                if !final_target.starts_with("javascript:")
-                                    && final_target != "about:blank"
-                                {
+                            if !final_target.starts_with("javascript:")
+                                && final_target != "about:blank"
+                            {
+                                if let Some(ref t) = tab_ref {
                                     t.set_requested_url(&final_target);
+                                } else {
+                                    *this.split.requested_url.borrow_mut() = final_target.clone();
                                 }
                             }
                             this.engine
@@ -534,12 +571,12 @@ impl Inner {
         });
 
         let weak_fc = Rc::downgrade(self);
-        view.connect_run_file_chooser(move |_, request| {
+        view.connect_run_file_chooser(move |view, request| {
             let Some(this) = weak_fc.upgrade() else {
                 request.cancel();
                 return true;
             };
-            this.handle_file_chooser_request(request);
+            this.handle_file_chooser_request(view, request);
             true
         });
     }
@@ -579,5 +616,26 @@ mod tests {
             Inner::canonicalize_internal_navigation_uri("https://example.com"),
             None
         );
+    }
+
+    #[test]
+    fn format_file_chooser_title_includes_origin_host() {
+        assert_eq!(
+            Inner::format_file_chooser_title(Some("https://example.com/upload")),
+            "Select file \u{2014} example.com"
+        );
+        assert_eq!(
+            Inner::format_file_chooser_title(Some("http://localhost:8080/a")),
+            "Select file \u{2014} localhost"
+        );
+        assert_eq!(
+            Inner::format_file_chooser_title(Some("take://start/")),
+            "Select file \u{2014} TakeWeb"
+        );
+        assert_eq!(
+            Inner::format_file_chooser_title(Some("about:blank")),
+            "Select file"
+        );
+        assert_eq!(Inner::format_file_chooser_title(None), "Select file");
     }
 }
