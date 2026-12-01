@@ -499,20 +499,30 @@ async function runAllStressTests() {
 </html>
 """
 
+def build_audit_script(strict_mode=False):
+    js_raw = load_anti_fingerprint_script()
+    secret = "f0e1d2c3b4a59687f0e1d2c3b4a59687f0e1d2c3b4a59687f0e1d2c3b4a59687"
+    bridge_token = "a1b2c3d4e5f6a1b2c3d4e5f6"
+    return (
+        js_raw.replace("/*__TAKE_SESSION_SECRET__*/", secret)
+        .replace("/*__TAKE_BRIDGE_TOKEN__*/", bridge_token)
+        .replace("/*__TAKE_STRICT_FP_MODE__*/", "true" if strict_mode else "false")
+        .replace("/*__TAKE_ADBLOCK_ENABLED__*/", "true")
+        .replace("/*__TAKE_WEB_EXTENSION_ACTIVE__*/", "false")
+        .replace("/*__TAKE_NAV_LANG__*/", "en-US")
+        .replace("/*__TAKE_NAV_LANGS__*/", "['en-US', 'en']")
+        .replace("/*__TAKE_FP_DISABLED_DOMAINS__*/[]", "[]")
+        .replace("/*__TAKE_ADBLOCK_DISABLED_DOMAINS__*/[]", "[]")
+    )
+
+
 def run_audit(strict_mode=False):
     try:
-        js_raw = load_anti_fingerprint_script()
+        script = build_audit_script(strict_mode=strict_mode)
     except OSError as e:
         print(f"Error loading anti_fingerprint modules: {e}", file=sys.stderr)
         return None
 
-    secret = "f0e1d2c3b4a59687f0e1d2c3b4a59687f0e1d2c3b4a59687f0e1d2c3b4a59687"
-    script = js_raw.replace("/*__TAKE_SESSION_SECRET__*/", secret)
-    script = script.replace("/*__TAKE_STRICT_FP_MODE__*/", "true" if strict_mode else "false")
-    script = script.replace("/*__TAKE_NAV_LANG__*/", "en-US")
-    script = script.replace("/*__TAKE_NAV_LANGS__*/", "['en-US', 'en']")
-    script = script.replace("/*__TAKE_FP_DISABLED_DOMAINS__*/[]", "[]")
-    script = script.replace("/*__TAKE_ADBLOCK_DISABLED_DOMAINS__*/[]", "[]")
     html = AUDIT_HTML.replace("/*__AUDIT_STRICT__*/", "true" if strict_mode else "false")
 
     ucm = WebKit.UserContentManager()
@@ -570,16 +580,7 @@ def run_worker_http_and_csp_audit():
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
-    js_raw = load_anti_fingerprint_script()
-    secret = "f0e1d2c3b4a59687f0e1d2c3b4a59687f0e1d2c3b4a59687f0e1d2c3b4a59687"
-    script = (
-        js_raw.replace("/*__TAKE_SESSION_SECRET__*/", secret)
-        .replace("/*__TAKE_STRICT_FP_MODE__*/", "true")
-        .replace("/*__TAKE_NAV_LANG__*/", "en-US")
-        .replace("/*__TAKE_NAV_LANGS__*/", "['en-US', 'en']")
-        .replace("/*__TAKE_FP_DISABLED_DOMAINS__*/[]", "[]")
-        .replace("/*__TAKE_ADBLOCK_DISABLED_DOMAINS__*/[]", "[]")
-    )
+    script = build_audit_script(strict_mode=True)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
