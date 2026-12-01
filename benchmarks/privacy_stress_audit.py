@@ -429,6 +429,7 @@ async function runAllStressTests() {
                         platform: navigator.platform,
                         cores: navigator.hardwareConcurrency,
                         tz: (typeof Intl !== 'undefined' && Intl.DateTimeFormat().resolvedOptions().timeZone) || '',
+                        noTakeGlobals: !('__takeBaseHref' in self) && !('__takeScriptHref' in self),
                         tsResolvedNative: typeof Intl !== 'undefined' && Function.prototype.toString.call(Intl.DateTimeFormat().resolvedOptions).includes('[native code]'),
                         tsCoresNative: Function.prototype.toString.call(Object.getOwnPropertyDescriptor(WorkerNavigator.prototype, 'hardwareConcurrency').get).includes('[native code]')
                     });
@@ -451,9 +452,39 @@ async function runAllStressTests() {
             }
             URL.revokeObjectURL(blobUrl);
 
+            let requiresNewThrows = false;
+            try { Worker('/x'); } catch (e) { requiresNewThrows = e instanceof TypeError; }
+            let killSwitchTriggered = false;
+            try { new Worker('/x', { type: 'invalid' }); } catch (_) {}
+            const classicCode = `self.onmessage = () => self.postMessage({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone, cores: navigator.hardwareConcurrency, noGlobals: !('__takeBaseHref' in self) && !('__takeScriptHref' in self) });`;
+            const cBlobUrl = URL.createObjectURL(new Blob([classicCode], { type: 'application/javascript' }));
+            let postKillData = null;
+            try {
+                const wc = new Worker(cBlobUrl);
+                postKillData = await new Promise((resolve, reject) => {
+                    const timer = setTimeout(() => reject('timeout'), 1500);
+                    wc.onmessage = (e) => { clearTimeout(timer); resolve(e.data); };
+                    wc.onerror = (e) => { clearTimeout(timer); reject(e.message); };
+                    wc.postMessage('ping');
+                });
+                wc.terminate();
+            } catch (err) {
+                postKillData = { err: String(err) };
+            }
+            URL.revokeObjectURL(cBlobUrl);
+            if (!postKillData || postKillData.tz !== expectedTz || postKillData.cores !== navigator.hardwareConcurrency || !postKillData.noGlobals) {
+                killSwitchTriggered = true;
+            }
+
+            const ctorAligned = Worker.prototype.constructor === Worker && Object.getPrototypeOf(Worker) === EventTarget;
+            const swCtorAligned = typeof SharedWorker === 'undefined' || (SharedWorker.prototype.constructor === SharedWorker && Object.getPrototypeOf(SharedWorker) === EventTarget);
+
             results.worker_module_bypass = {
                 data: workerData,
                 expected_tz: expectedTz,
+                ctor_aligned: ctorAligned && swCtorAligned,
+                requires_new_throws: requiresNewThrows,
+                killswitch_blocked: !killSwitchTriggered,
                 vulnerable: Boolean(
                     !workerData ||
                     workerData.err ||
@@ -461,8 +492,13 @@ async function runAllStressTests() {
                     workerData.platform !== navigator.platform ||
                     workerData.cores !== navigator.hardwareConcurrency ||
                     workerData.tz !== expectedTz ||
+                    !workerData.noTakeGlobals ||
                     !workerData.tsResolvedNative ||
-                    !workerData.tsCoresNative
+                    !workerData.tsCoresNative ||
+                    !ctorAligned ||
+                    !swCtorAligned ||
+                    !requiresNewThrows ||
+                    killSwitchTriggered
                 )
             };
         }
@@ -592,7 +628,38 @@ def run_worker_http_and_csp_audit():
                 self.send_header("Content-Type", "application/javascript")
                 self.end_headers()
                 self.wfile.write(
-                    b"self.onmessage = e => self.postMessage({echo: e.data, href: self.location.href});"
+                    b"self.onmessage = e => self.postMessage({echo: e.data, href: self.location.href, noGlobals: !('__takeBaseHref' in self) && !('__takeScriptHref' in self)});"
+                )
+            elif self.path == "/sw.js":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript")
+                self.end_headers()
+                self.wfile.write(
+                    b"self.onconnect = ce => { const p = ce.ports[0]; p.onmessage = e => p.postMessage({echo: e.data, href: self.location.href}); };"
+                )
+            elif self.path in ("/sw", "/csp-sw"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                if self.path == "/csp-sw":
+                    self.send_header(
+                        "Content-Security-Policy",
+                        "default-src 'self' 'unsafe-inline'; worker-src 'self'",
+                    )
+                self.end_headers()
+                self.wfile.write(
+                    b"""<!doctype html><body><script>
+                    (async () => {
+                        const out = await new Promise((res, rej) => {
+                            const t = setTimeout(() => rej('timeout'), 3000);
+                            const sw = new SharedWorker('/sw.js', 'audit');
+                            const portStartNative = Function.prototype.toString.call(sw.port.start).includes('[native code]');
+                            sw.port.onmessage = e => { clearTimeout(t); res(Object.assign({portStartNative}, e.data)); };
+                            sw.onerror = e => { clearTimeout(t); rej(String(e)); };
+                            sw.port.postMessage('ok');
+                        });
+                        window.webkit.messageHandlers.auditResults.postMessage(out);
+                    })().catch(err => window.webkit.messageHandlers.auditResults.postMessage({error: String(err)}));
+                    </script></body>"""
                 )
             else:
                 self.send_response(200)
@@ -609,8 +676,15 @@ def run_worker_http_and_csp_audit():
                         const out = await new Promise((res, rej) => {
                             const t = setTimeout(() => rej('timeout'), 3000);
                             const w = new Worker('/w.js');
-                            w.onmessage = e => { clearTimeout(t); w.terminate(); res(e.data); };
-                            w.onerror = e => { clearTimeout(t); w.terminate(); rej(String(e)); };
+                            const postNative = Function.prototype.toString.call(w.postMessage).includes('[native code]');
+                            const addNative = Function.prototype.toString.call(w.addEventListener).includes('[native code]');
+                            const sameMethodRef = w.postMessage === w.postMessage;
+                            w.onmessage = e => {
+                                clearTimeout(t);
+                                Worker.prototype.terminate.call(w);
+                                res(Object.assign({postNative, addNative, sameMethodRef}, e.data));
+                            };
+                            w.onerror = e => { clearTimeout(t); Worker.prototype.terminate.call(w); rej(String(e)); };
                             w.postMessage('ok');
                         });
                         window.webkit.messageHandlers.auditResults.postMessage(out);
@@ -656,20 +730,49 @@ def run_worker_http_and_csp_audit():
     try:
         http_res = load_path("/")
         csp_res = load_path("/csp")
+        sw_res = load_path("/sw")
+        csp_sw_res = load_path("/csp-sw")
     finally:
         srv.shutdown()
 
     expected_href = f"http://127.0.0.1:{port}/w.js"
+    expected_sw_href = f"http://127.0.0.1:{port}/sw.js"
     return {
         "worker_location_masked": {
             "href": http_res.get("href"),
             "expected": expected_href,
-            "vulnerable": http_res.get("href") != expected_href or "error" in http_res,
+            "postNative": http_res.get("postNative"),
+            "addNative": http_res.get("addNative"),
+            "sameMethodRef": http_res.get("sameMethodRef"),
+            "noGlobals": http_res.get("noGlobals"),
+            "vulnerable": (
+                http_res.get("href") != expected_href
+                or not http_res.get("postNative")
+                or not http_res.get("addNative")
+                or not http_res.get("sameMethodRef")
+                or not http_res.get("noGlobals")
+                or "error" in http_res
+            ),
         },
         "worker_strict_csp_fallback": {
             "csp_echo": csp_res.get("echo"),
             "csp_href": csp_res.get("href"),
             "vulnerable": csp_res.get("echo") != "ok" or "error" in csp_res,
+        },
+        "shared_worker_location_and_stealth": {
+            "href": sw_res.get("href"),
+            "expected": expected_sw_href,
+            "portStartNative": sw_res.get("portStartNative"),
+            "vulnerable": (
+                sw_res.get("href") != expected_sw_href
+                or not sw_res.get("portStartNative")
+                or "error" in sw_res
+            ),
+        },
+        "shared_worker_strict_csp_fallback": {
+            "csp_echo": csp_sw_res.get("echo"),
+            "csp_href": csp_sw_res.get("href"),
+            "vulnerable": csp_sw_res.get("echo") != "ok" or "error" in csp_sw_res,
         },
     }
 

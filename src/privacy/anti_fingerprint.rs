@@ -565,7 +565,11 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("Path2D"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("wStealthToString"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("WorkerLocation"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("portProxy"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("workerStates"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("portStates"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("OrigClass.prototype"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("portProxy"));
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("__takeBaseHref"));
         assert!(ANTI_FINGERPRINT_SCRIPT
             .contains("className !== 'Worker' && className !== 'SharedWorker'"));
         assert!(!ANTI_FINGERPRINT_SCRIPT.contains("className !== 'Worker' ||"));

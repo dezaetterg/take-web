@@ -158,6 +158,37 @@
                             }, 'importScripts', origImportScripts);
                         }
                     } catch (_) {}
+                    try {
+                        if (typeof self.fetch === 'function') {
+                            const origFetch = self.fetch;
+                            self.fetch = wRegNative(function(input, init) {
+                                if (typeof input === 'string') {
+                                    try {
+                                        const resolvedUrl = new OrigURL(input, SCRIPT_HREF).href;
+                                        return arguments.length > 1
+                                            ? origFetch.call(this, resolvedUrl, init)
+                                            : origFetch.call(this, resolvedUrl);
+                                    } catch (_) {}
+                                }
+                                return origFetch.apply(this, arguments);
+                            }, 'fetch', origFetch);
+                        }
+                    } catch (_) {}
+                    try {
+                        if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype && XMLHttpRequest.prototype.open) {
+                            const origXhrOpen = XMLHttpRequest.prototype.open;
+                            XMLHttpRequest.prototype.open = wRegNative(function(method, url) {
+                                if (typeof url === 'string') {
+                                    try {
+                                        const args = Array.prototype.slice.call(arguments);
+                                        args[1] = new OrigURL(url, SCRIPT_HREF).href;
+                                        return origXhrOpen.apply(this, args);
+                                    } catch (_) {}
+                                }
+                                return origXhrOpen.apply(this, arguments);
+                            }, 'open', origXhrOpen);
+                        }
+                    } catch (_) {}
                 }
 
                 if (typeof WorkerNavigator !== 'undefined') {
@@ -345,15 +376,21 @@
                             }
                         };
                         const NestedWrapper = function(scriptURL, options) {
-                            if (!(this instanceof NestedWrapper)) {
-                                return new NestedWrapper(scriptURL, options);
+                            if (!new.target) {
+                                throw new TypeError("Constructor Worker requires 'new'");
                             }
-                            const target = new.target || NestedWrapper;
+                            const target = new.target;
                             const uStr = typeof scriptURL === 'string'
                                 ? scriptURL
                                 : (OrigURL && scriptURL instanceof OrigURL ? scriptURL.href : (scriptURL != null ? String(scriptURL) : ''));
+                            const hasNestedOpts = arguments.length > 1 && options !== undefined;
+                            const constructNestedNative = (targetUrl) => nativeReflectConstruct(
+                                OrigNestedWorker,
+                                hasNestedOpts ? [targetUrl, options] : [targetUrl],
+                                target
+                            );
                             if (!uStr || childInternalBlobs.has(uStr)) {
-                                return nativeReflectConstruct(OrigNestedWorker, [scriptURL, options], target);
+                                return constructNestedNative(scriptURL);
                             }
                             const isData = /^data:/i.test(uStr);
                             const isBlob = /^blob:/i.test(uStr);
@@ -367,14 +404,14 @@
                                     const baseOrigin = new OrigURL(BASE_HREF).origin;
                                     const childOrigin = isBlob ? baseOrigin : new OrigURL(childAbs).origin;
                                     if (childOrigin !== baseOrigin) {
-                                        return nativeReflectConstruct(OrigNestedWorker, [scriptURL, options], target);
+                                        return constructNestedNative(scriptURL);
                                     }
                                     if (!isBlob) {
                                         childBase = childAbs;
                                         childScriptHref = childAbs;
                                     }
                                 } catch (_) {
-                                    return nativeReflectConstruct(OrigNestedWorker, [scriptURL, options], target);
+                                    return constructNestedNative(scriptURL);
                                 }
                             }
                             const childPrelude = '(' + __takeWorkerInit.toString() + ')(' + JSON.stringify(childBase) + ', ' + JSON.stringify(childScriptHref) + ', ' + (DEPTH + 1) + ');\\n';
@@ -385,35 +422,38 @@
                                 if (isData) {
                                     const rawCode = decodeChildData(uStr);
                                     if (rawCode === null) {
-                                        return nativeReflectConstruct(OrigNestedWorker, [scriptURL, options], target);
+                                        return constructNestedNative(scriptURL);
                                     }
                                     if (isMod) {
                                         innerModBlob = origCreateObjUrl(new OrigBlob([rawCode], { type: 'application/javascript' }));
-                                        childBootstrap = childPrelude + '(function(){const _p=[];const _eh=function(e){_p.push(e);};self.addEventListener("message",_eh);import(' + JSON.stringify(innerModBlob) + ').then(function(){self.removeEventListener("message",_eh);if(typeof self.onmessage==="function"){for(let i=0;i<_p.length;i++){try{self.onmessage(_p[i]);}catch(_){}}}});})();\\n';
+                                        childBootstrap = childPrelude + '(function(){const _p=[];const _eh=function(e){_p.push(e);};self.addEventListener("message",_eh);import(' + JSON.stringify(innerModBlob) + ').then(function(){self.removeEventListener("message",_eh);for(let i=0;i<_p.length;i++){try{self.dispatchEvent(_p[i]);}catch(_){if(typeof self.onmessage==="function"){try{self.onmessage(_p[i]);}catch(_2){}}}}});})();\\n';
                                     } else {
                                         childBootstrap = childPrelude + '\\n' + rawCode + '\\n';
                                     }
                                 } else if (isMod) {
-                                    childBootstrap = childPrelude + '(function(){const _p=[];const _eh=function(e){_p.push(e);};self.addEventListener("message",_eh);import(' + JSON.stringify(childAbs) + ').then(function(){self.removeEventListener("message",_eh);if(typeof self.onmessage==="function"){for(let i=0;i<_p.length;i++){try{self.onmessage(_p[i]);}catch(_){}}}});})();\\n';
+                                    childBootstrap = childPrelude + '(function(){const _p=[];const _eh=function(e){_p.push(e);};self.addEventListener("message",_eh);import(' + JSON.stringify(childAbs) + ').then(function(){self.removeEventListener("message",_eh);for(let i=0;i<_p.length;i++){try{self.dispatchEvent(_p[i]);}catch(_){if(typeof self.onmessage==="function"){try{self.onmessage(_p[i]);}catch(_2){}}}}});})();\\n';
                                 } else {
                                     childBootstrap = childPrelude + 'importScripts(' + JSON.stringify(childAbs) + ');\\n';
                                 }
                                 createdBlob = origCreateObjUrl(new OrigBlob([childBootstrap], { type: 'application/javascript' }));
                                 childInternalBlobs.add(createdBlob);
-                                const inst = nativeReflectConstruct(OrigNestedWorker, [createdBlob, options], target);
+                                const inst = constructNestedNative(createdBlob);
                                 setTimeout(function() {
                                     childInternalBlobs.delete(createdBlob);
                                     try { origRevokeObjUrl(createdBlob); } catch (_) {}
                                     if (innerModBlob) { try { origRevokeObjUrl(innerModBlob); } catch (_) {} }
                                 }, 5000);
                                 return inst;
-                            } catch (_) {
+                            } catch (err) {
                                 if (createdBlob) {
                                     childInternalBlobs.delete(createdBlob);
                                     try { origRevokeObjUrl(createdBlob); } catch (_) {}
                                 }
                                 if (innerModBlob) { try { origRevokeObjUrl(innerModBlob); } catch (_) {} }
-                                return nativeReflectConstruct(OrigNestedWorker, [scriptURL, options], target);
+                                if (err && (err.name === 'SecurityError' || (typeof DOMException !== 'undefined' && err instanceof DOMException && err.code === 18))) {
+                                    return constructNestedNative(scriptURL);
+                                }
+                                throw err;
                             }
                         };
                         try {
@@ -423,7 +463,13 @@
                                 enumerable: false,
                                 configurable: false
                             });
-                            Object.setPrototypeOf(NestedWrapper, OrigNestedWorker);
+                            Object.defineProperty(OrigNestedWorker.prototype, 'constructor', {
+                                value: NestedWrapper,
+                                writable: true,
+                                enumerable: false,
+                                configurable: true
+                            });
+                            Object.setPrototypeOf(NestedWrapper, Object.getPrototypeOf(OrigNestedWorker));
                             Object.defineProperty(NestedWrapper, 'name', { value: 'Worker', configurable: true });
                             const nestedLen = typeof OrigNestedWorker.length === 'number' ? OrigNestedWorker.length : 1;
                             Object.defineProperty(NestedWrapper, 'length', { value: nestedLen, configurable: true });
@@ -432,15 +478,18 @@
                     }
                 }
             } catch (_) {}
-        })(typeof __takeBaseHref === 'string' ? __takeBaseHref : ${JSON.stringify(workerBaseHref)}, typeof __takeScriptHref === 'string' ? __takeScriptHref : '', 0);\n`;
+        })`;
 
         let cspBlocksBlobWorkers = false;
         try {
             if (typeof document !== 'undefined' && document && document.addEventListener) {
                 document.addEventListener('securitypolicyviolation', (ev) => {
                     try {
-                        if (ev && ev.isTrusted && (ev.effectiveDirective === 'worker-src' || ev.effectiveDirective === 'script-src')
-                            && typeof ev.blockedURI === 'string' && ev.blockedURI.startsWith('blob')) {
+                        const dir = ev && ev.effectiveDirective;
+                        if (ev && ev.isTrusted
+                            && (dir === 'worker-src' || dir === 'child-src' || dir === 'default-src')
+                            && typeof ev.blockedURI === 'string'
+                            && (ev.blockedURI === 'blob' || ev.blockedURI.startsWith('blob:'))) {
                             cspBlocksBlobWorkers = true;
                         }
                     } catch (_) {}
@@ -451,6 +500,345 @@
         const internalWorkerBlobUrls = new Set();
         const activeWorkerBlobTargets = new Set();
         const deferredWorkerRevokes = new Set();
+        const sharedWorkerBlobs = new Map();
+        const workerStates = new WeakMap();
+        const portStates = new WeakMap();
+        const realmWorkerOps = new WeakMap();
+
+        function installWorkerFallbackProtos(win) {
+            if (!win || realmWorkerOps.has(win)) {
+                return win ? realmWorkerOps.get(win) : null;
+            }
+            const ops = {
+                addEventListener: null,
+                removeEventListener: null,
+                workerPostMessage: null,
+                workerTerminate: null,
+                workerErrGet: null,
+                workerErrSet: null,
+                workerMsgGet: null,
+                workerMsgSet: null,
+                workerMsgErrGet: null,
+                workerMsgErrSet: null,
+                sharedPortGet: null,
+                sharedErrGet: null,
+                sharedErrSet: null,
+                portPostMessage: null,
+                portStart: null,
+                portClose: null,
+                portMsgGet: null,
+                portMsgSet: null,
+                portMsgErrGet: null,
+                portMsgErrSet: null
+            };
+            realmWorkerOps.set(win, ops);
+
+            const wrapErrFn = function(st, fn) {
+                if (!fn) return fn;
+                let wrapped = st.listenerWrappers.get(fn);
+                if (!wrapped) {
+                    wrapped = typeof fn === 'function'
+                        ? function(ev) {
+                            if (!st.switched && cspBlocksBlobWorkers) return;
+                            return fn.apply(this, arguments);
+                        }
+                        : {
+                            handleEvent(ev) {
+                                if (!st.switched && cspBlocksBlobWorkers) return;
+                                return fn.handleEvent(ev);
+                            }
+                        };
+                    st.listenerWrappers.set(fn, wrapped);
+                }
+                return wrapped;
+            };
+
+            const Et = win.EventTarget;
+            if (Et && Et.prototype) {
+                const origAdd = Et.prototype.addEventListener;
+                const origRem = Et.prototype.removeEventListener;
+                ops.addEventListener = origAdd;
+                ops.removeEventListener = origRem;
+                if (origAdd) {
+                    Et.prototype.addEventListener = registerNative(function(type, listener, opts) {
+                        const st = workerStates.get(this);
+                        if (st) {
+                            if (!st.settled && listener) {
+                                st.pendingListeners.push([type, listener, opts]);
+                            }
+                            const targetListener = (type === 'error' && !st.switched && listener)
+                                ? wrapErrFn(st, listener)
+                                : listener;
+                            return origAdd.call(st.active, type, targetListener, opts);
+                        }
+                        const pst = portStates.get(this);
+                        if (pst) {
+                            if (!pst.settled && listener) {
+                                pst.pendingPortListeners.push([type, listener, opts]);
+                            }
+                            return origAdd.call(pst.activePort, type, listener, opts);
+                        }
+                        return origAdd.apply(this, arguments);
+                    }, 'addEventListener', origAdd);
+                }
+                if (origRem) {
+                    Et.prototype.removeEventListener = registerNative(function(type, listener, opts) {
+                        const st = workerStates.get(this);
+                        if (st) {
+                            for (let li = st.pendingListeners.length - 1; li >= 0; li--) {
+                                if (st.pendingListeners[li][0] === type && st.pendingListeners[li][1] === listener) {
+                                    st.pendingListeners.splice(li, 1);
+                                }
+                            }
+                            const targetListener = (type === 'error' && listener && st.listenerWrappers.has(listener))
+                                ? st.listenerWrappers.get(listener)
+                                : listener;
+                            return origRem.call(st.active, type, targetListener, opts);
+                        }
+                        const pst = portStates.get(this);
+                        if (pst) {
+                            for (let li = pst.pendingPortListeners.length - 1; li >= 0; li--) {
+                                if (pst.pendingPortListeners[li][0] === type && pst.pendingPortListeners[li][1] === listener) {
+                                    pst.pendingPortListeners.splice(li, 1);
+                                }
+                            }
+                            return origRem.call(pst.activePort, type, listener, opts);
+                        }
+                        return origRem.apply(this, arguments);
+                    }, 'removeEventListener', origRem);
+                }
+            }
+
+            const W = win.Worker;
+            if (W && W.prototype) {
+                const wp = W.prototype;
+                if (wp.postMessage) {
+                    const origPost = wp.postMessage;
+                    ops.workerPostMessage = origPost;
+                    wp.postMessage = registerNative(function() {
+                        const st = workerStates.get(this);
+                        if (st) {
+                            if (!st.settled && st.pendingPosts.length < 64 && (arguments.length < 2 || !arguments[1])) {
+                                st.pendingPosts.push(Array.prototype.slice.call(arguments));
+                            }
+                            return origPost.apply(st.active, arguments);
+                        }
+                        return origPost.apply(this, arguments);
+                    }, 'postMessage', origPost);
+                }
+                if (wp.terminate) {
+                    const origTerm = wp.terminate;
+                    ops.workerTerminate = origTerm;
+                    wp.terminate = registerNative(function() {
+                        const st = workerStates.get(this);
+                        if (st) {
+                            st.settled = true;
+                            st.pendingPosts.length = 0;
+                            st.pendingListeners.length = 0;
+                            return origTerm.call(st.active);
+                        }
+                        return origTerm.apply(this, arguments);
+                    }, 'terminate', origTerm);
+                }
+                const errDesc = nativeGetOwnPropertyDescriptor(wp, 'onerror');
+                if (errDesc && errDesc.get && errDesc.set) {
+                    ops.workerErrGet = errDesc.get;
+                    ops.workerErrSet = errDesc.set;
+                    nativeDefineProperty(wp, 'onerror', {
+                        get: registerNative(function() {
+                            const st = workerStates.get(this);
+                            if (st) return st.switched ? errDesc.get.call(st.active) : st.onErr;
+                            return errDesc.get.call(this);
+                        }, 'get onerror', errDesc.get),
+                        set: registerNative(function(val) {
+                            const st = workerStates.get(this);
+                            if (st) {
+                                st.onErr = typeof val === 'function' ? val : null;
+                                if (st.switched) errDesc.set.call(st.active, val);
+                                return;
+                            }
+                            errDesc.set.call(this, val);
+                        }, 'set onerror', errDesc.set),
+                        enumerable: errDesc.enumerable,
+                        configurable: errDesc.configurable
+                    });
+                }
+                const msgDesc = nativeGetOwnPropertyDescriptor(wp, 'onmessage');
+                if (msgDesc && msgDesc.get && msgDesc.set) {
+                    ops.workerMsgGet = msgDesc.get;
+                    ops.workerMsgSet = msgDesc.set;
+                    nativeDefineProperty(wp, 'onmessage', {
+                        get: registerNative(function() {
+                            const st = workerStates.get(this);
+                            return msgDesc.get.call(st ? st.active : this);
+                        }, 'get onmessage', msgDesc.get),
+                        set: registerNative(function(val) {
+                            const st = workerStates.get(this);
+                            if (st) {
+                                st.onMsg = typeof val === 'function' ? val : null;
+                                msgDesc.set.call(st.active, val);
+                                return;
+                            }
+                            msgDesc.set.call(this, val);
+                        }, 'set onmessage', msgDesc.set),
+                        enumerable: msgDesc.enumerable,
+                        configurable: msgDesc.configurable
+                    });
+                }
+                const msgErrDesc = nativeGetOwnPropertyDescriptor(wp, 'onmessageerror');
+                if (msgErrDesc && msgErrDesc.get && msgErrDesc.set) {
+                    ops.workerMsgErrGet = msgErrDesc.get;
+                    ops.workerMsgErrSet = msgErrDesc.set;
+                    nativeDefineProperty(wp, 'onmessageerror', {
+                        get: registerNative(function() {
+                            const st = workerStates.get(this);
+                            return msgErrDesc.get.call(st ? st.active : this);
+                        }, 'get onmessageerror', msgErrDesc.get),
+                        set: registerNative(function(val) {
+                            const st = workerStates.get(this);
+                            if (st) {
+                                st.onMsgErr = typeof val === 'function' ? val : null;
+                                msgErrDesc.set.call(st.active, val);
+                                return;
+                            }
+                            msgErrDesc.set.call(this, val);
+                        }, 'set onmessageerror', msgErrDesc.set),
+                        enumerable: msgErrDesc.enumerable,
+                        configurable: msgErrDesc.configurable
+                    });
+                }
+            }
+
+            const SW = win.SharedWorker;
+            if (SW && SW.prototype) {
+                const swp = SW.prototype;
+                const portDesc = nativeGetOwnPropertyDescriptor(swp, 'port');
+                if (portDesc && portDesc.get) {
+                    ops.sharedPortGet = portDesc.get;
+                    nativeDefineProperty(swp, 'port', {
+                        get: registerNative(function() {
+                            const st = workerStates.get(this);
+                            if (st && st.switched) return st.activePort;
+                            return portDesc.get.call(this);
+                        }, 'get port', portDesc.get),
+                        enumerable: portDesc.enumerable,
+                        configurable: portDesc.configurable
+                    });
+                }
+                const swErrDesc = nativeGetOwnPropertyDescriptor(swp, 'onerror');
+                if (swErrDesc && swErrDesc.get && swErrDesc.set) {
+                    ops.sharedErrGet = swErrDesc.get;
+                    ops.sharedErrSet = swErrDesc.set;
+                    nativeDefineProperty(swp, 'onerror', {
+                        get: registerNative(function() {
+                            const st = workerStates.get(this);
+                            if (st) return st.switched ? swErrDesc.get.call(st.active) : st.onErr;
+                            return swErrDesc.get.call(this);
+                        }, 'get onerror', swErrDesc.get),
+                        set: registerNative(function(val) {
+                            const st = workerStates.get(this);
+                            if (st) {
+                                st.onErr = typeof val === 'function' ? val : null;
+                                if (st.switched) swErrDesc.set.call(st.active, val);
+                                return;
+                            }
+                            swErrDesc.set.call(this, val);
+                        }, 'set onerror', swErrDesc.set),
+                        enumerable: swErrDesc.enumerable,
+                        configurable: swErrDesc.configurable
+                    });
+                }
+            }
+
+            const MP = win.MessagePort;
+            if (MP && MP.prototype) {
+                const mpp = MP.prototype;
+                if (mpp.postMessage) {
+                    const origPortPost = mpp.postMessage;
+                    ops.portPostMessage = origPortPost;
+                    mpp.postMessage = registerNative(function() {
+                        const pst = portStates.get(this);
+                        if (pst) {
+                            if (!pst.settled && pst.pendingPosts.length < 64 && (arguments.length < 2 || !arguments[1])) {
+                                pst.pendingPosts.push(Array.prototype.slice.call(arguments));
+                            }
+                            return origPortPost.apply(pst.activePort, arguments);
+                        }
+                        return origPortPost.apply(this, arguments);
+                    }, 'postMessage', origPortPost);
+                }
+                if (mpp.start) {
+                    const origStart = mpp.start;
+                    ops.portStart = origStart;
+                    mpp.start = registerNative(function() {
+                        const pst = portStates.get(this);
+                        if (pst) {
+                            pst.portStarted = true;
+                            return origStart.call(pst.activePort);
+                        }
+                        return origStart.apply(this, arguments);
+                    }, 'start', origStart);
+                }
+                if (mpp.close) {
+                    const origClose = mpp.close;
+                    ops.portClose = origClose;
+                    mpp.close = registerNative(function() {
+                        const pst = portStates.get(this);
+                        if (pst) {
+                            pst.settled = true;
+                            return origClose.call(pst.activePort);
+                        }
+                        return origClose.apply(this, arguments);
+                    }, 'close', origClose);
+                }
+                const pMsgDesc = nativeGetOwnPropertyDescriptor(mpp, 'onmessage');
+                if (pMsgDesc && pMsgDesc.get && pMsgDesc.set) {
+                    ops.portMsgGet = pMsgDesc.get;
+                    ops.portMsgSet = pMsgDesc.set;
+                    nativeDefineProperty(mpp, 'onmessage', {
+                        get: registerNative(function() {
+                            const pst = portStates.get(this);
+                            return pMsgDesc.get.call(pst ? pst.activePort : this);
+                        }, 'get onmessage', pMsgDesc.get),
+                        set: registerNative(function(val) {
+                            const pst = portStates.get(this);
+                            if (pst) {
+                                pst.onMsg = typeof val === 'function' ? val : null;
+                                pst.portStarted = true;
+                                pMsgDesc.set.call(pst.activePort, val);
+                                return;
+                            }
+                            pMsgDesc.set.call(this, val);
+                        }, 'set onmessage', pMsgDesc.set),
+                        enumerable: pMsgDesc.enumerable,
+                        configurable: pMsgDesc.configurable
+                    });
+                }
+                const pMsgErrDesc = nativeGetOwnPropertyDescriptor(mpp, 'onmessageerror');
+                if (pMsgErrDesc && pMsgErrDesc.get && pMsgErrDesc.set) {
+                    ops.portMsgErrGet = pMsgErrDesc.get;
+                    ops.portMsgErrSet = pMsgErrDesc.set;
+                    nativeDefineProperty(mpp, 'onmessageerror', {
+                        get: registerNative(function() {
+                            const pst = portStates.get(this);
+                            return pMsgErrDesc.get.call(pst ? pst.activePort : this);
+                        }, 'get onmessageerror', pMsgErrDesc.get),
+                        set: registerNative(function(val) {
+                            const pst = portStates.get(this);
+                            if (pst) {
+                                pst.onMsgErr = typeof val === 'function' ? val : null;
+                                pMsgErrDesc.set.call(pst.activePort, val);
+                                return;
+                            }
+                            pMsgErrDesc.set.call(this, val);
+                        }, 'set onmessageerror', pMsgErrDesc.set),
+                        enumerable: pMsgErrDesc.enumerable,
+                        configurable: pMsgErrDesc.configurable
+                    });
+                }
+            }
+            return ops;
+        }
 
         if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
             const origRevokeObjectURL = URL.revokeObjectURL;
@@ -487,13 +875,45 @@
             }
         }
 
-        function wrapWorkerConstructor(OrigClass, className) {
+        function buildWorkerPrelude(baseHref, scriptHref) {
+            return workerPrelude + '(' + JSON.stringify(baseHref) + ', ' + JSON.stringify(scriptHref) + ', 0);\n';
+        }
+
+        function buildModuleBootstrap(prefix, importTarget) {
+            return prefix + '\n(function() {\n' +
+                '  const _pendingMsgs = [];\n' +
+                '  const _pendingConnects = [];\n' +
+                '  const _isSw = typeof SharedWorkerGlobalScope !== "undefined" && self instanceof SharedWorkerGlobalScope;\n' +
+                '  const _earlyMsg = function(e) { _pendingMsgs.push(e); };\n' +
+                '  const _earlyConn = function(e) { _pendingConnects.push(e); };\n' +
+                '  if (_isSw) { self.addEventListener("connect", _earlyConn); } else { self.addEventListener("message", _earlyMsg); }\n' +
+                '  import(' + JSON.stringify(importTarget) + ').then(function() {\n' +
+                '    if (_isSw) {\n' +
+                '      self.removeEventListener("connect", _earlyConn);\n' +
+                '      for (let i = 0; i < _pendingConnects.length; i++) {\n' +
+                '        try { self.dispatchEvent(_pendingConnects[i]); } catch (_) {\n' +
+                '          if (typeof self.onconnect === "function") { try { self.onconnect(_pendingConnects[i]); } catch (_2) {} }\n' +
+                '        }\n' +
+                '      }\n' +
+                '    } else {\n' +
+                '      self.removeEventListener("message", _earlyMsg);\n' +
+                '      for (let i = 0; i < _pendingMsgs.length; i++) {\n' +
+                '        try { self.dispatchEvent(_pendingMsgs[i]); } catch (_) {\n' +
+                '          if (typeof self.onmessage === "function") { try { self.onmessage(_pendingMsgs[i]); } catch (_2) {} }\n' +
+                '        }\n' +
+                '      }\n' +
+                '    }\n' +
+                '  }).catch(function() {});\n' +
+                '})();\n';
+        }
+
+        function wrapWorkerConstructor(OrigClass, className, protoOps) {
             if (!OrigClass) return;
             const Wrapper = function(scriptURL, options) {
-                if (!(this instanceof Wrapper)) {
-                    return new Wrapper(scriptURL, options);
+                if (!new.target) {
+                    throw new TypeError("Constructor " + className + " requires 'new'");
                 }
-                const target = new.target || Wrapper;
+                const target = new.target;
                 const urlStr = typeof scriptURL === 'string'
                     ? scriptURL
                     : (NativeURL && scriptURL instanceof NativeURL ? scriptURL.href : (scriptURL != null ? String(scriptURL) : ''));
@@ -525,72 +945,74 @@
                     return constructNative(scriptURL);
                 }
 
+                const isShared = className === 'SharedWorker';
+                const isExternalBlob = urlStr.startsWith('blob:');
                 let workerUrl = scriptURL;
                 let createdBlobUrl = null;
                 let innerModuleBlobUrl = null;
-                const isExternalBlob = urlStr.startsWith('blob:');
+                let sharedCacheKey = null;
+                let cachedSharedEntry = null;
                 try {
-                    let bootstrap = null;
-                    if (isDataUrl) {
-                        const rawCode = decodeDataWorkerUrl(urlStr);
-                        if (rawCode === null) {
-                            return constructNative(scriptURL);
-                        }
-                        const prefix = 'var __takeBaseHref = ' + JSON.stringify(workerBaseHref) + '; var __takeScriptHref = "";\n' + workerPrelude;
-                        if (isModule) {
-                            innerModuleBlobUrl = nativeCreateObjectURL(new NativeBlob([rawCode], { type: 'application/javascript' }));
-                            bootstrap = prefix + '\n(function() {\n' +
-                                '  const _pendingMsgs = [];\n' +
-                                '  const _earlyHandler = function(e) { _pendingMsgs.push(e); };\n' +
-                                '  self.addEventListener("message", _earlyHandler);\n' +
-                                '  import(' + JSON.stringify(innerModuleBlobUrl) + ').then(function() {\n' +
-                                '    self.removeEventListener("message", _earlyHandler);\n' +
-                                '    if (typeof self.onmessage === "function") {\n' +
-                                '      for (let i = 0; i < _pendingMsgs.length; i++) {\n' +
-                                '        try { self.onmessage(_pendingMsgs[i]); } catch (_) {}\n' +
-                                '      }\n' +
-                                '    }\n' +
-                                '  }).catch(function(err) { console.error("Worker module import error:", err); });\n' +
-                                '})();\n';
-                        } else {
-                            bootstrap = prefix + '\n' + rawCode + '\n';
-                        }
-                    } else {
-                        const absUrl = isExternalBlob ? urlStr : resolvedAbs.href;
-                        if (isExternalBlob) {
-                            activeWorkerBlobTargets.add(absUrl);
-                        }
-                        const baseHrefForWorker = isExternalBlob ? workerBaseHref : absUrl;
-                        const scriptHrefForWorker = isExternalBlob ? '' : absUrl;
-                        const prefix = 'var __takeBaseHref = ' + JSON.stringify(baseHrefForWorker) + '; var __takeScriptHref = ' + JSON.stringify(scriptHrefForWorker) + ';\n' + workerPrelude;
-                        bootstrap = isModule
-                            ? (prefix + '\n(function() {\n' +
-                                '  const _pendingMsgs = [];\n' +
-                                '  const _earlyHandler = function(e) { _pendingMsgs.push(e); };\n' +
-                                '  self.addEventListener("message", _earlyHandler);\n' +
-                                '  import(' + JSON.stringify(absUrl) + ').then(function() {\n' +
-                                '    self.removeEventListener("message", _earlyHandler);\n' +
-                                '    if (typeof self.onmessage === "function") {\n' +
-                                '      for (let i = 0; i < _pendingMsgs.length; i++) {\n' +
-                                '        try { self.onmessage(_pendingMsgs[i]); } catch (_) {}\n' +
-                                '      }\n' +
-                                '    }\n' +
-                                '  }).catch(function(err) { console.error("Worker module import error:", err); });\n' +
-                                '})();\n')
-                            : (prefix + 'importScripts(' + JSON.stringify(absUrl) + ');\n');
+                    if (isShared && !isDataUrl && !isExternalBlob && resolvedAbs) {
+                        sharedCacheKey = (isModule ? 'm:' : 'c:') + resolvedAbs.href;
+                        cachedSharedEntry = sharedWorkerBlobs.get(sharedCacheKey) || null;
                     }
-                    const blob = new NativeBlob([bootstrap], { type: 'application/javascript' });
-                    workerUrl = nativeCreateObjectURL(blob);
-                    createdBlobUrl = workerUrl;
-                    internalWorkerBlobUrls.add(createdBlobUrl);
+                    if (cachedSharedEntry) {
+                        workerUrl = cachedSharedEntry.blobUrl;
+                        createdBlobUrl = cachedSharedEntry.blobUrl;
+                        innerModuleBlobUrl = cachedSharedEntry.innerModUrl;
+                    } else {
+                        let bootstrap = null;
+                        if (isDataUrl) {
+                            const rawCode = decodeDataWorkerUrl(urlStr);
+                            if (rawCode === null) {
+                                return constructNative(scriptURL);
+                            }
+                            const prefix = buildWorkerPrelude(workerBaseHref, '');
+                            if (isModule) {
+                                innerModuleBlobUrl = nativeCreateObjectURL(new NativeBlob([rawCode], { type: 'application/javascript' }));
+                                bootstrap = buildModuleBootstrap(prefix, innerModuleBlobUrl);
+                            } else {
+                                bootstrap = prefix + '\n' + rawCode + '\n';
+                            }
+                        } else {
+                            const absUrl = isExternalBlob ? urlStr : resolvedAbs.href;
+                            if (isExternalBlob) {
+                                activeWorkerBlobTargets.add(absUrl);
+                            }
+                            const baseHrefForWorker = isExternalBlob ? workerBaseHref : absUrl;
+                            const scriptHrefForWorker = isExternalBlob ? '' : absUrl;
+                            const prefix = buildWorkerPrelude(baseHrefForWorker, scriptHrefForWorker);
+                            bootstrap = isModule
+                                ? buildModuleBootstrap(prefix, absUrl)
+                                : (prefix + 'importScripts(' + JSON.stringify(absUrl) + ');\n');
+                        }
+                        const blob = new NativeBlob([bootstrap], { type: 'application/javascript' });
+                        workerUrl = nativeCreateObjectURL(blob);
+                        createdBlobUrl = workerUrl;
+                        internalWorkerBlobUrls.add(createdBlobUrl);
+                        if (sharedCacheKey) {
+                            if (sharedWorkerBlobs.size >= 32) {
+                                const oldestKey = sharedWorkerBlobs.keys().next().value;
+                                const oldest = sharedWorkerBlobs.get(oldestKey);
+                                sharedWorkerBlobs.delete(oldestKey);
+                                if (oldest) {
+                                    internalWorkerBlobUrls.delete(oldest.blobUrl);
+                                    try { nativeRevokeObjectURL(oldest.blobUrl); } catch (_) {}
+                                    if (oldest.innerModUrl) { try { nativeRevokeObjectURL(oldest.innerModUrl); } catch (_) {} }
+                                }
+                            }
+                            sharedWorkerBlobs.set(sharedCacheKey, { blobUrl: createdBlobUrl, innerModUrl: innerModuleBlobUrl });
+                        }
+                    }
                 } catch (_) {
-                    if (innerModuleBlobUrl) { try { nativeRevokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
+                    if (innerModuleBlobUrl && !sharedCacheKey) { try { nativeRevokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
                     return constructNative(scriptURL);
                 }
 
                 try {
                     const instance = constructNative(workerUrl);
-                    if (createdBlobUrl) {
+                    if (createdBlobUrl && !sharedCacheKey) {
                         nativeSetTimeout(() => {
                             internalWorkerBlobUrls.delete(createdBlobUrl);
                             try { nativeRevokeObjectURL(createdBlobUrl); } catch (_) {}
@@ -610,212 +1032,157 @@
                         return instance;
                     }
 
-                    const isShared = className === 'SharedWorker';
-                    let active = instance;
-                    let activePort = isShared ? instance.port : instance;
-                    let settled = false;
-                    let switched = false;
-                    let onErr = null;
-                    let onMsg = null;
-                    let onMsgErr = null;
-                    let portStarted = false;
-                    const pendingPosts = [];
-                    const pendingListeners = [];
-                    const pendingPortListeners = [];
-                    const listenerWrappers = new WeakMap();
-                    let proxy = null;
+                    const origAdd = protoOps && protoOps.addEventListener;
+                    const origPortGet = protoOps && protoOps.sharedPortGet;
+                    const origPortClose = protoOps && protoOps.portClose;
+                    const origWorkerTerminate = protoOps && protoOps.workerTerminate;
+                    const origSetWorkerErr = isShared ? (protoOps && protoOps.sharedErrSet) : (protoOps && protoOps.workerErrSet);
+                    const origSetPortMsg = protoOps && protoOps.portMsgSet;
+                    const origSetPortMsgErr = protoOps && protoOps.portMsgErrSet;
+                    const origSetWorkerMsg = protoOps && protoOps.workerMsgSet;
+                    const origSetWorkerMsgErr = protoOps && protoOps.workerMsgErrSet;
+                    const origPortStart = protoOps && protoOps.portStart;
+                    const origPortPost = isShared ? (protoOps && protoOps.portPostMessage) : (protoOps && protoOps.workerPostMessage);
+
+                    const nativePort = isShared ? (origPortGet ? origPortGet.call(instance) : instance.port) : instance;
+                    const state = {
+                        isShared,
+                        active: instance,
+                        activePort: nativePort,
+                        settled: false,
+                        switched: false,
+                        onErr: null,
+                        onMsg: null,
+                        onMsgErr: null,
+                        portStarted: false,
+                        pendingPosts: [],
+                        pendingListeners: [],
+                        pendingPortListeners: [],
+                        listenerWrappers: new WeakMap()
+                    };
+                    workerStates.set(instance, state);
+                    if (isShared && nativePort) {
+                        portStates.set(nativePort, state);
+                    }
 
                     const clearPending = function() {
-                        settled = true;
-                        pendingPosts.length = 0;
-                        pendingListeners.length = 0;
-                        pendingPortListeners.length = 0;
+                        state.settled = true;
+                        state.pendingPosts.length = 0;
+                        state.pendingListeners.length = 0;
+                        state.pendingPortListeners.length = 0;
                     };
 
-                    const wrapErrorListener = function(fn) {
-                        if (!fn) return fn;
-                        let wrapped = listenerWrappers.get(fn);
-                        if (!wrapped) {
-                            wrapped = typeof fn === 'function'
-                                ? function(ev) {
-                                    if (!switched && cspBlocksBlobWorkers) return;
-                                    return fn.apply(this, arguments);
-                                }
-                                : {
-                                    handleEvent(ev) {
-                                        if (!switched && cspBlocksBlobWorkers) return;
-                                        return fn.handleEvent(ev);
-                                    }
-                                };
-                            listenerWrappers.set(fn, wrapped);
+                    const triggerCspFallback = function(ev) {
+                        if (state.switched) return;
+                        state.switched = true;
+                        state.settled = true;
+                        if (ev && typeof ev.stopImmediatePropagation === 'function') {
+                            ev.stopImmediatePropagation();
                         }
-                        return wrapped;
-                    };
-
-                    const bindEndpointProps = function(targetObj) {
-                        return {
-                            addEventListener(type, listener, opts) {
-                                if (!settled && listener) {
-                                    (targetObj === 'self' ? pendingListeners : pendingPortListeners).push([type, listener, opts]);
-                                }
-                                const receiver = targetObj === 'self' ? active : activePort;
-                                const targetListener = (targetObj === 'self' && type === 'error' && !switched && listener)
-                                    ? wrapErrorListener(listener)
-                                    : listener;
-                                return receiver.addEventListener(type, targetListener, opts);
-                            },
-                            removeEventListener(type, listener, opts) {
-                                const bucket = targetObj === 'self' ? pendingListeners : pendingPortListeners;
-                                for (let li = bucket.length - 1; li >= 0; li--) {
-                                    if (bucket[li][0] === type && bucket[li][1] === listener) {
-                                        bucket.splice(li, 1);
-                                    }
-                                }
-                                const receiver = targetObj === 'self' ? active : activePort;
-                                const targetListener = (targetObj === 'self' && type === 'error' && listener && listenerWrappers.has(listener))
-                                    ? listenerWrappers.get(listener)
-                                    : listener;
-                                return receiver.removeEventListener(type, targetListener, opts);
+                        if (ev && typeof ev.preventDefault === 'function') {
+                            ev.preventDefault();
+                        }
+                        if (sharedCacheKey) {
+                            const cached = sharedWorkerBlobs.get(sharedCacheKey);
+                            if (cached) {
+                                sharedWorkerBlobs.delete(sharedCacheKey);
+                                internalWorkerBlobUrls.delete(cached.blobUrl);
+                                try { nativeRevokeObjectURL(cached.blobUrl); } catch (_) {}
+                                if (cached.innerModUrl) { try { nativeRevokeObjectURL(cached.innerModUrl); } catch (_) {} }
                             }
-                        };
+                        } else if (createdBlobUrl) {
+                            internalWorkerBlobUrls.delete(createdBlobUrl);
+                            try { nativeRevokeObjectURL(createdBlobUrl); } catch (_) {}
+                        }
+                        try {
+                            if (isShared) {
+                                if (origPortClose && nativePort) origPortClose.call(nativePort);
+                            } else if (origWorkerTerminate) {
+                                origWorkerTerminate.call(instance);
+                            }
+                        } catch (_) {}
+                        try {
+                            const fallback = constructNative(scriptURL);
+                            workerStates.set(fallback, state);
+                            if (state.onErr && origSetWorkerErr) origSetWorkerErr.call(fallback, state.onErr);
+                            for (let li = 0; li < state.pendingListeners.length; li++) {
+                                const entry = state.pendingListeners[li];
+                                try {
+                                    if (origAdd) {
+                                        origAdd.call(fallback, entry[0], entry[1], entry[2]);
+                                    } else {
+                                        fallback.addEventListener(entry[0], entry[1], entry[2]);
+                                    }
+                                } catch (_) {}
+                            }
+                            state.active = fallback;
+                            const fallbackPort = isShared ? (origPortGet ? origPortGet.call(fallback) : fallback.port) : fallback;
+                            state.activePort = fallbackPort;
+                            if (isShared && fallbackPort) {
+                                portStates.set(fallbackPort, state);
+                            }
+                            if (state.onMsg) {
+                                const setMsg = isShared ? origSetPortMsg : origSetWorkerMsg;
+                                if (setMsg) setMsg.call(fallbackPort, state.onMsg);
+                            }
+                            if (state.onMsgErr) {
+                                const setMsgErr = isShared ? origSetPortMsgErr : origSetWorkerMsgErr;
+                                if (setMsgErr) setMsgErr.call(fallbackPort, state.onMsgErr);
+                            }
+                            if (isShared) {
+                                for (let pi = 0; pi < state.pendingPortListeners.length; pi++) {
+                                    const pEntry = state.pendingPortListeners[pi];
+                                    try {
+                                        if (origAdd) {
+                                            origAdd.call(fallbackPort, pEntry[0], pEntry[1], pEntry[2]);
+                                        } else {
+                                            fallbackPort.addEventListener(pEntry[0], pEntry[1], pEntry[2]);
+                                        }
+                                    } catch (_) {}
+                                }
+                                if (state.portStarted && origPortStart) {
+                                    try { origPortStart.call(fallbackPort); } catch (_) {}
+                                }
+                            }
+                            if (origPortPost) {
+                                for (let mi = 0; mi < state.pendingPosts.length; mi++) {
+                                    try { origPortPost.apply(fallbackPort, state.pendingPosts[mi]); } catch (_) {}
+                                }
+                            }
+                            clearPending();
+                        } catch (_) {}
                     };
 
                     nativeSetTimeout(clearPending, 1500);
-                    activePort.addEventListener('message', clearPending, { once: true });
-                    instance.addEventListener('error', function(ev) {
-                        if (cspBlocksBlobWorkers && !switched) {
-                            switched = true;
-                            settled = true;
-                            if (ev && typeof ev.stopImmediatePropagation === 'function') {
-                                ev.stopImmediatePropagation();
+                    if (origAdd) {
+                        origAdd.call(nativePort, 'message', clearPending, { once: true });
+                        origAdd.call(instance, 'error', function(ev) {
+                            if (cspBlocksBlobWorkers && !state.switched) {
+                                triggerCspFallback(ev);
+                                return;
                             }
-                            if (ev && typeof ev.preventDefault === 'function') {
-                                ev.preventDefault();
-                            }
-                            if (createdBlobUrl) {
-                                internalWorkerBlobUrls.delete(createdBlobUrl);
-                                try { nativeRevokeObjectURL(createdBlobUrl); } catch (_) {}
-                            }
-                            try {
-                                if (isShared) {
-                                    instance.port.close();
-                                } else {
-                                    instance.terminate();
-                                }
-                            } catch (_) {}
-                            try {
-                                const fallback = constructNative(scriptURL);
-                                if (onErr) fallback.onerror = onErr;
-                                for (let li = 0; li < pendingListeners.length; li++) {
-                                    const entry = pendingListeners[li];
-                                    try { fallback.addEventListener(entry[0], entry[1], entry[2]); } catch (_) {}
-                                }
-                                active = fallback;
-                                activePort = isShared ? fallback.port : fallback;
-                                if (onMsg) activePort.onmessage = onMsg;
-                                if (onMsgErr) activePort.onmessageerror = onMsgErr;
-                                if (isShared) {
-                                    for (let pi = 0; pi < pendingPortListeners.length; pi++) {
-                                        const pEntry = pendingPortListeners[pi];
-                                        try { activePort.addEventListener(pEntry[0], pEntry[1], pEntry[2]); } catch (_) {}
+                            if (!state.switched && ev && !ev.filename && !ev.lineno) {
+                                nativeSetTimeout(() => {
+                                    if (cspBlocksBlobWorkers && !state.switched) {
+                                        triggerCspFallback(ev);
+                                        return;
                                     }
-                                    if (portStarted) {
-                                        try { activePort.start(); } catch (_) {}
+                                    state.settled = true;
+                                    if (typeof state.onErr === 'function') {
+                                        try { state.onErr.call(state.active, ev); } catch (_) {}
                                     }
-                                }
-                                for (let mi = 0; mi < pendingPosts.length; mi++) {
-                                    try { activePort.postMessage.apply(activePort, pendingPosts[mi]); } catch (_) {}
-                                }
-                                clearPending();
-                            } catch (_) {}
-                            return;
-                        }
-                        settled = true;
-                        if (typeof onErr === 'function') {
-                            return onErr.call(proxy || active, ev);
-                        }
-                    });
-
-                    const makePortGet = function(targetObj, selfEvents) {
-                        return function(_, prop) {
-                            if (prop === 'onmessage') return onMsg;
-                            if (prop === 'onmessageerror') return onMsgErr;
-                            if (prop === 'postMessage') {
-                                return function() {
-                                    if (!settled && pendingPosts.length < 64 && (arguments.length < 2 || !arguments[1])) {
-                                        pendingPosts.push(Array.prototype.slice.call(arguments));
-                                    }
-                                    return activePort.postMessage.apply(activePort, arguments);
-                                };
+                                }, 0);
+                                return;
                             }
-                            if (isShared && targetObj === 'port' && prop === 'start') {
-                                return function() {
-                                    portStarted = true;
-                                    return activePort.start();
-                                };
+                            state.settled = true;
+                            if (typeof state.onErr === 'function') {
+                                return state.onErr.call(state.active, ev);
                             }
-                            if (prop === 'addEventListener') return selfEvents.addEventListener;
-                            if (prop === 'removeEventListener') return selfEvents.removeEventListener;
-                            const receiver = targetObj === 'self' ? active : activePort;
-                            const val = Reflect.get(receiver, prop, receiver);
-                            return typeof val === 'function' ? val.bind(receiver) : val;
-                        };
-                    };
-
-                    const makePortSet = function(targetObj) {
-                        return function(_, prop, value) {
-                            if (prop === 'onmessage') {
-                                onMsg = typeof value === 'function' ? value : null;
-                                if (isShared) portStarted = true;
-                                activePort.onmessage = value;
-                                return true;
-                            }
-                            if (prop === 'onmessageerror') {
-                                onMsgErr = typeof value === 'function' ? value : null;
-                                activePort.onmessageerror = value;
-                                return true;
-                            }
-                            const receiver = targetObj === 'self' ? active : activePort;
-                            return Reflect.set(receiver, prop, value, receiver);
-                        };
-                    };
-
-                    const selfEvents = bindEndpointProps('self');
-                    const portEvents = isShared ? bindEndpointProps('port') : selfEvents;
-                    const portProxy = isShared ? new Proxy(activePort, {
-                        get: makePortGet('port', portEvents),
-                        set: makePortSet('port')
-                    }) : null;
-                    const workerPortGet = makePortGet('self', selfEvents);
-                    const workerPortSet = makePortSet('self');
-
-                    proxy = new Proxy(instance, {
-                        get(_, prop) {
-                            if (isShared && prop === 'port') return portProxy;
-                            if (prop === 'onerror') return onErr;
-                            if (isShared) {
-                                if (prop === 'addEventListener') return selfEvents.addEventListener;
-                                if (prop === 'removeEventListener') return selfEvents.removeEventListener;
-                                const val = Reflect.get(active, prop, active);
-                                return typeof val === 'function' ? val.bind(active) : val;
-                            }
-                            return workerPortGet(_, prop);
-                        },
-                        set(_, prop, value) {
-                            if (prop === 'onerror') {
-                                onErr = typeof value === 'function' ? value : null;
-                                if (switched) active.onerror = value;
-                                return true;
-                            }
-                            if (isShared) {
-                                return Reflect.set(active, prop, value, active);
-                            }
-                            return workerPortSet(_, prop, value);
-                        }
-                    });
-                    return proxy;
+                        });
+                    }
+                    return instance;
                 } catch (err) {
-                    if (createdBlobUrl) {
+                    if (createdBlobUrl && !sharedCacheKey) {
                         internalWorkerBlobUrls.delete(createdBlobUrl);
                         try { nativeRevokeObjectURL(createdBlobUrl); } catch (_) {}
                         if (innerModuleBlobUrl) { try { nativeRevokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
@@ -827,8 +1194,14 @@
                             try { nativeRevokeObjectURL(urlStr); } catch (_) {}
                         }
                     }
-                    cspBlocksBlobWorkers = true;
-                    return constructNative(scriptURL);
+                    const isCspErr = Boolean(
+                        err && (err.name === 'SecurityError' || (typeof DOMException !== 'undefined' && err instanceof DOMException && err.code === 18))
+                    );
+                    if (isCspErr) {
+                        cspBlocksBlobWorkers = true;
+                        return constructNative(scriptURL);
+                    }
+                    throw err;
                 }
             };
             try {
@@ -838,7 +1211,13 @@
                     enumerable: false,
                     configurable: false
                 });
-                Object.setPrototypeOf(Wrapper, OrigClass);
+                nativeDefineProperty(OrigClass.prototype, 'constructor', {
+                    value: Wrapper,
+                    writable: true,
+                    enumerable: false,
+                    configurable: true
+                });
+                Object.setPrototypeOf(Wrapper, nativeGetPrototypeOf(OrigClass));
                 nativeDefineProperty(Wrapper, 'name', { value: className, configurable: true });
                 const origLen = typeof OrigClass.length === 'number' ? OrigClass.length : 1;
                 nativeDefineProperty(Wrapper, 'length', { value: origLen, configurable: true });
@@ -847,28 +1226,33 @@
             return Wrapper;
         }
 
-        try {
-            const WrappedWorker = wrapWorkerConstructor(window.Worker, 'Worker');
-            if (WrappedWorker) window.Worker = WrappedWorker;
-        } catch (_) {}
-
-        try {
-            if (typeof window.SharedWorker !== 'undefined') {
-                const WrappedShared = wrapWorkerConstructor(window.SharedWorker, 'SharedWorker');
-                if (WrappedShared) window.SharedWorker = WrappedShared;
-            }
-        } catch (_) {}
-
-        if (STRICT_FP_MODE && typeof ServiceWorkerContainer !== 'undefined' &&
-            ServiceWorkerContainer.prototype && ServiceWorkerContainer.prototype.register) {
+        function applyWorkerPatch(win) {
+            if (!win || !win.Worker) return;
+            const protoOps = installWorkerFallbackProtos(win);
             try {
-                const origSwRegister = ServiceWorkerContainer.prototype.register;
-                ServiceWorkerContainer.prototype.register = registerNative(function() {
-                    return Promise.reject(
-                        new DOMException('ServiceWorker registration is disabled in Strict privacy mode.', 'SecurityError')
-                    );
-                }, 'register', origSwRegister);
+                const WrappedWorker = wrapWorkerConstructor(win.Worker, 'Worker', protoOps);
+                if (WrappedWorker) win.Worker = WrappedWorker;
             } catch (_) {}
+            try {
+                if (typeof win.SharedWorker !== 'undefined') {
+                    const WrappedShared = wrapWorkerConstructor(win.SharedWorker, 'SharedWorker', protoOps);
+                    if (WrappedShared) win.SharedWorker = WrappedShared;
+                }
+            } catch (_) {}
+            if (STRICT_FP_MODE && win.ServiceWorkerContainer &&
+                win.ServiceWorkerContainer.prototype && win.ServiceWorkerContainer.prototype.register) {
+                try {
+                    const origSwRegister = win.ServiceWorkerContainer.prototype.register;
+                    const WDOMException = win.DOMException || DOMException;
+                    win.ServiceWorkerContainer.prototype.register = registerNative(function() {
+                        return Promise.reject(
+                            new WDOMException('ServiceWorker registration is disabled in Strict privacy mode.', 'SecurityError')
+                        );
+                    }, 'register', origSwRegister);
+                } catch (_) {}
+            }
         }
+
+        applyWorkerPatch(window);
     })();
 })();
