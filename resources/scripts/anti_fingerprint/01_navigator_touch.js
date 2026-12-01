@@ -9,21 +9,26 @@
     const TARGET_NAV_LANG = window.__TAKE_LANG__ || '/*__TAKE_NAV_LANG__*/' || 'en-US';
     const TARGET_NAV_LANGS = Object.freeze(window.__TAKE_LANGS__ || /*__TAKE_NAV_LANGS__*/);
 
-    // Per-domain non-empty subset farbling for navigator.plugins in Strict mode (WebIDL-preserving)
     const farbledPluginArrays = new WeakMap();
-    const realmPluginCaches = new WeakMap();
+    const farbledMimeTypeArrays = new WeakMap();
+    const farbledPlugins = new WeakMap();
+    const farbledMimeTypes = new WeakMap();
+    const realmNavigatorStates = new WeakMap();
     const patchedPluginArrayProtos = new WeakSet();
+    const patchedMimeTypeArrayProtos = new WeakSet();
+    const patchedPluginProtos = new WeakSet();
+    const patchedMimeTypeProtos = new WeakSet();
+    const patchedNavRealms = new WeakSet();
 
-    function patchPluginArrayProto(PluginArrayProto) {
-        if (!PluginArrayProto || patchedPluginArrayProtos.has(PluginArrayProto)) return;
-        patchedPluginArrayProtos.add(PluginArrayProto);
+    function patchNamedListProto(proto, stateMap, includeRefresh) {
+        if (!proto) return;
 
-        const lenDesc = nativeGetOwnPropertyDescriptor(PluginArrayProto, 'length');
+        const lenDesc = nativeGetOwnPropertyDescriptor(proto, 'length');
         if (lenDesc && typeof lenDesc.get === 'function') {
             const origLenGet = lenDesc.get;
-            nativeDefineProperty(PluginArrayProto, 'length', {
+            nativeDefineProperty(proto, 'length', {
                 get: registerNative(function() {
-                    const st = farbledPluginArrays.get(this);
+                    const st = stateMap.get(this);
                     return st ? st.entries.length : origLenGet.call(this);
                 }, 'get length', origLenGet),
                 enumerable: lenDesc.enumerable,
@@ -31,12 +36,12 @@
             });
         }
 
-        const itemDesc = nativeGetOwnPropertyDescriptor(PluginArrayProto, 'item');
+        const itemDesc = nativeGetOwnPropertyDescriptor(proto, 'item');
         if (itemDesc && typeof itemDesc.value === 'function') {
             const origItem = itemDesc.value;
-            nativeDefineProperty(PluginArrayProto, 'item', {
+            nativeDefineProperty(proto, 'item', {
                 value: registerNative(function(index) {
-                    const st = farbledPluginArrays.get(this);
+                    const st = stateMap.get(this);
                     if (!st) return origItem.apply(this, arguments);
                     const idx = index >>> 0;
                     return idx < st.entries.length ? st.entries[idx] : null;
@@ -47,14 +52,16 @@
             });
         }
 
-        const namedDesc = nativeGetOwnPropertyDescriptor(PluginArrayProto, 'namedItem');
+        const namedDesc = nativeGetOwnPropertyDescriptor(proto, 'namedItem');
         if (namedDesc && typeof namedDesc.value === 'function') {
             const origNamed = namedDesc.value;
-            nativeDefineProperty(PluginArrayProto, 'namedItem', {
+            nativeDefineProperty(proto, 'namedItem', {
                 value: registerNative(function(name) {
-                    const st = farbledPluginArrays.get(this);
+                    const st = stateMap.get(this);
                     if (!st) return origNamed.apply(this, arguments);
-                    if (arguments.length === 0) return origNamed.apply(this, arguments);
+                    if (arguments.length === 0) {
+                        throw new TypeError('Not enough arguments');
+                    }
                     const key = String(name);
                     return nativeHasOwn.call(st.byName, key) ? st.byName[key] : null;
                 }, 'namedItem', origNamed),
@@ -64,24 +71,168 @@
             });
         }
 
-        const refreshDesc = nativeGetOwnPropertyDescriptor(PluginArrayProto, 'refresh');
-        if (refreshDesc && typeof refreshDesc.value === 'function') {
-            const origRefresh = refreshDesc.value;
-            nativeDefineProperty(PluginArrayProto, 'refresh', {
-                value: registerNative(function() {
-                    if (farbledPluginArrays.has(this)) return;
-                    return origRefresh.apply(this, arguments);
-                }, 'refresh', origRefresh),
-                writable: refreshDesc.writable,
-                enumerable: refreshDesc.enumerable,
-                configurable: refreshDesc.configurable
-            });
+        if (includeRefresh) {
+            const refreshDesc = nativeGetOwnPropertyDescriptor(proto, 'refresh');
+            if (refreshDesc && typeof refreshDesc.value === 'function') {
+                const origRefresh = refreshDesc.value;
+                nativeDefineProperty(proto, 'refresh', {
+                    value: registerNative(function() {
+                        if (stateMap.has(this)) return;
+                        return origRefresh.apply(this, arguments);
+                    }, 'refresh', origRefresh),
+                    writable: refreshDesc.writable,
+                    enumerable: refreshDesc.enumerable,
+                    configurable: refreshDesc.configurable
+                });
+            }
+        }
+
+        if (typeof Symbol !== 'undefined' && Symbol.iterator && typeof proto[Symbol.iterator] === 'function') {
+            const origIter = proto[Symbol.iterator];
+            proto[Symbol.iterator] = registerNative(function() {
+                const st = stateMap.get(this);
+                if (!st) return origIter.call(this);
+                return st.entries[Symbol.iterator]();
+            }, 'values', origIter);
         }
     }
 
-    function buildSyntheticPdfPlugins(win) {
-        const MimeCtor = win && win.MimeType;
-        const PluginCtor = win && win.Plugin;
+    function patchPluginArrayProto(PluginArrayProto) {
+        if (!PluginArrayProto || patchedPluginArrayProtos.has(PluginArrayProto)) return;
+        patchedPluginArrayProtos.add(PluginArrayProto);
+        patchNamedListProto(PluginArrayProto, farbledPluginArrays, true);
+    }
+
+    function patchMimeTypeArrayProto(MimeTypeArrayProto) {
+        if (!MimeTypeArrayProto || patchedMimeTypeArrayProtos.has(MimeTypeArrayProto)) return;
+        patchedMimeTypeArrayProtos.add(MimeTypeArrayProto);
+        patchNamedListProto(MimeTypeArrayProto, farbledMimeTypeArrays, false);
+    }
+
+    function patchPluginProto(PluginProto) {
+        if (!PluginProto || patchedPluginProtos.has(PluginProto)) return;
+        patchedPluginProtos.add(PluginProto);
+
+        for (const prop of ['name', 'filename', 'description']) {
+            const desc = nativeGetOwnPropertyDescriptor(PluginProto, prop);
+            if (desc && typeof desc.get === 'function') {
+                const origGet = desc.get;
+                nativeDefineProperty(PluginProto, prop, {
+                    get: registerNative(function() {
+                        const st = farbledPlugins.get(this);
+                        return st ? st[prop] : origGet.call(this);
+                    }, 'get ' + prop, origGet),
+                    enumerable: desc.enumerable,
+                    configurable: desc.configurable
+                });
+            }
+        }
+
+        const lenDesc = nativeGetOwnPropertyDescriptor(PluginProto, 'length');
+        if (lenDesc && typeof lenDesc.get === 'function') {
+            const origLenGet = lenDesc.get;
+            nativeDefineProperty(PluginProto, 'length', {
+                get: registerNative(function() {
+                    const st = farbledPlugins.get(this);
+                    return st ? st.entries.length : origLenGet.call(this);
+                }, 'get length', origLenGet),
+                enumerable: lenDesc.enumerable,
+                configurable: lenDesc.configurable
+            });
+        }
+
+        const itemDesc = nativeGetOwnPropertyDescriptor(PluginProto, 'item');
+        if (itemDesc && typeof itemDesc.value === 'function') {
+            const origItem = itemDesc.value;
+            nativeDefineProperty(PluginProto, 'item', {
+                value: registerNative(function(index) {
+                    const st = farbledPlugins.get(this);
+                    if (!st) return origItem.apply(this, arguments);
+                    const idx = index >>> 0;
+                    return idx < st.entries.length ? st.entries[idx] : null;
+                }, 'item', origItem),
+                writable: itemDesc.writable,
+                enumerable: itemDesc.enumerable,
+                configurable: itemDesc.configurable
+            });
+        }
+
+        const namedDesc = nativeGetOwnPropertyDescriptor(PluginProto, 'namedItem');
+        if (namedDesc && typeof namedDesc.value === 'function') {
+            const origNamed = namedDesc.value;
+            nativeDefineProperty(PluginProto, 'namedItem', {
+                value: registerNative(function(name) {
+                    const st = farbledPlugins.get(this);
+                    if (!st) return origNamed.apply(this, arguments);
+                    if (arguments.length === 0) {
+                        throw new TypeError('Not enough arguments');
+                    }
+                    const key = String(name);
+                    return nativeHasOwn.call(st.byName, key) ? st.byName[key] : null;
+                }, 'namedItem', origNamed),
+                writable: namedDesc.writable,
+                enumerable: namedDesc.enumerable,
+                configurable: namedDesc.configurable
+            });
+        }
+
+        if (typeof Symbol !== 'undefined' && Symbol.iterator && typeof PluginProto[Symbol.iterator] === 'function') {
+            const origIter = PluginProto[Symbol.iterator];
+            PluginProto[Symbol.iterator] = registerNative(function() {
+                const st = farbledPlugins.get(this);
+                if (!st) return origIter.call(this);
+                return st.entries[Symbol.iterator]();
+            }, 'values', origIter);
+        }
+    }
+
+    function patchMimeTypeProto(MimeTypeProto) {
+        if (!MimeTypeProto || patchedMimeTypeProtos.has(MimeTypeProto)) return;
+        patchedMimeTypeProtos.add(MimeTypeProto);
+
+        for (const prop of ['type', 'suffixes', 'description', 'enabledPlugin']) {
+            const desc = nativeGetOwnPropertyDescriptor(MimeTypeProto, prop);
+            if (desc && typeof desc.get === 'function') {
+                const origGet = desc.get;
+                nativeDefineProperty(MimeTypeProto, prop, {
+                    get: registerNative(function() {
+                        const st = farbledMimeTypes.get(this);
+                        return st ? st[prop] : origGet.call(this);
+                    }, 'get ' + prop, origGet),
+                    enumerable: desc.enumerable,
+                    configurable: desc.configurable
+                });
+            }
+        }
+    }
+
+    function buildSyntheticMimeType(MimeTypeProto, mimeType, enabledPlugin) {
+        const synthMime = MimeTypeProto ? nativeCreate(MimeTypeProto) : {};
+        const data = {
+            type: mimeType,
+            suffixes: 'pdf',
+            description: 'Portable Document Format',
+            enabledPlugin
+        };
+        if (MimeTypeProto) {
+            farbledMimeTypes.set(synthMime, data);
+        } else {
+            nativeDefineProperties(synthMime, {
+                type: { value: data.type, enumerable: false, configurable: true },
+                suffixes: { value: data.suffixes, enumerable: false, configurable: true },
+                description: { value: data.description, enumerable: false, configurable: true },
+                enabledPlugin: { value: data.enabledPlugin, enumerable: false, configurable: true }
+            });
+        }
+        return synthMime;
+    }
+
+    function buildSyntheticPdfSet(win) {
+        const MimeTypeProto = win && win.MimeType && win.MimeType.prototype;
+        const PluginProto = win && win.Plugin && win.Plugin.prototype;
+        patchMimeTypeProto(MimeTypeProto);
+        patchPluginProto(PluginProto);
+
         const standardNames = [
             'PDF Viewer',
             'Chrome PDF Viewer',
@@ -89,102 +240,112 @@
             'Microsoft Edge PDF Viewer',
             'WebKit built-in PDF'
         ];
-        const entries = [];
+        const pdfMimeNames = ['application/pdf', 'text/pdf'];
+        const plugins = [];
         for (let k = 0; k < standardNames.length; k++) {
             const pName = standardNames[k];
-            const synthMime = (MimeCtor && MimeCtor.prototype)
-                ? nativeCreate(MimeCtor.prototype)
-                : {};
-            const synthPlugin = (PluginCtor && PluginCtor.prototype)
-                ? nativeCreate(PluginCtor.prototype)
-                : {};
-            const synthMimeType = 'application/pdf';
-            nativeDefineProperties(synthMime, {
-                type: { value: synthMimeType, enumerable: false, configurable: true },
-                suffixes: { value: 'pdf', enumerable: false, configurable: true },
-                description: { value: 'Portable Document Format', enumerable: false, configurable: true },
-                enabledPlugin: { value: synthPlugin, enumerable: false, configurable: true }
-            });
-            nativeDefineProperties(synthPlugin, {
-                0: { value: synthMime, enumerable: true, configurable: true },
-                length: { value: 1, enumerable: false, configurable: true },
-                name: { value: pName, enumerable: false, configurable: true },
-                filename: { value: 'internal-pdf-viewer', enumerable: false, configurable: true },
-                description: { value: 'Portable Document Format', enumerable: false, configurable: true },
-                item: {
-                    value: registerNative(function(idx) { return (idx >>> 0) === 0 ? synthMime : null; }, 'item'),
-                    enumerable: false,
+            const synthPlugin = PluginProto ? nativeCreate(PluginProto) : {};
+            const mimes = [];
+            const byType = nativeCreate(null);
+            for (let m = 0; m < pdfMimeNames.length; m++) {
+                const mimeType = pdfMimeNames[m];
+                const synthMime = buildSyntheticMimeType(MimeTypeProto, mimeType, synthPlugin);
+                mimes.push(synthMime);
+                byType[mimeType] = synthMime;
+                nativeDefineProperty(synthPlugin, m, {
+                    value: synthMime,
+                    writable: false,
+                    enumerable: true,
                     configurable: true
-                },
-                namedItem: {
-                    value: registerNative(function(name) { return String(name) === synthMimeType ? synthMime : null; }, 'namedItem'),
-                    enumerable: false,
-                    configurable: true
-                }
-            });
-            nativeDefineProperty(synthPlugin, synthMimeType, {
-                value: synthMime,
-                enumerable: false,
-                configurable: true
-            });
-            if (typeof Symbol !== 'undefined' && Symbol.iterator) {
-                nativeDefineProperty(synthPlugin, Symbol.iterator, {
-                    value: registerNative(function*() { yield synthMime; }, 'values'),
+                });
+                nativeDefineProperty(synthPlugin, mimeType, {
+                    value: synthMime,
+                    writable: false,
                     enumerable: false,
                     configurable: true
                 });
             }
-            entries.push(synthPlugin);
+            if (PluginProto) {
+                farbledPlugins.set(synthPlugin, {
+                    name: pName,
+                    filename: 'internal-pdf-viewer',
+                    description: 'Portable Document Format',
+                    entries: mimes,
+                    byName: byType
+                });
+            } else {
+                nativeDefineProperties(synthPlugin, {
+                    length: { value: mimes.length, enumerable: false, configurable: true },
+                    name: { value: pName, enumerable: false, configurable: true },
+                    filename: { value: 'internal-pdf-viewer', enumerable: false, configurable: true },
+                    description: { value: 'Portable Document Format', enumerable: false, configurable: true },
+                    item: {
+                        value: registerNative(function(idx) {
+                            const n = idx >>> 0;
+                            return n < mimes.length ? mimes[n] : null;
+                        }, 'item'),
+                        enumerable: false,
+                        configurable: true
+                    },
+                    namedItem: {
+                        value: registerNative(function(name) {
+                            if (arguments.length === 0) throw new TypeError('Not enough arguments');
+                            const key = String(name);
+                            return nativeHasOwn.call(byType, key) ? byType[key] : null;
+                        }, 'namedItem'),
+                        enumerable: false,
+                        configurable: true
+                    }
+                });
+                if (typeof Symbol !== 'undefined' && Symbol.iterator) {
+                    nativeDefineProperty(synthPlugin, Symbol.iterator, {
+                        value: registerNative(function() { return mimes[Symbol.iterator](); }, 'values'),
+                        enumerable: false,
+                        configurable: true
+                    });
+                }
+            }
+            plugins.push(synthPlugin);
         }
-        return entries;
+
+        const primaryPlugin = plugins[0];
+        const mimeEntries = pdfMimeNames.map(mimeType =>
+            buildSyntheticMimeType(MimeTypeProto, mimeType, primaryPlugin)
+        );
+        return { plugins, mimeEntries };
     }
 
-    function selectDomainPlugins(origList, win) {
-        const hasNative = origList && typeof origList.length === 'number' && origList.length > 0;
-        if (!STRICT_FP_MODE && hasNative) {
-            return null;
-        }
-        const pool = [];
-        if (hasNative) {
-            for (let i = 0; i < origList.length; i++) {
-                pool.push(origList[i]);
-            }
-        } else {
-            const synth = buildSyntheticPdfPlugins(win);
-            for (let i = 0; i < synth.length; i++) {
-                pool.push(synth[i]);
-            }
-        }
-        if (!STRICT_FP_MODE || pool.length <= 1) {
-            return pool;
-        }
-        // Pick a deterministic non-empty subset (up to 16-bit mask) per first-party domain
-        const limit = nativeMin(pool.length, 16);
-        const seed = (getDomainSeed() ^ 0x504C5547) >>> 0;
-        const mask = (seed % ((1 << limit) - 1)) + 1;
-        const selected = [];
-        for (let i = 0; i < pool.length; i++) {
-            if ((mask & (1 << (i % limit))) !== 0) {
-                selected.push(pool[i]);
-            }
-        }
-        return selected.length > 0 ? selected : [pool[0]];
-    }
-
-    function buildPluginArrayObject(entries, PluginArrayProto) {
-        const farbled = PluginArrayProto ? nativeCreate(PluginArrayProto) : {};
+    function buildNamedListObject(entries, proto, stateMap, nameKey, includeRefresh) {
+        const listObj = proto ? nativeCreate(proto) : {};
         const byName = nativeCreate(null);
         for (let i = 0; i < entries.length; i++) {
-            const p = entries[i];
-            nativeDefineProperty(farbled, i, { value: p, writable: false, enumerable: true, configurable: true });
-            if (p && p.name && !nativeHasOwn.call(farbled, p.name) &&
-                p.name !== 'length' && p.name !== 'item' && p.name !== 'namedItem' && p.name !== 'refresh') {
-                nativeDefineProperty(farbled, p.name, { value: p, writable: false, enumerable: false, configurable: true });
-                byName[p.name] = p;
+            const entry = entries[i];
+            nativeDefineProperty(listObj, i, {
+                value: entry,
+                writable: false,
+                enumerable: true,
+                configurable: true
+            });
+            const key = entry && entry[nameKey];
+            if (
+                key &&
+                !nativeHasOwn.call(listObj, key) &&
+                key !== 'length' &&
+                key !== 'item' &&
+                key !== 'namedItem' &&
+                (!includeRefresh || key !== 'refresh')
+            ) {
+                nativeDefineProperty(listObj, key, {
+                    value: entry,
+                    writable: false,
+                    enumerable: false,
+                    configurable: true
+                });
+                byName[key] = entry;
             }
         }
-        if (!PluginArrayProto) {
-            nativeDefineProperties(farbled, {
+        if (!proto) {
+            const props = {
                 length: { value: entries.length, enumerable: false, configurable: true },
                 item: {
                     value: registerNative(function(idx) {
@@ -196,32 +357,60 @@
                 },
                 namedItem: {
                     value: registerNative(function(name) {
+                        if (arguments.length === 0) throw new TypeError('Not enough arguments');
                         const key = String(name);
                         return nativeHasOwn.call(byName, key) ? byName[key] : null;
                     }, 'namedItem'),
                     enumerable: false,
                     configurable: true
-                },
-                refresh: {
+                }
+            };
+            if (includeRefresh) {
+                props.refresh = {
                     value: registerNative(function() {}, 'refresh'),
                     enumerable: false,
                     configurable: true
-                }
-            });
+                };
+            }
+            nativeDefineProperties(listObj, props);
             if (typeof Symbol !== 'undefined' && Symbol.iterator) {
-                nativeDefineProperty(farbled, Symbol.iterator, {
-                    value: registerNative(function*() {
-                        for (let i = 0; i < entries.length; i++) {
-                            yield entries[i];
-                        }
-                    }, 'values'),
+                nativeDefineProperty(listObj, Symbol.iterator, {
+                    value: registerNative(function() { return entries[Symbol.iterator](); }, 'values'),
                     enumerable: false,
                     configurable: true
                 });
             }
         }
-        farbledPluginArrays.set(farbled, { entries, byName });
-        return farbled;
+        stateMap.set(listObj, { entries, byName });
+        return listObj;
+    }
+
+    function ensureRealmPdfLists(state, origPlugins, origMimes) {
+        if (state.pluginsCache && state.mimeTypesCache) {
+            return;
+        }
+        const hasNative = origPlugins && typeof origPlugins.length === 'number' && origPlugins.length > 0 &&
+            origMimes && typeof origMimes.length === 'number' && origMimes.length > 0;
+        if (!STRICT_FP_MODE && hasNative) {
+            state.pluginsCache = origPlugins;
+            state.mimeTypesCache = origMimes;
+            return;
+        }
+        const { plugins, mimeEntries } = buildSyntheticPdfSet(state.win);
+        state.pluginsCache = buildNamedListObject(
+            plugins,
+            state.PluginArrayProto,
+            farbledPluginArrays,
+            'name',
+            true
+        );
+        state.mimeTypesCache = buildNamedListObject(
+            mimeEntries,
+            state.MimeTypeArrayProto,
+            farbledMimeTypeArrays,
+            'type',
+            false
+        );
     }
 
     function installPluginsSpoof(win) {
@@ -230,47 +419,90 @@
             const navProto = NavCtor && NavCtor.prototype;
             const navInst = win && win.navigator;
             const cacheKey = navProto || navInst;
-            if (!cacheKey || realmPluginCaches.has(cacheKey)) return;
+            if (!cacheKey) return;
+
+            const PluginArrayProto = win && win.PluginArray && win.PluginArray.prototype;
+            const MimeTypeArrayProto = win && win.MimeTypeArray && win.MimeTypeArray.prototype;
+            patchPluginArrayProto(PluginArrayProto);
+            patchMimeTypeArrayProto(MimeTypeArrayProto);
+
+            if (navInst && !realmNavigatorStates.has(navInst)) {
+                realmNavigatorStates.set(navInst, {
+                    win,
+                    PluginArrayProto,
+                    MimeTypeArrayProto,
+                    pluginsCache: null,
+                    mimeTypesCache: null
+                });
+            }
+
+            if (patchedNavRealms.has(cacheKey)) return;
+            patchedNavRealms.add(cacheKey);
 
             const origPluginsDesc = (navProto && nativeGetOwnPropertyDescriptor(navProto, 'plugins')) ||
                 (navInst ? nativeGetOwnPropertyDescriptor(navInst, 'plugins') : null);
-            if (!origPluginsDesc || typeof origPluginsDesc.get !== 'function') return;
+            const origMimesDesc = (navProto && nativeGetOwnPropertyDescriptor(navProto, 'mimeTypes')) ||
+                (navInst ? nativeGetOwnPropertyDescriptor(navInst, 'mimeTypes') : null);
+            const origPdfDesc = (navProto && nativeGetOwnPropertyDescriptor(navProto, 'pdfViewerEnabled')) ||
+                (navInst ? nativeGetOwnPropertyDescriptor(navInst, 'pdfViewerEnabled') : null);
 
-            const PluginArrayProto = win && win.PluginArray && win.PluginArray.prototype;
-            patchPluginArrayProto(PluginArrayProto);
-
-            const pluginArrayCache = new Map();
-            realmPluginCaches.set(cacheKey, pluginArrayCache);
-
-            const origGetPlugins = origPluginsDesc.get;
-            const pluginsGetter = registerNative(function() {
-                if (navInst && this !== navInst && NavCtor && !(this instanceof NavCtor)) {
-                    return origGetPlugins.call(this);
+            const defineNavGetter = (prop, origDesc, getterFn) => {
+                if (navProto && origDesc) {
+                    nativeDefineProperty(navProto, prop, {
+                        get: getterFn,
+                        enumerable: origDesc.enumerable !== false,
+                        configurable: true
+                    });
                 }
-                const hostname = getEffectiveHostname();
-                if (pluginArrayCache.has(hostname)) {
-                    return pluginArrayCache.get(hostname);
+                if (navInst && nativeHasOwn.call(navInst, prop)) {
+                    nativeDefineProperty(navInst, prop, {
+                        get: getterFn,
+                        enumerable: true,
+                        configurable: true
+                    });
                 }
-                const origList = origGetPlugins.call(this);
-                const selected = selectDomainPlugins(origList, win);
-                const result = selected === null ? origList : buildPluginArrayObject(selected, PluginArrayProto);
-                pluginArrayCache.set(hostname, result);
-                return result;
-            }, 'get plugins', origGetPlugins);
+            };
 
-            if (navProto) {
-                nativeDefineProperty(navProto, 'plugins', {
-                    get: pluginsGetter,
-                    enumerable: true,
-                    configurable: true
-                });
+            if (origPluginsDesc && typeof origPluginsDesc.get === 'function') {
+                const origGetPlugins = origPluginsDesc.get;
+                const origGetMimes = origMimesDesc && typeof origMimesDesc.get === 'function' ? origMimesDesc.get : null;
+                const pluginsGetter = registerNative(function() {
+                    const st = realmNavigatorStates.get(this);
+                    if (!st) return origGetPlugins.call(this);
+                    if (!st.pluginsCache) {
+                        const rawPlugins = origGetPlugins.call(this);
+                        const rawMimes = origGetMimes ? origGetMimes.call(this) : null;
+                        ensureRealmPdfLists(st, rawPlugins, rawMimes);
+                    }
+                    return st.pluginsCache;
+                }, 'get plugins', origGetPlugins);
+                defineNavGetter('plugins', origPluginsDesc, pluginsGetter);
             }
-            if (navInst && nativeHasOwn.call(navInst, 'plugins')) {
-                nativeDefineProperty(navInst, 'plugins', {
-                    get: pluginsGetter,
-                    enumerable: true,
-                    configurable: true
-                });
+
+            if (origMimesDesc && typeof origMimesDesc.get === 'function') {
+                const origGetMimes = origMimesDesc.get;
+                const origGetPlugins = origPluginsDesc && typeof origPluginsDesc.get === 'function' ? origPluginsDesc.get : null;
+                const mimeTypesGetter = registerNative(function() {
+                    const st = realmNavigatorStates.get(this);
+                    if (!st) return origGetMimes.call(this);
+                    if (!st.mimeTypesCache) {
+                        const rawPlugins = origGetPlugins ? origGetPlugins.call(this) : null;
+                        const rawMimes = origGetMimes.call(this);
+                        ensureRealmPdfLists(st, rawPlugins, rawMimes);
+                    }
+                    return st.mimeTypesCache;
+                }, 'get mimeTypes', origGetMimes);
+                defineNavGetter('mimeTypes', origMimesDesc, mimeTypesGetter);
+            }
+
+            if (origPdfDesc && typeof origPdfDesc.get === 'function') {
+                const origGetPdf = origPdfDesc.get;
+                const pdfGetter = registerNative(function() {
+                    const st = realmNavigatorStates.get(this);
+                    if (!st) return origGetPdf.call(this);
+                    return true;
+                }, 'get pdfViewerEnabled', origGetPdf);
+                defineNavGetter('pdfViewerEnabled', origPdfDesc, pdfGetter);
             }
         } catch (_) {}
     }

@@ -384,8 +384,13 @@ mod tests {
         assert!(!ANTI_FINGERPRINT_SCRIPT.contains("'deviceMemory', 8"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("installPluginsSpoof"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("patchPluginArrayProto"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("selectDomainPlugins"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("nativeDefineProperty(navProto, 'plugins'"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("patchMimeTypeArrayProto"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("patchPluginProto"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("patchMimeTypeProto"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("ensureRealmPdfLists"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("defineNavGetter('plugins'"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("defineNavGetter('mimeTypes'"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("defineNavGetter('pdfViewerEnabled'"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("WebKit built-in PDF"));
         assert!(!ANTI_FINGERPRINT_SCRIPT.contains("WebKit PDF Helper "));
     }
