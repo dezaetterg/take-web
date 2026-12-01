@@ -138,10 +138,6 @@ unsafe fn apply_process_fontconfig(cfg: &ExtensionConfig) {
         return;
     }
 
-    // Confine FONTCONFIG_FILE strictly to the WebKitWebProcess so the GTK4 UI
-    // process keeps full access to ~/.local/share/fonts.
-    ffi::setenv(c"FONTCONFIG_FILE".as_ptr(), c_path.as_ptr(), 1);
-
     let mut handle = ffi::dlopen(
         c"libfontconfig.so.1".as_ptr(),
         ffi::RTLD_LAZY | ffi::RTLD_NOLOAD,
@@ -341,7 +337,7 @@ unsafe extern "C" fn on_send_request(
                 &guard.config.private_adblock_disabled_domains,
                 is_priv,
             );
-        let is_non_top_doc = sec_fetch_dest.as_deref() != Some("document");
+        let is_non_top_doc = is_non_top_document_request(sec_fetch_dest.as_deref(), is_doc_nav);
         let (fp_exc, referer_fp_exc) = evaluate_fp_header_exceptions(
             &guard.config,
             is_priv,
@@ -740,6 +736,13 @@ pub unsafe extern "C" fn webkit_web_process_extension_initialize_with_user_data(
     );
 }
 
+fn is_non_top_document_request(sec_fetch_dest: Option<&str>, is_doc_nav: bool) -> bool {
+    match sec_fetch_dest.filter(|s| !s.is_empty()) {
+        Some(dest) => !dest.eq_ignore_ascii_case("document"),
+        None => !is_doc_nav,
+    }
+}
+
 /// Evaluates per-site header protection exceptions using the top-level/page source context
 /// so third-party subresource requests to an excepted domain from an untrusted site cannot
 /// strip `Sec-GPC`, `Accept-Encoding`, Client Hints removal, or `Referer` hardening.
@@ -918,5 +921,38 @@ mod tests {
             ),
             RefererAction::Replace("https://origin.example/".to_string())
         );
+    }
+
+    #[test]
+    fn plain_http_top_document_vs_subresource_scoping() {
+        assert!(!is_non_top_document_request(None, true));
+        assert!(is_non_top_document_request(Some(""), false));
+        assert!(!is_non_top_document_request(Some("document"), false));
+        assert!(is_non_top_document_request(Some("iframe"), true));
+
+        let cfg = cfg_with_exception("trusted.example");
+        let is_non_top = is_non_top_document_request(None, true);
+        let (fp_exc, ref_exc) = evaluate_fp_header_exceptions(
+            &cfg,
+            false,
+            is_non_top,
+            "http://trusted.example/page",
+            "",
+            None,
+        );
+        assert!(fp_exc);
+        assert!(ref_exc);
+
+        let is_subresource_non_top = is_non_top_document_request(None, false);
+        let (sub_fp_exc, sub_ref_exc) = evaluate_fp_header_exceptions(
+            &cfg,
+            false,
+            is_subresource_non_top,
+            "http://untrusted.example/article",
+            "http://untrusted.example/article",
+            Some("http://trusted.example/"),
+        );
+        assert!(!sub_fp_exc);
+        assert!(!sub_ref_exc);
     }
 }

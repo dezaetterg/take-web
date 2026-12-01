@@ -630,18 +630,24 @@ pub fn resolve_bergamot_file(uri: &str) -> Option<(std::path::PathBuf, &'static 
     }
 }
 
+fn is_translator_url(raw: &str) -> bool {
+    url::Url::parse(raw).is_ok_and(|u| {
+        u.scheme() == SCHEME && u.host_str().is_some_and(|h| h.eq_ignore_ascii_case("translator"))
+    })
+}
+
 fn is_bergamot_request_authorized(
     view_uri: Option<&str>,
     origin: Option<&str>,
     referer: Option<&str>,
 ) -> bool {
     if let Some(uri) = view_uri {
-        return uri.starts_with("take://translator");
+        return is_translator_url(uri);
     }
-    let has_translator_origin = origin.is_some_and(|o| o.starts_with("take://translator"));
-    let has_translator_referer = referer.is_some_and(|r| r.starts_with("take://translator"));
-    let bad_origin = origin.is_some_and(|o| !o.starts_with("take://translator"));
-    let bad_referer = referer.is_some_and(|r| !r.starts_with("take://translator"));
+    let has_translator_origin = origin.is_some_and(is_translator_url);
+    let has_translator_referer = referer.is_some_and(is_translator_url);
+    let bad_origin = origin.is_some_and(|o| !is_translator_url(o));
+    let bad_referer = referer.is_some_and(|r| !is_translator_url(r));
     !bad_origin && !bad_referer && (has_translator_origin || has_translator_referer)
 }
 
@@ -898,6 +904,35 @@ mod tests {
             None,
             None,
             Some("take://translator/index.html")
+        ));
+    }
+
+    #[test]
+    fn bergamot_auth_enforces_exact_translator_host() {
+        assert!(is_bergamot_request_authorized(
+            Some("take://translator/"),
+            None,
+            None
+        ));
+        assert!(is_bergamot_request_authorized(
+            Some("take://translator/index.html"),
+            None,
+            None
+        ));
+        assert!(!is_bergamot_request_authorized(
+            Some("take://translator-evil/"),
+            None,
+            None
+        ));
+        assert!(!is_bergamot_request_authorized(
+            Some("take://translator.attacker.com/"),
+            None,
+            None
+        ));
+        assert!(!is_bergamot_request_authorized(
+            Some("https://translator/"),
+            None,
+            None
         ));
     }
 }
