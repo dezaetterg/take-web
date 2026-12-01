@@ -156,11 +156,13 @@
         // Capture native CSS setters BEFORE wrapping CSSStyleDeclaration so layout measurement
         // hooks can swap inline fonts cleanly without recursion or leaving dirty DOM state.
         let nativeSetProperty = null;
+        let nativeRemoveProperty = null;
         let nativeSetFontFamily = null;
         let nativeSetFont = null;
         if (typeof CSSStyleDeclaration !== 'undefined' && CSSStyleDeclaration.prototype) {
             const styleProto = CSSStyleDeclaration.prototype;
             nativeSetProperty = styleProto.setProperty || null;
+            nativeRemoveProperty = styleProto.removeProperty || null;
             const ffDesc = Object.getOwnPropertyDescriptor(styleProto, 'fontFamily');
             nativeSetFontFamily = (ffDesc && ffDesc.set)
                 ? ffDesc.set
@@ -187,6 +189,12 @@
                         : nativeSetProperty.apply(this, arguments);
                 };
                 styleProto.setProperty = registerNative(hookedSetProperty, 'setProperty', nativeSetProperty);
+            }
+            if (nativeRemoveProperty) {
+                styleProto.removeProperty = registerNative(function() {
+                    bumpComputedFontEpoch();
+                    return nativeRemoveProperty.apply(this, arguments);
+                }, 'removeProperty', nativeRemoveProperty);
             }
 
             const hookStyleFontProp = (propName, desc) => {
@@ -251,6 +259,46 @@
 
         const installFontInvalidationHooks = (w) => {
             if (!w) return;
+            try {
+                if (w.StyleSheet && w.StyleSheet.prototype && !invalidationPatchedProtos.has(w.StyleSheet.prototype)) {
+                    const ssProto = w.StyleSheet.prototype;
+                    invalidationPatchedProtos.add(ssProto);
+                    const disabledDesc = nativeGetOwnPropertyDescriptor(ssProto, 'disabled');
+                    if (disabledDesc && disabledDesc.set && disabledDesc.configurable) {
+                        const origDisabledSet = disabledDesc.set;
+                        nativeDefineProperty(ssProto, 'disabled', {
+                            get: disabledDesc.get,
+                            set: registerNative(function(v) {
+                                bumpComputedFontEpoch();
+                                return origDisabledSet.call(this, v);
+                            }, 'set disabled', origDisabledSet),
+                            enumerable: disabledDesc.enumerable,
+                            configurable: true,
+                        });
+                    }
+                }
+            } catch (_) {}
+
+            try {
+                if (w.Document && w.Document.prototype && !invalidationPatchedProtos.has(w.Document.prototype)) {
+                    const docProto = w.Document.prototype;
+                    invalidationPatchedProtos.add(docProto);
+                    const adoptedDesc = nativeGetOwnPropertyDescriptor(docProto, 'adoptedStyleSheets');
+                    if (adoptedDesc && adoptedDesc.set && adoptedDesc.configurable) {
+                        const origAdoptedSet = adoptedDesc.set;
+                        nativeDefineProperty(docProto, 'adoptedStyleSheets', {
+                            get: adoptedDesc.get,
+                            set: registerNative(function(v) {
+                                bumpComputedFontEpoch();
+                                return origAdoptedSet.call(this, v);
+                            }, 'set adoptedStyleSheets', origAdoptedSet),
+                            enumerable: adoptedDesc.enumerable,
+                            configurable: true,
+                        });
+                    }
+                }
+            } catch (_) {}
+
             try {
                 if (w.CSSStyleSheet && w.CSSStyleSheet.prototype && !invalidationPatchedProtos.has(w.CSSStyleSheet.prototype)) {
                     const sheetProto = w.CSSStyleSheet.prototype;
@@ -321,7 +369,7 @@
                                 : origSetAttr.apply(this, arguments);
                         }, 'setAttribute', origSetAttr);
                     }
-                    for (const attrMethod of ['removeAttribute', 'setAttributeNS', 'removeAttributeNS', 'toggleAttribute', 'setAttributeNode', 'setAttributeNodeNS', 'removeAttributeNode']) {
+                    for (const attrMethod of ['removeAttribute', 'setAttributeNS', 'removeAttributeNS', 'toggleAttribute', 'setAttributeNode', 'setAttributeNodeNS', 'removeAttributeNode', 'append', 'prepend', 'after', 'before', 'replaceWith', 'replaceChildren', 'insertAdjacentHTML', 'insertAdjacentElement', 'insertAdjacentText']) {
                         if (typeof elProto[attrMethod] === 'function') {
                             const origMethod = elProto[attrMethod];
                             elProto[attrMethod] = registerNative(function() {
@@ -579,7 +627,6 @@
         const nativeStyleProto = typeof CSSStyleDeclaration !== 'undefined' ? CSSStyleDeclaration.prototype : null;
         const nativeGetPropertyValue = nativeStyleProto && nativeStyleProto.getPropertyValue;
         const nativeGetPropertyPriority = nativeStyleProto && nativeStyleProto.getPropertyPriority;
-        const nativeRemoveProperty = nativeStyleProto && nativeStyleProto.removeProperty;
 
         const origMeasureText = typeof CanvasRenderingContext2D !== 'undefined' &&
             CanvasRenderingContext2D.prototype &&

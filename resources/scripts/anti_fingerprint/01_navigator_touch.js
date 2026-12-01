@@ -43,6 +43,9 @@
                 value: registerNative(function(index) {
                     const st = stateMap.get(this);
                     if (!st) return origItem.apply(this, arguments);
+                    if (arguments.length === 0) {
+                        throw new TypeError('Not enough arguments');
+                    }
                     const idx = index >>> 0;
                     return idx < st.entries.length ? st.entries[idx] : null;
                 }, 'item', origItem),
@@ -148,6 +151,9 @@
                 value: registerNative(function(index) {
                     const st = farbledPlugins.get(this);
                     if (!st) return origItem.apply(this, arguments);
+                    if (arguments.length === 0) {
+                        throw new TypeError('Not enough arguments');
+                    }
                     const idx = index >>> 0;
                     return idx < st.entries.length ? st.entries[idx] : null;
                 }, 'item', origItem),
@@ -281,6 +287,7 @@
                     description: { value: 'Portable Document Format', enumerable: false, configurable: true },
                     item: {
                         value: registerNative(function(idx) {
+                            if (arguments.length === 0) throw new TypeError('Not enough arguments');
                             const n = idx >>> 0;
                             return n < mimes.length ? mimes[n] : null;
                         }, 'item'),
@@ -349,6 +356,7 @@
                 length: { value: entries.length, enumerable: false, configurable: true },
                 item: {
                     value: registerNative(function(idx) {
+                        if (arguments.length === 0) throw new TypeError('Not enough arguments');
                         const n = idx >>> 0;
                         return n < entries.length ? entries[n] : null;
                     }, 'item'),

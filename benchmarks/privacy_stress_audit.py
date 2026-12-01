@@ -656,7 +656,10 @@ async function runAllStressTests() {
         for (const fn of [
             () => navigator.plugins.namedItem(),
             () => navigator.mimeTypes.namedItem(),
-            () => navigator.plugins[0].namedItem()
+            () => navigator.plugins[0].namedItem(),
+            () => navigator.plugins.item(),
+            () => navigator.mimeTypes.item(),
+            () => navigator.plugins[0].item()
         ]) {
             let threwType = false;
             try { fn(); } catch (err) { threwType = err instanceof TypeError; }
@@ -709,6 +712,8 @@ async function runAllStressTests() {
             glCanvas.height = 4;
             const gl = glCanvas.getContext('webgl2') || glCanvas.getContext('webgl');
             let xrNoisy = false;
+            let dvNoisy = false;
+            let pboNoisy = false;
             if (gl) {
                 gl.clearColor(0.2, 0.4, 0.6, 1.0);
                 gl.clear(gl.COLOR_BUFFER_BIT);
@@ -719,6 +724,31 @@ async function runAllStressTests() {
                         xrNoisy = true;
                         break;
                     }
+                }
+                const dv = new DataView(new ArrayBuffer(4 * 4 * 4));
+                gl.readPixels(0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, dv);
+                for (let i = 0; i < 64; i += 4) {
+                    if (dv.getUint8(i) !== 51 || dv.getUint8(i + 1) !== 102 || dv.getUint8(i + 2) !== 153 || dv.getUint8(i + 3) !== 255) {
+                        dvNoisy = true;
+                        break;
+                    }
+                }
+                if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
+                    const pbo = gl.createBuffer();
+                    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+                    gl.bufferData(gl.PIXEL_PACK_BUFFER, 64, gl.STREAM_READ);
+                    gl.readPixels(0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+                    const pboDst = new Uint8Array(64);
+                    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pboDst);
+                    for (let i = 0; i < 64; i += 4) {
+                        if (pboDst[i] !== 51 || pboDst[i + 1] !== 102 || pboDst[i + 2] !== 153 || pboDst[i + 3] !== 255) {
+                            pboNoisy = true;
+                            break;
+                        }
+                    }
+                    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+                } else {
+                    pboNoisy = true;
                 }
             }
             const c2 = document.createElement('canvas');
@@ -752,9 +782,11 @@ async function runAllStressTests() {
             });
             results.webgl_cross_realm_and_webp_2x2 = {
                 cross_realm_readpixels_noisy: xrNoisy,
+                dataview_readpixels_noisy: dvNoisy,
+                pbo_getbuffersubdata_noisy: pboNoisy,
                 webp_2x2_ok: typeof webpUrl === 'string' && webpUrl.startsWith('data:image/webp'),
                 canvas_2x2_png_noisy: pngDiffers,
-                vulnerable: !xrNoisy || !(typeof webpUrl === 'string' && webpUrl.startsWith('data:image/webp')) || !pngDiffers
+                vulnerable: !xrNoisy || !dvNoisy || !pboNoisy || !(typeof webpUrl === 'string' && webpUrl.startsWith('data:image/webp')) || !pngDiffers
             };
         } finally {
             wIfr.remove();
@@ -798,21 +830,33 @@ async function runAllStressTests() {
             try {
                 const warmW = probeEl.offsetWidth;
                 const baseW = baselineEl.offsetWidth;
-                probeEl.style.fontFamily = '';
                 probeEl.dataset.fpProbe = '1';
-                const afterDatasetW = probeEl.offsetWidth;
+                probeEl.style.removeProperty('font-family');
+                const afterRemovePropW = probeEl.offsetWidth;
                 delete probeEl.dataset.fpProbe;
                 ancEl.className = 'anc-probe';
                 const afterAncestorClassW = probeEl.offsetWidth;
+                styleEl.sheet.disabled = true;
+                const afterSheetDisabledW = probeEl.offsetWidth;
+                styleEl.sheet.disabled = false;
+                const afterSheetReenabledW = probeEl.offsetWidth;
                 styleEl.textContent = '.anc-probe .fp-child { font-family: "Liberation Mono", "DejaVu Sans Mono"; }';
                 const afterStyleW = probeEl.offsetWidth;
                 results.strict_font_shield_dom_invalidation = {
                     warm_width: warmW,
                     baseline_width: baseW,
-                    after_dataset_width: afterDatasetW,
+                    after_remove_property_width: afterRemovePropW,
                     after_ancestor_class_width: afterAncestorClassW,
+                    after_sheet_disabled_width: afterSheetDisabledW,
+                    after_sheet_reenabled_width: afterSheetReenabledW,
                     after_style_mutation_width: afterStyleW,
-                    vulnerable: afterDatasetW !== baseW || afterAncestorClassW !== baseW || afterStyleW !== baseW
+                    vulnerable: (
+                        afterRemovePropW !== baseW ||
+                        afterAncestorClassW !== baseW ||
+                        afterSheetDisabledW !== baseW ||
+                        afterSheetReenabledW !== baseW ||
+                        afterStyleW !== baseW
+                    )
                 };
             } finally {
                 ancEl.remove();
