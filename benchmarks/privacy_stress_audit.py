@@ -616,6 +616,216 @@ async function runAllStressTests() {
         results.rect_throughput = { error: String(e) };
     }
 
+    // -------------------------------------------------------------
+    // 13. Wave 3 Anti-FP Regression Checks
+    // -------------------------------------------------------------
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+            const actx = new AudioCtx();
+            const an = actx.createAnalyser();
+            const tdBuf = new Uint8Array(64).fill(128);
+            an.getByteTimeDomainData(tdBuf);
+            let nonMid = 0;
+            for (let i = 0; i < tdBuf.length; i++) {
+                if (tdBuf[i] !== 128) nonMid++;
+            }
+            const tdNative = Function.prototype.toString.call(AnalyserNode.prototype.getByteTimeDomainData).includes('[native code]');
+            try { actx.close(); } catch (_) {}
+            results.audio_byte_time_domain = {
+                non_midpoint_samples: nonMid,
+                toString_native: tdNative,
+                vulnerable: nonMid === 0 || !tdNative
+            };
+        }
+    } catch (e) {
+        results.audio_byte_time_domain = { error: String(e) };
+    }
+
+    try {
+        const pLen = navigator.plugins.length;
+        const mLen = navigator.mimeTypes.length;
+        const pdfFlag = navigator.pdfViewerEnabled;
+        const pdfMime = navigator.mimeTypes['application/pdf'];
+        const linkMatch = Boolean(pdfMime && pdfMime.enabledPlugin && pdfMime.enabledPlugin.name === navigator.plugins[0].name);
+        const getterName = typeof Plugin !== 'undefined' && Plugin.prototype
+            ? Object.getOwnPropertyDescriptor(Plugin.prototype, 'name').get.call(navigator.plugins[0])
+            : navigator.plugins[0].name;
+        const mimeOwnKeysLen = navigator.mimeTypes[0] ? Object.getOwnPropertyNames(navigator.mimeTypes[0]).length : -1;
+        let throwsOnZeroArgNamedItem = true;
+        for (const fn of [
+            () => navigator.plugins.namedItem(),
+            () => navigator.mimeTypes.namedItem(),
+            () => navigator.plugins[0].namedItem()
+        ]) {
+            let threwType = false;
+            try { fn(); } catch (err) { threwType = err instanceof TypeError; }
+            if (!threwType) throwsOnZeroArgNamedItem = false;
+        }
+        let crossRealmPluginsLen = -1;
+        let crossRealmMimeLen = -1;
+        const pIfr = document.createElement('iframe');
+        document.body.appendChild(pIfr);
+        try {
+            const xrPlug = Object.getOwnPropertyDescriptor(Navigator.prototype, 'plugins').get.call(pIfr.contentWindow.navigator);
+            const xrMime = Object.getOwnPropertyDescriptor(Navigator.prototype, 'mimeTypes').get.call(pIfr.contentWindow.navigator);
+            crossRealmPluginsLen = xrPlug ? xrPlug.length : -1;
+            crossRealmMimeLen = xrMime ? xrMime.length : -1;
+        } finally {
+            pIfr.remove();
+        }
+        results.plugins_mime_coherence = {
+            plugins_len: pLen,
+            mime_types_len: mLen,
+            pdf_viewer_enabled: pdfFlag,
+            enabled_plugin_matches: linkMatch,
+            proto_getter_name: getterName,
+            mime_own_keys_len: mimeOwnKeysLen,
+            zero_arg_named_item_throws: throwsOnZeroArgNamedItem,
+            cross_realm_plugins_len: crossRealmPluginsLen,
+            cross_realm_mime_len: crossRealmMimeLen,
+            vulnerable: (
+                pLen !== 5 ||
+                mLen !== 2 ||
+                pdfFlag !== true ||
+                !linkMatch ||
+                getterName !== 'PDF Viewer' ||
+                mimeOwnKeysLen !== 0 ||
+                !throwsOnZeroArgNamedItem ||
+                crossRealmPluginsLen !== 5 ||
+                crossRealmMimeLen !== 2
+            )
+        };
+    } catch (e) {
+        results.plugins_mime_coherence = { error: String(e) };
+    }
+
+    try {
+        const wIfr = document.createElement('iframe');
+        document.body.appendChild(wIfr);
+        try {
+            const glCanvas = document.createElement('canvas');
+            glCanvas.width = 4;
+            glCanvas.height = 4;
+            const gl = glCanvas.getContext('webgl2') || glCanvas.getContext('webgl');
+            let xrNoisy = false;
+            if (gl) {
+                gl.clearColor(0.2, 0.4, 0.6, 1.0);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+                const xrBuf = new wIfr.contentWindow.Uint8Array(4 * 4 * 4);
+                gl.readPixels(0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, xrBuf);
+                for (let i = 0; i < xrBuf.length; i += 4) {
+                    if (xrBuf[i] !== 51 || xrBuf[i + 1] !== 102 || xrBuf[i + 2] !== 153 || xrBuf[i + 3] !== 255) {
+                        xrNoisy = true;
+                        break;
+                    }
+                }
+            }
+            const c2 = document.createElement('canvas');
+            c2.width = 2;
+            c2.height = 2;
+            const c2ctx = c2.getContext('2d');
+            c2ctx.fillStyle = 'rgba(50, 100, 150, 1)';
+            c2ctx.fillRect(0, 0, 2, 2);
+            const webpUrl = c2.toDataURL('image/webp');
+            const pngUrl = c2.toDataURL('image/png');
+            const pngDiffers = await new Promise((resolve) => {
+                const img = new Image();
+                img.onload = () => {
+                    const tmp = document.createElement('canvas');
+                    tmp.width = 2;
+                    tmp.height = 2;
+                    const tctx = tmp.getContext('2d');
+                    tctx.drawImage(img, 0, 0);
+                    const d = tctx.getImageData(0, 0, 2, 2).data;
+                    let diff = false;
+                    for (let i = 0; i < d.length; i += 4) {
+                        if (d[i] !== 50 || d[i + 1] !== 100 || d[i + 2] !== 150 || d[i + 3] !== 255) {
+                            diff = true;
+                            break;
+                        }
+                    }
+                    resolve(diff);
+                };
+                img.onerror = () => resolve(false);
+                img.src = pngUrl;
+            });
+            results.webgl_cross_realm_and_webp_2x2 = {
+                cross_realm_readpixels_noisy: xrNoisy,
+                webp_2x2_ok: typeof webpUrl === 'string' && webpUrl.startsWith('data:image/webp'),
+                canvas_2x2_png_noisy: pngDiffers,
+                vulnerable: !xrNoisy || !(typeof webpUrl === 'string' && webpUrl.startsWith('data:image/webp')) || !pngDiffers
+            };
+        } finally {
+            wIfr.remove();
+        }
+    } catch (e) {
+        results.webgl_cross_realm_and_webp_2x2 = { error: String(e) };
+    }
+
+    try {
+        if (navigator.mediaDevices && typeof navigator.mediaDevices.enumerateDevices === 'function') {
+            const devs = await navigator.mediaDevices.enumerateDevices();
+            const serialized = JSON.stringify(devs);
+            const parsed = JSON.parse(serialized);
+            results.media_devices_to_json = {
+                count: Array.isArray(parsed) ? parsed.length : 0,
+                first_kind: Array.isArray(parsed) && parsed[0] ? parsed[0].kind : null,
+                vulnerable: !Array.isArray(parsed) || parsed.length === 0 || typeof parsed[0].kind !== 'string'
+            };
+        }
+    } catch (e) {
+        results.media_devices_to_json = { error: String(e) };
+    }
+
+    try {
+        if (STRICT_MODE) {
+            const container = document.getElementById('test-container');
+            const styleEl = document.createElement('style');
+            styleEl.textContent = '[data-fp-probe="1"] { font-family: "DejaVu Serif", "Liberation Serif"; } .anc-probe .fp-child { font-family: "DejaVu Serif", "Liberation Serif"; }';
+            const ancEl = document.createElement('div');
+            const probeEl = document.createElement('div');
+            probeEl.className = 'fp-child';
+            probeEl.textContent = 'mmmmmmmmmmlliMW123';
+            probeEl.style.cssText = 'display:inline-block;font-size:32px;font-family:sans-serif';
+            const baselineEl = document.createElement('div');
+            baselineEl.textContent = 'mmmmmmmmmmlliMW123';
+            baselineEl.style.cssText = 'display:inline-block;font-size:32px;font-family:sans-serif';
+            ancEl.appendChild(probeEl);
+            container.appendChild(styleEl);
+            container.appendChild(ancEl);
+            container.appendChild(baselineEl);
+            try {
+                const warmW = probeEl.offsetWidth;
+                const baseW = baselineEl.offsetWidth;
+                probeEl.style.fontFamily = '';
+                probeEl.dataset.fpProbe = '1';
+                const afterDatasetW = probeEl.offsetWidth;
+                delete probeEl.dataset.fpProbe;
+                ancEl.className = 'anc-probe';
+                const afterAncestorClassW = probeEl.offsetWidth;
+                styleEl.textContent = '.anc-probe .fp-child { font-family: "Liberation Mono", "DejaVu Sans Mono"; }';
+                const afterStyleW = probeEl.offsetWidth;
+                results.strict_font_shield_dom_invalidation = {
+                    warm_width: warmW,
+                    baseline_width: baseW,
+                    after_dataset_width: afterDatasetW,
+                    after_ancestor_class_width: afterAncestorClassW,
+                    after_style_mutation_width: afterStyleW,
+                    vulnerable: afterDatasetW !== baseW || afterAncestorClassW !== baseW || afterStyleW !== baseW
+                };
+            } finally {
+                ancEl.remove();
+                baselineEl.remove();
+                styleEl.remove();
+            }
+        } else {
+            results.strict_font_shield_dom_invalidation = { mode: 'balanced_skipped', vulnerable: false };
+        }
+    } catch (e) {
+        results.strict_font_shield_dom_invalidation = { error: String(e) };
+    }
+
     return results;
 }
 </script>
