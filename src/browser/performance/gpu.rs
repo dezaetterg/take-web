@@ -384,29 +384,46 @@ pub fn calculate_desired_graphics_config_internal(
     let effective_nvidia = is_nvidia && !force_software;
     let is_software_mode = force_software || (is_vm && !has_render_node);
 
-    // 1. GDK Backend:
-    // User / CLI / DB override (`TAKEWEB_GDK_BACKEND`) takes highest priority.
-    // On NVIDIA hardware with X11 / Xwayland present and no override, default to x11 for stability.
-    // When `wayland` is explicitly requested, configure the verified native Wayland + NGL + DMA-BUF stack.
-    let explicit_backend = env::var("TAKEWEB_GDK_BACKEND").ok();
-    let explicit_wayland = explicit_backend
-        .as_deref()
-        .is_some_and(|b| b.eq_ignore_ascii_case("wayland"));
-    let explicit_x11 = explicit_backend
-        .as_deref()
-        .is_some_and(|b| b.eq_ignore_ascii_case("x11"));
-    let use_x11_nvidia = effective_nvidia && !explicit_wayland && (has_x || explicit_x11);
-    let use_wayland_nvidia_opt = effective_nvidia && explicit_wayland;
-
-    if let Some(ref backend) = explicit_backend {
-        config.push(("GDK_BACKEND".into(), backend.clone()));
-    } else if effective_nvidia && has_x {
-        config.push(("GDK_BACKEND".into(), "x11".into()));
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum RequestedBackend {
+        Auto,
+        Wayland,
+        X11,
     }
 
-    // 2. GSK Renderer:
-    // Software fallback forces 'cairo'. NVIDIA on X11 uses 'gl'; NVIDIA on explicit Wayland uses
-    // 'ngl' (verified smoother than vulkan/gl on GNOME Wayland + NVIDIA 555+).
+    let raw_backend = env::var("TAKEWEB_GDK_BACKEND").ok();
+    let requested_backend = match raw_backend
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("wayland") => RequestedBackend::Wayland,
+        Some("x11") => RequestedBackend::X11,
+        _ => RequestedBackend::Auto,
+    };
+
+    let explicit_wayland = match requested_backend {
+        RequestedBackend::Wayland => is_wayland,
+        RequestedBackend::X11 => !has_x && is_wayland,
+        RequestedBackend::Auto => false,
+    };
+    let explicit_x11 = match requested_backend {
+        RequestedBackend::X11 => has_x,
+        RequestedBackend::Wayland => !is_wayland && has_x,
+        RequestedBackend::Auto => false,
+    };
+
+    let use_x11_nvidia = effective_nvidia && has_x && (explicit_x11 || !is_wayland);
+    let use_wayland_nvidia_opt = effective_nvidia && is_wayland && !use_x11_nvidia;
+
+    if !is_software_mode {
+        if explicit_wayland || use_wayland_nvidia_opt {
+            config.push(("GDK_BACKEND".into(), "wayland".into()));
+        } else if explicit_x11 || use_x11_nvidia {
+            config.push(("GDK_BACKEND".into(), "x11".into()));
+        }
+    }
+
     if let Ok(renderer) = env::var("TAKEWEB_GSK_RENDERER") {
         config.push(("GSK_RENDERER".into(), renderer));
     } else if is_software_mode {
@@ -417,12 +434,6 @@ pub fn calculate_desired_graphics_config_internal(
         config.push(("GSK_RENDERER".into(), "ngl".into()));
     }
 
-    // 3. WebKit DMA-BUF:
-    // On NVIDIA (both X11/XWayland and explicit native Wayland), force zero-copy DMA-BUF so
-    // WebKitGTK does not fall back to SHM frame copies. Pure headless/non-X Wayland fallback stays SHM unless opted in.
-    let dmabuf_opt_in = env::var("TAKEWEB_WEBKIT_DMABUF")
-        .map(|v| v == "on" || v == "1")
-        .unwrap_or(false);
     let dmabuf_force_shm = env::var("TAKEWEB_WEBKIT_DMABUF")
         .map(|v| v == "shm")
         .unwrap_or(false);
@@ -438,14 +449,13 @@ pub fn calculate_desired_graphics_config_internal(
         && env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none()
         && env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none()
     {
-        if dmabuf_force_shm || (!has_x && !explicit_wayland && !dmabuf_opt_in) {
+        if dmabuf_force_shm {
             config.push(("WEBKIT_DMABUF_RENDERER_FORCE_SHM".into(), "1".into()));
         } else if use_x11_nvidia || use_wayland_nvidia_opt {
             config.push(("WEBKIT_FORCE_DMABUF_RENDERER".into(), "1".into()));
         }
     }
 
-    // 4. NVIDIA VSync & EGL alignment:
     if use_x11_nvidia {
         if egl_is_wayland {
             config.push(("EGL_PLATFORM".into(), "x11".into()));
@@ -454,17 +464,11 @@ pub fn calculate_desired_graphics_config_internal(
             config.push(("__GL_SYNC_TO_VBLANK".into(), "0".into()));
         }
     } else if use_wayland_nvidia_opt {
-        if !egl_is_wayland && env::var_os("EGL_PLATFORM").is_none() {
+        if !egl_is_wayland {
             config.push(("EGL_PLATFORM".into(), "wayland".into()));
         }
         if env::var_os("__GL_SYNC_TO_VBLANK").is_none() {
             config.push(("__GL_SYNC_TO_VBLANK".into(), "0".into()));
-        }
-    } else if effective_nvidia && is_wayland {
-        // Unconfigured pure Wayland without XWayland:
-        // Explicit sync protocol fallback to prevent syncobj acquisition crashes on older drivers
-        if env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none() {
-            config.push(("__NV_DISABLE_EXPLICIT_SYNC".into(), "1".into()));
         }
     }
 
@@ -580,6 +584,21 @@ pub fn calculate_graphics_config() -> Vec<(String, String)> {
     }
 
     needed_changes
+}
+
+pub fn is_hardware_compositing_active() -> bool {
+    !is_software_rendering_forced()
+        && !detect_is_vm()
+        && detect_has_render_node()
+        && env::var("WEBKIT_DISABLE_COMPOSITING_MODE").as_deref() != Ok("1")
+        && env::var("WEBKIT_DISABLE_DMABUF_RENDERER").as_deref() != Ok("1")
+}
+
+pub fn should_force_compositing_mode() -> bool {
+    if let Ok(v) = env::var("TAKEWEB_FORCE_COMPOSITING_MODE") {
+        return v == "1" || v.eq_ignore_ascii_case("true");
+    }
+    env::var("WEBKIT_FORCE_COMPOSITING_MODE").as_deref() == Ok("1")
 }
 
 /// Must be called from `main()` before any GTK/WebKit call.

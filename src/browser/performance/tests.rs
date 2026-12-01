@@ -400,19 +400,20 @@ fn test_nvidia_without_x_preserves_wayland() {
         vec![
             ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
             ("MALLOC_ARENA_MAX".to_string(), "2".to_string()),
-            (
-                "WEBKIT_DMABUF_RENDERER_FORCE_SHM".to_string(),
-                "1".to_string()
-            ),
-            ("__NV_DISABLE_EXPLICIT_SYNC".to_string(), "1".to_string()),
+            ("GDK_BACKEND".to_string(), "wayland".to_string()),
+            ("GSK_RENDERER".to_string(), "ngl".to_string()),
+            ("WEBKIT_FORCE_DMABUF_RENDERER".to_string(), "1".to_string()),
+            ("EGL_PLATFORM".to_string(), "wayland".to_string()),
+            ("__GL_SYNC_TO_VBLANK".to_string(), "0".to_string()),
             (
                 "WEBKIT_SKIA_CPU_PAINTING_THREADS".to_string(),
                 "3".to_string(),
             ),
             (
                 "WEBKIT_SKIA_GPU_PAINTING_THREADS".to_string(),
-                "0".to_string(),
+                "1".to_string(),
             ),
+            ("WEBKIT_FORCE_COMPOSITING_MODE".to_string(), "1".to_string()),
             ("WEBKIT_GST_DISABLE_GL_SINK".to_string(), "1".to_string()),
             (
                 "GST_PLUGIN_FEATURE_RANK".to_string(),
@@ -421,6 +422,119 @@ fn test_nvidia_without_x_preserves_wayland() {
             ),
         ]
     );
+}
+
+#[test]
+fn test_nvidia_wayland_with_xwayland_defaults_to_native_wayland() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_graphics_env_overrides();
+    let cfg = calculate_desired_graphics_config_internal(
+        true,
+        Some(GpuVendor::Nvidia),
+        true,
+        true,
+        false,
+        false,
+        true,
+        false,
+        8,
+    );
+    assert!(cfg.contains(&("GDK_BACKEND".into(), "wayland".into())));
+    assert!(cfg.contains(&("GSK_RENDERER".into(), "ngl".into())));
+    assert!(cfg.contains(&("EGL_PLATFORM".into(), "wayland".into())));
+    assert!(cfg.contains(&("WEBKIT_FORCE_DMABUF_RENDERER".into(), "1".into())));
+}
+
+#[test]
+fn test_nvidia_explicit_x11_uses_xwayland_compat() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_graphics_env_overrides();
+    std::env::set_var("TAKEWEB_GDK_BACKEND", "x11");
+    let cfg = calculate_desired_graphics_config_internal(
+        true,
+        Some(GpuVendor::Nvidia),
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        8,
+    );
+    std::env::remove_var("TAKEWEB_GDK_BACKEND");
+    assert!(cfg.contains(&("GDK_BACKEND".into(), "x11".into())));
+    assert!(cfg.contains(&("GSK_RENDERER".into(), "gl".into())));
+    assert!(cfg.contains(&("EGL_PLATFORM".into(), "x11".into())));
+}
+
+#[test]
+fn test_nvidia_wayland_overrides_stale_egl_platform_x11() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_graphics_env_overrides();
+    std::env::set_var("EGL_PLATFORM", "x11");
+    let cfg = calculate_desired_graphics_config_internal(
+        true,
+        Some(GpuVendor::Nvidia),
+        true,
+        true,
+        false,
+        false,
+        true,
+        false,
+        8,
+    );
+    std::env::remove_var("EGL_PLATFORM");
+    assert!(cfg.contains(&("GDK_BACKEND".into(), "wayland".into())));
+    assert!(cfg.contains(&("EGL_PLATFORM".into(), "wayland".into())));
+}
+
+#[test]
+fn test_backend_session_availability_fallbacks() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_graphics_env_overrides();
+
+    std::env::set_var("TAKEWEB_GDK_BACKEND", "wayland");
+    let x11_only = calculate_desired_graphics_config_internal(
+        false,
+        Some(GpuVendor::Intel),
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        8,
+    );
+    assert!(x11_only.contains(&("GDK_BACKEND".into(), "x11".into())));
+
+    std::env::set_var("TAKEWEB_GDK_BACKEND", "x11");
+    let wayland_only = calculate_desired_graphics_config_internal(
+        false,
+        Some(GpuVendor::Intel),
+        false,
+        true,
+        true,
+        false,
+        true,
+        false,
+        8,
+    );
+    assert!(wayland_only.contains(&("GDK_BACKEND".into(), "wayland".into())));
+
+    std::env::set_var("TAKEWEB_GDK_BACKEND", "auto");
+    let auto_intel = calculate_desired_graphics_config_internal(
+        false,
+        Some(GpuVendor::Intel),
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        8,
+    );
+    std::env::remove_var("TAKEWEB_GDK_BACKEND");
+    assert!(!auto_intel.iter().any(|(k, _)| k == "GDK_BACKEND"));
 }
 
 #[test]

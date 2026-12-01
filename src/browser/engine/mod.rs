@@ -309,17 +309,18 @@ impl BrowserEngine {
             s.set_enable_mock_capture_devices(false);
         }
 
-        let force_compositing = if let Ok(v) = std::env::var("TAKEWEB_FORCE_COMPOSITING_MODE") {
-            v == "1" || v.eq_ignore_ascii_case("true")
-        } else {
-            super::performance::gpu::is_nvidia()
-                && !super::performance::gpu::is_software_rendering_forced()
-                && (std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
-                    || std::env::var("GDK_BACKEND")
-                        .is_ok_and(|b| b.eq_ignore_ascii_case("wayland")))
-        };
-        Self::configure_scroll_and_compositing_features(&web_settings, force_compositing);
-        Self::configure_scroll_and_compositing_features(&compat_settings, force_compositing);
+        let force_compositing = super::performance::gpu::should_force_compositing_mode();
+        let giant_tiles = super::performance::gpu::is_hardware_compositing_active();
+        Self::configure_scroll_and_compositing_features(
+            &web_settings,
+            force_compositing,
+            giant_tiles,
+        );
+        Self::configure_scroll_and_compositing_features(
+            &compat_settings,
+            force_compositing,
+            giant_tiles,
+        );
 
         // Apply standardized Linux WebKit User-Agent strictly to fingerprinted views.
         // Compatibility views (anti-FP off globally or per-site) and internal views keep the
@@ -470,7 +471,11 @@ impl BrowserEngine {
             .unwrap_or(false)
     }
 
-    fn configure_scroll_and_compositing_features(settings: &Settings, force_compositing: bool) {
+    fn configure_scroll_and_compositing_features(
+        settings: &Settings,
+        force_compositing: bool,
+        giant_tiles: bool,
+    ) {
         let Some(features) = Settings::all_features() else {
             return;
         };
@@ -484,8 +489,10 @@ impl BrowserEngine {
             match id.as_str() {
                 "AcceleratedCompositingForFixedPosition"
                 | "EventHandlerDrivenSmoothKeyboardScrolling"
-                | "UseGiantTiles"
                 | "UseDamagingInformationForCompositing" => {
+                    settings.set_feature_enabled(&feat, true);
+                }
+                "UseGiantTiles" if giant_tiles => {
                     settings.set_feature_enabled(&feat, true);
                 }
                 "ForceCompositingMode" if force_compositing => {
