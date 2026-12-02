@@ -2,45 +2,37 @@
 
 [English version](BENCHMARKS.md)
 
-Здесь собраны замеры `TakeWeb 0.1.2-beta` в сравнении с Google Chrome под Linux. Браузер находится в бете, и основные автоматизированные прогоны сделаны на одном тестовом ПК, поэтому на другом железе, драйверах и сайтах расход ОЗУ и плавность могут заметно отличаться.
+Документ содержит замеры `TakeWeb 0.1.2-beta` в сравнении с Google Chrome под Linux. Показатели получены на двух указанных тестовых машинах, поэтому на другом оборудовании, драйверах и сайтах расход ОЗУ и скорость могут отличаться.
 
 ---
 
-## 1. Как устроены тесты и методика замеров
+## 1. Методика замеров
 
 ### Учёт дерева процессов (`PSS` и `RSS`)
-Скрипт [`benchmarks/benchmark.py`](benchmarks/benchmark.py) снимает память напрямую из ядра Linux (`/proc`) без сторонних утилит:
-1. Функция `_collect_descendants` за один проход читает `/proc/<pid>/stat`, строит полное дерево дочерних PID (исключая зомби `'Z'`). Для TakeWeb туда входят UI-процесс GTK4 (`takeweb`), `WebKitNetworkProcess`, все `WebKitWebProcess`, песочница `bwrap` и `xdg-dbus-proxy`. Для Chrome — главный процесс, GPU, сеть, zygote и процессы рендереров.
-2. Функция `measure_tree_memory` читает строки `Pss:` и `Rss:` из `/proc/<pid>/smaps_rollup` для каждого процесса в дереве и суммирует их в MiB.
+Скрипт [`benchmarks/benchmark.py`](benchmarks/benchmark.py) снимает данные напрямую из Linux `/proc` без сторонних утилит:
+1. `_collect_descendants` за один проход читает `/proc/<pid>/stat` и строит дерево дочерних PID (исключая зомби `'Z'`). Для TakeWeb учитываются `takeweb`, `WebKitNetworkProcess`, все `WebKitWebProcess`, `bwrap` и `xdg-dbus-proxy`. Для Chrome - главный процесс, GPU, сеть, zygote и рендереры.
+2. `measure_tree_memory` суммирует `Pss:` и `Rss:` из `/proc/<pid>/smaps_rollup` по всем PID дерева в MiB.
 
-**Зачем рядом с `RSS` используется `PSS`:** если просто складывать `RSS` у 8–30 процессов в песочнице, разделяемые библиотеки (`libwebkitgtk-6.0`, `libgtk-4`, `libjavascriptcoregtk`, `Mesa`, `glibc`) считаются по 8–30 раз. `PSS` (Proportional Set Size) делит общие страницы пропорционально числу использующих их процессов и честнее отражает реальную нагрузку на физическую ОЗУ.
+**Зачем рядом с `RSS` используется `PSS`:** сложение `RSS` по 8-30 процессам в песочнице многократно учитывает общие библиотеки (`libwebkitgtk-6.0`, `libgtk-4`, `libjavascriptcoregtk`, `Mesa`, `glibc`). `PSS` делит общие страницы пропорционально числу отображающих их процессов.
 
 ### Изоляция профилей
-Каждый сценарий запускается в свежем временном каталоге:
-- Для TakeWeb задаются изолированные `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `GSETTINGS_BACKEND=memory` и отдельный `TAKEWEB_APP_ID`, чтобы открытая пользовательская сессия, кэш, SQLite и D-Bus не влияли на результат.
-- Для Chrome передаётся отдельный `--user-data-dir` и флаги `--no-first-run --no-default-browser-check --disable-sync --password-store=basic`.
+- TakeWeb запускается во временных каталогах `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, с `GSETTINGS_BACKEND=memory` и уникальным `TAKEWEB_APP_ID`.
+- Chrome запускается с отдельным `--user-data-dir` и `--no-first-run --no-default-browser-check --disable-sync --password-store=basic`.
 
-### Три уровня проверки
-1. **CI и модульные тесты (`cargo test --workspace`):** 214 юнит-тестов (`183` в `takeweb` + `26` в `takeweb-privacy` + `5` в `takeweb-web-extension`) проверяют очистку URL, классификатор трекеров, строку шифров GnuTLS, параметры anti-FP скрипта, парсеры `/proc`, эвристики давления памяти, профили NVIDIA Wayland/X11, раздельные `network`/`cosmetic` движки `adblock-rust`, предикаты очистки процессов `takeweb-reap-idle`, SQLite и неблокирующую очередь `AsyncDb`, логику гибернации, защиту `PrivateSessionGuard` (lockout/zeroize), scoping заголовков plain `http://` и паритет `632` ключей `en.json` / `ru.json`. Дополнительно прогоняются `cargo fmt --check` и `cargo clippy --workspace --all-targets -- -D warnings`.
-2. **Интеграционная проверка движка (`takeweb --test-suite`):** запускает реальный `WebKitWebView` в тестовом окружении и проверяет работу `backdrop-filter`, пользовательских шрифтов, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`.
-3. **Оффлайн-стенд (`benchmarks/benchmark.py --offline`) и стресс-тесты:**
-   - Флаг `--offline` поднимает локальный HTTP-сервер на `127.0.0.1` (`60` DOM-карточек и отрисовка `<canvas>`), убирая влияние интернета, CDN и меняющегося содержимого сайтов.
-   - Набор тестов скорости измеряет холодный и тёплый старт до ответа `/ping` -> `/pong`, затем прогоняет локальную страницу с числовыми циклами `Float64Array`, конструктором `Date`, layout/rect-проходами на `400` узлах, `500` переключениями шрифтов, `120` проходами Canvas 2D + `getImageData` + `toDataURL` и `25` кадрами прокрутки через `requestAnimationFrame`.
-   - Отдельными стресс-тестами на сборке `0.1.2` проверялись цепочка из `8` кросс-ориджин редиректов (`127.0.0.1..8`), `15` кросс-доменных `<iframe>`, шторм `document.title`/`history.replaceState` на `4000` узлах, запуск `8` вкладок из CLI (обычный и приватный режим), DoS-нагрузка 100 КБ URL в Rust-ядре, живой anti-FP аудит (`benchmarks/privacy_stress_audit.py`) и 9-секундная загрузка живых `en.wikipedia.org/wiki/Linux` и `www.reddit.com`.
+### Наборы проверок
+1. **Модульные тесты (`cargo test --workspace`):** 215 тестов (`184` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) проверяют очистку URL, классификатор трекеров, строку GnuTLS, параметры anti-FP, парсеры `/proc`, эвристики давления памяти, конфиг NVIDIA Wayland/X11, разделённый движок `adblock-rust`, `takeweb-reap-idle`, SQLite / `AsyncDb`, гибернацию, `PrivateSessionGuard`, заголовки plain `http://` и паритет `632` ключей `en.json`/`ru.json`.
+2. **Интеграционные проверки движка (`takeweb --test-suite`) и аудит приватности ([`benchmarks/privacy_stress_audit.py`](benchmarks/privacy_stress_audit.py)):** проверяют `backdrop-filter`, веб-шрифты, WebGL, хранилища, медиа и anti-FP векторы в реальном `WebKitGTK 6`.
+3. **Стенд замеров ([`benchmarks/benchmark.py`](benchmarks/benchmark.py)):** `--offline` поднимает локальные страницы на `127.0.0.1` (`60` DOM-карточек и `<canvas>`); `--speed` измеряет старт `/ping` и проходы JS/DOM/Font/Canvas/rAF; `--mem-only`, `--sleep-test` и `--cross-origin-test` изолируют замеры памяти.
 
-### Тестовые машины и стенд
-Вручную браузер проверялся на пяти конфигурациях:
-- Intel Core i7-3520M + Intel HD Graphics 4000 (Linux Mint Cinnamon, X11)
-- Intel Core i5-5300U @ 2.30GHz (2 ядра / 4 потока) + Intel HD Graphics 5500, 16 ГБ DDR3 RAM (Arch Linux, ядро `7.3.6-arch1-1`, GNOME `51.1` на Wayland, Mesa `26.3.1`, GTK `4.24.2`, Libadwaita `1.10.0`, WebKitGTK `2.54.3`)
-- AMD Radeon R7 360 (Debian 13 Trixie, GNOME на Wayland)
-- NVIDIA RTX 3070 (Arch Linux, GNOME на Wayland)
-- NVIDIA RTX 4060, AMD Ryzen 5 5600, 32 GiB DDR4 RAM (PikaOS / база Debian Sid, ядро 6.18.55 x86_64, GNOME на Wayland с мостом XWayland `GDK_BACKEND=x11`, `GSK_RENDERER=gl`, GTK 4.14.5, Libadwaita 1.5.0, WebKitGTK 2.52+)
-
-Таблицы в разделах 2–4 сняты на десктопе **RTX 4060 / PikaOS** (`0.1.2-beta`); в разделе 5 приведены актуальные замеры на ноутбуке **Intel Core i5-5300U / Intel HD Graphics 5500 / 16 ГБ DDR3 / Arch Linux (GNOME Wayland)**.
+### Тестовые машины
+- **Десктоп (разделы 2-4):** NVIDIA RTX 4060, AMD Ryzen 5 5600, 32 GiB DDR4 RAM (PikaOS / база Debian Sid, Linux 6.18.55 x86_64, GNOME на Wayland через XWayland `GDK_BACKEND=x11`, `GSK_RENDERER=gl`, GTK 4.14.5, Libadwaita 1.5.0, WebKitGTK 2.52+).
+- **Ноутбук (раздел 5):** Intel Core i5-5300U @ 2.30 GHz (2 ядра / 4 потока), Intel HD Graphics 5500 (рендеринг на iGPU в GNOME 51.1 Wayland; в системе также установлена дискретная NVIDIA GeForce 830M), 16 GiB DDR3 RAM (Arch Linux, ядро `7.3.6-arch1-1`, Mesa `26.3.1`, GTK `4.24.2`, Libadwaita `1.10.0`, WebKitGTK `2.54.3`).
 
 ---
 
-## 2. Замеры памяти (`benchmarks/benchmark.py --offline`)
+## 2. Замеры памяти (`benchmarks/benchmark.py --offline`, ПК RTX 4060)
+
+Тестируемые страницы: `about:blank` и локальные фикстуры `--offline` (`http://127.0.0.1/fixture/0..9.html`, по 60 DOM-блоков `.card` и `<canvas>` `320x180`).
 
 | Сценарий | Браузер | PSS (MiB) | RSS (MiB) | Процессов |
 | :--- | :--- | ---: | ---: | ---: |
@@ -58,11 +50,11 @@
 | 10 вкладок (`прокликивание, LRU Cap=4`, 26s) | TakeWeb | 812.0 | 1903.8 | 26 |
 | Гибернация 10 вкладок (15s цикл + 22s ожидания) | TakeWeb | 1648.2 -> **796.5** (`-51.7%`) | 4290.4 -> **1694.1** | 62 -> 20 |
 
-Если быстро обойти все 10 вкладок подряд, Chrome показывает меньший `PSS` (`697.8 MiB` против `812.0`–`1052.2 MiB`), так как у каждого процесса WebKitGTK в песочнице больший базовый вес рантайма. Преимущество TakeWeb по ОЗУ проявляется в ленивых фоновых вкладках, при одиночной вкладке и после срабатывания гибернации.
+При быстром переключении всех 10 вкладок подряд Chrome показывает меньший `PSS` (`697.8 MiB` против `812.0`-`1052.2 MiB`) из-за большего базового веса каждого изолированного процесса WebKitGTK. Снижение ОЗУ в TakeWeb достигается за счёт ленивых заглушек, LRU-лимита и выгрузки неактивных вкладок.
 
 ---
 
-## 3. Скорость запуска и движка (`--offline` Speed Suite)
+## 3. Скорость запуска и движка (`--offline` Speed Suite, ПК RTX 4060)
 
 | Браузер / Режим | Boot ms | Total ms | JS ms | DOM/Rect | Font ms | Canvas ms | rAF 25 кадров | PSS |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -73,17 +65,15 @@
 | TakeWeb Strict (Cold) | 1750.6 | 2574.2 | 20.0 | 40.0 | 220.0 | 80.0 | 380.0 | 562.5M |
 | TakeWeb Strict (Warm) | 628.5 | 1375.9 | 20.0 | 40.0 | 220.0 | 20.0 | 380.0 | 437.1M |
 
-Честные слабые места по замерам скорости:
-- **Старт приложения:** Chrome запускается заметно быстрее (`314.6 ms / 294.5 ms` против `1727.7 ms / 583.6 ms`) за счёт более тяжёлой холодной инициализации GTK4 + WebKitGTK + Bubblewrap. Отказ от стартового `exec()`-перезапуска в `0.1.2` ускорил тёплый старт TakeWeb (раньше было ~720–790 ms), но разрыв с Chrome на холодном старте остаётся.
-- **Цена `Strict`-режима anti-FP:** проверка шрифтов и DOM-геометрии замедляет `DOM/Rect` (`40.0 ms` против `26.0 ms`) и `Font` (`220.0 ms` против `192.0 ms`), поэтому по умолчанию оставлен `Balanced`.
+Компромиссы по скорости:
+- **Запуск:** Chrome стартует быстрее (`314.6 ms / 294.5 ms` против `1727.7 ms / 583.6 ms`) из-за холодной инициализации GTK4, WebKitGTK и Bubblewrap. Отказ от стартового `exec()`-перезапуска в `0.1.2` ускорил тёплый старт TakeWeb (ранее ~720-790 ms).
+- **Цена `Strict` anti-FP:** проверка шрифтов и DOM-геометрии замедляет `DOM/Rect` (`40.0 ms` против `26.0 ms`) и `Font` (`220.0 ms` против `192.0 ms`), поэтому по умолчанию используется `Balanced`.
 
 ---
 
-## 4. Стресс-сценарии и разбор найденного бага с памятью (`0.1.2-beta` ПК, RTX 4060)
+## 4. Стресс-сценарии и кросс-ориджин редиректы (ПК RTX 4060)
 
-Во время тестирования предыдущие сборки уходили до `~2.4 ГБ` на одной вкладке Facebook и до `1062–1146.8 MiB PSS` (`11` процессов `WebKitWebProcess`) в тесте с 6 кросс-доменными редиректами. Причина оказалась в обязательном `ProcessSwapOnCrossSiteNavigation` в WebKitGTK 2.52+: даже при выключенном `enable_page_cache` старые процессы оставались в `WebProcessCache`, а `triggerMemoryPressureEvent(false)` блокировался внутренним таймером WebKit при частых переходах.
-
-В `0.1.2-beta` временно использовался вызов `WTF::MemoryPressureHandler::releaseMemory(Critical::No, Synchronous::No)` через `dlsym` в UI-процессе. Поскольку неэкспортируемый C++-вызов мог разрушать внутреннее состояние дерева рендера GTK/WebKit (`SEGV`, особенно на проприетарном драйвере NVIDIA), позже его заменили на безопасный протокол `takeweb-reap-idle` внутри `libtakeweb_web_extension.so` (`g_object_weak_ref` на `WebKitWebPage` + `_exit(0)` и `malloc_trim(0)` со стороны самого дочернего процесса). Замеры новой реализации приведены в разделе 5.
+Ранние сборки достигали `~2.4 ГБ` на одной вкладке Facebook и `1062-1146.8 MiB PSS` (`11` процессов `WebKitWebProcess`) на 6 кросс-доменных редиректах из-за `ProcessSwapOnCrossSiteNavigation` в WebKitGTK 2.52+, удерживающего старые процессы в `WebProcessCache` при игнорировании `triggerMemoryPressureEvent(false)`. Временный `dlsym`-вызов внутреннего C++ `MemoryPressureHandler` был заменён на безопасный `takeweb-reap-idle` внутри `libtakeweb_web_extension.so` (`g_object_weak_ref` на `WebKitWebPage` + `_exit(0)` и `malloc_trim(0)` со стороны дочернего процесса).
 
 | Стресс-сценарий | TakeWeb (`0.1.2-beta`) | Google Chrome |
 | :--- | :--- | :--- |
@@ -95,30 +85,31 @@
 | Живой `en.wikipedia.org/wiki/Linux` (9s) | **651.0M** PSS / **1059.2M** RSS (`8` proc) | 676.2M PSS / 1957.1M RSS (`17` proc) |
 | Живой `www.reddit.com` (9s) | **534.5M** PSS / **939.9M** RSS (`8` proc) | 600.4M PSS / 1869.8M RSS (`17` proc) |
 
-Примечание про песочницу `bwrap`: под Bubblewrap WebKitGTK в некоторых сценариях оставляет до ~4 лёгких предзагруженных/служебных процессов (~30 MiB PSS каждый) рядом с активной вкладкой; изоляция `bwrap` сохранена целенаправленно ради безопасности, а принудительное убийство служебных хелперов не применяется.
+Примечание о `bwrap`: под Bubblewrap WebKitGTK может удерживать лёгкие (~30 MiB PSS) prewarm-процессы рядом с активной вкладкой; песочница `bwrap` сохранена без принудительного завершения вспомогательных процессов.
 
 ---
 
 ## 5. Замеры на ноутбуке Intel Core i5-5300U / HD Graphics 5500 (Arch Linux, GNOME 51.1, Wayland, WebKitGTK 2.54.3)
 
-Замеры сняты на ноутбуке **Intel Core i5-5300U + Intel HD Graphics 5500, 16 ГБ DDR3 RAM** (Arch Linux `7.3.6-arch1-1`, GNOME `51.1` на Wayland, Mesa `26.3.1`, GTK `4.24.2`, WebKitGTK `2.54.3`) командой `benchmarks/benchmark.py --offline --no-chrome`. Google Chrome на этой машине не установлен.
+Снято на ноутбуке **Intel Core i5-5300U @ 2.30 GHz + Intel HD Graphics 5500** (в системе также есть дискретная NVIDIA GeForce 830M, рендеринг на iGPU в Wayland, `16 GiB DDR3`, Arch Linux `7.3.6-arch1-1`, GNOME `51.1`, Mesa `26.3.1`, GTK `4.24.2`, WebKitGTK `2.54.3`). Google Chrome на этой машине не установлен.
 
-### 5.1 Потребление памяти (`PSS` и `RSS`)
+### 5.1 Потребление памяти (`HEAD 9c29f43`, `--mem-only --offline --no-chrome` и `--sleep-test`)
+
+Тестируемые страницы: `about:blank`, локальные фикстуры `--offline` (`http://127.0.0.1/fixture/0..9.html`, по 60 DOM-блоков `.card` и `<canvas>` `320x180`) и 8 локальных доменов редиректа (`127.0.0.1..8`); внешние сайты не загружались.
 
 | Сценарий | Браузер | PSS (MiB) | RSS (MiB) | Процессов | Примечание |
 | :--- | :--- | ---: | ---: | ---: | :--- |
-| Холодный старт (`about:blank`, 5s) | TakeWeb | **260.5** | **409.0** | 8 | До загрузки веб-страниц |
-| 1 вкладка (`Main Page`, 8s) | TakeWeb | **288.5** | **487.6** | 8 | `takeweb` + Network + 1 WebProc |
-| 5 вкладок (`1 активная, 4 lazy`, 9s) | TakeWeb | **294.4** | **496.0** | 8 | Снижение с `388.3` MiB за счёт ленивого split-adblock |
-| 5 вкладок (`прокликивание, лимиты по умолчанию`, 21s) | TakeWeb | 541.0 | 1285.6 | 32 | Все 5 вкладок активны (`5` WebProc) |
-| 5 вкладок (`прокликивание, LRU Cap=4`, 21s) | TakeWeb | **440.3** | **1047.9** | 26 | `4` живых WebProc, 1 выгружена |
-| 10 вкладок (`1 активная, 9 lazy`, 10s) | TakeWeb | **359.2** | **558.1** | 8 | Прогон `--quick` (1 активный WebProc + 9 заглушек) |
-| 10 вкладок (`прокликивание, лимиты по умолчанию`, 26s) | TakeWeb | 707.5 | 1894.2 | 53 | Лимит на 16 ГБ RAM — `8` живых WebProc |
-| 10 вкладок (`прокликивание, LRU Cap=4`, 26s) | TakeWeb | **540.8** | **1179.5** | 26 | `4` живых WebProc, 6 выгружены |
-| 10 вкладок активны (до сна, 15s) | TakeWeb | 723.7 | 1870.1 | 50 | Пик перед гибернацией |
-| 10 вкладок после гибернации (+22s) | TakeWeb | **263.8** | **468.8** | 8 | **`-63.5%` PSS**, **`-74.9%` RSS** |
-| 1 вкладка кросс-ориджин (8 доменов, холодный XDG `@13s`) | TakeWeb | 583.1 | 1523.4 | 44 | Холодная компиляция шейдеров Mesa сдвигает 8-й переход к `~12.5s` (`7` WebProc на `12.7s`, падает до `2` WebProc к `14s`) |
-| 1 вкладка кросс-ориджин (8 доменов, тёплый кэш `@9s -> @13s`) | TakeWeb | 662.0 -> **265.9** | 1872.5 -> **526.2** | 56 -> **14** | `takeweb-reap-idle`: `9` -> **`2` WebProc** (`-59.8%` PSS / `-71.9%` RSS) |
+| Холодный старт (`about:blank`, 5s) | TakeWeb | **192.7** | **340.3** | 8 | До загрузки веб-страниц |
+| 1 вкладка (`Main Page`, 8s) | TakeWeb | **292.0** | **490.6** | 8 | `takeweb` + Network + 1 WebProc |
+| 5 вкладок (`1 активная, 4 lazy`, 9s) | TakeWeb | **292.7** | **490.9** | 8 | 1 активный WebProc + 4 lazy-заглушки |
+| 5 вкладок (`прокликивание, лимиты по умолчанию`, 21s) | TakeWeb | 554.8 | 1308.6 | 32 | Все 5 вкладок загружены (`5` WebProc) |
+| 5 вкладок (`прокликивание, LRU Cap=4`, 21s) | TakeWeb | **449.1** | **1064.4** | 26 | `4` живых WebProc, 1 выгружена |
+| 10 вкладок (`1 активная, 9 lazy`, 10s) | TakeWeb | **297.4** | **496.1** | 8 | 1 активный WebProc + 9 lazy-заглушек |
+| 10 вкладок (`прокликивание, лимиты по умолчанию`, 26s) | TakeWeb | 711.9 | 1888.1 | 50 | Лимит `8` живых WebProc на 16 GiB RAM |
+| 10 вкладок (`прокликивание, LRU Cap=4`, 26s) | TakeWeb | **480.3** | **1098.4** | 26 | `4` живых WebProc, 6 выгружены |
+| 1 вкладка кросс-ориджин (8 доменов, 13s) | TakeWeb | **346.4** | **742.6** | 20 | `3` WebProc после `takeweb-reap-idle` |
+| 10 вкладок активны (до сна, 15s цикл) | TakeWeb | 866.3 | 2318.7 | 62 | Пик перед гибернацией |
+| 10 вкладок после гибернации (+22s) | TakeWeb | **268.5** | **471.4** | 8 | **`-69.0%` PSS**, **`-79.7%` RSS** |
 
 ### 5.2 Скорость запуска и движка (`--offline` Speed Suite)
 
@@ -129,30 +120,28 @@
 | TakeWeb Strict (Cold, пустой XDG) | 5845.9 | 8088.7 | 60.0 | 260.0 | **700.0** | 120.0 | 780.0 | 312.9 |
 | TakeWeb Strict (Warm) | 1423.9 | **2951.2** | 100.0 | 300.0 | **740.0** | **40.0** | 480.0 | 272.5 |
 
-Вынос загрузки и компиляции `adblock-rust` полностью за пределы главного потока GTK ускорил холодный старт на пустом `XDG_CACHE_HOME` с `~8.0 с` (`6.7–7.3 с` ранее) до **`5.8–6.0 с`**, а тёплый старт — до **`1.30–1.42 с`**. Оставшееся время холодного запуска в изолированных прогонах связано с компиляцией шейдеров Mesa `26.3.1` для Intel HD Graphics 5500 в пустой `mesa_shader_cache/`.
+Вынос загрузки `adblock-rust` за пределы главного потока GTK снизил холодный старт на пустом `XDG_CACHE_HOME` с `~8.0 с` (`6.7-7.3 с` ранее) до `5.8-6.0 с`, а тёплый старт - до `1.30-1.42 с`. Оставшееся время холодного старта в пустом временном профиле уходит на компиляцию шейдеров Mesa `26.3.1` для Intel HD 5500 в `mesa_shader_cache/`.
 
-### 5.3 Эффект разделения `adblock`, очистки процессов и тюнинга скролла
+### 5.3 Разделение `adblock`, `takeweb-reap-idle` и тюнинг скролла
 
 - **Разделённый кэш `adblock-rust` (`RuleTypes::NetworkOnly` + `CosmeticOnly` + ленивая загрузка в WebProcess):**
-  - Ранее монолитный файл `engine-*.dat` (`8.0 MiB`, `~179.9k` правил) десериализовался в UI-процессе и сразу при старте каждого `WebKitWebProcess`, добавляя **+10.2 MiB PSS / +9.8 MiB Private_Dirty на каждый `WebKitWebProcess`** (5 вкладок с циклами: `541.0 MiB` против `490.0 MiB` без фильтров).
-  - Разделение на `engine-*-cosmetic.dat` (`CosmeticOnly`, только UI-процесс с фоновой загрузкой) и `engine-*-network.dat` (`NetworkOnly`, лениво подгружается в `libtakeweb_web_extension.so` только при первом `http/https`-запросе; `0` байт в prewarmed-помощниках и `take://`) снизило PSS в тестах на 5 и 10 ленивых вкладок на **81–94 MiB** (`388.3 -> 294.4 MiB` и `371.2 -> 290.2 MiB`).
-- **Безопасная очистка простаивающих процессов (`takeweb-reap-idle`):**
-  - Через `g_object_weak_ref` на `WebKitWebPage` и `UserMessage` расширение `libtakeweb_web_extension.so` само определяет, когда процесс в `WebProcessCache` больше не обслуживает ни одну открытую вкладку или остался со старого кросс-доменного перехода, и завершается изнутри (`_exit(0)`), не затрагивая UI-процесс и GTK4 (`9 -> 2` WebProc, `-59.8%` PSS / `-71.9%` RSS).
-- **Плавность скролла (`90` непрерывных кадров `requestAnimationFrame` на `1800` DOM-карточках с тенями/градиентами и `position: sticky; backdrop-filter: blur(12px)`):**
-  - **До оптимизации** (среднее по 3 прогонам на Intel HD 5500): `57.7 FPS`, `p95 = 23.7 ms`, `p99 = 47.0 ms` (до `61 ms`), `3` сильных просадки `>33.3 ms`.
-  - **`WEBKIT_SKIA_GPU_PAINTING_THREADS=2`** (проверено и отклонено): просадка до **`34.7 FPS`**, `max = 685 ms`, `8` лагов `>33.3 ms` из-за конкуренции за EGL-контекст Mesa (оставлено `=1`).
-  - **`WEBKIT_FORCE_VBLANK_TIMER=1` + `WebKitFeature` для композитинга и скролла** (итоговая сборка, 3 прогона): `56.9 / 59.4 / 54.2 FPS`, `p95 = 25 / 22 / 25 ms`, `p99 = 51 / 36 / 140 ms`, `1–2` лага `>33.3 ms` (изолированно `WEBKIT_FORCE_VBLANK_TIMER=1` давал в среднем **`59.2 FPS`**, `p95 = 21.7 ms`, `p99 = 35.7 ms`). Недействующие в WebKitGTK 2.54 переменные (`WEBKIT_FORCE_DMABUF_RENDERER`, `WEBKIT_FORCE_COMPOSITING_MODE`, `WEBKIT_DISABLE_FRAME_RATE_LIMIT`) удалены и заменены на `WEBKIT_FORCE_VBLANK_TIMER=1` и публичный API `WebKitSettings` (`AcceleratedCompositingForFixedPosition`, `EventHandlerDrivenSmoothKeyboardScrolling`, а также `ForceCompositingMode` при активном флаге).
+  - Ранее монолитный `engine-*.dat` (`8.0 MiB`) десериализовался в UI и при старте каждого `WebKitWebProcess`, добавляя `+10.2 MiB PSS / +9.8 MiB Private_Dirty` на процесс.
+  - Разделение на `engine-*-cosmetic.dat` (`CosmeticOnly`, в UI в фоне) и `engine-*-network.dat` (`NetworkOnly`, лениво в `libtakeweb_web_extension.so` при первом HTTP/HTTPS-запросе) снизило PSS для 5 и 10 ленивых вкладок на `81-94 MiB`.
+- **Плавность скролла (`90` кадров `requestAnimationFrame` на `1800` карточках с тенями/градиентами и `position: sticky; backdrop-filter: blur(12px)`):**
+  - **Базовый прогон** (среднее по 3 запускам на Intel HD 5500): `57.7 FPS`, `p95 = 23.7 ms`, `p99 = 47.0 ms` (до `61 ms`), `3` кадра `>33.3 ms`.
+  - **`WEBKIT_SKIA_GPU_PAINTING_THREADS=2`** (отклонено): `34.7 FPS`, `max = 685 ms`, `8` кадров `>33.3 ms` из-за конкуренции за EGL-контекст Mesa (оставлено `=1`).
+  - **`WEBKIT_FORCE_VBLANK_TIMER=1` + фичи `WebKitSettings`** (3 прогона): `56.9 / 59.4 / 54.2 FPS`, `p95 = 25 / 22 / 25 ms`, `p99 = 51 / 36 / 140 ms`, `1-2` кадра `>33.3 ms` (отдельно `WEBKIT_FORCE_VBLANK_TIMER=1` давал в среднем `59.2 FPS`, `p95 = 21.7 ms`, `p99 = 35.7 ms`). Устаревшая переменная `WEBKIT_DISABLE_FRAME_RATE_LIMIT` удалена; на Intel/AMD используются публичные фичи `WebKitSettings` (`AcceleratedCompositingForFixedPosition`, `EventHandlerDrivenSmoothKeyboardScrolling`, `UseDamagingInformationForCompositing`, `UseGiantTiles`, `ForceCompositingMode`) и опциональный `TAKEWEB_FORCE_VBLANK_TIMER=1`, тогда как проприетарные профили NVIDIA продолжают выставлять `WEBKIT_FORCE_DMABUF_RENDERER=1` и `WEBKIT_FORCE_COMPOSITING_MODE=1`.
 
 ### 5.4 Защита от DoS и пропускная способность Anti-FP (Intel Core i5-5300U)
 
 - **Rust DoS-микробенчмарки на 100 КБ URL (`--release`):**
-  - `UrlCleaner::clean_url` на URL длиной 100 КБ (O(1) `HashSet` + лимит 16 КБ): `9.90 ms` -> **`1.94 µs`** (~5 100× быстрее)
-  - `AdblockEngine::check_request` на трекинговом URL 100 КБ (`152 433` правил, fail-closed усечение до 16 КБ): `1.263 ms` -> **`55.41 µs`** (~22.8× быстрее)
-  - `host_matches_domain_list` (50 доменов на URL 100 КБ): `480 µs` -> **`1.53 µs`** (~314× быстрее)
-  - `classify_tracker` (`50 000` несовпадающих URL без аллокаций): `1001.41 ms` -> **`69.61 ms`** (~14.4× быстрее; 100 КБ URL = **`0.74 µs`**)
-- **Живой стресс-аудит приватности WebKitGTK (`benchmarks/privacy_stress_audit.py`):**
-  - Все проверки в режимах `Balanced`, `Strict` и HTTP Worker / Strict CSP пройдены без уязвимостей (`vulnerable: false`, включая `getByteTimeDomainData`, согласованность `plugins`/`mimeTypes`/`pdfViewerEnabled`, кросс-контекстный `readPixels` и шум `2x2` WebP, `MediaDeviceInfo.toJSON`, same-tick DOM-инвалидацию Font Shield и синхронизацию `toString()` через навигации в `srcdoc`/iframe).
-  - `getBoundingClientRect` (`10 000` вызовов): **312 500 ops/sec** (`32 ms`) в `Balanced` и **166 667 ops/sec** (`60 ms`) в `Strict` (благодаря кэшу computed-font с DOM/CSS-инвалидацией).
+  - `UrlCleaner::clean_url` на URL 100 КБ (O(1) `HashSet` + лимит 16 КБ): `9.90 ms` -> **`1.94 µs`** (~5,100x быстрее)
+  - `AdblockEngine::check_request` на трекинговом URL 100 КБ (`152 433` правил, усечение 16 КБ): `1.263 ms` -> **`55.41 µs`** (~22.8x быстрее)
+  - `host_matches_domain_list` (50 доменов на URL 100 КБ): `480 µs` -> **`1.53 µs`** (~314x быстрее)
+  - `classify_tracker` (`50 000` несовпадающих URL без аллокаций): `1001.41 ms` -> **`69.61 ms`** (~14.4x быстрее; URL 100 КБ = **`0.74 µs`**)
+- **Живой аудит приватности WebKitGTK ([`benchmarks/privacy_stress_audit.py`](benchmarks/privacy_stress_audit.py)):**
+  - Режимы `Balanced`, `Strict` и HTTP Worker / Strict CSP прошли все проверки (`vulnerable: false`).
+  - `getBoundingClientRect` (`10 000` вызовов): `312 500 ops/sec` (`32 ms`) в `Balanced` и `166 667 ops/sec` (`60 ms`) в `Strict`.
 
 ---
 
@@ -164,4 +153,4 @@ cd take-web
 ./benchmarks/run_benchmark.sh --offline --json /tmp/takeweb_bench.json
 ```
 
-Без флага `--offline` бенчмарк использует список реальных сайтов `DEFAULT_URLS_10` из [`benchmarks/benchmark.py`](benchmarks/benchmark.py); флаг `--no-chrome` отключает сравнение с Chrome.
+Флаг `--mem-only` запускает только тесты памяти, `--no-chrome` отключает сравнение с Chrome, а запуск без `--offline` использует реальные сайты `DEFAULT_URLS_10` из [`benchmarks/benchmark.py`](benchmarks/benchmark.py).

@@ -15,6 +15,10 @@ scratch/
 !CONTRIBUTING_TRANSLATIONS.md
 !PRIVACY.md
 !PRIVACY.ru.md
+!CHANGELOG.md
+!SECURITY.md
+!CONTRIBUTING.md
+!.github/ISSUE_TEMPLATE/bug_report.md
 
 # Local browser storage, SQLite databases & journals
 *.db
