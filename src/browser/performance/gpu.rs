@@ -357,6 +357,18 @@ pub fn calculate_desired_graphics_config() -> Vec<(String, String)> {
     )
 }
 
+pub(crate) fn nvidia_wayland_gsk_renderer_for_gtk(major: u32, minor: u32) -> &'static str {
+    if major > 4 || (major == 4 && minor >= 16) || (major == 4 && minor < 14) {
+        "gl"
+    } else {
+        "ngl"
+    }
+}
+
+pub(crate) fn nvidia_wayland_gsk_renderer() -> &'static str {
+    nvidia_wayland_gsk_renderer_for_gtk(gtk4::major_version(), gtk4::minor_version())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn calculate_desired_graphics_config_internal(
     is_nvidia: bool,
@@ -431,7 +443,7 @@ pub fn calculate_desired_graphics_config_internal(
     } else if use_x11_nvidia {
         config.push(("GSK_RENDERER".into(), "gl".into()));
     } else if use_wayland_nvidia_opt {
-        config.push(("GSK_RENDERER".into(), "ngl".into()));
+        config.push(("GSK_RENDERER".into(), nvidia_wayland_gsk_renderer().into()));
     }
 
     let dmabuf_force_shm = env::var("TAKEWEB_WEBKIT_DMABUF")

@@ -197,7 +197,10 @@ fn test_nvidia_explicit_wayland_uses_ngl_and_dmabuf() {
             ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
             ("MALLOC_ARENA_MAX".to_string(), "2".to_string()),
             ("GDK_BACKEND".to_string(), "wayland".to_string()),
-            ("GSK_RENDERER".to_string(), "ngl".to_string()),
+            (
+                "GSK_RENDERER".to_string(),
+                super::gpu::nvidia_wayland_gsk_renderer().to_string(),
+            ),
             ("WEBKIT_FORCE_DMABUF_RENDERER".to_string(), "1".to_string()),
             ("EGL_PLATFORM".to_string(), "wayland".to_string()),
             ("__GL_SYNC_TO_VBLANK".to_string(), "0".to_string()),
@@ -401,7 +404,10 @@ fn test_nvidia_without_x_preserves_wayland() {
             ("MALLOC_TRIM_THRESHOLD_".to_string(), "65536".to_string()),
             ("MALLOC_ARENA_MAX".to_string(), "2".to_string()),
             ("GDK_BACKEND".to_string(), "wayland".to_string()),
-            ("GSK_RENDERER".to_string(), "ngl".to_string()),
+            (
+                "GSK_RENDERER".to_string(),
+                super::gpu::nvidia_wayland_gsk_renderer().to_string(),
+            ),
             ("WEBKIT_FORCE_DMABUF_RENDERER".to_string(), "1".to_string()),
             ("EGL_PLATFORM".to_string(), "wayland".to_string()),
             ("__GL_SYNC_TO_VBLANK".to_string(), "0".to_string()),
@@ -440,9 +446,23 @@ fn test_nvidia_wayland_with_xwayland_defaults_to_native_wayland() {
         8,
     );
     assert!(cfg.contains(&("GDK_BACKEND".into(), "wayland".into())));
-    assert!(cfg.contains(&("GSK_RENDERER".into(), "ngl".into())));
+    assert!(cfg.contains(&(
+        "GSK_RENDERER".into(),
+        super::gpu::nvidia_wayland_gsk_renderer().into(),
+    )));
     assert!(cfg.contains(&("EGL_PLATFORM".into(), "wayland".into())));
     assert!(cfg.contains(&("WEBKIT_FORCE_DMABUF_RENDERER".into(), "1".into())));
+}
+
+#[test]
+fn test_nvidia_wayland_gsk_renderer_matches_gtk_version() {
+    use super::gpu::nvidia_wayland_gsk_renderer_for_gtk as pick;
+    assert_eq!(pick(4, 12), "gl");
+    assert_eq!(pick(4, 14), "ngl");
+    assert_eq!(pick(4, 15), "ngl");
+    assert_eq!(pick(4, 16), "gl");
+    assert_eq!(pick(4, 24), "gl");
+    assert_eq!(pick(5, 0), "gl");
 }
 
 #[test]
