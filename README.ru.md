@@ -139,18 +139,20 @@ TakeWeb разделён на три уровня процессов: UI-про�
 2. **Интеграционные проверки движка:** `takeweb --test-suite` проверяет `backdrop-filter`, веб-шрифты, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`; `benchmarks/privacy_stress_audit.py` проверяет защиту от фингерпринтинга в режимах `Balanced`, `Strict` и HTTP Worker / Strict CSP.
 3. **Замеры памяти и скорости дерева процессов:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) запускает TakeWeb и Google Chrome в изолированных временных профилях и суммирует `PSS` и `RSS` по `/proc/<pid>/smaps_rollup` для всех дочерних процессов.
 
-Таблица сравнения ниже снята на десктопе (**NVIDIA RTX 4060, Ryzen 5 5600, 32 GiB RAM, PikaOS / GNOME Wayland через XWayland `GDK_BACKEND=x11`**, до разделения `adblock-rust` и перехода NVIDIA на нативный Wayland по умолчанию). Тестируемые страницы: `about:blank`, локальные фикстуры `--offline` (`http://127.0.0.1/fixture/0..9.html`, 60 DOM-карточек + `<canvas>` `320x180`), 8 локальных доменов редиректа (`127.0.0.1..8`), локальный `/ping` и живые сайты `https://en.wikipedia.org/wiki/Linux` + `https://www.reddit.com`:
+Таблица сравнения ниже снята на десктопе (**NVIDIA RTX 4060, Ryzen 5 5600, 32 GiB RAM, PikaOS / GNOME Wayland**, ревизия `HEAD 1a01e41`, нативный Wayland `GDK_BACKEND=wayland`, `GSK_RENDERER=gl`). Тестируемые страницы: `about:blank`, локальные фикстуры `--offline` (`http://127.0.0.1/fixture/0..9.html`, 60 DOM-карточек + `<canvas>` `320x180`), 8 локальных доменов редиректа (`127.0.0.1..8`) и локальный сервер `/ping` (ранние стресс-тесты с живыми Wikipedia/Reddit вынесены в раздел 4 [BENCHMARKS.ru.md](BENCHMARKS.ru.md)):
 
-| Сценарий | TakeWeb (`0.1.2-beta`) | Google Chrome |
+| Сценарий | TakeWeb (`HEAD 1a01e41`) | Google Chrome |
 | :--- | :--- | :--- |
-| Холодный старт (`about:blank`) | `384.5 MiB` PSS / `735.8 MiB` RSS (`8` proc) | `582.3 MiB` PSS / `1836.6 MiB` RSS (`17` proc) |
-| 1 вкладка (`--offline` страница) | `512.8 MiB` PSS / `890.9 MiB` RSS (`8` proc) | `594.5 MiB` PSS / `1872.6 MiB` RSS (`17` proc) |
-| 10 вкладок (`1 активная, 9 lazy`) | `544.7 MiB` PSS / `934.6 MiB` RSS (`8` proc) | `697.8 MiB` PSS / `2943.0 MiB` RSS (`10 Loaded`, `26` proc) |
-| 10 вкладок по кругу (`Default` / `LRU Cap=4`) | `1052.2` / `812.0 MiB` PSS | `697.8 MiB` PSS (`10 Loaded`) |
-| Гибернация 10 вкладок (через 22s простоя) | `1648.2 -> 796.5 MiB` PSS (`-51.7%`) | - |
-| 8 кросс-ориджин редиректов в 1 вкладке | `526.3 MiB` PSS (`8` proc) | `615.0 MiB` PSS (`17` proc) |
-| Wikipedia Linux / Reddit (9s на реальной сети) | `651.0` / `534.5 MiB` PSS | `676.2` / `600.4 MiB` PSS |
-| Тёплый запуск (`/ping` локальный сервер) | `583.6 ms` (холодный `1727.7 ms`) | `294.5 ms` (холодный `314.6 ms`) |
+| Холодный старт (`about:blank`, 5s) | `615.0 MiB` PSS / `1059.7 MiB` RSS (`8` proc) | `583.4 MiB` PSS / `1936.4 MiB` RSS (`18` proc) |
+| 1 вкладка (`--offline` страница, 8s) | `596.9 MiB` PSS / `1050.2 MiB` RSS (`8` proc) | `612.3 MiB` PSS / `1982.2 MiB` RSS (`18` proc) |
+| 5 вкладок (`1 активная, 4 lazy`, 9s) | `592.0 MiB` PSS / `1045.3 MiB` RSS (`8` proc) | `653.1 MiB` PSS / `2462.7 MiB` RSS (`22` proc) |
+| 10 вкладок (`1 активная, 9 lazy`, 10s) | `602.1 MiB` PSS / `1055.3 MiB` RSS (`8` proc) | `705.7 MiB` PSS / `3041.5 MiB` RSS (`27` proc) |
+| 10 вкладок по кругу (`Default` / `LRU Cap=4`, 26s) | `1222.4` / `907.4 MiB` PSS (`2785.8` / `2168.5 MiB` RSS) | `705.7 MiB` PSS (`10 Loaded`) |
+| Гибернация 10 вкладок (15s цикл + 22s простоя) | `1958.2 -> 607.8 MiB` PSS (`-69.0%`, `62 -> 8` proc) | - |
+| 8 кросс-ориджин редиректов (`127.0.0.1..8`, 13s) | `609.2 MiB` PSS (`1156.1 MiB` RSS, `17` proc, `2` WebProc) | - |
+| Тёплый запуск (`/ping` локальный сервер) | `536.6 ms` (холодный `2208.5 ms`) | `261.6 ms` (холодный `263.4 ms`) |
+
+На проприетарном драйвере NVIDIA в Wayland (`EGL_PLATFORM=wayland`, `WEBKIT_FORCE_DMABUF_RENDERER=1`) библиотеки `libnvidia-glcore` и буферы EGL/GBM/DMA-BUF задают фиксированный базовый порог ~`600 MiB` PSS: холодный старт (`615.0 MiB`), 1 вкладка (`596.9 MiB`), 5/10 ленивых вкладок (`592.0`/`602.1 MiB`, 9 заглушек добавляют всего `+5.2 MiB`) и состояние после гибернации (`607.8 MiB`) держатся на этом уровне, тогда как Intel/Mesa в нативном Wayland (таблица ноутбука ниже) стартует со `192.7 MiB` PSS.
 
 Замеры только памяти на ноутбуке (**Intel Core i5-5300U, Intel HD Graphics 5500 на нативном Wayland, дискретная NVIDIA GeForce 830M не задействована, 16 GiB DDR3, Arch Linux, GNOME 51.1, WebKitGTK 2.54.3**, ревизия `HEAD 9c29f43`, флаги `--mem-only --offline --no-chrome` и `--sleep-test`, скорость старта не переснималась, Chrome не установлен). Тестируемые страницы: `about:blank`, локальные фикстуры `--offline` (`http://127.0.0.1/fixture/0..9.html`, 60 DOM-карточек + `<canvas>` `320x180`) и 8 локальных доменов редиректа (`127.0.0.1..8`); внешние сайты в этом прогоне не открывались:
 
