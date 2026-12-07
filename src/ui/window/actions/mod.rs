@@ -330,6 +330,12 @@ impl Inner {
                     this.enter_private_browsing();
                 }
             }),
+            make("lock-private-session", |this| {
+                this.session_guard.set_locked(true);
+                if this.is_private_mode.get() {
+                    this.exit_private_browsing();
+                }
+            }),
             make("zoom-in", |this| {
                 this.zoom_in();
             }),
@@ -346,7 +352,7 @@ impl Inner {
             goto_tab,
         ]);
 
-        let accels: [(&str, &[&str]); 29] = [
+        let accels: [(&str, &[&str]); 31] = [
             ("win.new-tab", &["<Primary>t"]),
             ("win.new-window", &["<Primary>n"]),
             ("win.close-tab", &["<Primary>w"]),
@@ -368,8 +374,13 @@ impl Inner {
             ("win.history", &["<Primary>h"]),
             ("win.downloads", &["<Primary>j"]),
             ("win.settings", &["<Primary>comma"]),
-            ("win.toggle-tab-overview", &["<Primary><Shift>o", "F10"]),
+            (
+                "win.toggle-tab-overview",
+                &["<Primary><Shift>o", "<Primary><Shift>e", "F10"],
+            ),
             ("win.toggle-devtools", &["F12", "<Primary><Shift>i"]),
+            ("win.toggle-private-mode", &["<Primary><Shift>p"]),
+            ("win.lock-private-session", &["<Primary><Shift>l"]),
             ("win.print", &["<Primary>p"]),
             (
                 "win.zoom-in",
