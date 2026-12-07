@@ -2,182 +2,38 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use pbkdf2::pbkdf2_hmac;
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
+use zeroize::Zeroize;
+
 #[cfg(not(test))]
 const PBKDF2_ITERATIONS: u32 = 600_000;
 #[cfg(test)]
 const PBKDF2_ITERATIONS: u32 = 10_000;
 
-fn zeroize_bytes(buf: &mut [u8]) {
-    for b in buf.iter_mut() {
-        // SAFETY: `b` is a valid, aligned mutable reference to initialized stack/heap memory.
-        unsafe { std::ptr::write_volatile(b, 0) };
-    }
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
-}
-
-/// Minimal zero-allocation FIPS 180-4 SHA-256 implementation for PBKDF2-HMAC-SHA256.
-fn sha256_bytes(chunks: &[&[u8]]) -> [u8; 32] {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-
-    let mut state: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-
-    let compress = |s: &mut [u32; 8], block: &[u8; 64]| {
-        let mut w = [0u32; 64];
-        for (i, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
-            w[i] = u32::from_be_bytes(*chunk);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *s;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-        s[0] = s[0].wrapping_add(a);
-        s[1] = s[1].wrapping_add(b);
-        s[2] = s[2].wrapping_add(c);
-        s[3] = s[3].wrapping_add(d);
-        s[4] = s[4].wrapping_add(e);
-        s[5] = s[5].wrapping_add(f);
-        s[6] = s[6].wrapping_add(g);
-        s[7] = s[7].wrapping_add(h);
-    };
-
-    let mut buf = [0u8; 64];
-    let mut buf_len = 0usize;
-    let mut total_bits = 0u64;
-
-    for chunk in chunks {
-        total_bits = total_bits.wrapping_add((chunk.len() as u64) * 8);
-        let mut offset = 0usize;
-        while offset < chunk.len() {
-            let take = (64 - buf_len).min(chunk.len() - offset);
-            buf[buf_len..buf_len + take].copy_from_slice(&chunk[offset..offset + take]);
-            buf_len += take;
-            offset += take;
-            if buf_len == 64 {
-                compress(&mut state, &buf);
-                buf_len = 0;
-            }
-        }
-    }
-
-    buf[buf_len] = 0x80;
-    buf_len += 1;
-    if buf_len > 56 {
-        buf[buf_len..64].fill(0);
-        compress(&mut state, &buf);
-        buf_len = 0;
-    }
-    buf[buf_len..56].fill(0);
-    buf[56..64].copy_from_slice(&total_bits.to_be_bytes());
-    compress(&mut state, &buf);
-
-    let mut out = [0u8; 32];
-    for (i, word) in state.iter().enumerate() {
-        out[i * 4..(i + 1) * 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
-}
-
-fn hmac_sha256_precomputed(ipad: &[u8; 64], opad: &[u8; 64], data: &[&[u8]]) -> [u8; 32] {
-    let mut inner_chunks: [&[u8]; 3] = [ipad, &[], &[]];
-    let inner = match data.len() {
-        1 => {
-            inner_chunks[1] = data[0];
-            sha256_bytes(&inner_chunks[..2])
-        }
-        2 => {
-            inner_chunks[1] = data[0];
-            inner_chunks[2] = data[1];
-            sha256_bytes(&inner_chunks[..3])
-        }
-        _ => sha256_bytes(&[ipad]),
-    };
-    sha256_bytes(&[opad, &inner])
-}
-
-/// RFC 2898 PBKDF2-HMAC-SHA256 deriving a 32-byte key on the stack (zero heap allocations).
+/// RFC 2898 PBKDF2-HMAC-SHA256 deriving a 32-byte key via RustCrypto (`pbkdf2` + `sha2`).
 fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
-    let mut key_block = [0u8; 64];
-    if password.len() > 64 {
-        let hashed = sha256_bytes(&[password]);
-        key_block[..32].copy_from_slice(&hashed);
-    } else {
-        key_block[..password.len()].copy_from_slice(password);
-    }
-
-    let mut ipad = [0x36u8; 64];
-    let mut opad = [0x5cu8; 64];
-    for i in 0..64 {
-        ipad[i] ^= key_block[i];
-        opad[i] ^= key_block[i];
-    }
-
-    let mut u = hmac_sha256_precomputed(&ipad, &opad, &[salt, &1u32.to_be_bytes()]);
-    let mut dk = u;
-    for _ in 1..iterations {
-        u = hmac_sha256_precomputed(&ipad, &opad, &[&u]);
-        for (d, b) in dk.iter_mut().zip(u.iter()) {
-            *d ^= *b;
-        }
-    }
-    zeroize_bytes(&mut key_block);
-    zeroize_bytes(&mut ipad);
-    zeroize_bytes(&mut opad);
-    zeroize_bytes(&mut u);
+    let mut dk = [0u8; 32];
+    pbkdf2_hmac::<Sha256>(password, salt, iterations, &mut dk);
     dk
 }
 
 fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
+    bool::from(a.ct_eq(b))
 }
 
 pub struct PasswordCheckChallenge {
     pub generation: u64,
     pub salt: [u8; 16],
     pub expected_hash: [u8; 32],
+}
+
+impl Drop for PasswordCheckChallenge {
+    fn drop(&mut self) {
+        self.salt.zeroize();
+        self.expected_hash.zeroize();
+    }
 }
 
 pub struct PrivateSessionGuard {
@@ -213,11 +69,11 @@ impl PrivateSessionGuard {
 
     fn clear_secrets(&self) {
         if let Some(ref mut hash) = *self.password_hash.borrow_mut() {
-            zeroize_bytes(hash);
+            hash.zeroize();
         }
         *self.password_hash.borrow_mut() = None;
         if let Some(ref mut salt) = *self.salt.borrow_mut() {
-            zeroize_bytes(salt);
+            salt.zeroize();
         }
         *self.salt.borrow_mut() = None;
     }
@@ -278,7 +134,7 @@ impl PrivateSessionGuard {
             let hash = pbkdf2_hmac_sha256(trimmed.as_bytes(), &salt, PBKDF2_ITERATIONS);
             Some((salt, hash))
         };
-        zeroize_bytes(unsafe { password.as_bytes_mut() });
+        password.zeroize();
         material
     }
 
@@ -290,8 +146,8 @@ impl PrivateSessionGuard {
         self.in_flight.set(false);
         if self.generation.get() != generation {
             if let Some((mut salt, mut hash)) = material {
-                zeroize_bytes(&mut salt);
-                zeroize_bytes(&mut hash);
+                salt.zeroize();
+                hash.zeroize();
             }
             return false;
         }
@@ -337,15 +193,16 @@ impl PrivateSessionGuard {
 
     pub fn verify_password_material(
         mut password: String,
-        salt: [u8; 16],
+        mut salt: [u8; 16],
         mut expected_hash: [u8; 32],
     ) -> bool {
         let mut actual_hash =
             pbkdf2_hmac_sha256(password.trim().as_bytes(), &salt, PBKDF2_ITERATIONS);
         let ok = constant_time_eq(&actual_hash, &expected_hash);
-        zeroize_bytes(&mut actual_hash);
-        zeroize_bytes(&mut expected_hash);
-        zeroize_bytes(unsafe { password.as_bytes_mut() });
+        actual_hash.zeroize();
+        expected_hash.zeroize();
+        salt.zeroize();
+        password.zeroize();
         ok
     }
 

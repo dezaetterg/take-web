@@ -163,7 +163,7 @@ UI-процесс использует `mimalloc` (`#[global_allocator] static G
 
 * **Хранилище сайтов:** cookies, `localStorage`, `IndexedDB` и HSTS изолированы через `WebKitWebsiteDataManager` в `~/.local/share/takeweb/` (`0700` / `0600`).
 * **Разделение с деревом исходников:** каталог профиля располагается в стандартном XDG-дереве данных вне рабочего каталога репозитория и исключён в `.gitignore`.
-* **Приватный режим:** использует эфемерный контекст (`WebKitWebsiteDataManager(is_ephemeral = true)`) с отдельными ротируемыми `private_session_secret` / `private_bridge_token`, RAM-исключениями без утечки в обычные процессы и блокировкой `PrivateSessionGuard` (`600 000` итераций PBKDF2-HMAC-SHA256 в release, задержка после 3 неверных попыток, зануление секретов через `write_volatile` и D-Bus интерфейсы блокировки экрана).
+* **Приватный режим:** использует эфемерный контекст (`WebKitWebsiteDataManager(is_ephemeral = true)`) с отдельными ротируемыми `private_session_secret` / `private_bridge_token`, RAM-исключениями без утечки в обычные процессы и блокировкой `PrivateSessionGuard` (`600 000` итераций PBKDF2-HMAC-SHA256 на базе RustCrypto в release, задержка после 3 неверных попыток, зануление секретов через `zeroize` и D-Bus интерфейсы блокировки экрана).
 * **Политика cookie:** по умолчанию задана `WebKitCookieAcceptPolicy::NoThirdParty` при активном WebKit ITP.
 
 ## 6. Локальный переводчик (Bergamot WASM)

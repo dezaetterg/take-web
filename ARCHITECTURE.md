@@ -171,7 +171,7 @@ User data is stored locally in SQLite under `~/.local/share/takeweb/` (`0700` di
 
 * **Persistent storage:** Cookies, `localStorage`, `IndexedDB`, and HSTS state live in `~/.local/share/takeweb/` (`0700` / `0600`) managed by `WebKitWebsiteDataManager`.
 * **Separation from source tree:** Profile data resides strictly in standard XDG data directories (`~/.local/share/takeweb/`), separate from the repository working tree and excluded by `.gitignore`.
-* **Private browsing isolation:** Private windows use an ephemeral context (`WebKitWebsiteDataManager(is_ephemeral = true)`) with separate rotating `private_session_secret` and `private_bridge_token`, RAM-only domain exceptions, and `PrivateSessionGuard` (`600,000`-iteration PBKDF2-HMAC-SHA256 in release builds, exponential backoff after 3 failed attempts, `write_volatile` zeroization, and D-Bus screen-locker interfaces).
+* **Private browsing isolation:** Private windows use an ephemeral context (`WebKitWebsiteDataManager(is_ephemeral = true)`) with separate rotating `private_session_secret` and `private_bridge_token`, RAM-only domain exceptions, and `PrivateSessionGuard` (`600,000`-iteration RustCrypto PBKDF2-HMAC-SHA256 in release builds, exponential backoff after 3 failed attempts, `zeroize` secret wiping, and D-Bus screen-locker interfaces).
 * **Third-party cookie policy:** Enforces `WebKitCookieAcceptPolicy::NoThirdParty` with WebKit ITP enabled by default.
 
 ---
