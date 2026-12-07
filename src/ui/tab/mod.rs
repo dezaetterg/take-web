@@ -1,9 +1,11 @@
+mod presentation;
+mod signals;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use glib::clone;
 use gtk4::gio::ThemedIcon;
 use gtk4::prelude::*;
 use libadwaita as adw;
@@ -14,10 +16,10 @@ use crate::browser::BrowserEngine;
 
 static TAB_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-const START_URL: &str = "take://start";
-const SETTINGS_URL: &str = "take://settings";
-const TRACKERS_URL: &str = "take://trackers";
-const PRIVACY_URL: &str = "take://privacy";
+pub(super) const START_URL: &str = "take://start";
+pub(super) const SETTINGS_URL: &str = "take://settings";
+pub(super) const TRACKERS_URL: &str = "take://trackers";
+pub(super) const PRIVACY_URL: &str = "take://privacy";
 
 #[derive(Clone)]
 pub struct DiscardedTabState {
@@ -272,26 +274,6 @@ impl BrowserTab {
         })
     }
 
-    pub fn display_title_for_url(url: &str) -> String {
-        let logical = BrowserEngine::logical_url(url);
-        match logical.as_str() {
-            START_URL => crate::i18n::tr("tab.startpage_title").to_string(),
-            SETTINGS_URL => crate::i18n::tr("tab.settings_title").to_string(),
-            TRACKERS_URL | PRIVACY_URL => crate::i18n::tr("tab.trackers_title").to_string(),
-            "about:blank" => crate::i18n::tr("tab.new_tab_title").to_string(),
-            _ => {
-                if let Ok(uri) = glib::Uri::parse(url, glib::UriFlags::NONE) {
-                    if let Some(host) = uri.host() {
-                        if !host.is_empty() {
-                            return host.to_string();
-                        }
-                    }
-                }
-                url.to_string()
-            }
-        }
-    }
-
     fn attach(
         web_view: WebView,
         tab_view: &adw::TabView,
@@ -371,268 +353,6 @@ impl BrowserTab {
         }
     }
 
-    pub fn compute_next_zoom(current: f64, dy: f64) -> Option<f64> {
-        if dy < 0.0 {
-            Some(((current + 0.1).min(3.0) * 100.0).round() / 100.0)
-        } else if dy > 0.0 {
-            Some(((current - 0.1).max(0.3) * 100.0).round() / 100.0)
-        } else {
-            None
-        }
-    }
-
-    /// Accumulates fine-grained touchpad scroll deltas while letting discrete wheel ticks
-    /// (`|dy| >= 1.0`) step immediately once per gesture notch.
-    pub fn accumulate_ctrl_scroll_step(accum: f64, dy: f64) -> (f64, i32) {
-        if dy == 0.0 {
-            return (accum, 0);
-        }
-        const STEP_THRESHOLD: f64 = 0.8;
-        let base = if accum != 0.0 && accum.signum() != dy.signum() {
-            0.0
-        } else {
-            accum
-        };
-        let next = base + dy;
-        if next <= -STEP_THRESHOLD {
-            (0.0, -1)
-        } else if next >= STEP_THRESHOLD {
-            (0.0, 1)
-        } else {
-            (next, 0)
-        }
-    }
-
-    pub fn attach_ctrl_scroll_zoom(web_view: &WebView) {
-        if web_view.has_css_class("take-ctrl-zoom-ready") {
-            return;
-        }
-        web_view.add_css_class("take-ctrl-zoom-ready");
-
-        let scroll = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
-        scroll.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        let view_weak = web_view.downgrade();
-        let accum = Rc::new(Cell::new(0.0_f64));
-        let accum_scroll = Rc::clone(&accum);
-        scroll.connect_scroll(move |ctrl, _dx, dy| {
-            if !ctrl
-                .current_event_state()
-                .contains(gtk4::gdk::ModifierType::CONTROL_MASK)
-            {
-                return glib::Propagation::Proceed;
-            }
-            let (next_accum, step) = Self::accumulate_ctrl_scroll_step(accum_scroll.get(), dy);
-            accum_scroll.set(next_accum);
-            if step != 0 {
-                if let Some(view) = view_weak.upgrade() {
-                    if let Some(next_zoom) = Self::compute_next_zoom(view.zoom_level(), step as f64)
-                    {
-                        view.set_zoom_level(next_zoom);
-                    }
-                }
-            }
-            glib::Propagation::Stop
-        });
-        scroll.connect_scroll_end(move |_| {
-            accum.set(0.0);
-        });
-        web_view.add_controller(scroll);
-    }
-
-    fn connect_view_signals(
-        page: &adw::TabPage,
-        web_view: &WebView,
-        is_private: bool,
-        requested_url: &Rc<RefCell<String>>,
-        is_crashed: &Rc<Cell<Option<WebProcessTerminationReason>>>,
-        is_error_page: &Rc<Cell<bool>>,
-        error_load_pending: &Rc<Cell<bool>>,
-    ) {
-        Self::attach_ctrl_scroll_zoom(web_view);
-
-        let err_state_start = Rc::clone(is_error_page);
-        let err_pend_start = Rc::clone(error_load_pending);
-        web_view.connect_load_changed(move |_, event| {
-            if event == webkit6::LoadEvent::Started {
-                err_state_start.set(err_pend_start.replace(false));
-            }
-        });
-
-        web_view.connect_title_notify(clone!(
-            #[weak]
-            page,
-            move |view| Self::sync_title(&page, view)
-        ));
-
-        let err_state_load = Rc::clone(is_error_page);
-        web_view.connect_is_loading_notify(clone!(
-            #[weak]
-            page,
-            move |view| {
-                let is_blank = view.uri().as_deref() == Some("about:blank");
-                let loading = if Self::is_start_page(view)
-                    || Self::is_settings_page(view)
-                    || Self::is_trackers_page(view)
-                    || is_blank
-                {
-                    false
-                } else {
-                    view.is_loading()
-                };
-                page.set_loading(loading);
-                Self::sync_icon(&page, view, is_private);
-                if !loading {
-                    page.invalidate_thumbnail();
-                    let is_internal = view
-                        .uri()
-                        .as_deref()
-                        .is_some_and(|u| u.starts_with("take:") || u.starts_with("about:"));
-                    let is_dark = libadwaita::StyleManager::default().is_dark();
-                    if err_state_load.get() || is_internal {
-                        let theme_str = if is_dark { "dark" } else { "light" };
-                        let internal_guard = "document.documentElement && (location.protocol === 'take:' || location.protocol === 'about:' || document.documentElement.hasAttribute('data-take-error'))";
-                        let js = if is_private {
-                            format!("if ({internal_guard}) {{ document.documentElement.setAttribute('data-theme', '{theme_str}'); document.documentElement.setAttribute('data-private', 'true'); if (document.body) document.body.classList.add('private-session'); }}")
-                        } else {
-                            format!("if ({internal_guard}) document.documentElement.setAttribute('data-theme', '{theme_str}');")
-                        };
-                        view.evaluate_javascript(
-                            &js,
-                            None,
-                            None,
-                            None::<&gtk4::gio::Cancellable>,
-                            |_| {},
-                        );
-                    } else {
-                        Self::apply_raw_document_theme(view, is_dark);
-                    }
-                }
-            }
-        ));
-
-        web_view.connect_favicon_notify(clone!(
-            #[weak]
-            page,
-            move |view| Self::sync_icon(&page, view, is_private)
-        ));
-
-        let req_url = requested_url.clone();
-        web_view.connect_uri_notify(clone!(
-            #[weak]
-            page,
-            move |view| {
-                if let Some(uri) = view.uri() {
-                    let logical = BrowserEngine::logical_url(&uri);
-                    if !logical.is_empty() && logical != "about:blank" {
-                        let current_req = req_url.borrow().clone();
-                        if !(logical == START_URL
-                            && !current_req.is_empty()
-                            && current_req.trim_end_matches('/') != START_URL)
-                        {
-                            *req_url.borrow_mut() = logical;
-                        }
-                    }
-                }
-                Self::sync_title(&page, view);
-                Self::sync_icon(&page, view, is_private);
-            }
-        ));
-
-        web_view.connect_is_playing_audio_notify(clone!(
-            #[weak]
-            page,
-            move |view| Self::sync_audio_indicator(&page, view)
-        ));
-
-        web_view.connect_is_muted_notify(clone!(
-            #[weak]
-            page,
-            move |view| Self::sync_audio_indicator(&page, view)
-        ));
-
-        let load_retry: Rc<RefCell<Option<(String, Instant)>>> = Rc::new(RefCell::new(None));
-        let crashed_flag = Rc::clone(is_crashed);
-        let err_pend_fail = Rc::clone(error_load_pending);
-        web_view.connect_load_failed(clone!(
-            #[weak]
-            page,
-            #[upgrade_or]
-            false,
-            move |view, _event, failing_uri, error| {
-                // If the WebProcess just terminated (e.g., OOM ExceededMemoryLimit),
-                // keep the crash banner visible and do not auto-retry into an OOM loop.
-                if crashed_flag.get().is_some() {
-                    page.set_loading(false);
-                    return false;
-                }
-                let domain = error.domain().as_str();
-                let code = error.code();
-                let msg_lower = error.message().to_lowercase();
-                // Don't show error page for user cancellations or download handoffs
-                if (domain == "WebKitNetworkError" && code == 302)
-                    || (domain == "g-io-error-quark" && code == 19)
-                    || (domain == "WebKitPolicyError" && code == 102)
-                    || (domain == "WebKitPluginError" && code == 204)
-                    || msg_lower.contains("cancelled")
-                {
-                    return false;
-                }
-
-                let is_tls_cert_error =
-                    (domain == "g-tls-error-quark" && code == 2) || msg_lower.contains("certificate");
-                let is_http =
-                    failing_uri.starts_with("http://") || failing_uri.starts_with("https://");
-
-                if is_http && !is_tls_cert_error {
-                    let now = Instant::now();
-                    let should_retry = {
-                        let mut guard = load_retry.borrow_mut();
-                        match *guard {
-                            Some((ref prev_uri, prev_time))
-                                if prev_uri == failing_uri
-                                    && now.duration_since(prev_time).as_secs() < 8 =>
-                            {
-                                *guard = None;
-                                false
-                            }
-                            _ => {
-                                *guard = Some((failing_uri.to_string(), now));
-                                true
-                            }
-                        }
-                    };
-                    if should_retry {
-                        if !is_private {
-                            log::info!(
-                                "Auto-retrying transient load failure for '{failing_uri}': {error} ({domain}:{code})"
-                            );
-                        }
-                        let view_retry = view.clone();
-                        let uri_retry = failing_uri.to_string();
-                        glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(60),
-                            move || {
-                                view_retry.load_uri(&uri_retry);
-                            },
-                        );
-                        return true;
-                    }
-                }
-
-                if is_private {
-                    log::warn!("Load failed in private tab: {error} ({domain}:{code})");
-                } else {
-                    log::warn!("Load failed for '{failing_uri}': {error} ({domain}:{code})");
-                }
-                page.set_loading(false);
-                let html = crate::browser::error_page::render_error_page(failing_uri, error);
-                err_pend_fail.set(true);
-                view.load_alternate_html(&html, failing_uri, None);
-                true
-            }
-        ));
-    }
-
     pub fn should_auto_retry_crash(&self, url: &str) -> bool {
         if url.is_empty() || url == "about:blank" || url == START_URL {
             return false;
@@ -659,118 +379,6 @@ impl BrowserTab {
 
     pub fn crashed_reason(&self) -> Option<WebProcessTerminationReason> {
         self.is_crashed.get()
-    }
-
-    fn is_start_page(view: &WebView) -> bool {
-        view.uri()
-            .map(|uri| BrowserEngine::logical_url(&uri) == START_URL)
-            .unwrap_or(false)
-    }
-
-    fn is_settings_page(view: &WebView) -> bool {
-        view.uri()
-            .map(|uri| BrowserEngine::logical_url(&uri) == SETTINGS_URL)
-            .unwrap_or(false)
-    }
-
-    fn is_trackers_page(view: &WebView) -> bool {
-        view.uri()
-            .map(|uri| {
-                let logical = BrowserEngine::logical_url(&uri);
-                logical == TRACKERS_URL || logical == PRIVACY_URL
-            })
-            .unwrap_or(false)
-    }
-
-    fn resolve_web_title(title: Option<&str>, uri: Option<&str>) -> Option<String> {
-        title
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty())
-            .or_else(|| {
-                uri.map(Self::display_title_for_url)
-                    .filter(|t| !t.is_empty())
-            })
-    }
-
-    fn sync_title(page: &adw::TabPage, view: &WebView) {
-        if Self::is_start_page(view) {
-            page.set_title(crate::i18n::tr("tab.startpage_title"));
-            return;
-        }
-        if Self::is_settings_page(view) {
-            page.set_title(crate::i18n::tr("tab.settings_title"));
-            return;
-        }
-        if Self::is_trackers_page(view) {
-            page.set_title(crate::i18n::tr("tab.trackers_title"));
-            return;
-        }
-        if view.uri().as_deref() == Some("about:blank") {
-            return;
-        }
-        let title_str = view.title().map(|t| t.to_string());
-        let uri_str = view.uri().map(|u| u.to_string());
-        if let Some(title) = Self::resolve_web_title(title_str.as_deref(), uri_str.as_deref()) {
-            page.set_title(&title);
-        }
-    }
-
-    fn sync_icon(page: &adw::TabPage, view: &WebView, is_private: bool) {
-        if view.uri().as_deref() == Some("about:blank") && page.icon().is_some() {
-            return;
-        }
-        if let Some(texture) = view.favicon() {
-            page.set_icon(Some(&texture));
-            if !is_private {
-                if let Some(uri) = view.uri() {
-                    let domain = crate::browser::favicon::FaviconManager::extract_domain(&uri);
-                    crate::browser::favicon::FaviconManager::global()
-                        .save_texture(&domain, &texture);
-                }
-            }
-        } else if Self::is_start_page(view) {
-            page.set_icon(Some(&ThemedIcon::new("go-home-symbolic")));
-        } else if Self::is_settings_page(view) {
-            page.set_icon(Some(&ThemedIcon::new("preferences-system-symbolic")));
-        } else if Self::is_trackers_page(view) {
-            page.set_icon(Some(&ThemedIcon::new("security-high-symbolic")));
-        } else {
-            page.set_icon(Some(&ThemedIcon::new("web-browser-symbolic")));
-        }
-    }
-
-    fn sync_audio_indicator(page: &adw::TabPage, view: &WebView) {
-        // Internal take:// pages never produce sound
-        if Self::is_start_page(view) || Self::is_settings_page(view) || Self::is_trackers_page(view)
-        {
-            page.set_indicator_icon(None::<&ThemedIcon>);
-            page.set_indicator_activatable(false);
-            return;
-        }
-
-        let is_playing = view.is_playing_audio();
-        let is_muted = view.is_muted();
-
-        let icon_name = if is_playing {
-            if is_muted {
-                Some("audio-volume-muted-symbolic")
-            } else {
-                Some("audio-volume-high-symbolic")
-            }
-        } else {
-            None
-        };
-
-        match icon_name {
-            Some(name) => {
-                page.set_indicator_icon(Some(&ThemedIcon::new(name)));
-                page.set_indicator_activatable(true);
-            }
-            None => {
-                page.set_indicator_icon(None::<&ThemedIcon>);
-                page.set_indicator_activatable(false);
-            }
-        }
     }
 
     pub fn toggle_mute(&self) {
@@ -801,55 +409,6 @@ impl BrowserTab {
             }
         }
         req
-    }
-
-    pub fn should_apply_letterboxing(
-        letterboxing_enabled: bool,
-        fp_disabled: bool,
-        url: &str,
-    ) -> bool {
-        letterboxing_enabled && !fp_disabled && !BrowserEngine::is_internal_uri(url)
-    }
-
-    pub fn compute_letterbox_margins(avail_w: i32, avail_h: i32) -> (i32, i32, i32, i32) {
-        if avail_w < 400 || avail_h < 300 {
-            return (0, 0, 0, 0);
-        }
-        let target_w = (avail_w / 200) * 200;
-        let target_h = (avail_h / 100) * 100;
-        let dx = (avail_w - target_w).max(0);
-        let dy = (avail_h - target_h).max(0);
-        (dx / 2, dx - dx / 2, dy / 2, dy - dy / 2)
-    }
-
-    pub fn apply_letterboxing_for_url(&self, url: &str, enabled: bool, avail_w: i32, avail_h: i32) {
-        let active = Self::should_apply_letterboxing(enabled, false, url);
-        let (ms, me, mt, mb) = if active {
-            Self::compute_letterbox_margins(avail_w, avail_h)
-        } else {
-            (0, 0, 0, 0)
-        };
-        if let Some(ref view) = *self.web_view.borrow() {
-            if view.margin_start() != ms {
-                view.set_margin_start(ms);
-            }
-            if view.margin_end() != me {
-                view.set_margin_end(me);
-            }
-            if view.margin_top() != mt {
-                view.set_margin_top(mt);
-            }
-            if view.margin_bottom() != mb {
-                view.set_margin_bottom(mb);
-            }
-        }
-        let wants_class = active && (ms > 0 || me > 0 || mt > 0 || mb > 0);
-        let has_class = self.container.has_css_class("take-letterbox-container");
-        if wants_class && !has_class {
-            self.container.add_css_class("take-letterbox-container");
-        } else if !wants_class && has_class {
-            self.container.remove_css_class("take-letterbox-container");
-        }
     }
 
     pub fn load_url(&self, target_url: &str, https_only: bool) {
@@ -901,37 +460,6 @@ impl BrowserTab {
                 }
             }
         }
-    }
-    pub(crate) fn is_raw_text_or_json_mime(mime: &str) -> bool {
-        let base = mime
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
-        base == "text/plain" || base == "application/json" || base.ends_with("+json")
-    }
-
-    pub(crate) fn apply_raw_document_theme(view: &WebView, is_dark: bool) {
-        let mime = view
-            .main_resource()
-            .and_then(|r| r.response())
-            .and_then(|resp| resp.mime_type());
-        if !mime.as_deref().is_some_and(Self::is_raw_text_or_json_mime) {
-            return;
-        }
-        let raw_js = if is_dark {
-            "(() => { if (document.styleSheets && document.styleSheets.length > 0) return; document.documentElement.style.colorScheme = 'dark'; document.documentElement.style.color = '#e6edf3'; if (document.body) document.body.style.color = '#e6edf3'; })();"
-        } else {
-            "(() => { if (document.styleSheets && document.styleSheets.length > 0) return; document.documentElement.style.colorScheme = ''; document.documentElement.style.color = ''; if (document.body) document.body.style.color = ''; })();"
-        };
-        view.evaluate_javascript(
-            raw_js,
-            None,
-            Some(crate::browser::engine::IPC_WORLD),
-            None::<&gtk4::gio::Cancellable>,
-            |_| {},
-        );
     }
 }
 
