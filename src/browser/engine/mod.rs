@@ -290,7 +290,7 @@ impl BrowserEngine {
             s.set_enable_2d_canvas_acceleration(true);
             s.set_enable_webgl(true);
             s.set_enable_javascript(true);
-            s.set_enable_developer_extras(test_mode || cfg!(debug_assertions));
+            s.set_enable_developer_extras(true);
             s.set_enable_smooth_scrolling(true);
             s.set_enable_back_forward_navigation_gestures(true);
             s.set_enable_page_cache(Self::page_cache_enabled_from_env());
@@ -331,6 +331,7 @@ impl BrowserEngine {
         // Internal UI pages disable page cache and unneeded WebGL/2D canvas acceleration outside tests,
         // while keeping compositor hardware acceleration enabled so backdrop-filter blur stays smooth.
         internal_settings.set_enable_page_cache(false);
+        internal_settings.set_enable_developer_extras(test_mode || cfg!(debug_assertions));
         if !test_mode {
             internal_settings.set_enable_2d_canvas_acceleration(false);
             internal_settings.set_enable_webgl(false);

@@ -356,6 +356,23 @@ fn test_engine_webkit_profiles_and_sessions() {
     engine.wipe_ephemeral_network();
     assert!(!engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true));
 
+    let prod_like = BrowserEngine::new(BrowserProfile::Hardened, false);
+    assert!(prod_like.web_settings.enables_developer_extras());
+    assert!(prod_like.compat_settings.enables_developer_extras());
+    assert_eq!(
+        prod_like.internal_settings.enables_developer_extras(),
+        cfg!(debug_assertions)
+    );
+    assert!(prod_like
+        .settings_for_uri("https://example.com")
+        .enables_developer_extras());
+    assert_eq!(
+        prod_like
+            .settings_for_uri("take://settings")
+            .enables_developer_extras(),
+        cfg!(debug_assertions)
+    );
+
     let startup_cfg = StartupPrivacyConfig {
         adblock_enabled: false,
         anti_fp_enabled: true,

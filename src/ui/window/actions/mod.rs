@@ -341,11 +341,12 @@ impl Inner {
             }),
             make("toggle-split-view", |this| this.toggle_split_view()),
             make("toggle-reader-mode", |this| this.toggle_reader_mode()),
+            make("toggle-devtools", |this| this.toggle_devtools()),
             make("install-pwa", |this| this.install_current_page_as_pwa()),
             goto_tab,
         ]);
 
-        let accels: [(&str, &[&str]); 28] = [
+        let accels: [(&str, &[&str]); 29] = [
             ("win.new-tab", &["<Primary>t"]),
             ("win.new-window", &["<Primary>n"]),
             ("win.close-tab", &["<Primary>w"]),
@@ -368,6 +369,7 @@ impl Inner {
             ("win.downloads", &["<Primary>j"]),
             ("win.settings", &["<Primary>comma"]),
             ("win.toggle-tab-overview", &["<Primary><Shift>o", "F10"]),
+            ("win.toggle-devtools", &["F12", "<Primary><Shift>i"]),
             ("win.print", &["<Primary>p"]),
             (
                 "win.zoom-in",
@@ -524,6 +526,34 @@ impl Inner {
                     }
                 }
                 self.library_changed();
+            }
+        }
+    }
+
+    pub(crate) fn toggle_devtools(&self) {
+        if self.session_guard.is_locked() {
+            return;
+        }
+        let target_view = if self.split.active.get() && self.split.focused.get() {
+            self.split.web_view.borrow().clone()
+        } else {
+            self.current_tab().and_then(|t| t.view())
+        };
+        let Some(view) = target_view else {
+            return;
+        };
+        let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+        if crate::browser::engine::BrowserEngine::is_internal_uri(&uri)
+            && !self.is_test_suite
+            && !cfg!(debug_assertions)
+        {
+            return;
+        }
+        if let Some(inspector) = view.inspector() {
+            if inspector.is_attached() || inspector.web_view().is_some() {
+                inspector.close();
+            } else {
+                inspector.show();
             }
         }
     }

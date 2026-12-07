@@ -24,6 +24,11 @@ impl BrowserEngine {
     pub fn apply_settings_for_uri(&self, view: &WebView, uri: &str) {
         let is_private = view.network_session().is_some_and(|s| s.is_ephemeral());
         let target = self.settings_for_uri_with_privacy(uri, is_private);
+        if Self::is_internal_uri(uri) && !target.enables_developer_extras() {
+            if let Some(inspector) = view.inspector() {
+                inspector.close();
+            }
+        }
         if webkit6::prelude::WebViewExt::settings(view).as_ref() != Some(target) {
             view.set_settings(target);
         }
