@@ -11,9 +11,13 @@ use crate::ui::sidebar::{ActionHandler, SidebarAction};
 
 mod library;
 mod page_dispatch;
+mod privacy_stats;
 mod pwa;
+mod reader_media;
 mod settings_sync;
 mod split_view;
+mod theme;
+mod wallpaper;
 
 impl Inner {
     pub(crate) fn handle_app_menu_action(self: &Rc<Self>, action: AppMenuAction) {
