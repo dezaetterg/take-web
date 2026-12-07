@@ -299,6 +299,7 @@ impl Inner {
         self.overview.dock.set_private_mode(true);
         self.sidebar.set_anonymous_mode(true);
 
+        self.update_tls_banner();
         self.sync_chrome();
         self.refresh_tabs_and_groups();
         self.toast(crate::i18n::tr("app.private_mode_notice"));
@@ -350,6 +351,7 @@ impl Inner {
         self.overview.dock.set_private_mode(false);
         self.sidebar.set_anonymous_mode(false);
 
+        self.update_tls_banner();
         self.sync_chrome();
         self.refresh_tabs_and_groups();
     }

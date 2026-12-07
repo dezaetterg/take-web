@@ -15,6 +15,7 @@ use crate::browser::DownloadManager;
 /// Top notification banner bar with primary action and dismiss buttons.
 pub(crate) struct ActionBanner {
     pub(crate) revealer: gtk4::Revealer,
+    pub(crate) label: Label,
     pub(crate) primary_button: gtk4::Button,
     pub(crate) dismiss_button: gtk4::Button,
 }
@@ -76,6 +77,7 @@ impl ActionBanner {
 
         Self {
             revealer,
+            label,
             primary_button,
             dismiss_button,
         }
@@ -177,6 +179,15 @@ pub(super) fn build_window_layout(
         "take-compat-confirm-btn",
     );
 
+    let tls_error_banner = ActionBanner::new(
+        "",
+        crate::i18n::tr("app.tls_proceed"),
+        crate::i18n::tr("app.tls_back"),
+        "take-tls-banner",
+        "take-tls-label",
+        "take-tls-confirm-btn",
+    );
+
     let view_paned = Paned::new(Orientation::Horizontal);
     view_paned.set_hexpand(true);
     view_paned.set_vexpand(true);
@@ -253,6 +264,7 @@ pub(super) fn build_window_layout(
     toolbar_view.add_top_bar(&restore_banner.revealer);
     toolbar_view.add_top_bar(&crash_banner);
     toolbar_view.add_top_bar(&fb_compat_banner.revealer);
+    toolbar_view.add_top_bar(&tls_error_banner.revealer);
     toolbar_view.set_content(Some(&toast_overlay));
 
     let tab_overview = adw::TabOverview::new();
@@ -334,6 +346,8 @@ pub(super) fn build_window_layout(
             restore: restore_banner,
             fb_compat: fb_compat_banner,
             fb_compat_dismissed: Cell::new(fb_compat_dismissed),
+            tls_error: tls_error_banner,
+            pending_tls_errors: RefCell::new(Vec::new()),
         },
         split_view,
         toast_overlay,

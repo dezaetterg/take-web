@@ -186,6 +186,51 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
             });
     }
 
+    // Connect TLS certificate warning banner actions (allow for session or go back)
+    {
+        let weak_tls_allow = Rc::downgrade(inner);
+        inner
+            .banners
+            .tls_error
+            .primary_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_tls_allow.upgrade() {
+                    if let Some(view) = this.active_pending_tls_view() {
+                        if let Some(pending) = this.take_pending_tls_error(&view) {
+                            if let Some(session) = view.network_session() {
+                                session.allow_tls_certificate_for_host(
+                                    &pending.certificate,
+                                    &pending.host,
+                                );
+                            }
+                            view.load_uri(&pending.failing_uri);
+                        }
+                    } else {
+                        this.banners.tls_error.set_visible_revealed(false);
+                    }
+                }
+            });
+    }
+    {
+        let weak_tls_back = Rc::downgrade(inner);
+        inner
+            .banners
+            .tls_error
+            .dismiss_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_tls_back.upgrade() {
+                    if let Some(view) = this.active_pending_tls_view() {
+                        this.clear_pending_tls_error(&view);
+                        if view.can_go_back() {
+                            view.go_back();
+                        }
+                    } else {
+                        this.banners.tls_error.set_visible_revealed(false);
+                    }
+                }
+            });
+    }
+
     // Setup system lock & sleep listener for private session and wake theme refresh
     {
         let weak_inner = Rc::downgrade(inner);

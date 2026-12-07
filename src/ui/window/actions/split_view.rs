@@ -59,8 +59,10 @@ impl Inner {
         *self.split.container.borrow_mut() = None;
         self.split.requested_url.borrow_mut().clear();
         if let Some(old_view) = self.split.web_view.borrow_mut().take() {
+            self.clear_pending_tls_error(&old_view);
             self.schedule_view_process_cleanup(old_view, true);
         }
+        self.update_tls_banner();
         self.sync_chrome();
     }
 

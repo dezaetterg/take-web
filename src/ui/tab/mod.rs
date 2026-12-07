@@ -77,6 +77,11 @@ impl BrowserTab {
         self.requested_url.borrow().clone()
     }
 
+    pub fn mark_error_load_pending(&self) {
+        self.error_load_pending.set(true);
+        self.page.set_loading(false);
+    }
+
     pub fn connect_internal_signals(&self, web_view: &WebView) {
         Self::connect_view_signals(
             &self.page,

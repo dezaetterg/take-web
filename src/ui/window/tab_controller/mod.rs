@@ -373,6 +373,7 @@ impl Inner {
                     this.enforce_max_live_tabs();
                     this.update_crash_banner(tab.crashed_reason());
                     this.update_compat_banner();
+                    this.update_tls_banner();
                     this.memory_manager.switch_to_tab(tab.id);
                     if let Some(view) = tab.view() {
                         view.queue_draw();
@@ -387,6 +388,7 @@ impl Inner {
                 } else {
                     this.update_crash_banner(None);
                     this.update_compat_banner();
+                    this.update_tls_banner();
                     if this.find_bar.is_visible() {
                         this.find_bar.update_view(None);
                     }

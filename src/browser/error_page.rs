@@ -56,24 +56,109 @@ pub fn human_readable_error(error: &glib::Error) -> (&'static str, &'static str)
     }
 }
 
+/// Returns a comma-separated localized description of active TLS certificate flags.
+pub fn tls_error_reason(flags: gtk4::gio::TlsCertificateFlags) -> String {
+    use gtk4::gio::TlsCertificateFlags;
+
+    let mut reasons = Vec::new();
+    if flags.contains(TlsCertificateFlags::UNKNOWN_CA) {
+        reasons.push(crate::i18n::tr("error_page.tls_reason_unknown_ca"));
+    }
+    if flags.contains(TlsCertificateFlags::BAD_IDENTITY) {
+        reasons.push(crate::i18n::tr("error_page.tls_reason_bad_identity"));
+    }
+    if flags.contains(TlsCertificateFlags::EXPIRED) {
+        reasons.push(crate::i18n::tr("error_page.tls_reason_expired"));
+    }
+    if flags.contains(TlsCertificateFlags::NOT_ACTIVATED) {
+        reasons.push(crate::i18n::tr("error_page.tls_reason_not_activated"));
+    }
+    if flags.contains(TlsCertificateFlags::REVOKED) {
+        reasons.push(crate::i18n::tr("error_page.tls_reason_revoked"));
+    }
+    if flags.contains(TlsCertificateFlags::INSECURE) {
+        reasons.push(crate::i18n::tr("error_page.tls_reason_insecure"));
+    }
+    if reasons.is_empty() {
+        reasons.push(crate::i18n::tr("error_page.tls_reason_generic"));
+    }
+    reasons.join(", ")
+}
+
 /// Generates a standalone, beautiful HTML error page.
 pub fn render_error_page(failing_uri: &str, error: &glib::Error) -> String {
     let (title, description) = human_readable_error(error);
+    let badge = crate::i18n::tr("error_page.badge_network_error");
+    let suggestions = [
+        crate::i18n::tr("error_page.suggestion_1").to_string(),
+        crate::i18n::tr("error_page.suggestion_2").to_string(),
+        crate::i18n::tr("error_page.suggestion_3").to_string(),
+    ];
+    let error_code_label = crate::i18n::tr("error_page.error_code");
+    let details_text = format!(
+        "{} {} ({})\n{}",
+        error_code_label,
+        error.code(),
+        error.domain().as_str(),
+        escape_html(error.message())
+    );
+    render_error_page_html(
+        failing_uri,
+        badge,
+        title,
+        description,
+        &suggestions,
+        &details_text,
+    )
+}
+
+/// Generates an HTML error page for TLS certificate verification failures.
+pub fn render_tls_error_page(failing_uri: &str, flags: gtk4::gio::TlsCertificateFlags) -> String {
+    let badge = crate::i18n::tr("error_page.badge_tls_error");
+    let title = crate::i18n::tr("error_page.tls_error_title");
+    let description = crate::i18n::tr("error_page.tls_error_desc");
+    let reason = tls_error_reason(flags);
+    let suggestions = [
+        crate::i18n::tr("error_page.tls_exception_hint").to_string(),
+        crate::i18n::tr("error_page.suggestion_2").to_string(),
+    ];
+    let error_code_label = crate::i18n::tr("error_page.error_code");
+    let details_text = format!(
+        "{}\n{} 0x{:x}",
+        escape_html(&reason),
+        error_code_label,
+        flags.bits()
+    );
+    render_error_page_html(
+        failing_uri,
+        badge,
+        title,
+        description,
+        &suggestions,
+        &details_text,
+    )
+}
+
+fn render_error_page_html(
+    failing_uri: &str,
+    badge: &str,
+    title: &str,
+    description: &str,
+    suggestions: &[String],
+    details_text: &str,
+) -> String {
     let escaped_url = escape_html(failing_uri);
-    let escaped_err_msg = escape_html(error.message());
-    let domain = error.domain().as_str();
-    let code = error.code();
     let lang = crate::i18n::current_language_code();
-    let badge_network_error = crate::i18n::tr("error_page.badge_network_error");
     let btn_reload = crate::i18n::tr("error_page.btn_reload");
     let escaped_btn_connecting = escape_html(crate::i18n::tr("error_page.btn_connecting"));
     let btn_back = crate::i18n::tr("error_page.btn_back");
     let suggestions_title = crate::i18n::tr("error_page.suggestions_title");
-    let suggestion_1 = crate::i18n::tr("error_page.suggestion_1");
-    let suggestion_2 = crate::i18n::tr("error_page.suggestion_2");
-    let suggestion_3 = crate::i18n::tr("error_page.suggestion_3");
     let details_title = crate::i18n::tr("error_page.details");
-    let error_code_label = crate::i18n::tr("error_page.error_code");
+    let suggestions_items: String = suggestions
+        .iter()
+        .map(|item| format!("        <li>{}</li>", escape_html(item)))
+        .collect::<Vec<_>>()
+        .join("\n");
 
     format!(
         r##"<!DOCTYPE html>
@@ -379,7 +464,7 @@ pub fn render_error_page(failing_uri: &str, error: &glib::Error) -> String {
       </svg>
     </div>
 
-    <div class="badge">{badge_network_error}</div>
+    <div class="badge">{badge}</div>
     <h1>{title}</h1>
     <p class="description">{description}</p>
 
@@ -403,15 +488,13 @@ pub fn render_error_page(failing_uri: &str, error: &glib::Error) -> String {
     <div class="suggestions">
       <h2>{suggestions_title}</h2>
       <ul>
-        <li>{suggestion_1}</li>
-        <li>{suggestion_2}</li>
-        <li>{suggestion_3}</li>
+{suggestions_items}
       </ul>
     </div>
 
     <details>
       <summary>{details_title}</summary>
-      <pre>{error_code_label} {code} ({domain})\n{escaped_err_msg}</pre>
+      <pre>{details_text}</pre>
     </details>
   </div>
 
@@ -575,5 +658,68 @@ mod tests {
         assert!(html.contains(
             "data-failing-url=\"https://nonexistent.invalid/a&#39;b&quot;c\\d&lt;/script&gt;\""
         ));
+    }
+
+    #[test]
+    fn test_tls_error_reason_formats_active_flags_and_fallback() {
+        use gtk4::gio::TlsCertificateFlags;
+
+        let combined = TlsCertificateFlags::UNKNOWN_CA | TlsCertificateFlags::BAD_IDENTITY;
+        let msg = tls_error_reason(combined);
+        let en_ca = crate::i18n::tr_lang(
+            "error_page.tls_reason_unknown_ca",
+            crate::i18n::UiLanguage::En,
+        );
+        let ru_ca = crate::i18n::tr_lang(
+            "error_page.tls_reason_unknown_ca",
+            crate::i18n::UiLanguage::Ru,
+        );
+        let en_id = crate::i18n::tr_lang(
+            "error_page.tls_reason_bad_identity",
+            crate::i18n::UiLanguage::En,
+        );
+        let ru_id = crate::i18n::tr_lang(
+            "error_page.tls_reason_bad_identity",
+            crate::i18n::UiLanguage::Ru,
+        );
+        assert!(msg.contains(en_ca) || msg.contains(ru_ca));
+        assert!(msg.contains(en_id) || msg.contains(ru_id));
+        assert!(msg.contains(", "));
+
+        let generic = tls_error_reason(TlsCertificateFlags::empty());
+        assert!(
+            generic
+                == crate::i18n::tr_lang(
+                    "error_page.tls_reason_generic",
+                    crate::i18n::UiLanguage::En
+                )
+                || generic
+                    == crate::i18n::tr_lang(
+                        "error_page.tls_reason_generic",
+                        crate::i18n::UiLanguage::Ru
+                    )
+        );
+    }
+
+    #[test]
+    fn test_render_tls_error_page_escapes_url_and_sets_csp() {
+        use gtk4::gio::TlsCertificateFlags;
+
+        let html = render_tls_error_page(
+            "https://192.168.1.1:8443/<script>alert(1)</script>",
+            TlsCertificateFlags::UNKNOWN_CA,
+        );
+        assert!(html.contains("<meta http-equiv=\"Content-Security-Policy\""));
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("192.168.1.1:8443/&lt;script&gt;"));
+        assert!(
+            html.contains(crate::i18n::tr_lang(
+                "error_page.badge_tls_error",
+                crate::i18n::UiLanguage::En
+            )) || html.contains(crate::i18n::tr_lang(
+                "error_page.badge_tls_error",
+                crate::i18n::UiLanguage::Ru
+            ))
+        );
     }
 }

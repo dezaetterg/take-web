@@ -146,7 +146,8 @@ banner.take-crash-banner button:hover {
 }
 
 .take-restore-banner,
-.take-compat-banner {
+.take-compat-banner,
+.take-tls-banner {
     border: none;
     color: @take_text_primary;
     padding: 6px 12px;
@@ -157,10 +158,28 @@ banner.take-crash-banner button:hover {
     background-color: @take_restore_bg;
 }
 
+.take-tls-banner {
+    background-color: @take_crash_bg;
+}
+
 .take-restore-label,
-.take-compat-label {
+.take-compat-label,
+.take-tls-label {
     font-weight: 700;
     color: @take_text_primary;
+}
+
+.take-tls-confirm-btn {
+    background-color: @take_danger;
+    color: @take_text_on_accent;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 4px 14px;
+    border: none;
+}
+
+.take-tls-confirm-btn:hover {
+    background-color: @take_danger_hover;
 }
 
 .take-restore-confirm-btn {

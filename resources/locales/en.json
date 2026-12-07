@@ -62,7 +62,10 @@
     "update_available": "A new version of TakeWeb is available!",
     "update_download": "Download",
     "update_up_to_date": "TakeWeb is up to date",
-    "update_check_failed": "Failed to check for updates"
+    "update_check_failed": "Failed to check for updates",
+    "tls_banner": "Untrusted TLS certificate for {host} ({reason})",
+    "tls_proceed": "Proceed Anyway",
+    "tls_back": "Go Back"
   },
   "menu": {
     "new_tab": "New Tab",
@@ -359,7 +362,16 @@
     "suggestion_1": "Check network cables, Wi-Fi or router connection.",
     "suggestion_2": "Verify that the web address is spelled correctly.",
     "suggestion_3": "Check your proxy, VPN or firewall settings.",
-    "error_code": "Error Code:"
+    "error_code": "Error Code:",
+    "badge_tls_error": "Certificate Error",
+    "tls_reason_unknown_ca": "untrusted or self-signed CA",
+    "tls_reason_bad_identity": "hostname mismatch",
+    "tls_reason_expired": "certificate expired",
+    "tls_reason_not_activated": "not yet valid",
+    "tls_reason_revoked": "certificate revoked",
+    "tls_reason_insecure": "insecure cryptographic algorithm",
+    "tls_reason_generic": "invalid certificate",
+    "tls_exception_hint": "If you trust this server (for example, a local router or development host), you can accept the certificate for this session using the warning bar above."
   },
   "settings": {
     "title": "Settings - Take Web",

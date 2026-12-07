@@ -14,6 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Label, Overlay, Paned};
 use libadwaita as adw;
@@ -142,11 +143,21 @@ impl OverviewState {
     }
 }
 
+pub(super) struct PendingTlsError {
+    pub(super) failing_uri: String,
+    pub(super) host: String,
+    pub(super) certificate: gio::TlsCertificate,
+    pub(super) errors: gio::TlsCertificateFlags,
+    pub(super) expecting_alternate_load: bool,
+}
+
 pub(super) struct WindowBanners {
     pub(super) crash: adw::Banner,
     pub(super) restore: ActionBanner,
     pub(super) fb_compat: ActionBanner,
     pub(super) fb_compat_dismissed: Cell<bool>,
+    pub(super) tls_error: ActionBanner,
+    pub(super) pending_tls_errors: RefCell<Vec<(glib::WeakRef<webkit6::WebView>, PendingTlsError)>>,
 }
 
 pub(super) struct WindowPrefs {
@@ -692,6 +703,132 @@ impl Inner {
         self.banners.fb_compat.set_visible_revealed(should_show);
     }
 
+    pub(super) fn extract_tls_host(uri: &str) -> Option<String> {
+        if let Some(host) = glib::Uri::parse(uri, glib::UriFlags::NONE)
+            .ok()
+            .and_then(|u| u.host())
+            .map(|h| h.to_string())
+            .filter(|h| !h.is_empty())
+        {
+            return Some(host);
+        }
+        url::Url::parse(uri)
+            .ok()
+            .and_then(|u| {
+                u.host_str()
+                    .map(|h| h.trim_start_matches('[').trim_end_matches(']').to_string())
+            })
+            .filter(|h| !h.is_empty())
+    }
+
+    pub(super) fn record_pending_tls_error(&self, view: &webkit6::WebView, entry: PendingTlsError) {
+        {
+            let mut list = self.banners.pending_tls_errors.borrow_mut();
+            list.retain(|(weak_v, _)| weak_v.upgrade().is_some_and(|v| v != *view));
+            list.push((view.downgrade(), entry));
+        }
+        self.update_tls_banner();
+    }
+
+    pub(super) fn consume_tls_alternate_load_or_clear(&self, view: &webkit6::WebView) {
+        let mut changed = false;
+        {
+            let mut list = self.banners.pending_tls_errors.borrow_mut();
+            list.retain(|(weak_v, _)| weak_v.upgrade().is_some());
+            if let Some(pos) = list
+                .iter()
+                .position(|(weak_v, _)| weak_v.upgrade().is_some_and(|v| v == *view))
+            {
+                if list[pos].1.expecting_alternate_load {
+                    list[pos].1.expecting_alternate_load = false;
+                } else {
+                    list.remove(pos);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.update_tls_banner();
+        }
+    }
+
+    pub(super) fn clear_pending_tls_error(&self, view: &webkit6::WebView) {
+        let removed = {
+            let mut list = self.banners.pending_tls_errors.borrow_mut();
+            let before = list.len();
+            list.retain(|(weak_v, _)| weak_v.upgrade().is_some_and(|v| v != *view));
+            list.len() != before
+        };
+        if removed {
+            self.update_tls_banner();
+        }
+    }
+
+    pub(super) fn take_pending_tls_error(
+        &self,
+        view: &webkit6::WebView,
+    ) -> Option<PendingTlsError> {
+        let taken = {
+            let mut list = self.banners.pending_tls_errors.borrow_mut();
+            list.retain(|(weak_v, _)| weak_v.upgrade().is_some());
+            list.iter()
+                .position(|(weak_v, _)| weak_v.upgrade().is_some_and(|v| v == *view))
+                .map(|pos| list.remove(pos).1)
+        };
+        if taken.is_some() {
+            self.update_tls_banner();
+        }
+        taken
+    }
+
+    pub(super) fn active_pending_tls_view(&self) -> Option<webkit6::WebView> {
+        let mut list = self.banners.pending_tls_errors.borrow_mut();
+        list.retain(|(weak_v, _)| weak_v.upgrade().is_some());
+
+        let tab_view = self.current_tab().and_then(|t| t.view());
+        let split_view = if self.split.active.get() {
+            self.split.web_view.borrow().clone()
+        } else {
+            None
+        };
+
+        let ordered_candidates = if self.split.active.get() && self.split.focused.get() {
+            [split_view, tab_view]
+        } else {
+            [tab_view, split_view]
+        };
+
+        ordered_candidates.into_iter().flatten().find(|candidate| {
+            list.iter()
+                .any(|(weak_v, _)| weak_v.upgrade().is_some_and(|v| v == *candidate))
+        })
+    }
+
+    pub(super) fn update_tls_banner(&self) {
+        let active_view = self.active_pending_tls_view();
+        let banner_text = active_view.and_then(|target| {
+            let list = self.banners.pending_tls_errors.borrow();
+            list.iter()
+                .find(|(weak_v, _)| weak_v.upgrade().is_some_and(|v| v == target))
+                .map(|(_, entry)| {
+                    let reason = crate::browser::error_page::tls_error_reason(entry.errors);
+                    crate::i18n::tr_fmt(
+                        "app.tls_banner",
+                        &[("host", &entry.host), ("reason", &reason)],
+                    )
+                })
+        });
+        match banner_text {
+            Some(text) => {
+                self.banners.tls_error.label.set_text(&text);
+                self.banners.tls_error.set_visible_revealed(true);
+            }
+            None => {
+                self.banners.tls_error.set_visible_revealed(false);
+            }
+        }
+    }
+
     pub(super) fn tab_view(&self) -> &adw::TabView {
         if self.is_private_mode.get() {
             &self.private_tab_view
@@ -810,5 +947,22 @@ mod tests {
         assert!(!Inner::should_show_fb_compat_banner(
             false, false, false, false
         ));
+    }
+
+    #[test]
+    fn test_extract_tls_host() {
+        assert_eq!(
+            Inner::extract_tls_host("https://router.local:8443/admin").as_deref(),
+            Some("router.local")
+        );
+        assert_eq!(
+            Inner::extract_tls_host("https://192.168.1.1:8443/login").as_deref(),
+            Some("192.168.1.1")
+        );
+        assert_eq!(
+            Inner::extract_tls_host("https://[::1]:8443/").as_deref(),
+            Some("::1")
+        );
+        assert_eq!(Inner::extract_tls_host("not a valid uri"), None);
     }
 }

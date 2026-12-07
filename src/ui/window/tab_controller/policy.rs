@@ -579,6 +579,51 @@ impl Inner {
             this.handle_file_chooser_request(view, request);
             true
         });
+
+        let weak_tls = Rc::downgrade(self);
+        let tab_tls = tab.map(Rc::downgrade);
+        view.connect_load_failed_with_tls_errors(move |view, failing_uri, certificate, errors| {
+            let Some(this) = weak_tls.upgrade() else {
+                return false;
+            };
+            let Some(host) = Inner::extract_tls_host(failing_uri) else {
+                return false;
+            };
+            if pane_is_private {
+                log::warn!("TLS certificate verification failed in private tab ({errors:?})");
+            } else {
+                log::warn!(
+                    "TLS certificate verification failed for '{failing_uri}' (host={host}): {errors:?}"
+                );
+            }
+            if let Some(ref t_weak) = tab_tls {
+                if let Some(t) = t_weak.upgrade() {
+                    t.mark_error_load_pending();
+                }
+            }
+            this.record_pending_tls_error(
+                view,
+                super::super::PendingTlsError {
+                    failing_uri: failing_uri.to_string(),
+                    host,
+                    certificate: certificate.clone(),
+                    errors,
+                    expecting_alternate_load: true,
+                },
+            );
+            let html = crate::browser::error_page::render_tls_error_page(failing_uri, errors);
+            view.load_alternate_html(&html, failing_uri, None);
+            true
+        });
+
+        let weak_tls_load = Rc::downgrade(self);
+        view.connect_load_changed(move |view, event| {
+            if event == webkit6::LoadEvent::Started {
+                if let Some(this) = weak_tls_load.upgrade() {
+                    this.consume_tls_alternate_load_or_clear(view);
+                }
+            }
+        });
     }
 }
 
