@@ -1,0 +1,174 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  deb-and-tarball:
+    name: Build .deb and Portable Tarball (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            pkg-config \
+            libgtk-4-dev \
+            libadwaita-1-dev \
+            libwebkitgtk-6.0-dev \
+            libsoup-3.0-dev \
+            libsqlite3-dev \
+            dpkg-dev
+          pkg-config --atleast-version=2.52 webkitgtk-6.0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binaries
+        run: cargo build --locked --release --workspace
+
+      - name: Package .deb and .tar.gz
+        run: ./scripts/build_dist.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-deb-tarball
+          path: |
+            dist/takeweb_*_amd64.deb
+            dist/takeweb-*-linux-x86_64.tar.gz
+
+  flatpak:
+    name: Build Flatpak Bundle (GNOME 49)
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read crate version
+        id: meta
+        run: |
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Flatpak bundle
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: takeweb-${{ steps.meta.outputs.version }}-x86_64.flatpak
+          manifest-path: packaging/flatpak/io.github.dezaetterg.TakeWeb.yml
+          arch: x86_64
+          cache: true
+          upload-artifact: false
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-flatpak
+          path: takeweb-*-x86_64.flatpak
+
+  rpm:
+    name: Build .rpm (Fedora)
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          dnf install -y \
+            gcc \
+            pkgconf-pkg-config \
+            gtk4-devel \
+            libadwaita-devel \
+            webkitgtk6.0-devel \
+            libsoup3-devel \
+            sqlite-devel \
+            rpm-build \
+            rust \
+            cargo \
+            tar \
+            gzip
+
+      - name: Build release binaries
+        run: cargo build --locked --release --workspace
+
+      - name: Build RPM package
+        run: |
+          ./scripts/build_dist.sh
+          mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cp dist/takeweb-*-linux-x86_64.tar.gz ~/rpmbuild/SOURCES/
+          rpmbuild -bb dist/rpm/takeweb.spec
+          mkdir -p out-rpm
+          cp ~/rpmbuild/RPMS/x86_64/takeweb-*.rpm out-rpm/
+          cp dist/rpm/takeweb.spec out-rpm/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-rpm
+          path: out-rpm/*
+
+  arch:
+    name: Build Arch Package
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - name: Install toolchain and libraries
+        run: |
+          pacman -Syu --noconfirm base-devel git rust gtk4 libadwaita webkitgtk-6.0 libsoup3 sqlite
+
+      - uses: actions/checkout@v4
+
+      - name: Build release binaries
+        run: cargo build --locked --release --workspace
+
+      - name: Build Arch package
+        run: |
+          ./scripts/build_dist.sh
+          useradd -m builder
+          chown -R builder:builder dist
+          su - builder -c "cd '$GITHUB_WORKSPACE/dist/arch' && makepkg -f --noconfirm"
+          mkdir -p out-arch
+          cp dist/arch/takeweb-bin-*.pkg.tar.zst dist/arch/PKGBUILD out-arch/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-arch
+          path: out-arch/*
+
+  publish:
+    name: Publish GitHub Release
+    needs: [deb-and-tarball, flatpak, rpm, arch]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd release-assets
+          shopt -s nullglob
+          pkgs=( *.deb *.rpm *.pkg.tar.zst *.flatpak *.tar.gz )
+          if [ ${#pkgs[@]} -gt 0 ]; then
+            sha256sum "${pkgs[@]}" > SHA256SUMS
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
