@@ -6,6 +6,7 @@ const ISOLATED_FONTCONFIG_XML: &str = r#"<?xml version="1.0"?>
 <fontconfig>
   <description>TakeWeb strict allowlist fontconfig profile</description>
   <dir>/usr/share/fonts</dir>
+  <dir>/run/host/fonts</dir>
   <cachedir>/var/cache/fontconfig</cachedir>
   <cachedir prefix="xdg">fontconfig</cachedir>
   <selectfont>

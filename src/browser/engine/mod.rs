@@ -417,6 +417,7 @@ impl BrowserEngine {
 
         let mut candidate_paths: Vec<PathBuf> = vec![
             PathBuf::from("/usr/share/fonts"),
+            PathBuf::from("/run/host/fonts"),
             PathBuf::from("/usr/local/share/fonts"),
             PathBuf::from("/etc/fonts"),
             PathBuf::from("/var/cache/fontconfig"),

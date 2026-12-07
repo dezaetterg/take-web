@@ -14,7 +14,7 @@ finish-args:
   - --socket=pulseaudio
   - --device=dri
   - --filesystem=xdg-download
-  - --own-name=org.mpris.MediaPlayer2.TakeWeb
+  - --own-name=org.mpris.MediaPlayer2.takeweb
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.freedesktop.ScreenSaver
   - --talk-name=org.gnome.ScreenSaver
