@@ -213,7 +213,7 @@ function initCustomization() {
         if (isValidCustomWallpaperUrl(dataUrl) && customThumb) {
             customThumb.style.backgroundImage = `url("${dataUrl}")`;
             customThumb.innerHTML = '';
-            if (customCardLabel) customCardLabel.textContent = 'Мое фото';
+            if (customCardLabel) customCardLabel.textContent = tr('startpage.custom_photo_set', 'My photo');
             if (deleteCustomBtn) deleteCustomBtn.style.display = 'flex';
         } else if (customThumb) {
             customThumb.style.backgroundImage = '';
@@ -222,7 +222,7 @@ function initCustomization() {
                     <line x1="12" y1="5" x2="12" y2="19"></line>
                     <line x1="5" y1="12" x2="19" y2="12"></line>
                 </svg>`;
-            if (customCardLabel) customCardLabel.textContent = 'Свое фото';
+            if (customCardLabel) customCardLabel.textContent = tr('startpage.custom_photo_add', 'Custom photo');
             if (deleteCustomBtn) deleteCustomBtn.style.display = 'none';
         }
     }
@@ -671,8 +671,8 @@ function renderReadingList(items) {
 
     if (list.length === 0) {
         const card = createReadingCard({
-            title: tr('startpage.reading_list_empty', 'Список для чтения пуст'),
-            preview: tr('startpage.reading_list_empty_hint', 'Сохраняйте страницы через Ctrl+Shift+D.'),
+            title: tr('startpage.reading_list_empty', 'Reading list is empty'),
+            preview: tr('startpage.reading_list_empty_hint', 'Add pages via Ctrl+Shift+D.'),
             domain: '',
             emptyIds: true,
         });

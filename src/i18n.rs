@@ -438,4 +438,49 @@ mod tests {
         );
         assert_eq!(s_ru, "3 из 10");
     }
+
+    fn contains_cyrillic(s: &str) -> bool {
+        s.chars().any(|c| {
+            ('\u{0400}'..='\u{04FF}').contains(&c) || ('\u{0500}'..='\u{052F}').contains(&c)
+        })
+    }
+
+    #[test]
+    fn test_en_locale_has_no_unintended_cyrillic() {
+        let root: serde_json::Value = serde_json::from_str(EN_JSON).expect("valid en.json");
+        let mut stack = vec![(String::new(), &root)];
+        while let Some((path, val)) = stack.pop() {
+            match val {
+                serde_json::Value::Object(map) => {
+                    for (k, v) in map {
+                        let next = if path.is_empty() {
+                            k.clone()
+                        } else {
+                            format!("{path}.{k}")
+                        };
+                        stack.push((next, v));
+                    }
+                }
+                serde_json::Value::String(s) => {
+                    if path == "settings.language_ru" {
+                        continue;
+                    }
+                    assert!(
+                        !contains_cyrillic(s),
+                        "en.json key {path} contains unexpected Cyrillic: {s}"
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn test_settings_html_has_no_cyrillic() {
+        let html = include_str!("../resources/settings/index.html");
+        assert!(
+            !contains_cyrillic(html),
+            "resources/settings/index.html must not contain hardcoded Cyrillic"
+        );
+    }
 }

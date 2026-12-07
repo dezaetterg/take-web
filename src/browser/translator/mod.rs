@@ -97,16 +97,24 @@ pub fn find_model_spec(pair: &str) -> Option<&'static BergamotModelSpec> {
     MODEL_CATALOG.iter().find(|m| m.pair == pair)
 }
 
-pub fn format_bytes(bytes: u64) -> String {
+pub fn format_bytes_lang(bytes: u64, lang: crate::i18n::UiLanguage) -> String {
     const MB: f64 = 1024.0 * 1024.0;
     const KB: f64 = 1024.0;
+    let (mb_u, kb_u, b_u) = match lang {
+        crate::i18n::UiLanguage::Ru => ("МБ", "КБ", "Б"),
+        crate::i18n::UiLanguage::En => ("MB", "KB", "B"),
+    };
     if bytes >= 1024 * 1024 {
-        format!("{:.1} МБ", bytes as f64 / MB)
+        format!("{:.1} {mb_u}", bytes as f64 / MB)
     } else if bytes >= 1024 {
-        format!("{:.0} КБ", bytes as f64 / KB)
+        format!("{:.0} {kb_u}", bytes as f64 / KB)
     } else {
-        format!("{bytes} Б")
+        format!("{bytes} {b_u}")
     }
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    format_bytes_lang(bytes, crate::i18n::current_language())
 }
 
 pub fn sanitize_lang_code(code: &str, fallback: &str) -> String {
@@ -720,6 +728,7 @@ pub fn build_configure_translator_js(
     let ui_strings = serde_json::json!({
         "title": tr("translate_popup_selection_title"),
         "badge": tr("translate_local_wasm_badge"),
+        "translateButton": tr("translate_selection_button"),
         "translateSelection": tr("translate_popup_translate_btn"),
         "translatePage": tr("translate_popup_page_btn"),
         "restorePage": tr("translate_action_restore"),
@@ -1285,5 +1294,22 @@ mod tests {
             b"version https://git-lfs.github.com/spec/v1\n",
             BergamotFileRole::Model
         ));
+    }
+
+    #[test]
+    fn test_format_bytes_lang_localizes_units() {
+        use crate::i18n::UiLanguage;
+        assert_eq!(format_bytes_lang(512, UiLanguage::En), "512 B");
+        assert_eq!(format_bytes_lang(512, UiLanguage::Ru), "512 Б");
+        assert_eq!(format_bytes_lang(2048, UiLanguage::En), "2 KB");
+        assert_eq!(format_bytes_lang(2048, UiLanguage::Ru), "2 КБ");
+        assert_eq!(format_bytes_lang(3 * 1024 * 1024, UiLanguage::En), "3.0 MB");
+        assert_eq!(format_bytes_lang(3 * 1024 * 1024, UiLanguage::Ru), "3.0 МБ");
+    }
+
+    #[test]
+    fn test_build_translate_page_js_injects_translate_button_label() {
+        let js = build_translate_page_js("en", "ru", false);
+        assert!(js.contains("\"translateButton\""));
     }
 }

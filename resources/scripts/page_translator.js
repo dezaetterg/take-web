@@ -46,16 +46,17 @@
         mutationTimer: null,
         pendingSelectionRequest: null,
         uiStrings: {
-            title: 'Локальный перевод (Bergamot WASM)',
-            badge: 'WASM • Локально',
-            translateSelection: 'Перевести выделенное',
-            translatePage: 'Перевести всю страницу',
-            restorePage: 'Показать оригинал',
-            copy: 'Копировать',
-            copied: 'Скопировано',
-            close: 'Закрыть',
-            downloading: 'Скачивание нейросетевой модели Bergamot…',
-            loadingWasm: 'Инициализация WebWorker и весов Bergamot WASM…'
+            title: 'Local Translation (Bergamot WASM)',
+            badge: 'WASM • Local',
+            translateButton: 'Translate',
+            translateSelection: 'Translate Selection',
+            translatePage: 'Translate Full Page',
+            restorePage: 'Show Original',
+            copy: 'Copy',
+            copied: 'Copied',
+            close: 'Close',
+            downloading: 'Downloading Bergamot neural model...',
+            loadingWasm: 'Initializing WebWorker and Bergamot WASM weights...'
         }
     };
 
@@ -1002,8 +1003,12 @@
                 <path d="M5 8l6 6"></path><path d="M4 14l6-6 2-3"></path><path d="M2 5h12"></path><path d="M7 2h1"></path>
                 <path d="M22 22l-5-10-5 10"></path><path d="M14 18h6"></path>
             </svg>
-            <span class="take-sel-label">Перевести</span>
+            <span class="take-sel-label"></span>
         `;
+        const quickLabel = quickBtnEl.querySelector('.take-sel-label');
+        if (quickLabel) {
+            quickLabel.textContent = state.uiStrings.translateButton || 'Translate';
+        }
         quickBtnEl.addEventListener('mousedown', (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -1315,6 +1320,12 @@
             }
             if (cfg.uiStrings) {
                 Object.assign(state.uiStrings, cfg.uiStrings);
+                if (quickBtnEl) {
+                    const quickLabel = quickBtnEl.querySelector('.take-sel-label');
+                    if (quickLabel) {
+                        quickLabel.textContent = state.uiStrings.translateButton || 'Translate';
+                    }
+                }
             }
         },
         getStats() {

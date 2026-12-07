@@ -32,9 +32,9 @@ pub const SEARCH_ENGINES: &[SearchEngineInfo] = &[
     },
     SearchEngineInfo {
         id: "yandex",
-        name: "Яндекс",
-        short_name: "Яндекс",
-        monogram: "Я",
+        name: "Yandex",
+        short_name: "Yandex",
+        monogram: "Y",
         description_ru: "Поиск для рунета и локальных сервисов",
         description_en: "Optimized for Russian language and services",
         show_in_picker: true,
@@ -108,11 +108,41 @@ pub fn picker_engines() -> impl Iterator<Item = &'static SearchEngineInfo> {
     SEARCH_ENGINES.iter().filter(|e| e.show_in_picker)
 }
 
+impl SearchEngineInfo {
+    /// Returns engine display name localized for `lang`.
+    pub fn localized_name(&self, lang: crate::i18n::UiLanguage) -> &'static str {
+        match (self.id, lang) {
+            ("yandex", crate::i18n::UiLanguage::Ru) => "Яндекс",
+            _ => self.name,
+        }
+    }
+
+    /// Returns short engine name localized for `lang`.
+    pub fn localized_short_name(&self, lang: crate::i18n::UiLanguage) -> &'static str {
+        match (self.id, lang) {
+            ("yandex", crate::i18n::UiLanguage::Ru) => "Яндекс",
+            _ => self.short_name,
+        }
+    }
+
+    /// Returns single-character monogram localized for `lang`.
+    pub fn localized_monogram(&self, lang: crate::i18n::UiLanguage) -> &'static str {
+        match (self.id, lang) {
+            ("yandex", crate::i18n::UiLanguage::Ru) => "Я",
+            _ => self.monogram,
+        }
+    }
+}
+
 pub fn display_name(id: &str) -> &str {
+    display_name_lang(id, crate::i18n::current_language())
+}
+
+pub fn display_name_lang(id: &str, lang: crate::i18n::UiLanguage) -> &str {
     SEARCH_ENGINES
         .iter()
         .find(|e| e.id.eq_ignore_ascii_case(id))
-        .map(|e| e.short_name)
+        .map(|e| e.localized_short_name(lang))
         .unwrap_or(id)
 }
 
@@ -169,7 +199,11 @@ mod tests {
             "https://kagi.com/search?q=takeweb"
         );
         assert_eq!(display_name("brave"), "Brave");
-        assert_eq!(display_name("yandex"), "Яндекс");
+        assert_eq!(display_name_lang("yandex", UiLanguage::En), "Yandex");
+        assert_eq!(display_name_lang("yandex", UiLanguage::Ru), "Яндекс");
+        let yandex = SEARCH_ENGINES.iter().find(|e| e.id == "yandex").unwrap();
+        assert_eq!(yandex.localized_monogram(UiLanguage::En), "Y");
+        assert_eq!(yandex.localized_monogram(UiLanguage::Ru), "Я");
         assert_eq!(display_name("custom-engine"), "custom-engine");
         assert_eq!(picker_engines().count(), 8);
     }

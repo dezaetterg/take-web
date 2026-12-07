@@ -94,9 +94,11 @@ impl SearchEnginePopover {
             item_box.set_hexpand(true);
             item_box.set_valign(gtk4::Align::Center);
 
+            let lang = crate::i18n::current_language();
+
             // Monogram avatar badge
             let avatar = Label::builder()
-                .label(engine.monogram)
+                .label(engine.localized_monogram(lang))
                 .css_classes(["take-engine-avatar"])
                 .halign(gtk4::Align::Center)
                 .valign(gtk4::Align::Center)
@@ -109,12 +111,12 @@ impl SearchEnginePopover {
             text_box.set_valign(gtk4::Align::Center);
 
             let name_label = Label::builder()
-                .label(engine.name)
+                .label(engine.localized_name(lang))
                 .halign(gtk4::Align::Start)
                 .css_classes(["take-engine-item-name"])
                 .build();
 
-            let desc_text = match crate::i18n::current_language() {
+            let desc_text = match lang {
                 crate::i18n::UiLanguage::Ru => engine.description_ru,
                 crate::i18n::UiLanguage::En => engine.description_en,
             };

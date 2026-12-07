@@ -206,7 +206,7 @@ impl DownloadManager {
 
             if mgr.ask_destination.get() {
                 let file_dialog = gtk4::FileDialog::new();
-                file_dialog.set_title("Сохранить файл как...");
+                file_dialog.set_title(crate::i18n::tr("downloads.save_file_as"));
                 file_dialog.set_initial_name(Some(&final_filename));
                 let initial_folder = gtk4::gio::File::for_path(&target_dir);
                 file_dialog.set_initial_folder(Some(&initial_folder));
