@@ -616,4 +616,47 @@ mod tests {
                 .collect();
         assert_eq!(js_domains, crate_domains);
     }
+
+    #[test]
+    fn test_built_anti_fingerprint_scripts_parse_with_node() {
+        let Ok(node_check) = std::process::Command::new("node").arg("--version").output() else {
+            eprintln!("Skipping JS syntax test: node not found");
+            return;
+        };
+        if !node_check.status.success() {
+            eprintln!("Skipping JS syntax test: node unavailable");
+            return;
+        }
+
+        let tmp_dir = std::env::temp_dir().join(format!("takeweb-js-test-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp_dir).expect("create temp dir for JS check");
+
+        for (label, strict_fp_mode) in [("balanced", false), ("strict", true)] {
+            let built = build_script(&AntiFpScriptOptions {
+                secret: &"a".repeat(64),
+                bridge_token: &"b".repeat(24),
+                fp_disabled_domains: &[],
+                adblock_disabled_domains: &[],
+                standardize_language: false,
+                strict_fp_mode,
+                adblock_enabled: true,
+                web_extension_active: false,
+            });
+            let path = tmp_dir.join(format!("anti_fp_{label}.js"));
+            std::fs::write(&path, built).expect("write built anti-fp script");
+            let out = std::process::Command::new("node")
+                .arg("--check")
+                .arg(&path)
+                .output()
+                .expect("run node --check");
+            let _ = std::fs::remove_file(&path);
+            assert!(
+                out.status.success(),
+                "node --check failed for {label} mode: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
 }
