@@ -214,4 +214,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines and [CHANGELOG
 
 ## License
 
-Licensed under GPL-3.0-or-later. Full text in [LICENSE](LICENSE). Author: [@dezaetterg](https://github.com/dezaetterg).
+Licensed under GPL-3.0-or-later. Full text in [LICENSE](LICENSE). Third-party filter lists, translation assets, and dependency notices are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Author: [@dezaetterg](https://github.com/dezaetterg).

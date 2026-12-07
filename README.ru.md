@@ -214,4 +214,4 @@ python3 benchmarks/privacy_stress_audit.py
 
 ## Лицензия
 
-GPL-3.0-or-later, текст в [LICENSE](LICENSE). Автор: [@dezaetterg](https://github.com/dezaetterg).
+GPL-3.0-or-later, текст в [LICENSE](LICENSE). Лицензии встроенных списков фильтров, компонентов перевода и зависимостей перечислены в [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Автор: [@dezaetterg](https://github.com/dezaetterg).
