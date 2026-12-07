@@ -96,24 +96,43 @@ impl Inner {
         overview.connect_open_notify(move |ov| {
             let open = ov.is_open();
             if let Some(this) = weak_dock.upgrade() {
-                this.overview_dock.set_visible(open);
+                if *this.tab_overview.borrow() == *ov {
+                    this.overview_dock.set_visible(open);
+                }
             }
         });
     }
 
-    pub(crate) fn rebuild_tab_overview(
-        self: &Rc<Self>,
-        target_view: &adw::TabView,
-        was_open: bool,
-    ) {
-        let overview = self.tab_overview.borrow().clone();
-        if was_open && overview.is_open() {
-            overview.set_open(false);
+    pub(crate) fn detach_tab_overview_for_view_switch(&self) -> bool {
+        let old_overview = self.tab_overview.borrow().clone();
+        let was_open = old_overview.is_open();
+        if was_open {
+            old_overview.set_open(false);
         }
-        overview.set_view(Some(target_view));
+        self.overview_overlay.set_child(None::<&gtk4::Widget>);
+        old_overview.set_child(None::<&gtk4::Widget>);
+        old_overview.set_view(None::<&adw::TabView>);
+        was_open
+    }
+
+    pub(crate) fn mount_tab_overview(self: &Rc<Self>, target_view: &adw::TabView) {
+        let new_overview = adw::TabOverview::new();
+        new_overview.set_view(Some(target_view));
+        new_overview.set_enable_search(true);
+        new_overview.set_enable_new_tab(false);
+        new_overview.set_child(Some(&self.toolbar_view));
+        new_overview.add_css_class("take-tab-overview");
+        self.wire_tab_overview_signals(&new_overview);
+        *self.tab_overview.borrow_mut() = new_overview.clone();
+        self.overview_overlay.set_child(Some(&new_overview));
+    }
+
+    pub(crate) fn finish_tab_overview_switch(&self, target_view: &adw::TabView, was_open: bool) {
+        let overview = self.tab_overview.borrow().clone();
         if was_open && target_view.n_pages() > 0 {
             overview.set_open(true);
         }
+        self.overview_dock.set_visible(overview.is_open());
     }
 
     pub(crate) fn register_tab(self: &Rc<Self>, tab: &Rc<BrowserTab>) {

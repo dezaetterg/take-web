@@ -258,12 +258,13 @@ impl Inner {
         if self.split.active.get() {
             self.close_split_view();
         }
-        let was_open = self.tab_overview.borrow().is_open();
+        let was_open = self.detach_tab_overview_for_view_switch();
         self.is_private_mode.set(true);
         self.tab_bar.set_view(Some(&self.private_tab_view));
         self.split
             .paned
             .set_start_child(Some(&self.private_tab_view));
+        self.mount_tab_overview(&self.private_tab_view);
 
         let queued_urls: Vec<String> = self.pending_private_urls.borrow_mut().drain(..).collect();
         if !queued_urls.is_empty() {
@@ -274,7 +275,7 @@ impl Inner {
             self.open_tab(START_URL, None, true);
         }
 
-        self.rebuild_tab_overview(&self.private_tab_view, was_open);
+        self.finish_tab_overview_switch(&self.private_tab_view, was_open);
 
         // Put all background normal browsing tabs to sleep (Warm Sleep)
         let normal_tab_ids: Vec<u64> = self
@@ -310,19 +311,21 @@ impl Inner {
             self.close_split_view();
         }
         self.session_guard.set_locked(true);
-        let was_open = self.tab_overview.borrow().is_open();
+        let was_open = self.detach_tab_overview_for_view_switch();
         self.is_private_mode.set(false);
+
+        self.tab_bar.set_view(Some(&self.normal_tab_view));
+        self.split
+            .paned
+            .set_start_child(Some(&self.normal_tab_view));
+        self.mount_tab_overview(&self.normal_tab_view);
 
         // Ensure normal_tab_view has at least 1 tab so the browser never crashes on an empty view
         if self.normal_tab_view.n_pages() == 0 {
             self.open_tab(START_URL, None, true);
         }
 
-        self.tab_bar.set_view(Some(&self.normal_tab_view));
-        self.split
-            .paned
-            .set_start_child(Some(&self.normal_tab_view));
-        self.rebuild_tab_overview(&self.normal_tab_view, was_open);
+        self.finish_tab_overview_switch(&self.normal_tab_view, was_open);
 
         // Put all background private browsing tabs to sleep (Warm Sleep)
         let private_tab_ids: Vec<u64> = self
