@@ -2,10 +2,10 @@
 Version=1.0
 Type=Application
 Name=TakeWeb
-GenericName=Веб-браузер
-GenericName[en]=Web Browser
-Comment=Быстрый, приватный и безопасный веб-браузер
-Comment[en]=Fast, private, and secure web browser
+GenericName=Web Browser
+GenericName[ru]=Веб-браузер
+Comment=Fast, private, and secure web browser
+Comment[ru]=Быстрый, приватный и безопасный веб-браузер
 Exec=takeweb %u
 Icon=takeweb
 Terminal=false
@@ -16,11 +16,11 @@ StartupWMClass=takeweb
 Actions=NewWindow;NewPrivateWindow;
 
 [Desktop Action NewWindow]
-Name=Новое окно
-Name[en]=New Window
+Name=New Window
+Name[ru]=Новое окно
 Exec=takeweb --new-window
 
 [Desktop Action NewPrivateWindow]
-Name=Новое приватное окно
-Name[en]=New Private Window
+Name=New Private Window
+Name[ru]=Новое приватное окно
 Exec=takeweb --private

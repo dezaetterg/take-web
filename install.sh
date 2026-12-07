@@ -191,28 +191,43 @@ check_and_resolve_dependencies() {
         MISSING_REQUIRED+=("pkg-config")
     fi
 
-    # 4. GTK4
+    # 4. GTK4 (>= 4.12)
     if pkg-config --exists gtk4 2>/dev/null; then
         GTK_VER="$(pkg-config --modversion gtk4 2>/dev/null || echo '4.x')"
-        info "GTK4 development headers (${GTK_VER}) found."
+        if pkg-config --atleast-version=4.12 gtk4 2>/dev/null; then
+            info "GTK4 development headers (${GTK_VER}) found."
+        else
+            err "GTK4 ${GTK_VER} is too old (>= 4.12 required by Cargo features)."
+            MISSING_REQUIRED+=("gtk4")
+        fi
     else
         err "GTK4 development headers not found."
         MISSING_REQUIRED+=("gtk4")
     fi
 
-    # 5. Libadwaita
+    # 5. Libadwaita (>= 1.5)
     if pkg-config --exists libadwaita-1 2>/dev/null; then
         ADW_VER="$(pkg-config --modversion libadwaita-1 2>/dev/null || echo '1.x')"
-        info "Libadwaita headers (${ADW_VER}) found."
+        if pkg-config --atleast-version=1.5 libadwaita-1 2>/dev/null; then
+            info "Libadwaita headers (${ADW_VER}) found."
+        else
+            err "Libadwaita ${ADW_VER} is too old (>= 1.5 required by Cargo features)."
+            MISSING_REQUIRED+=("adw")
+        fi
     else
         err "Libadwaita headers (libadwaita-1) not found."
         MISSING_REQUIRED+=("adw")
     fi
 
-    # 6. WebKitGTK 6.0
+    # 6. WebKitGTK 6.0 (>= 2.52)
     if pkg-config --exists webkitgtk-6.0 2>/dev/null; then
         WEBKIT_VER="$(pkg-config --modversion webkitgtk-6.0 2>/dev/null || echo '6.0')"
-        info "WebKitGTK 6.0 development headers (${WEBKIT_VER}) found."
+        if pkg-config --atleast-version=2.52 webkitgtk-6.0 2>/dev/null; then
+            info "WebKitGTK 6.0 development headers (${WEBKIT_VER}) found."
+        else
+            err "WebKitGTK 6.0 ${WEBKIT_VER} is too old (>= 2.52 required; older LTS distros such as Ubuntu 24.04 need a newer repo/Flatpak/backport)."
+            MISSING_REQUIRED+=("webkit6")
+        fi
     elif pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
         warn "WebKitGTK 6.0 not found, but webkit2gtk-4.1 detected."
         MISSING_REQUIRED+=("webkit6")
