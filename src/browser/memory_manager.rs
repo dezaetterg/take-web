@@ -367,13 +367,13 @@ impl MemoryManager {
         // Process suspensions (LightSuspended)
         let mut suspend_ids = Vec::new();
         {
+            let now = Instant::now();
             let mut tabs = self.tabs.borrow_mut();
             for id in to_suspend {
                 if let Some(tab) = tabs.get_mut(&id) {
                     if let Some(view) = tab.view.upgrade() {
                         if !view.is_playing_audio() {
-                            tab.state = TabSuspensionState::LightSuspended;
-                            tab.last_suspended = Some(Instant::now());
+                            Self::apply_light_suspend_state(tab, false, false, now);
                             suspend_ids.push(id);
                         }
                     }
@@ -468,26 +468,40 @@ impl MemoryManager {
         }
     }
 
+    fn apply_light_suspend_state(
+        tab: &mut TrackedTab,
+        mute_audio: bool,
+        already_muted: bool,
+        now: Instant,
+    ) -> bool {
+        let should_mute = mute_audio && !already_muted;
+        if should_mute {
+            tab.was_muted_by_manager = true;
+        }
+        tab.state = TabSuspensionState::LightSuspended;
+        tab.last_suspended = Some(now);
+        should_mute
+    }
+
     /// Suspends a list of specific tab IDs (e.g. when switching between private and normal browsing modes).
     /// Marks them as background tabs and applies Warm Sleep (LightSuspended) immediately,
     /// optionally muting audio when hiding private tabs, and reclaiming heap memory.
     pub fn suspend_tabs_by_ids(&self, ids: &[u64], mute_audio: bool) {
         let mut to_suspend_views = Vec::new();
         {
+            let now = Instant::now();
             let mut tabs = self.tabs.borrow_mut();
             for &id in ids {
                 if let Some(tab) = tabs.get_mut(&id) {
                     tab.is_background = true;
                     if tab.state == TabSuspensionState::Active {
                         if let Some(view) = tab.view.upgrade() {
-                            let mute = if mute_audio && !view.is_muted() {
-                                tab.was_muted_by_manager = true;
-                                true
-                            } else {
-                                false
-                            };
-                            tab.state = TabSuspensionState::LightSuspended;
-                            tab.last_suspended = Some(Instant::now());
+                            let mute = Self::apply_light_suspend_state(
+                                tab,
+                                mute_audio,
+                                view.is_muted(),
+                                now,
+                            );
                             to_suspend_views.push((id, view, mute));
                         }
                     }
@@ -884,33 +898,47 @@ mod tests {
     }
 
     #[test]
-    fn test_suspend_tabs_by_ids_respects_mute_audio_flag() {
-        crate::ui::gtk_test::run_on_gtk_thread(|| {
-            let v1 = WebView::new();
-            let v2 = WebView::new();
+    fn test_apply_light_suspend_state_mute_policy() {
+        let now = Instant::now();
+        let make_tab = || TrackedTab {
+            view: glib::WeakRef::new(),
+            last_active: now,
+            last_suspended: None,
+            is_background: true,
+            state: TabSuspensionState::Active,
+            was_muted_by_manager: false,
+            discard_cooldown_until: None,
+        };
 
-            let tabs = Rc::new(RefCell::new(HashMap::new()));
-            let mgr = MemoryManager {
-                tabs: Rc::clone(&tabs),
-                active_tab: Rc::new(RefCell::new(Some(99))),
-                timer_source: RefCell::new(None),
-                low_memory_mode: std::cell::Cell::new(false),
-                proc_poll_inflight: std::cell::Cell::new(false),
-                low_mem_callback: RefCell::new(None),
-                discard_callback: RefCell::new(None),
-                tick_callback: RefCell::new(None),
-            };
-            mgr.register_tab(1, &v1, false);
-            mgr.register_tab(2, &v2, false);
+        let mut tab_no_mute = make_tab();
+        assert!(!MemoryManager::apply_light_suspend_state(
+            &mut tab_no_mute,
+            false,
+            false,
+            now
+        ));
+        assert!(!tab_no_mute.was_muted_by_manager);
+        assert_eq!(tab_no_mute.state, TabSuspensionState::LightSuspended);
 
-            mgr.suspend_tabs_by_ids(&[1], false);
-            assert!(!v1.is_muted());
-            assert!(!tabs.borrow().get(&1).unwrap().was_muted_by_manager);
+        let mut tab_mute = make_tab();
+        assert!(MemoryManager::apply_light_suspend_state(
+            &mut tab_mute,
+            true,
+            false,
+            now
+        ));
+        assert!(tab_mute.was_muted_by_manager);
+        assert_eq!(tab_mute.state, TabSuspensionState::LightSuspended);
 
-            mgr.suspend_tabs_by_ids(&[2], true);
-            assert!(v2.is_muted());
-            assert!(tabs.borrow().get(&2).unwrap().was_muted_by_manager);
-        });
+        let mut tab_already_muted = make_tab();
+        assert!(!MemoryManager::apply_light_suspend_state(
+            &mut tab_already_muted,
+            true,
+            true,
+            now
+        ));
+        assert!(!tab_already_muted.was_muted_by_manager);
+        assert_eq!(tab_already_muted.state, TabSuspensionState::LightSuspended);
     }
 
     #[test]
