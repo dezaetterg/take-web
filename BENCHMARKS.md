@@ -20,7 +20,7 @@ These measurements compare `TakeWeb 0.1.2-beta` against Google Chrome on Linux. 
 - Chrome runs with a clean `--user-data-dir` and `--no-first-run --no-default-browser-check --disable-sync --password-store=basic`.
 
 ### Test Suites
-1. **Unit tests (`cargo test --workspace`):** 223 tests (`192` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`) covering URL cleaning, tracker classification, GnuTLS cipher priority, anti-FP flags, `/proc` parsers, memory-pressure heuristics, NVIDIA Wayland/X11 config, split `adblock-rust` engines, `takeweb-reap-idle`, SQLite / `AsyncDb`, hibernation logic, `PrivateSessionGuard`, plain-HTTP headers, and `en.json`/`ru.json` key parity (`644` keys).
+1. **Unit tests (`cargo test --workspace`):** 224 tests (`193` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`) covering URL cleaning, tracker classification, GnuTLS cipher priority, anti-FP flags, `/proc` parsers, memory-pressure heuristics, NVIDIA Wayland/X11 config, split `adblock-rust` engines, `takeweb-reap-idle`, SQLite / `AsyncDb`, hibernation logic, `PrivateSessionGuard`, plain-HTTP headers, and `en.json`/`ru.json` key parity (`644` keys).
 2. **Engine smoke suite (`takeweb --test-suite`) and privacy audit ([`benchmarks/privacy_stress_audit.py`](benchmarks/privacy_stress_audit.py)):** verify CSS `backdrop-filter`, fonts, WebGL, storage, media, and anti-fingerprinting vectors in real `WebKitGTK 6`.
 3. **Benchmark harness ([`benchmarks/benchmark.py`](benchmarks/benchmark.py)):** `--offline` serves deterministic pages on `127.0.0.1` (`60` styled `.card` blocks plus `<canvas>` rendering); `--speed` measures `/ping` startup and JS/DOM/Font/Canvas/rAF throughput; `--mem-only`, `--sleep-test`, and `--cross-origin-test` isolate RAM suites.
 

@@ -116,7 +116,7 @@ NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2
 
 ## 4. Проверка и ограничения
 
-1. **Автоматические тесты (`cargo test --workspace` - 223 теста: `192` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`):**
+1. **Автоматические тесты (`cargo test --workspace` - 224 теста: `193` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`):**
    - Очистка URL, O(1)-поиск, лимит 16 КБ от DoS и сохранение OAuth/фрагментов (`takeweb_privacy::url_cleaner::tests`, `tracker_classify::tests`, `adblock_engine::tests`).
    - Scoping заголовков plain `http://` vs subresources (`takeweb-web-extension`), TLS-приоритеты, HTTPS-Only, CSP на странице ошибки, изоляция `take://` + проверка хоста `take://translator` для Bergamot, безопасность имён загрузок, диалога выбора файлов и PWA `.desktop`.
    - Кэширование примордиалов, арность и формат обёрток JSC, изоляция воркеров (`DOMAIN_SEED`), WebIDL-геттеры `plugins`/`mimeTypes`/`pdfViewerEnabled`, `ClientRects`, Audio/Canvas/WebGL/WebRTC, приватные исключения и `PrivateSessionGuard` (lockout/zeroize).

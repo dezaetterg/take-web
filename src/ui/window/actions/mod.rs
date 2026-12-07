@@ -331,7 +331,9 @@ impl Inner {
                 }
             }),
             make("lock-private-session", |this| {
-                this.session_guard.set_locked(true);
+                if this.session_guard.has_password() {
+                    this.session_guard.set_locked(true);
+                }
                 if this.is_private_mode.get() {
                     this.exit_private_browsing();
                 }
@@ -542,7 +544,9 @@ impl Inner {
     }
 
     pub(crate) fn toggle_devtools(&self) {
-        if self.session_guard.is_locked() {
+        let is_private_mode = self.is_private_mode.get();
+        let session_locked = self.session_guard.is_locked();
+        if is_private_mode && session_locked {
             return;
         }
         let target_view = if self.split.active.get() && self.split.focused.get() {
@@ -554,10 +558,13 @@ impl Inner {
             return;
         };
         let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
-        if crate::browser::engine::BrowserEngine::is_internal_uri(&uri)
-            && !self.is_test_suite
-            && !cfg!(debug_assertions)
-        {
+        if !can_toggle_devtools(
+            is_private_mode,
+            session_locked,
+            &uri,
+            self.is_test_suite,
+            cfg!(debug_assertions),
+        ) {
             return;
         }
         if let Some(inspector) = view.inspector() {
@@ -567,5 +574,71 @@ impl Inner {
                 inspector.show();
             }
         }
+    }
+}
+
+fn can_toggle_devtools(
+    is_private_mode: bool,
+    session_locked: bool,
+    uri: &str,
+    is_test_suite: bool,
+    debug_assertions: bool,
+) -> bool {
+    if is_private_mode && session_locked {
+        return false;
+    }
+    if crate::browser::engine::BrowserEngine::is_internal_uri(uri)
+        && !is_test_suite
+        && !debug_assertions
+    {
+        return false;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_toggle_devtools;
+
+    #[test]
+    fn test_can_toggle_devtools() {
+        // Locked private guard must still allow DevTools on normal tabs
+        assert!(can_toggle_devtools(
+            false,
+            true,
+            "https://example.com",
+            false,
+            false
+        ));
+        // Locked private guard must block DevTools on private tabs
+        assert!(!can_toggle_devtools(
+            true,
+            true,
+            "https://example.com",
+            false,
+            false
+        ));
+        // Internal pages are blocked in release mode, allowed in test-suite or debug builds
+        assert!(!can_toggle_devtools(
+            false,
+            false,
+            "take://settings/",
+            false,
+            false
+        ));
+        assert!(can_toggle_devtools(
+            false,
+            false,
+            "take://settings/",
+            true,
+            false
+        ));
+        assert!(can_toggle_devtools(
+            false,
+            false,
+            "take://settings/",
+            false,
+            true
+        ));
     }
 }

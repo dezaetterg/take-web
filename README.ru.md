@@ -92,7 +92,7 @@ TakeWeb разрабатывается для работы с большим ч�
 Готовые пакеты `.deb` и `.tar.gz` доступны на странице [Releases](https://github.com/dezaetterg/take-web/releases).
 
 ```bash
-# Debian / Ubuntu / Linux Mint / Pop!_OS
+# Debian Sid / Testing и APT-дистрибутивы с WebKitGTK >= 2.52
 sudo apt install ./takeweb_0.1.2_amd64.deb
 
 # Портативный архив (требуются системные GTK4 / Libadwaita / WebKitGTK 6.0)
@@ -136,7 +136,7 @@ TakeWeb разделён на три уровня процессов: UI-про�
 ## Тесты и бенчмарки
 
 Проверка сборки состоит из трёх уровней:
-1. **CI и юнит-тесты (`cargo test --workspace`):** 223 модульных тестов (`192` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
+1. **CI и юнит-тесты (`cargo test --workspace`):** 224 модульных теста (`193` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
 2. **Интеграционные проверки движка:** `takeweb --test-suite` проверяет `backdrop-filter`, веб-шрифты, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`; `benchmarks/privacy_stress_audit.py` проверяет защиту от фингерпринтинга в режимах `Balanced`, `Strict` и HTTP Worker / Strict CSP.
 3. **Замеры памяти и скорости дерева процессов:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) запускает TakeWeb и Google Chrome в изолированных временных профилях и суммирует `PSS` и `RSS` по `/proc/<pid>/smaps_rollup` для всех дочерних процессов.
 
@@ -146,14 +146,14 @@ TakeWeb разделён на три уровня процессов: UI-про�
 | :--- | :--- | :--- |
 | Холодный старт (`about:blank`, 5s) | `615.0 MiB` PSS / `1059.7 MiB` RSS (`8` proc) | `583.4 MiB` PSS / `1936.4 MiB` RSS (`18` proc) |
 | 1 вкладка (`--offline` страница, 8s) | `596.9 MiB` PSS / `1050.2 MiB` RSS (`8` proc) | `612.3 MiB` PSS / `1982.2 MiB` RSS (`18` proc) |
-| 5 вкладок (`1 активная, 4 lazy`, 9s) | `592.0 MiB` PSS / `1045.3 MiB` RSS (`8` proc) | `653.1 MiB` PSS / `2462.7 MiB` RSS (`22` proc) |
-| 10 вкладок (`1 активная, 9 lazy`, 10s) | `602.1 MiB` PSS / `1055.3 MiB` RSS (`8` proc) | `705.7 MiB` PSS / `3041.5 MiB` RSS (`27` proc) |
+| 5 вкладок (`1 активная, 4 lazy`, 9s) | `592.0 MiB` PSS / `1045.3 MiB` RSS (`8` proc) | `653.1 MiB` PSS / `2462.7 MiB` RSS (`22` proc, `5 загружено`) |
+| 10 вкладок (`1 активная, 9 lazy`, 10s) | `602.1 MiB` PSS / `1055.3 MiB` RSS (`8` proc) | `705.7 MiB` PSS / `3041.5 MiB` RSS (`27` proc, `10 загружено`) |
 | 10 вкладок по кругу (`Default` / `LRU Cap=4`, 26s) | `1222.4` / `907.4 MiB` PSS (`2785.8` / `2168.5 MiB` RSS) | `705.7 MiB` PSS (`10 Loaded`) |
 | Гибернация 10 вкладок (15s цикл + 22s простоя) | `1958.2 -> 607.8 MiB` PSS (`-69.0%`, `62 -> 8` proc) | - |
 | 8 кросс-ориджин редиректов (`127.0.0.1..8`, 13s) | `609.2 MiB` PSS (`1156.1 MiB` RSS, `17` proc, `2` WebProc) | - |
 | Тёплый запуск (`/ping` локальный сервер) | `536.6 ms` (холодный `2208.5 ms`) | `261.6 ms` (холодный `263.4 ms`) |
 
-На проприетарном драйвере NVIDIA в Wayland (`EGL_PLATFORM=wayland`, `WEBKIT_FORCE_DMABUF_RENDERER=1`) библиотеки `libnvidia-glcore` и буферы EGL/GBM/DMA-BUF задают фиксированный базовый порог ~`600 MiB` PSS: холодный старт (`615.0 MiB`), 1 вкладка (`596.9 MiB`), 5/10 ленивых вкладок (`592.0`/`602.1 MiB`, 9 заглушек добавляют всего `+5.2 MiB`) и состояние после гибернации (`607.8 MiB`) держатся на этом уровне, тогда как Intel/Mesa в нативном Wayland (таблица ноутбука ниже) стартует со `192.7 MiB` PSS.
+На проприетарном драйвере NVIDIA в Wayland (`EGL_PLATFORM=wayland`, `WEBKIT_FORCE_DMABUF_RENDERER=1`) библиотеки `libnvidia-glcore` и буферы EGL/GBM/DMA-BUF задают фиксированный базовый порог ~`600 MiB` PSS: холодный старт (`615.0 MiB`), 1 вкладка (`596.9 MiB`), 5/10 ленивых вкладок (`592.0`/`602.1 MiB`, 9 заглушек добавляют всего `+5.2 MiB`) и состояние после гибернации (`607.8 MiB`) держатся на этом уровне, тогда как Intel/Mesa в нативном Wayland (таблица ноутбука ниже) стартует со `192.7 MiB` PSS. Строки 5 и 10 ленивых вкладок показывают незагруженные lazy-заглушки TakeWeb рядом с полностью загруженными вкладками Chrome, тогда как строка `10 вкладок по кругу` сравнивает браузеры уже после загрузки всех 10 вкладок.
 
 Замеры только памяти на ноутбуке (**Intel Core i5-5300U, Intel HD Graphics 5500 на нативном Wayland, дискретная NVIDIA GeForce 830M не задействована, 16 GiB DDR3, Arch Linux, GNOME 51.1, WebKitGTK 2.54.3**, ревизия `HEAD 9c29f43`, флаги `--mem-only --offline --no-chrome` и `--sleep-test`, скорость старта не переснималась, Chrome не установлен). Тестируемые страницы: `about:blank`, локальные фикстуры `--offline` (`http://127.0.0.1/fixture/0..9.html`, 60 DOM-карточек + `<canvas>` `320x180`) и 8 локальных доменов редиректа (`127.0.0.1..8`); внешние сайты в этом прогоне не открывались:
 

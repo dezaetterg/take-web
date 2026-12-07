@@ -7,12 +7,12 @@ All notable changes to TakeWeb are documented in this file.
 ### Added
 - Split `adblock-rust` filtering across `network.dat` (lazy-loaded inside `libtakeweb_web_extension.so`) and `cosmetic.dat` (compiled/loaded off the GTK main thread in the UI process), plus `scriptlet_for_url()` injection on `LoadEvent::Committed`.
 - Safe cross-origin `WebProcessCache` cleanup (`takeweb-reap-idle`) via `libtakeweb_web_extension.so` weak references and child-side `_exit(0)`, scaled to live view count and skipped while pages are loading.
-- Native Wayland backend default on NVIDIA proprietary Wayland sessions (`GDK_BACKEND=wayland`, `GSK_RENDERER=ngl`, `EGL_PLATFORM=wayland`), with explicit X11/XWayland compatibility fallback via `--x11`, `--set-graphics-backend`, `install.sh`, and `take://settings`.
+- Native Wayland backend default on NVIDIA proprietary Wayland sessions (`GDK_BACKEND=wayland`, `GSK_RENDERER=gl` on GTK 4.16+ or `ngl` on GTK 4.14-4.15, `EGL_PLATFORM=wayland`), with explicit X11/XWayland compatibility fallback via `--x11`, `--set-graphics-backend`, `install.sh`, and `take://settings`.
 - CLI flags: `-h`/`--help`, `-v`/`--version`, `-p`/`--private`, `--new-window`, `--wayland`, `--x11`, `--set-graphics-backend=<auto|wayland|x11>`.
 - Separate custom start-page wallpaper endpoints (`take://start/custom_wallpaper` with `0o600` disk permissions and RAM-only `take://start/private_custom_wallpaper`) with magic-byte, size, and pixel-bound validation.
 - Dual light and dark CSS palette architecture across chrome, popovers, overlays, and raw `text/plain` / `*+json` views.
 - Built-in bundled `adblock` filter list updates (`adblock_updater.rs`) with streaming 25 MB cap and 48-hour cooldown.
-- Workspace `cargo test --workspace` coverage expanded to 223 tests plus `benchmarks/privacy_stress_audit.py` live WebKitGTK audit suite.
+- Workspace `cargo test --workspace` coverage expanded to 224 tests plus `benchmarks/privacy_stress_audit.py` live WebKitGTK audit suite.
 - Dedicated shortcuts for Web Inspector (`F12`, `Ctrl+Shift+I`), Private Mode (`Ctrl+Shift+P`), Private Session Lock (`Ctrl+Shift+L`), and Tab Overview (`Ctrl+Shift+O`, `Ctrl+Shift+E`, `F10`).
 
 ### Changed

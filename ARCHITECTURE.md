@@ -39,7 +39,7 @@ Acts as the coordinator of the browser:
 ### 1.2. Network Process (`WebKitNetworkProcess`)
 Handles network transport separately from document parsing:
 * Manages DNS caching, TLS sessions, and HTTP disk cache.
-* Caps the HTTP disk cache at 500 MB via an asynchronous background LRU cleanup worker.
+* Caps the HTTP disk cache at 500 MB via symlink-safe startup LRU pruning before `NetworkSession` initialization.
 * Runs split `adblock-rust` network blocking (`engine-*-network.dat`, lazy-loaded on first active HTTP/HTTPS request) and O(1), 16 KB-bounded URL query cleaning inside `libtakeweb_web_extension.so` (`on_send_request`), with `WebKitUserContentFilterStore` fallback when the extension is unavailable. System extension directories (`/usr/lib/takeweb/extensions`, `/usr/local/lib/takeweb/extensions`) take precedence over user-writable directories.
 
 ### 1.3. Web Content Process (`WebKitWebProcess`)

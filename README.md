@@ -92,7 +92,7 @@ Detailed specifications are in [PRIVACY.md](PRIVACY.md), storage and process iso
 Prebuilt `.deb` and `.tar.gz` packages are published on [Releases](https://github.com/dezaetterg/take-web/releases).
 
 ```bash
-# Debian / Ubuntu / Linux Mint / Pop!_OS
+# Debian Sid / Testing and APT distros with WebKitGTK >= 2.52
 sudo apt install ./takeweb_0.1.2_amd64.deb
 
 # Portable archive (requires system GTK4 / Libadwaita / WebKitGTK 6.0)
@@ -136,7 +136,7 @@ TakeWeb separates work across three OS process tiers: the GTK4 UI process, the W
 ## Testing and Benchmarks
 
 Verification runs across three layers:
-1. **CI and unit tests (`cargo test --workspace`):** 223 unit tests (`192` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
+1. **CI and unit tests (`cargo test --workspace`):** 224 unit tests (`193` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
 2. **Engine integration checks:** `takeweb --test-suite` verifies `backdrop-filter`, custom fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`; `benchmarks/privacy_stress_audit.py` audits live anti-fingerprinting resistance in `Balanced`, `Strict`, and HTTP Worker/CSP modes.
 3. **Process-tree memory and speed benchmarks:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) spawns TakeWeb and Google Chrome in isolated temporary profiles and sums `PSS` and `RSS` from `/proc/<pid>/smaps_rollup` across all child processes.
 
@@ -146,14 +146,14 @@ The comparison table below was recorded on the desktop setup (**NVIDIA RTX 4060,
 | :--- | :--- | :--- |
 | Cold Start (`about:blank`, 5s) | `615.0 MiB` PSS / `1059.7 MiB` RSS (`8` procs) | `583.4 MiB` PSS / `1936.4 MiB` RSS (`18` procs) |
 | 1 Tab (`--offline` fixture, 8s) | `596.9 MiB` PSS / `1050.2 MiB` RSS (`8` procs) | `612.3 MiB` PSS / `1982.2 MiB` RSS (`18` procs) |
-| 5 Tabs (`1 Active, 4 Lazy`, 9s) | `592.0 MiB` PSS / `1045.3 MiB` RSS (`8` procs) | `653.1 MiB` PSS / `2462.7 MiB` RSS (`22` procs) |
-| 10 Tabs (`1 Active, 9 Lazy`, 10s) | `602.1 MiB` PSS / `1055.3 MiB` RSS (`8` procs) | `705.7 MiB` PSS / `3041.5 MiB` RSS (`27` procs) |
+| 5 Tabs (`1 Active, 4 Lazy`, 9s) | `592.0 MiB` PSS / `1045.3 MiB` RSS (`8` procs) | `653.1 MiB` PSS / `2462.7 MiB` RSS (`22` procs, `5 Loaded`) |
+| 10 Tabs (`1 Active, 9 Lazy`, 10s) | `602.1 MiB` PSS / `1055.3 MiB` RSS (`8` procs) | `705.7 MiB` PSS / `3041.5 MiB` RSS (`27` procs, `10 Loaded`) |
 | 10 Tabs Cycled (`Default Limits` / `LRU Cap=4`, 26s) | `1222.4` / `907.4 MiB` PSS (`2785.8` / `2168.5 MiB` RSS) | `705.7 MiB` PSS (`10 Loaded`) |
 | 10 Tabs Idle Hibernation (15s cycle + 22s wait) | `1958.2 -> 607.8 MiB` PSS (`-69.0%`, `62 -> 8` procs) | - |
 | 8 Cross-Origin Redirects (`127.0.0.1..8`, 13s) | `609.2 MiB` PSS (`1156.1 MiB` RSS, `17` procs, `2` WebProc) | - |
 | Warm Startup (`/ping` local server) | `536.6 ms` (Cold `2208.5 ms`) | `261.6 ms` (Cold `263.4 ms`) |
 
-On proprietary NVIDIA Wayland (`EGL_PLATFORM=wayland`, `WEBKIT_FORCE_DMABUF_RENDERER=1`), `libnvidia-glcore` and driver EGL/GBM/DMA-BUF buffers establish a fixed ~`600 MiB` PSS baseline across Cold Start (`615.0 MiB`), 1 Tab (`596.9 MiB`), 5/10 Lazy Tabs (`592.0`/`602.1 MiB`, only `+5.2 MiB` for 9 lazy stubs), and post-hibernation (`607.8 MiB`), whereas Intel/Mesa on native Wayland (laptop table below) starts at `192.7 MiB` PSS.
+On proprietary NVIDIA Wayland (`EGL_PLATFORM=wayland`, `WEBKIT_FORCE_DMABUF_RENDERER=1`), `libnvidia-glcore` and driver EGL/GBM/DMA-BUF buffers establish a fixed ~`600 MiB` PSS baseline across Cold Start (`615.0 MiB`), 1 Tab (`596.9 MiB`), 5/10 Lazy Tabs (`592.0`/`602.1 MiB`, only `+5.2 MiB` for 9 lazy stubs), and post-hibernation (`607.8 MiB`), whereas Intel/Mesa on native Wayland (laptop table below) starts at `192.7 MiB` PSS. Note that the 5- and 10-tab lazy rows show TakeWeb's unloaded lazy stubs alongside Chrome's eagerly loaded tabs, whereas `10 Tabs Cycled` compares all 10 tabs after loading.
 
 RAM-only benchmarks on the laptop setup (**Intel Core i5-5300U, Intel HD Graphics 5500 on native Wayland, discrete NVIDIA GeForce 830M unused, 16 GiB DDR3, Arch Linux, GNOME 51.1, WebKitGTK 2.54.3**, `HEAD 9c29f43`, `--mem-only --offline --no-chrome` and `--sleep-test`, Chrome not installed, startup speed not re-run). Tested pages: `about:blank`, `--offline` local HTML+Canvas fixtures (`http://127.0.0.1/fixture/0..9.html`, 60 DOM cards + `320x180` `<canvas>`), and 8 local redirect origins (`127.0.0.1..8`); no external live websites:
 
