@@ -365,39 +365,30 @@ impl MemoryManager {
         }
 
         // Process suspensions (LightSuspended)
-        let mut suspend_actions = Vec::new();
+        let mut suspend_ids = Vec::new();
         {
             let mut tabs = self.tabs.borrow_mut();
             for id in to_suspend {
                 if let Some(tab) = tabs.get_mut(&id) {
                     if let Some(view) = tab.view.upgrade() {
                         if !view.is_playing_audio() {
-                            let mute = if !view.is_muted() {
-                                tab.was_muted_by_manager = true;
-                                true
-                            } else {
-                                false
-                            };
                             tab.state = TabSuspensionState::LightSuspended;
                             tab.last_suspended = Some(Instant::now());
-                            suspend_actions.push((id, view, mute));
+                            suspend_ids.push(id);
                         }
                     }
                 }
             }
         }
-        for (id, view, mute) in suspend_actions {
-            if mute {
-                view.set_is_muted(true);
-            }
-            let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};";
-            view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
+        if !suspend_ids.is_empty() {
             crate::browser::performance::trim_process_memory();
-            log::info!("MemoryManager: Tab id={id} inactive -> Light Suspended");
+            for id in suspend_ids {
+                log::info!("MemoryManager: Tab id={id} inactive -> Light Suspended");
+            }
         }
 
         // Process warm hibernation into WebKit PageCache
-        let mut park_actions = Vec::new();
+        let mut park_ids = Vec::new();
         for id in to_park {
             let view_and_uri = {
                 let tabs = self.tabs.borrow();
@@ -411,29 +402,27 @@ impl MemoryManager {
                     {
                         None
                     } else {
-                        Some((view, uri))
+                        Some(uri)
                     }
                 })
             };
 
-            if let Some((view, uri_str)) = view_and_uri {
+            if let Some(uri_str) = view_and_uri {
                 {
                     let mut tabs = self.tabs.borrow_mut();
                     if let Some(tab) = tabs.get_mut(&id) {
-                        tab.state = TabSuspensionState::ParkedInPageCache {
-                            saved_url: uri_str.clone(),
-                        };
+                        tab.state = TabSuspensionState::ParkedInPageCache { saved_url: uri_str };
                         tab.last_suspended = Some(Instant::now());
                     }
                 }
-                park_actions.push((id, view, uri_str));
+                park_ids.push(id);
             }
         }
-        for (id, view, _uri_str) in park_actions {
-            let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};";
-            view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
+        if !park_ids.is_empty() {
             crate::browser::performance::trim_process_memory();
-            log::debug!("MemoryManager: Tab id={id} staged for deep hibernation");
+            for id in park_ids {
+                log::debug!("MemoryManager: Tab id={id} staged for deep hibernation");
+            }
         }
 
         // Process deep discards under memory pressure
@@ -481,8 +470,8 @@ impl MemoryManager {
 
     /// Suspends a list of specific tab IDs (e.g. when switching between private and normal browsing modes).
     /// Marks them as background tabs and applies Warm Sleep (LightSuspended) immediately,
-    /// pausing media, muting, and reclaiming heap memory.
-    pub fn suspend_tabs_by_ids(&self, ids: &[u64]) {
+    /// optionally muting audio when hiding private tabs, and reclaiming heap memory.
+    pub fn suspend_tabs_by_ids(&self, ids: &[u64], mute_audio: bool) {
         let mut to_suspend_views = Vec::new();
         {
             let mut tabs = self.tabs.borrow_mut();
@@ -491,7 +480,7 @@ impl MemoryManager {
                     tab.is_background = true;
                     if tab.state == TabSuspensionState::Active {
                         if let Some(view) = tab.view.upgrade() {
-                            let mute = if !view.is_muted() {
+                            let mute = if mute_audio && !view.is_muted() {
                                 tab.was_muted_by_manager = true;
                                 true
                             } else {
@@ -510,8 +499,6 @@ impl MemoryManager {
             if mute {
                 view.set_is_muted(true);
             }
-            let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused){e.dataset.__mem_paused='1';e.pause();}})}catch(e){};";
-            view.evaluate_javascript(script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
             log::info!("MemoryManager: Tab id={id} inactive -> Light Suspended");
         }
 
@@ -560,14 +547,6 @@ impl MemoryManager {
                 log::debug!(
                     "MemoryManager: Instantly resuming tab id={id} from sleep without reload"
                 );
-                let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(e.dataset.__mem_paused==='1'){delete e.dataset.__mem_paused;e.play().catch(()=>{});}});window.dispatchEvent(new Event('resize'));}catch(e){}";
-                view.evaluate_javascript(
-                    script,
-                    None,
-                    None,
-                    None::<&gtk4::gio::Cancellable>,
-                    |_| {},
-                );
             }
             TabSuspensionState::Hibernated {
                 saved_url,
@@ -599,14 +578,6 @@ impl MemoryManager {
                 }
             }
             TabSuspensionState::LightSuspended => {
-                let script = "try{document.querySelectorAll('video,audio').forEach(e=>{if(e.dataset.__mem_paused==='1'){delete e.dataset.__mem_paused;e.play().catch(()=>{});}});window.dispatchEvent(new Event('resize'));}catch(e){}";
-                view.evaluate_javascript(
-                    script,
-                    None,
-                    None,
-                    None::<&gtk4::gio::Cancellable>,
-                    |_| {},
-                );
                 log::debug!("MemoryManager: Tab id={id} resumed from Light Suspend");
             }
             TabSuspensionState::Active => {}
@@ -623,7 +594,7 @@ impl MemoryManager {
                 .map(|(&id, _)| id)
                 .collect()
         };
-        self.suspend_tabs_by_ids(&bg_ids);
+        self.suspend_tabs_by_ids(&bg_ids, false);
     }
 
     /// Resumes all suspended and hibernated tabs.
@@ -903,12 +874,43 @@ mod tests {
             tick_callback: RefCell::new(None),
         };
 
-        // Suspend tab 2 by ID
-        mgr.suspend_tabs_by_ids(&[2]);
+        // Suspend tab 2 by ID without muting
+        mgr.suspend_tabs_by_ids(&[2], false);
 
         let locked = tabs.borrow();
         assert!(!locked.get(&1).unwrap().is_background);
         assert!(locked.get(&2).unwrap().is_background);
+        assert!(!locked.get(&2).unwrap().was_muted_by_manager);
+    }
+
+    #[test]
+    fn test_suspend_tabs_by_ids_respects_mute_audio_flag() {
+        crate::ui::gtk_test::run_on_gtk_thread(|| {
+            let v1 = WebView::new();
+            let v2 = WebView::new();
+
+            let tabs = Rc::new(RefCell::new(HashMap::new()));
+            let mgr = MemoryManager {
+                tabs: Rc::clone(&tabs),
+                active_tab: Rc::new(RefCell::new(Some(99))),
+                timer_source: RefCell::new(None),
+                low_memory_mode: std::cell::Cell::new(false),
+                proc_poll_inflight: std::cell::Cell::new(false),
+                low_mem_callback: RefCell::new(None),
+                discard_callback: RefCell::new(None),
+                tick_callback: RefCell::new(None),
+            };
+            mgr.register_tab(1, &v1, false);
+            mgr.register_tab(2, &v2, false);
+
+            mgr.suspend_tabs_by_ids(&[1], false);
+            assert!(!v1.is_muted());
+            assert!(!tabs.borrow().get(&1).unwrap().was_muted_by_manager);
+
+            mgr.suspend_tabs_by_ids(&[2], true);
+            assert!(v2.is_muted());
+            assert!(tabs.borrow().get(&2).unwrap().was_muted_by_manager);
+        });
     }
 
     #[test]

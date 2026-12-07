@@ -277,7 +277,7 @@ impl Inner {
 
         self.finish_tab_overview_switch(&self.private_tab_view, was_open);
 
-        // Put all background normal browsing tabs to sleep (Warm Sleep)
+        // Put all background normal browsing tabs to sleep (Warm Sleep) without muting active alerts/audio
         let normal_tab_ids: Vec<u64> = self
             .tabs
             .borrow()
@@ -285,7 +285,8 @@ impl Inner {
             .filter(|t| !t.is_private)
             .map(|t| t.id)
             .collect();
-        self.memory_manager.suspend_tabs_by_ids(&normal_tab_ids);
+        self.memory_manager
+            .suspend_tabs_by_ids(&normal_tab_ids, false);
 
         // Wake up active private tab
         if let Some(tab) = self.current_tab() {
@@ -327,7 +328,7 @@ impl Inner {
 
         self.finish_tab_overview_switch(&self.normal_tab_view, was_open);
 
-        // Put all background private browsing tabs to sleep (Warm Sleep)
+        // Put all background private browsing tabs to sleep and mute audio while private mode is locked
         let private_tab_ids: Vec<u64> = self
             .tabs
             .borrow()
@@ -335,7 +336,8 @@ impl Inner {
             .filter(|t| t.is_private)
             .map(|t| t.id)
             .collect();
-        self.memory_manager.suspend_tabs_by_ids(&private_tab_ids);
+        self.memory_manager
+            .suspend_tabs_by_ids(&private_tab_ids, true);
 
         // Wake up active normal tab
         if let Some(tab) = self.current_tab() {
