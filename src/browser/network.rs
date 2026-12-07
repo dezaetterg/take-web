@@ -7,10 +7,6 @@ use webkit6::{
     CookieAcceptPolicy, MemoryPressureSettings, NetworkSession, TLSErrorsPolicy, WebsiteDataTypes,
 };
 
-/// Standard Accept header for WebKit (eliminates libsoup/WebKitGTK fingerprinting)
-#[cfg(test)]
-pub const HARDENED_ACCEPT_HEADER: &str =
-    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 /// Standard Accept-Encoding header supported by libsoup3 / WebKitGTK
 #[allow(dead_code)]
 pub const HARDENED_ACCEPT_ENCODING_HEADER: &str =
@@ -331,83 +327,6 @@ impl NetworkManager {
             );
         }
     }
-
-    /// Standardizes outgoing request headers (Accept, Accept-Language, and Client Hints)
-    /// when anti-fingerprinting or language standardization is enabled. Spares images,
-    /// fonts, stylesheets, and media subresources from header rewriting to preserve HTTP/2 compression.
-    #[cfg(test)]
-    pub fn sanitize_request_headers(
-        request: &webkit6::URIRequest,
-        sanitize_fp_headers: bool,
-        standardize_language: bool,
-    ) {
-        if !sanitize_fp_headers && !standardize_language {
-            return;
-        }
-        let Some(headers) = request.http_headers() else {
-            return;
-        };
-
-        // Do not touch subresources like images, stylesheets, media, fonts
-        if let Some(accept) = headers.one("Accept") {
-            let acc_lower = accept.to_ascii_lowercase();
-            if acc_lower.contains("image/")
-                || acc_lower.contains("text/css")
-                || acc_lower.contains("font/")
-                || acc_lower.contains("audio/")
-                || acc_lower.contains("video/")
-            {
-                return;
-            }
-        }
-
-        // Fast-path extension check for image/font resources (ignore query/fragment suffixes)
-        if let Some(uri) = request.uri() {
-            let path_part = uri
-                .split(['?', '#'])
-                .next()
-                .unwrap_or(uri.as_str())
-                .to_ascii_lowercase();
-            if path_part.ends_with(".png")
-                || path_part.ends_with(".jpg")
-                || path_part.ends_with(".jpeg")
-                || path_part.ends_with(".webp")
-                || path_part.ends_with(".gif")
-                || path_part.ends_with(".svg")
-                || path_part.ends_with(".ico")
-                || path_part.ends_with(".avif")
-                || path_part.ends_with(".woff")
-                || path_part.ends_with(".woff2")
-                || path_part.ends_with(".ttf")
-            {
-                return;
-            }
-        }
-
-        if sanitize_fp_headers {
-            let should_replace_accept = match headers.one("Accept") {
-                Some(acc) => acc.contains("q=0.01"),
-                None => false,
-            };
-            if should_replace_accept {
-                headers.replace("Accept", HARDENED_ACCEPT_HEADER);
-            }
-
-            // Remove Chromium / Linux Client Hints headers
-            headers.remove("Sec-CH-UA");
-            headers.remove("Sec-CH-UA-Mobile");
-            headers.remove("Sec-CH-UA-Platform");
-            headers.remove("Sec-CH-UA-Model");
-            headers.remove("Sec-CH-UA-Platform-Version");
-        }
-
-        let accept_lang = if standardize_language {
-            crate::i18n::UiLanguage::En.accept_language_header()
-        } else {
-            crate::i18n::current_language().accept_language_header()
-        };
-        headers.replace("Accept-Language", accept_lang);
-    }
 }
 
 impl Default for NetworkManager {
@@ -532,77 +451,6 @@ mod tests {
         assert!(!real_file.exists());
 
         let _ = std::fs::remove_dir_all(&base_dir);
-    }
-
-    #[test]
-    fn test_sanitize_request_headers_hardened() {
-        let req = webkit6::URIRequest::new("https://example.com");
-        if let Some(headers) = req.http_headers() {
-            headers.append("Accept", "text/html, */*; q=0.01");
-            headers.append("Accept-Language", "ru-RU");
-            headers.append("Sec-CH-UA", "\"Chromium\";v=\"120\"");
-        }
-        NetworkManager::sanitize_request_headers(&req, true, false);
-        if let Some(headers) = req.http_headers() {
-            assert_eq!(
-                headers.one("Accept").as_deref(),
-                Some(HARDENED_ACCEPT_HEADER)
-            );
-            assert_eq!(
-                headers.one("Accept-Language").as_deref(),
-                Some(crate::i18n::current_language().accept_language_header())
-            );
-            assert_eq!(headers.one("Sec-CH-UA"), None);
-        }
-
-        let req_en = webkit6::URIRequest::new("https://example.com");
-        if let Some(headers) = req_en.http_headers() {
-            headers.append("Accept-Language", "ru-RU");
-        }
-        NetworkManager::sanitize_request_headers(&req_en, true, true);
-        if let Some(headers) = req_en.http_headers() {
-            assert_eq!(
-                headers.one("Accept-Language").as_deref(),
-                Some("en-US,en;q=0.9")
-            );
-        }
-    }
-
-    #[test]
-    fn test_sanitize_request_headers_preserves_subresources() {
-        let req = webkit6::URIRequest::new("https://example.com/image.png");
-        if let Some(headers) = req.http_headers() {
-            headers.append("Accept", "image/webp,image/*;q=0.8");
-            headers.append("Sec-CH-UA", "\"Chromium\";v=\"120\"");
-        }
-        NetworkManager::sanitize_request_headers(&req, true, true);
-        if let Some(headers) = req.http_headers() {
-            assert_eq!(
-                headers.one("Accept").as_deref(),
-                Some("image/webp,image/*;q=0.8")
-            );
-            // Untouched for image subresources
-            assert_eq!(
-                headers.one("Sec-CH-UA").as_deref(),
-                Some("\"Chromium\";v=\"120\"")
-            );
-        }
-    }
-
-    #[test]
-    fn test_sanitize_request_headers_preserves_subresources_with_query() {
-        let req = webkit6::URIRequest::new("https://example.com/image.png?width=512&format=png");
-        if let Some(headers) = req.http_headers() {
-            headers.append("Accept", "image/webp,image/*;q=0.8");
-            headers.append("Sec-CH-UA", "\"Chromium\";v=\"120\"");
-        }
-        NetworkManager::sanitize_request_headers(&req, true, true);
-        if let Some(headers) = req.http_headers() {
-            assert_eq!(
-                headers.one("Sec-CH-UA").as_deref(),
-                Some("\"Chromium\";v=\"120\"")
-            );
-        }
     }
 
     #[test]

@@ -21,16 +21,12 @@ use takeweb_privacy::url_cleaner::UrlCleaner;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ProcessEnvProfile {
-    strict_tz: bool,
-    std_lang: bool,
     isolated_fc: bool,
 }
 
 impl ProcessEnvProfile {
     fn from_config(cfg: &ExtensionConfig) -> Self {
         Self {
-            strict_tz: cfg.anti_fp_enabled && cfg.strict_fp_enabled,
-            std_lang: cfg.anti_fp_enabled && cfg.standardize_language,
             isolated_fc: cfg.anti_fp_enabled
                 && cfg
                     .fontconfig_path
@@ -93,32 +89,6 @@ fn reload_engine_if_needed(st: &mut ExtensionState) {
                 path.display()
             );
         }
-    }
-}
-
-static ORIGINAL_TZ: OnceLock<Option<CString>> = OnceLock::new();
-static TZ_LOCALE_APPLIED: OnceLock<()> = OnceLock::new();
-
-unsafe fn apply_process_timezone_and_locale(cfg: &ExtensionConfig) {
-    if TZ_LOCALE_APPLIED.set(()).is_err() {
-        return;
-    }
-    let orig_tz = ORIGINAL_TZ.get_or_init(|| {
-        std::env::var_os("TZ").and_then(|v| CString::new(v.as_encoded_bytes()).ok())
-    });
-
-    if cfg.anti_fp_enabled && cfg.strict_fp_enabled {
-        ffi::setenv(c"TZ".as_ptr(), c"UTC".as_ptr(), 1);
-    } else if let Some(val) = orig_tz {
-        ffi::setenv(c"TZ".as_ptr(), val.as_ptr(), 1);
-    } else {
-        ffi::unsetenv(c"TZ".as_ptr());
-    }
-    ffi::tzset();
-
-    if cfg.anti_fp_enabled && cfg.standardize_language {
-        ffi::setenv(c"LC_ALL".as_ptr(), c"en_US.UTF-8".as_ptr(), 1);
-        ffi::setenv(c"LANG".as_ptr(), c"en_US.UTF-8".as_ptr(), 1);
     }
 }
 
@@ -621,7 +591,7 @@ unsafe extern "C" fn on_user_message_received(
             }
             if exit_idle_stale {
                 // Exit idle/prewarmed WebProcess safely so the next navigation spawns
-                // with updated TZ/LC_ALL/FONTCONFIG_FILE without calling setenv after spawn.
+                // with updated isolated fontconfig rules cleanly.
                 ffi::_exit(0);
             }
             if trimmed {
@@ -687,7 +657,6 @@ pub unsafe extern "C" fn webkit_web_process_extension_initialize_with_user_data(
             }
         }
         let _ = APPLIED_ENV_PROFILE.set(ProcessEnvProfile::from_config(&guard.config));
-        apply_process_timezone_and_locale(&guard.config);
         apply_process_fontconfig(&guard.config);
     }
 
@@ -831,7 +800,7 @@ mod tests {
     }
 
     #[test]
-    fn process_env_profile_tracks_runtime_strict_and_locale_toggles() {
+    fn process_env_profile_tracks_isolated_fontconfig_toggle() {
         let balanced = ExtensionConfig {
             anti_fp_enabled: true,
             strict_fp_enabled: false,
@@ -850,27 +819,15 @@ mod tests {
         };
         assert_eq!(
             ProcessEnvProfile::from_config(&balanced),
-            ProcessEnvProfile {
-                strict_tz: false,
-                std_lang: false,
-                isolated_fc: true,
-            }
+            ProcessEnvProfile { isolated_fc: true }
         );
         assert_eq!(
             ProcessEnvProfile::from_config(&strict),
-            ProcessEnvProfile {
-                strict_tz: true,
-                std_lang: true,
-                isolated_fc: true,
-            }
+            ProcessEnvProfile { isolated_fc: true }
         );
         assert_eq!(
             ProcessEnvProfile::from_config(&disabled),
-            ProcessEnvProfile {
-                strict_tz: false,
-                std_lang: false,
-                isolated_fc: false,
-            }
+            ProcessEnvProfile { isolated_fc: false }
         );
     }
 

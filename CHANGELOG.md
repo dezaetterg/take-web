@@ -12,7 +12,7 @@ All notable changes to TakeWeb are documented in this file.
 - Separate custom start-page wallpaper endpoints (`take://start/custom_wallpaper` with `0o600` disk permissions and RAM-only `take://start/private_custom_wallpaper`) with magic-byte, size, and pixel-bound validation.
 - Dual light and dark CSS palette architecture across chrome, popovers, overlays, and raw `text/plain` / `*+json` views.
 - Built-in bundled `adblock` filter list updates (`adblock_updater.rs`) with streaming 25 MB cap and 48-hour cooldown.
-- Workspace `cargo test --workspace` coverage expanded to 224 tests plus `benchmarks/privacy_stress_audit.py` live WebKitGTK audit suite.
+- Workspace `cargo test --workspace` coverage expanded to 221 tests plus `benchmarks/privacy_stress_audit.py` live WebKitGTK audit suite.
 - Dedicated shortcuts for Web Inspector (`F12`, `Ctrl+Shift+I`), Private Mode (`Ctrl+Shift+P`), Private Session Lock (`Ctrl+Shift+L`), and Tab Overview (`Ctrl+Shift+O`, `Ctrl+Shift+E`, `F10`).
 
 ### Changed
@@ -31,7 +31,7 @@ All notable changes to TakeWeb are documented in this file.
 - Enforced 500 MB LRU HTTP cache pruning strictly before `NetworkSession::new` in release builds while skipping symlinks safely.
 - Offloaded 600k-iteration `PrivateSessionGuard` PBKDF2 key derivation and verification to background worker threads via `gio::spawn_blocking` using RustCrypto (`pbkdf2`, `sha2`, `subtle`, `zeroize`) with generation invalidation.
 - Anti-fingerprinting isolation and WebIDL conformance across `plugins`, `mimeTypes`, `pdfViewerEnabled`, `MediaDeviceInfo.toJSON`, `RTCStatsReport` in `getStats()`, AudioContext `copyFromChannel` / `getByteTimeDomainData`, WebGL `readPixels` / PBO, tiny `<= 2x2` WebP Canvas exports, `Worker` / `SharedWorker` `DOMAIN_SEED` contexts, navigated `srcdoc` / `about:blank` / HTTP iframes, and Strict Font Shield DOM cache invalidation (`DOMTokenList`, `dataset`, `className`/`id`, `CSSStyleDeclaration.removeProperty`, `StyleSheet.disabled`).
-- Security boundaries: isolated `takeweb-ipc` world with CSPRNG tokens and rate limits, `display_isolated` `take://` (`Cross-Origin-Resource-Policy: same-origin`), strict `take://translator` host check for `take-bergamot://`, HTTPS-Only enforcement on redirects/forms/OAuth/subframes, `PrivateSessionGuard` 600k-iteration release RustCrypto PBKDF2 with lockout backoff and `zeroize` wiping, and non-blocking `FONTCONFIG_FILE`-free font isolation in `libtakeweb_web_extension.so`.
+- Security boundaries: isolated `takeweb-ipc` world with CSPRNG tokens and rate limits, `display_isolated` `take://` (`Cross-Origin-Resource-Policy: same-origin`), strict `take://translator` host check for `take-bergamot://`, HTTPS-Only enforcement on redirects/forms/OAuth/subframes, `PrivateSessionGuard` 600k-iteration release RustCrypto PBKDF2 UI screen-lock with lockout backoff and `zeroize` wiping, non-blocking `FONTCONFIG_FILE`-free font isolation with Noto CJK/Unicode fallbacks, and removal of `setenv`/`unsetenv` calls in `libtakeweb_web_extension.so`.
 - UI regressions: Split View live dark/light theme synchronization, live tracker count routing by `page_id`, file chooser validation by active view/mode, banner hit-testing, and YouTube Shorts non-passive wheel scoping.
 - Packaging: bundled `libtakeweb_web_extension.so` and PNG icon sizes across `.deb`, tarball, Arch `PKGBUILD`, and RPM `.spec`; dropped AppImage target.
 

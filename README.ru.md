@@ -53,7 +53,7 @@ TakeWeb разрабатывается для работы с большим ч�
 - Совместимость по доменам: для `facebook.com` выводится баннер быстрого добавления исключения anti-FP. Приватные окна работают в эфемерном контексте в ОЗУ с отдельным ротируемым ключом сессии и временными исключениями, очищаемыми при закрытии.
 - Очистка ссылок: удаление `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, `_openstat` и других трекинговых параметров при переходе и копировании.
 - Сторонние cookie отключены по умолчанию; `Accept-Language`, `navigator.languages` и поисковые запросы привязаны к языку интерфейса.
-- Телеметрии нет. Сетевые обращения происходят только при переходах пользователя, при включённом `adblock_auto_update` (потоково до 25 МБ не чаще раза в 48 часов), ручной проверке релизов на GitHub и скачивании моделей перевода.
+- Телеметрии нет. Сетевые обращения происходят только при переходах пользователя, при `adblock_auto_update` (включено по умолчанию: потоково до 25 МБ не чаще раза в 48 часов, можно отключить в настройках), ручной проверке релизов на GitHub и скачивании моделей перевода.
 
 **Локальный перевод**
 - Перевод страниц и выделенного текста выполняется локально в WebWorker на движке Mozilla Bergamot (WASM) без отправки текста во внешние API. Языковые модели скачиваются по запросу в `~/.local/share/takeweb/models/bergamot/`.
@@ -136,7 +136,7 @@ TakeWeb разделён на три уровня процессов: UI-про�
 ## Тесты и бенчмарки
 
 Проверка сборки состоит из трёх уровней:
-1. **CI и юнит-тесты (`cargo test --workspace`):** 224 модульных теста (`193` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
+1. **CI и юнит-тесты (`cargo test --workspace`):** 221 модульный тест (`190` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
 2. **Интеграционные проверки движка:** `takeweb --test-suite` проверяет `backdrop-filter`, веб-шрифты, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`; `benchmarks/privacy_stress_audit.py` проверяет защиту от фингерпринтинга в режимах `Balanced`, `Strict` и HTTP Worker / Strict CSP.
 3. **Замеры памяти и скорости дерева процессов:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) запускает TakeWeb и Google Chrome в изолированных временных профилях и суммирует `PSS` и `RSS` по `/proc/<pid>/smaps_rollup` для всех дочерних процессов.
 

@@ -53,7 +53,7 @@ Other hardware and compositor setups are untested. Expect bugs in site compatibi
 - Per-site compatibility controls: a dismissible banner offers a one-click fingerprint exemption on `facebook.com`. Private windows use an ephemeral in-memory context with separate rotating session keys and RAM-only exemptions cleared on close.
 - Automatic query parameter stripping: removes `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, `_openstat`, and related click IDs on navigation and copy.
 - Third-party cookies disabled by default; HTTP `Accept-Language`, `navigator.languages`, and search queries match the active UI language.
-- No telemetry. Network requests occur only on user navigation, optional `adblock_auto_update` (streamed with a 25 MB cap every 48 hours when enabled), manual update checks against GitHub Releases, and on-demand Bergamot model downloads.
+- No telemetry. Network requests occur only on user navigation, `adblock_auto_update` (enabled by default, streamed with a 25 MB cap every 48 hours; can be disabled in Settings), manual update checks against GitHub Releases, and on-demand Bergamot model downloads.
 
 **Local Translations**
 - Page and selection translation runs locally in a WebWorker via Mozilla Bergamot (WASM). Text is not sent to external APIs. Language models download on demand to `~/.local/share/takeweb/models/bergamot/`.
@@ -136,7 +136,7 @@ TakeWeb separates work across three OS process tiers: the GTK4 UI process, the W
 ## Testing and Benchmarks
 
 Verification runs across three layers:
-1. **CI and unit tests (`cargo test --workspace`):** 224 unit tests (`193` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
+1. **CI and unit tests (`cargo test --workspace`):** 221 unit tests (`190` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
 2. **Engine integration checks:** `takeweb --test-suite` verifies `backdrop-filter`, custom fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`; `benchmarks/privacy_stress_audit.py` audits live anti-fingerprinting resistance in `Balanced`, `Strict`, and HTTP Worker/CSP modes.
 3. **Process-tree memory and speed benchmarks:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) spawns TakeWeb and Google Chrome in isolated temporary profiles and sums `PSS` and `RSS` from `/proc/<pid>/smaps_rollup` across all child processes.
 

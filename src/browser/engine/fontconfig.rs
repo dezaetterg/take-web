@@ -20,6 +20,23 @@ const ISOLATED_FONTCONFIG_XML: &str = r#"<?xml version="1.0"?>
       <pattern><patelt name="family"><string>DejaVu Serif</string></patelt></pattern>
       <pattern><patelt name="family"><string>DejaVu Sans Mono</string></patelt></pattern>
       <pattern><patelt name="family"><string>Noto Color Emoji</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Serif</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans Mono</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans CJK SC</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans CJK TC</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans CJK JP</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans CJK KR</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Serif CJK SC</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Serif CJK TC</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Serif CJK JP</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Serif CJK KR</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans Arabic</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans Hebrew</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans Devanagari</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans Math</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans Symbols</string></patelt></pattern>
+      <pattern><patelt name="family"><string>Noto Sans Symbols 2</string></patelt></pattern>
     </acceptfont>
     <rejectfont>
       <glob>*/DejaVu*Condensed*</glob>
@@ -32,17 +49,17 @@ const ISOLATED_FONTCONFIG_XML: &str = r#"<?xml version="1.0"?>
   <match target="pattern">
     <test qual="any" name="family"><string>sans-serif</string></test>
     <edit name="family" mode="prepend" binding="strong"><string>Liberation Sans</string></edit>
-    <edit name="family" mode="append" binding="weak"><string>DejaVu Sans</string><string>Noto Color Emoji</string></edit>
+    <edit name="family" mode="append" binding="weak"><string>DejaVu Sans</string><string>Noto Sans</string><string>Noto Sans CJK SC</string><string>Noto Sans CJK JP</string><string>Noto Sans Arabic</string><string>Noto Sans Hebrew</string><string>Noto Sans Symbols 2</string><string>Noto Color Emoji</string></edit>
   </match>
   <match target="pattern">
     <test qual="any" name="family"><string>serif</string></test>
     <edit name="family" mode="prepend" binding="strong"><string>Liberation Serif</string></edit>
-    <edit name="family" mode="append" binding="weak"><string>DejaVu Serif</string><string>Noto Color Emoji</string></edit>
+    <edit name="family" mode="append" binding="weak"><string>DejaVu Serif</string><string>Noto Serif</string><string>Noto Serif CJK SC</string><string>Noto Serif CJK JP</string><string>Noto Sans Arabic</string><string>Noto Sans Hebrew</string><string>Noto Sans Symbols 2</string><string>Noto Color Emoji</string></edit>
   </match>
   <match target="pattern">
     <test qual="any" name="family"><string>monospace</string></test>
     <edit name="family" mode="prepend" binding="strong"><string>Liberation Mono</string></edit>
-    <edit name="family" mode="append" binding="weak"><string>DejaVu Sans Mono</string></edit>
+    <edit name="family" mode="append" binding="weak"><string>DejaVu Sans Mono</string><string>Noto Sans Mono</string><string>Noto Sans CJK SC</string><string>Noto Sans CJK JP</string><string>Noto Sans Arabic</string><string>Noto Sans Hebrew</string><string>Noto Sans Symbols 2</string></edit>
   </match>
   <match target="pattern">
     <test qual="any" name="family"><string>emoji</string></test>
