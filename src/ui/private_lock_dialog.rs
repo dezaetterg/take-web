@@ -1,12 +1,18 @@
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Label, Orientation, PasswordEntry, Widget};
+use gtk4::{gio, glib, Box as GtkBox, Label, Orientation, PasswordEntry, Widget};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::rc::Rc;
 
-pub fn show_setup_password_dialog<F, G>(parent: &impl IsA<Widget>, on_set: F, on_skip: G)
-where
-    F: Fn(String) + 'static,
+use crate::privacy::session_guard::PrivateSessionGuard;
+
+pub fn show_setup_password_dialog<F, G>(
+    parent: &impl IsA<Widget>,
+    guard: Rc<PrivateSessionGuard>,
+    on_set_done: F,
+    on_skip: G,
+) where
+    F: Fn() + 'static,
     G: Fn() + 'static,
 {
     let dialog = adw::AlertDialog::new(
@@ -34,49 +40,63 @@ where
     dialog.set_close_response("cancel");
     dialog.set_extra_child(Some(&form));
 
-    let on_set = Rc::new(on_set);
+    let on_set_done = Rc::new(on_set_done);
     let on_skip = Rc::new(on_skip);
 
     dialog.connect_response(None, move |_, response| match response {
         "set" => {
-            let password = entry.text().trim().to_string();
-            if password.is_empty() {
-                on_skip();
-            } else {
-                on_set(password);
+            if guard.is_in_flight() {
+                return;
             }
+            let password = entry.text().to_string();
+            entry.set_text("");
+            if password.trim().is_empty() {
+                on_skip();
+                return;
+            }
+            let Some(gen_id) = guard.begin_password_setup() else {
+                return;
+            };
+            let guard_clone = Rc::clone(&guard);
+            let done_clone = Rc::clone(&on_set_done);
+            glib::spawn_future_local(async move {
+                let res = gio::spawn_blocking(move || {
+                    PrivateSessionGuard::derive_password_material(password)
+                })
+                .await;
+                let material = res.ok().flatten();
+                if guard_clone.finish_password_setup(gen_id, material) {
+                    done_clone();
+                }
+            });
         }
         "skip" => {
+            entry.set_text("");
             on_skip();
         }
-        _ => {}
+        _ => {
+            entry.set_text("");
+        }
     });
 
     dialog.present(Some(parent));
 }
 
-pub fn show_unlock_password_dialog<C, U, W>(
+pub fn show_unlock_password_dialog<U, W>(
     parent: &impl IsA<Widget>,
-    check_fn: C,
+    guard: Rc<PrivateSessionGuard>,
     on_unlock: U,
     on_wipe: W,
 ) where
-    C: Fn(&str) -> bool + 'static,
     U: Fn() + 'static,
     W: Fn() + 'static,
 {
-    show_unlock_password_dialog_internal(
-        parent,
-        Rc::new(check_fn),
-        Rc::new(on_unlock),
-        Rc::new(on_wipe),
-        None,
-    );
+    show_unlock_password_dialog_internal(parent, guard, Rc::new(on_unlock), Rc::new(on_wipe), None);
 }
 
 fn show_unlock_password_dialog_internal(
     parent: &impl IsA<Widget>,
-    check_fn: Rc<dyn Fn(&str) -> bool>,
+    guard: Rc<PrivateSessionGuard>,
     on_unlock: Rc<dyn Fn()>,
     on_wipe: Rc<dyn Fn()>,
     error_msg: Option<&str>,
@@ -116,29 +136,67 @@ fn show_unlock_password_dialog_internal(
     let parent_clone = parent.clone();
     dialog.connect_response(None, move |_, response| match response {
         "unlock" => {
-            let password = entry.text();
-            if check_fn(&password) {
-                on_unlock();
-            } else {
-                let p = parent_clone.clone();
-                let c = Rc::clone(&check_fn);
-                let u = Rc::clone(&on_unlock);
-                let w = Rc::clone(&on_wipe);
-                glib::idle_add_local_once(move || {
-                    show_unlock_password_dialog_internal(
-                        &p,
-                        c,
-                        u,
-                        w,
-                        Some(crate::i18n::tr("private_lock.wrong_password_desc")),
-                    );
-                });
+            let password = entry.text().to_string();
+            entry.set_text("");
+            match guard.begin_password_check() {
+                Ok(None) => {
+                    on_unlock();
+                }
+                Ok(Some(ch)) => {
+                    let guard_clone = Rc::clone(&guard);
+                    let p = parent_clone.clone();
+                    let u = Rc::clone(&on_unlock);
+                    let w = Rc::clone(&on_wipe);
+                    glib::spawn_future_local(async move {
+                        let ok = gio::spawn_blocking(move || {
+                            PrivateSessionGuard::verify_password_material(
+                                password,
+                                ch.salt,
+                                ch.expected_hash,
+                            )
+                        })
+                        .await
+                        .unwrap_or(false);
+                        if guard_clone.finish_password_check(ch.generation, ok) {
+                            u();
+                        } else if guard_clone.has_password() && guard_clone.is_locked() {
+                            show_unlock_password_dialog_internal(
+                                &p,
+                                guard_clone,
+                                u,
+                                w,
+                                Some(crate::i18n::tr("private_lock.wrong_password_desc")),
+                            );
+                        }
+                    });
+                }
+                Err(()) => {
+                    if guard.is_in_flight() {
+                        return;
+                    }
+                    let p = parent_clone.clone();
+                    let g = Rc::clone(&guard);
+                    let u = Rc::clone(&on_unlock);
+                    let w = Rc::clone(&on_wipe);
+                    glib::idle_add_local_once(move || {
+                        show_unlock_password_dialog_internal(
+                            &p,
+                            g,
+                            u,
+                            w,
+                            Some(crate::i18n::tr("private_lock.wrong_password_desc")),
+                        );
+                    });
+                }
             }
         }
         "wipe" => {
+            entry.set_text("");
             on_wipe();
         }
-        _ => {}
+        _ => {
+            entry.set_text("");
+        }
     });
 
     dialog.present(Some(parent));

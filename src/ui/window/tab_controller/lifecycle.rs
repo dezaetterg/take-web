@@ -217,8 +217,8 @@ impl Inner {
             let this_skip = Rc::clone(self);
             show_setup_password_dialog(
                 &self.window,
-                move |password| {
-                    this_set.session_guard.set_password(&password);
+                Rc::clone(&self.session_guard),
+                move || {
                     this_set.session_guard.set_has_prompted(true);
                     this_set.do_enter_private_browsing();
                 },
@@ -234,10 +234,9 @@ impl Inner {
         if self.session_guard.has_password() && self.session_guard.is_locked() {
             let this_unlock = Rc::clone(self);
             let this_wipe = Rc::clone(self);
-            let guard = Rc::clone(&self.session_guard);
             show_unlock_password_dialog(
                 &self.window,
-                move |password| guard.check_password(password),
+                Rc::clone(&self.session_guard),
                 move || {
                     this_unlock.session_guard.set_locked(false);
                     this_unlock.do_enter_private_browsing();

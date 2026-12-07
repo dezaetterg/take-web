@@ -174,6 +174,12 @@ fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
     diff == 0
 }
 
+pub struct PasswordCheckChallenge {
+    pub generation: u64,
+    pub salt: [u8; 16],
+    pub expected_hash: [u8; 32],
+}
+
 pub struct PrivateSessionGuard {
     password_hash: RefCell<Option<[u8; 32]>>,
     salt: RefCell<Option<[u8; 16]>>,
@@ -181,6 +187,8 @@ pub struct PrivateSessionGuard {
     has_prompted_for_setup: Cell<bool>,
     failed_attempts: Cell<u32>,
     locked_until: Cell<Option<Instant>>,
+    generation: Cell<u64>,
+    in_flight: Cell<bool>,
 }
 
 impl Drop for PrivateSessionGuard {
@@ -198,6 +206,8 @@ impl PrivateSessionGuard {
             has_prompted_for_setup: Cell::new(false),
             failed_attempts: Cell::new(0),
             locked_until: Cell::new(None),
+            generation: Cell::new(0),
+            in_flight: Cell::new(false),
         }
     }
 
@@ -243,51 +253,132 @@ impl PrivateSessionGuard {
         self.failed_attempts.set(0);
         self.locked_until.set(None);
         self.is_locked.set(false);
+        self.in_flight.set(false);
+        self.generation.set(self.generation.get().wrapping_add(1));
     }
 
-    pub fn set_password(&self, password: &str) {
-        self.clear_password();
-        let trimmed = password.trim();
-        if trimmed.is_empty() {
-            return;
+    pub fn is_in_flight(&self) -> bool {
+        self.in_flight.get()
+    }
+
+    pub fn begin_password_setup(&self) -> Option<u64> {
+        if self.in_flight.get() {
+            return None;
         }
-
-        let salt = Self::generate_csprng_salt();
-        let hash = pbkdf2_hmac_sha256(trimmed.as_bytes(), &salt, PBKDF2_ITERATIONS);
-
-        *self.salt.borrow_mut() = Some(salt);
-        *self.password_hash.borrow_mut() = Some(hash);
+        self.in_flight.set(true);
+        Some(self.generation.get())
     }
 
-    pub fn check_password(&self, password: &str) -> bool {
+    pub fn derive_password_material(mut password: String) -> Option<([u8; 16], [u8; 32])> {
+        let trimmed = password.trim();
+        let material = if trimmed.is_empty() {
+            None
+        } else {
+            let salt = Self::generate_csprng_salt();
+            let hash = pbkdf2_hmac_sha256(trimmed.as_bytes(), &salt, PBKDF2_ITERATIONS);
+            Some((salt, hash))
+        };
+        zeroize_bytes(unsafe { password.as_bytes_mut() });
+        material
+    }
+
+    pub fn finish_password_setup(
+        &self,
+        generation: u64,
+        material: Option<([u8; 16], [u8; 32])>,
+    ) -> bool {
+        self.in_flight.set(false);
+        if self.generation.get() != generation {
+            if let Some((mut salt, mut hash)) = material {
+                zeroize_bytes(&mut salt);
+                zeroize_bytes(&mut hash);
+            }
+            return false;
+        }
+        self.clear_secrets();
+        self.failed_attempts.set(0);
+        self.locked_until.set(None);
+        self.is_locked.set(false);
+        if let Some((salt, hash)) = material {
+            *self.salt.borrow_mut() = Some(salt);
+            *self.password_hash.borrow_mut() = Some(hash);
+        }
+        true
+    }
+
+    #[cfg(test)]
+    pub fn set_password(&self, password: &str) {
+        let Some(gen_id) = self.begin_password_setup() else {
+            return;
+        };
+        let material = Self::derive_password_material(password.to_string());
+        let _ = self.finish_password_setup(gen_id, material);
+    }
+
+    pub fn begin_password_check(&self) -> Result<Option<PasswordCheckChallenge>, ()> {
+        if self.in_flight.get() || self.is_rate_limited() {
+            return Err(());
+        }
         let hash_guard = self.password_hash.borrow();
         let salt_guard = self.salt.borrow();
-
         match (hash_guard.as_ref(), salt_guard.as_ref()) {
             (Some(expected_hash), Some(salt)) => {
-                if self.is_rate_limited() {
-                    return false;
-                }
-                let mut actual_hash =
-                    pbkdf2_hmac_sha256(password.trim().as_bytes(), salt, PBKDF2_ITERATIONS);
-                let ok = constant_time_eq(&actual_hash, expected_hash);
-                zeroize_bytes(&mut actual_hash);
-                if ok {
-                    self.failed_attempts.set(0);
-                    self.locked_until.set(None);
-                } else {
-                    let fails = self.failed_attempts.get().saturating_add(1);
-                    self.failed_attempts.set(fails);
-                    if fails >= 3 {
-                        let secs = (1u64 << (fails - 3).min(5)).min(30);
-                        self.locked_until
-                            .set(Some(Instant::now() + Duration::from_secs(secs)));
-                    }
-                }
-                ok
+                self.in_flight.set(true);
+                Ok(Some(PasswordCheckChallenge {
+                    generation: self.generation.get(),
+                    salt: *salt,
+                    expected_hash: *expected_hash,
+                }))
             }
-            (None, _) => true,
-            _ => false,
+            (None, _) => Ok(None),
+            _ => Err(()),
+        }
+    }
+
+    pub fn verify_password_material(
+        mut password: String,
+        salt: [u8; 16],
+        mut expected_hash: [u8; 32],
+    ) -> bool {
+        let mut actual_hash =
+            pbkdf2_hmac_sha256(password.trim().as_bytes(), &salt, PBKDF2_ITERATIONS);
+        let ok = constant_time_eq(&actual_hash, &expected_hash);
+        zeroize_bytes(&mut actual_hash);
+        zeroize_bytes(&mut expected_hash);
+        zeroize_bytes(unsafe { password.as_bytes_mut() });
+        ok
+    }
+
+    pub fn finish_password_check(&self, generation: u64, ok: bool) -> bool {
+        self.in_flight.set(false);
+        if self.generation.get() != generation {
+            return false;
+        }
+        if ok {
+            self.failed_attempts.set(0);
+            self.locked_until.set(None);
+        } else {
+            let fails = self.failed_attempts.get().saturating_add(1);
+            self.failed_attempts.set(fails);
+            if fails >= 3 {
+                let secs = (1u64 << (fails - 3).min(5)).min(30);
+                self.locked_until
+                    .set(Some(Instant::now() + Duration::from_secs(secs)));
+            }
+        }
+        ok
+    }
+
+    #[cfg(test)]
+    pub fn check_password(&self, password: &str) -> bool {
+        match self.begin_password_check() {
+            Ok(None) => true,
+            Ok(Some(ch)) => {
+                let ok =
+                    Self::verify_password_material(password.to_string(), ch.salt, ch.expected_hash);
+                self.finish_password_check(ch.generation, ok)
+            }
+            Err(()) => false,
         }
     }
 
@@ -521,6 +612,41 @@ mod tests {
 
         guard.reset();
         assert!(!guard.is_rate_limited());
+        assert!(!guard.has_password());
+    }
+
+    #[test]
+    fn test_guard_async_in_flight_and_generation_invalidation() {
+        let guard = PrivateSessionGuard::new();
+        let setup_gen = guard.begin_password_setup().expect("first setup allowed");
+        assert!(guard.is_in_flight());
+        assert!(guard.begin_password_setup().is_none());
+
+        let material = PrivateSessionGuard::derive_password_material("secret123".into());
+        assert!(guard.finish_password_setup(setup_gen, material));
+        assert!(!guard.is_in_flight());
+        assert!(guard.has_password());
+
+        let ch = guard
+            .begin_password_check()
+            .expect("check allowed")
+            .expect("hash present");
+        assert!(guard.is_in_flight());
+        assert!(guard.begin_password_check().is_err());
+
+        guard.reset();
+        assert!(!guard.is_in_flight());
+        let ok = PrivateSessionGuard::verify_password_material(
+            "secret123".into(),
+            ch.salt,
+            ch.expected_hash,
+        );
+        assert!(ok);
+        assert!(!guard.finish_password_check(ch.generation, ok));
+
+        let stale_setup_gen = setup_gen;
+        let stale_mat = PrivateSessionGuard::derive_password_material("other".into());
+        assert!(!guard.finish_password_setup(stale_setup_gen, stale_mat));
         assert!(!guard.has_password());
     }
 }
