@@ -1,0 +1,48 @@
+app-id: io.github.dezaetterg.TakeWeb
+runtime: org.gnome.Platform
+runtime-version: '49'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: takeweb
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-download
+  - --own-name=org.mpris.MediaPlayer2.TakeWeb
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --talk-name=org.gnome.ScreenSaver
+  - --system-talk-name=org.freedesktop.login1
+
+modules:
+  - name: takeweb
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/takeweb/cargo
+    build-commands:
+      - cargo build --locked --release --workspace
+      - install -Dm755 target/release/takeweb /app/bin/takeweb
+      - install -Dm755 target/release/libtakeweb_web_extension.so /app/lib/takeweb/extensions/libtakeweb_web_extension.so
+      - sed 's|^Icon=takeweb$|Icon=io.github.dezaetterg.TakeWeb|' takeweb.desktop > /tmp/io.github.dezaetterg.TakeWeb.desktop && install -Dm644 /tmp/io.github.dezaetterg.TakeWeb.desktop /app/share/applications/io.github.dezaetterg.TakeWeb.desktop
+      - install -Dm644 packaging/flatpak/io.github.dezaetterg.TakeWeb.metainfo.xml /app/share/metainfo/io.github.dezaetterg.TakeWeb.metainfo.xml
+      - |
+        for size in 16 22 24 32 48 64 96 128 256; do
+          icon="resources/icons/takeweb_${size}.png"
+          if [ -f "${icon}" ]; then
+            install -Dm644 "${icon}" "/app/share/icons/hicolor/${size}x${size}/apps/io.github.dezaetterg.TakeWeb.png"
+          fi
+        done
+      - install -Dm644 resources/icons/takeweb.svg /app/share/icons/hicolor/scalable/apps/io.github.dezaetterg.TakeWeb.svg
+    sources:
+      - type: dir
+        path: ../..

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.dezaetterg.TakeWeb</id>
+  <name>TakeWeb</name>
+  <summary>Fast, private, zero-cloud web browser for Linux</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <launchable type="desktop-id">io.github.dezaetterg.TakeWeb.desktop</launchable>
+  <url type="homepage">https://github.com/dezaetterg/take-web</url>
+  <url type="bugtracker">https://github.com/dezaetterg/take-web/issues</url>
+  <content_rating type="oars-1.1" />
+  <description>
+    <p>
+      TakeWeb is a native Linux web browser built with Rust, GTK4, Libadwaita,
+      and WebKitGTK 6.0 without cloud accounts or telemetry.
+    </p>
+    <p>
+      Key features include built-in adblock-rust network and cosmetic filtering
+      inside the WebProcess extension, vertical tab management and Split View,
+      RAM-isolated private browsing, and offline page translation via local
+      Bergamot WebAssembly models.
+    </p>
+  </description>
+  <releases>
+    <release version="0.1.2" date="2026-12-07" />
+  </releases>
+</component>

@@ -207,12 +207,16 @@ echo "   Created: dist/arch/PKGBUILD"
 echo "-> Creating RPM spec..."
 mkdir -p "${DIST_DIR}/rpm"
 cat <<EOF > "${DIST_DIR}/rpm/takeweb.spec"
+%global debug_package %{nil}
+
 Name:           takeweb
 Version:        ${VERSION}
 Release:        1%{?dist}
 Summary:        Privacy-first, zero-cloud lightweight web browser
-License:        GPLv3
+License:        GPL-3.0-or-later
 URL:            https://github.com/dezaetterg/take-web
+Source0:        ${PKG_NAME}.tar.gz
+BuildArch:      x86_64
 
 Requires:       gtk4 >= 4.12
 Requires:       libadwaita >= 1.5
@@ -225,6 +229,9 @@ Requires:       bubblewrap
 TakeWeb is a modern Linux browser built with Rust, GTK4, Libadwaita, and WebKitGTK.
 Features local offline translations via Bergamot WASM, built-in tracker shield,
 customizable search & start page, and vertical tab management.
+
+%prep
+%setup -q -n ${PKG_NAME}
 
 %install
 mkdir -p %{buildroot}%{_bindir}
