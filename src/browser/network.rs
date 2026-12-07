@@ -1,5 +1,4 @@
 use std::cell::Cell;
-#[cfg(test)]
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -105,6 +104,12 @@ impl NetworkManager {
                 strict_threshold,
                 kill_threshold,
             );
+        });
+
+        static CACHE_PRUNE_ONCE: std::sync::Once = std::sync::Once::new();
+        CACHE_PRUNE_ONCE.call_once(|| {
+            const MAX_DISK_CACHE_BYTES: u64 = 500 * 1024 * 1024;
+            Self::prune_disk_cache_dir(&cache_dir, MAX_DISK_CACHE_BYTES);
         });
 
         // 2. Persistent NetworkSession using ~/.cache/takeweb/http-cache/
@@ -231,19 +236,24 @@ impl NetworkManager {
         }
     }
 
-    /// Calculates recursive directory size in bytes.
-    #[cfg(test)]
+    /// Calculates recursive directory size in bytes, skipping symlinks.
     pub fn get_dir_size(dir: &Path) -> u64 {
         let mut total = 0u64;
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() {
+                    continue;
+                }
                 let path = entry.path();
-                if path.is_file() {
-                    if let Ok(meta) = entry.metadata() {
-                        total += meta.len();
+                if ft.is_file() {
+                    if let Ok(meta) = std::fs::symlink_metadata(&path) {
+                        total = total.saturating_add(meta.len());
                     }
-                } else if path.is_dir() {
-                    total += Self::get_dir_size(&path);
+                } else if ft.is_dir() {
+                    total = total.saturating_add(Self::get_dir_size(&path));
                 }
             }
         }
@@ -251,7 +261,6 @@ impl NetworkManager {
     }
 
     /// Recursively prunes oldest cache files if total size exceeds `max_bytes`.
-    #[cfg(test)]
     pub fn prune_disk_cache_dir(dir: &Path, max_bytes: u64) {
         let current_size = Self::get_dir_size(dir);
         if current_size <= max_bytes {
@@ -283,17 +292,22 @@ impl NetworkManager {
         }
     }
 
-    #[cfg(test)]
     fn collect_files(dir: &Path, files: &mut Vec<(PathBuf, u64, std::time::SystemTime)>) {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() {
+                    continue;
+                }
                 let path = entry.path();
-                if path.is_file() {
-                    if let Ok(meta) = entry.metadata() {
+                if ft.is_file() {
+                    if let Ok(meta) = std::fs::symlink_metadata(&path) {
                         let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
                         files.push((path, meta.len(), mtime));
                     }
-                } else if path.is_dir() {
+                } else if ft.is_dir() {
                     Self::collect_files(&path, files);
                 }
             }
@@ -495,6 +509,29 @@ mod tests {
         assert!(NetworkManager::get_dir_size(&temp_dir) <= 1500);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_cache_dir_pruning_ignores_symlinks() {
+        let base_dir = std::env::temp_dir().join("take_cache_symlink_test");
+        let cache_dir = base_dir.join("cache");
+        let outside_file = base_dir.join("outside_secret.txt");
+        let _ = std::fs::remove_dir_all(&base_dir);
+        let _ = std::fs::create_dir_all(&cache_dir);
+        let _ = std::fs::write(&outside_file, vec![b'x'; 5000]);
+
+        let link_path = cache_dir.join("symlink_entry");
+        std::os::unix::fs::symlink(&outside_file, &link_path).unwrap();
+        let real_file = cache_dir.join("real.bin");
+        let _ = std::fs::write(&real_file, vec![0u8; 1000]);
+
+        assert_eq!(NetworkManager::get_dir_size(&cache_dir), 1000);
+        NetworkManager::prune_disk_cache_dir(&cache_dir, 500);
+        assert!(outside_file.exists());
+        assert!(!real_file.exists());
+
+        let _ = std::fs::remove_dir_all(&base_dir);
     }
 
     #[test]
