@@ -15,6 +15,25 @@ pub(crate) struct ClosedTab {
     pub(crate) pinned: bool,
 }
 
+pub(crate) fn should_persist_session(
+    is_private_mode: bool,
+    is_app_mode: bool,
+    tab_count: usize,
+    clean_shutdown: bool,
+    other_normal_windows_open: bool,
+) -> bool {
+    if is_private_mode || is_app_mode {
+        return false;
+    }
+    if tab_count == 0 && !clean_shutdown {
+        return false;
+    }
+    if other_normal_windows_open && (clean_shutdown || tab_count == 0) {
+        return false;
+    }
+    true
+}
+
 impl Inner {
     pub(super) fn save_current_session(self: &Rc<Self>, clean_shutdown: bool) {
         let Some(path) = self.session.path.as_ref() else {
@@ -27,7 +46,14 @@ impl Inner {
             .map(|(title, url, pinned)| SavedTab { title, url, pinned })
             .collect::<Vec<_>>();
 
-        if tabs.is_empty() && !clean_shutdown {
+        let other_normal_windows_open = super::BrowserWindow::has_other_normal_window(self);
+        if !should_persist_session(
+            self.is_private_mode.get(),
+            self.is_app_mode.get(),
+            tabs.len(),
+            clean_shutdown,
+            other_normal_windows_open,
+        ) {
             return;
         }
 
@@ -149,5 +175,22 @@ impl Inner {
             }
             None => self.toast(crate::i18n::tr("app.no_closed_tabs")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_persist_session;
+
+    #[test]
+    fn test_should_persist_session_guards_private_app_and_secondary_windows() {
+        assert!(!should_persist_session(true, false, 3, false, false));
+        assert!(!should_persist_session(false, true, 1, true, false));
+        assert!(!should_persist_session(false, false, 0, false, false));
+        assert!(!should_persist_session(false, false, 0, true, true));
+        assert!(!should_persist_session(false, false, 2, true, true));
+        assert!(should_persist_session(false, false, 2, false, true));
+        assert!(should_persist_session(false, false, 2, true, false));
+        assert!(should_persist_session(false, false, 0, true, false));
     }
 }

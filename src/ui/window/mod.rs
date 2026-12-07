@@ -253,6 +253,7 @@ pub struct BrowserWindow {
 
 thread_local! {
     static MPRIS_ACTIVE_WINDOW: std::cell::RefCell<Option<std::rc::Weak<Inner>>> = const { std::cell::RefCell::new(None) };
+    static LIVE_WINDOWS: RefCell<Vec<Rc<Inner>>> = const { RefCell::new(Vec::new()) };
 }
 
 impl BrowserWindow {
@@ -280,6 +281,14 @@ impl BrowserWindow {
 
     pub fn tab_view(&self) -> &adw::TabView {
         self.inner.tab_view()
+    }
+
+    pub(crate) fn has_other_normal_window(current: &Rc<Inner>) -> bool {
+        LIVE_WINDOWS.with(|windows| {
+            windows.borrow().iter().any(|w| {
+                !Rc::ptr_eq(w, current) && !w.is_private_mode.get() && !w.is_app_mode.get()
+            })
+        })
     }
 
     fn new_internal(
@@ -793,6 +802,18 @@ impl BrowserWindow {
             *w.borrow_mut() = Some(weak_mpris);
         });
 
+        {
+            let weak_focus = Rc::downgrade(&inner);
+            inner.window.connect_is_active_notify(move |win| {
+                if win.is_active() {
+                    let weak = weak_focus.clone();
+                    MPRIS_ACTIVE_WINDOW.with(|w| {
+                        *w.borrow_mut() = Some(weak);
+                    });
+                }
+            });
+        }
+
         let mpris_controller = Arc::new(crate::browser::mpris::MprisController::new(move |cmd| {
             glib::idle_add_once(move || {
                 MPRIS_ACTIVE_WINDOW.with(|w| {
@@ -805,6 +826,42 @@ impl BrowserWindow {
             });
         }));
         *inner.mpris_controller.borrow_mut() = Some(mpris_controller);
+
+        LIVE_WINDOWS.with(|windows| {
+            windows.borrow_mut().push(Rc::clone(&inner));
+        });
+        {
+            let weak_destroy = Rc::downgrade(&inner);
+            inner.window.connect_destroy(move |_| {
+                let Some(destroyed) = weak_destroy.upgrade() else {
+                    return;
+                };
+                if let Some(id) = destroyed.reorder_refresh_source.borrow_mut().take() {
+                    id.remove();
+                }
+                if let Some(id) = destroyed.reclaim_source.borrow_mut().take() {
+                    id.remove();
+                }
+                if let Some(id) = destroyed.translator.idle_source.borrow_mut().take() {
+                    id.remove();
+                }
+                let next_active = LIVE_WINDOWS.with(|windows| {
+                    let mut list = windows.borrow_mut();
+                    list.retain(|w| !Rc::ptr_eq(w, &destroyed));
+                    list.last().map(Rc::downgrade)
+                });
+                MPRIS_ACTIVE_WINDOW.with(|slot| {
+                    let replace = slot
+                        .borrow()
+                        .as_ref()
+                        .and_then(|w| w.upgrade())
+                        .is_none_or(|cur| Rc::ptr_eq(&cur, &destroyed));
+                    if replace {
+                        *slot.borrow_mut() = next_active;
+                    }
+                });
+            });
+        }
 
         // Connect Reader Mode header button
         {
