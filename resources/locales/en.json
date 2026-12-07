@@ -65,7 +65,11 @@
     "update_check_failed": "Failed to check for updates",
     "tls_banner": "Untrusted TLS certificate for {host} ({reason})",
     "tls_proceed": "Proceed Anyway",
-    "tls_back": "Go Back"
+    "tls_back": "Go Back",
+    "file_chooser_title": "Select file",
+    "file_chooser_title_host": "Select file — {host}",
+    "file_chooser_images": "Images",
+    "file_chooser_supported": "Supported Files"
   },
   "menu": {
     "new_tab": "New Tab",

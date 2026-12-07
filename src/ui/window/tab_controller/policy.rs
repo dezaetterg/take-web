@@ -50,17 +50,18 @@ impl Inner {
     }
 
     pub(crate) fn format_file_chooser_title(uri: Option<&str>) -> String {
+        let fallback = crate::i18n::tr("app.file_chooser_title").to_string();
         let Some(parsed) = uri.and_then(|u| url::Url::parse(u).ok()) else {
-            return "Select file".to_string();
+            return fallback;
         };
         match parsed.scheme() {
             "http" | "https" => parsed
                 .host_str()
                 .filter(|h| !h.is_empty())
-                .map(|h| format!("Select file \u{2014} {h}"))
-                .unwrap_or_else(|| "Select file".to_string()),
-            "take" => "Select file \u{2014} TakeWeb".to_string(),
-            _ => "Select file".to_string(),
+                .map(|h| crate::i18n::tr_fmt("app.file_chooser_title_host", &[("host", h)]))
+                .unwrap_or(fallback),
+            "take" => crate::i18n::tr_fmt("app.file_chooser_title_host", &[("host", "TakeWeb")]),
+            _ => fallback,
         }
     }
 
@@ -79,9 +80,9 @@ impl Inner {
                 if mime_filter.name().is_none() {
                     let is_image = mimes.iter().any(|m| m.starts_with("image/"));
                     mime_filter.set_name(Some(if is_image {
-                        "Images"
+                        crate::i18n::tr("app.file_chooser_images")
                     } else {
-                        "Supported Files"
+                        crate::i18n::tr("app.file_chooser_supported")
                     }));
                 }
             })
@@ -665,22 +666,20 @@ mod tests {
 
     #[test]
     fn format_file_chooser_title_includes_origin_host() {
+        let base = crate::i18n::tr("app.file_chooser_title");
         assert_eq!(
             Inner::format_file_chooser_title(Some("https://example.com/upload")),
-            "Select file \u{2014} example.com"
+            crate::i18n::tr_fmt("app.file_chooser_title_host", &[("host", "example.com")])
         );
         assert_eq!(
             Inner::format_file_chooser_title(Some("http://localhost:8080/a")),
-            "Select file \u{2014} localhost"
+            crate::i18n::tr_fmt("app.file_chooser_title_host", &[("host", "localhost")])
         );
         assert_eq!(
             Inner::format_file_chooser_title(Some("take://start/")),
-            "Select file \u{2014} TakeWeb"
+            crate::i18n::tr_fmt("app.file_chooser_title_host", &[("host", "TakeWeb")])
         );
-        assert_eq!(
-            Inner::format_file_chooser_title(Some("about:blank")),
-            "Select file"
-        );
-        assert_eq!(Inner::format_file_chooser_title(None), "Select file");
+        assert_eq!(Inner::format_file_chooser_title(Some("about:blank")), base);
+        assert_eq!(Inner::format_file_chooser_title(None), base);
     }
 }

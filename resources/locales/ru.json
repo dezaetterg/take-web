@@ -65,7 +65,11 @@
     "update_check_failed": "Не удалось проверить наличие обновлений",
     "tls_banner": "Ненадёжный TLS-сертификат для {host} ({reason})",
     "tls_proceed": "Всё равно перейти",
-    "tls_back": "Назад"
+    "tls_back": "Назад",
+    "file_chooser_title": "Выберите файл",
+    "file_chooser_title_host": "Выберите файл — {host}",
+    "file_chooser_images": "Изображения",
+    "file_chooser_supported": "Поддерживаемые файлы"
   },
   "menu": {
     "new_tab": "Новая вкладка",

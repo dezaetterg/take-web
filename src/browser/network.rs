@@ -17,6 +17,8 @@ pub const HARDENED_USER_AGENT: &str =
 
 pub const HARDENED_TLS_PRIORITY: &str = "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2";
 
+/// Sets `G_TLS_GNUTLS_PRIORITY` once so GLib/GnuTLS restricts TLS to 1.2+.
+/// Must be called from `main()` before spawning background threads.
 pub fn apply_tls_hardening() {
     static TLS_INIT: std::sync::Once = std::sync::Once::new();
     TLS_INIT.call_once(|| {
@@ -36,7 +38,6 @@ impl NetworkManager {
     /// Creates and initializes the shared NetworkSession with persistent disk cache,
     /// ITP enabled, strict TLS policy, and memory limits.
     pub fn new() -> Self {
-        apply_tls_hardening();
         let mut cache_dir = glib::user_cache_dir();
         cache_dir.push("takeweb");
         cache_dir.push("http-cache");
