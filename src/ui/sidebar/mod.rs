@@ -300,3 +300,99 @@ impl BrowserSidebar {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sidebar_anonymous_mode_and_tab_dedup_smoke() {
+        crate::ui::gtk_test::run_on_gtk_thread(|| {
+            if gtk4::gdk::Display::default().is_none() {
+                eprintln!("Skipping sidebar smoke test: missing GDK display");
+                return;
+            }
+
+            let sidebar = BrowserSidebar::new();
+            let view = adw::TabView::new();
+            let p1 = view.append(&gtk4::Label::new(Some("Tab 1")));
+            p1.set_title("Example");
+            let p2 = view.append(&gtk4::Label::new(Some("Tab 2")));
+            p2.set_title("Example");
+            let p3 = view.append(&gtk4::Label::new(Some("Tab 3")));
+            p3.set_title("Docs");
+
+            let entries = vec![
+                TabEntry {
+                    page: p1,
+                    selected: true,
+                    url: "https://example.com".to_string(),
+                },
+                TabEntry {
+                    page: p2,
+                    selected: false,
+                    url: "https://example.com".to_string(),
+                },
+                TabEntry {
+                    page: p3,
+                    selected: false,
+                    url: "https://docs.example.com".to_string(),
+                },
+            ];
+
+            sidebar.render_tabs(&entries);
+            {
+                let rows = sidebar.tab_rows.borrow();
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[0].state.borrow().duplicate_count, 2);
+                assert_eq!(rows[0].duplicate_badge.text().as_str(), "2");
+                assert!(rows[0].duplicate_badge.is_visible());
+                assert!(rows[0].row.has_css_class("active"));
+                assert_eq!(rows[1].state.borrow().duplicate_count, 1);
+                assert!(!rows[1].duplicate_badge.is_visible());
+            }
+
+            let entries_updated = vec![
+                TabEntry {
+                    page: entries[0].page.clone(),
+                    selected: false,
+                    url: "https://example.com".to_string(),
+                },
+                TabEntry {
+                    page: entries[1].page.clone(),
+                    selected: false,
+                    url: "https://example.com".to_string(),
+                },
+                TabEntry {
+                    page: entries[2].page.clone(),
+                    selected: true,
+                    url: "https://docs.example.com".to_string(),
+                },
+            ];
+            sidebar.render_tabs(&entries_updated);
+            {
+                let rows = sidebar.tab_rows.borrow();
+                assert_eq!(rows.len(), 2);
+                assert!(!rows[0].row.has_css_class("active"));
+                assert!(rows[1].row.has_css_class("active"));
+            }
+
+            assert!(!sidebar.private_box.is_visible());
+            assert!(sidebar.groups_section.is_visible());
+            assert!(sidebar.reading_section.is_visible());
+            assert!(sidebar.bookmarks_section.is_visible());
+
+            sidebar.set_anonymous_mode(true);
+            assert!(sidebar.private_box.is_visible());
+            assert!(!sidebar.groups_section.is_visible());
+            assert!(!sidebar.reading_section.is_visible());
+            assert!(!sidebar.bookmarks_section.is_visible());
+
+            sidebar.set_anonymous_mode(false);
+            assert!(!sidebar.private_box.is_visible());
+            assert!(sidebar.groups_section.is_visible());
+            assert!(sidebar.reading_section.is_visible());
+            assert!(sidebar.bookmarks_section.is_visible());
+        });
+    }
+}

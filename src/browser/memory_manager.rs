@@ -516,7 +516,7 @@ impl MemoryManager {
         }
 
         // Defer memory trimming so it doesn't block UI animations
-        glib::timeout_add_local_once(std::time::Duration::from_millis(800), move || {
+        glib::timeout_add_once(std::time::Duration::from_millis(800), move || {
             crate::browser::performance::trim_process_memory();
         });
     }

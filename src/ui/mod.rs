@@ -1,6 +1,8 @@
 pub mod app_menu;
 pub mod downloads_popover;
 pub mod find_bar;
+#[cfg(test)]
+pub(crate) mod gtk_test;
 pub mod header_bar;
 pub mod history_popover;
 pub mod icons;

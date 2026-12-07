@@ -235,179 +235,186 @@ fn test_ipc_token_and_filter_helpers() {
 
 #[test]
 fn test_engine_webkit_profiles_and_sessions() {
-    use gtk4::prelude::DisplayExt;
+    crate::ui::gtk_test::run_on_gtk_thread(|| {
+        use gtk4::prelude::DisplayExt;
 
-    if gtk4::init().is_err() {
-        eprintln!("Skipping test_engine_webkit_profiles_and_sessions: no GDK display available");
-        return;
-    }
-    let Some(display) = gtk4::gdk::Display::default() else {
-        eprintln!("Skipping test_engine_webkit_profiles_and_sessions: missing default GDK display");
-        return;
-    };
-    if let Err(err) = display.prepare_gl() {
-        eprintln!("Skipping test_engine_webkit_profiles_and_sessions: GDK GL unavailable ({err})");
-        return;
-    }
+        let Some(display) = gtk4::gdk::Display::default() else {
+            eprintln!(
+                "Skipping test_engine_webkit_profiles_and_sessions: missing default GDK display"
+            );
+            return;
+        };
+        if let Err(err) = display.prepare_gl() {
+            eprintln!(
+                "Skipping test_engine_webkit_profiles_and_sessions: GDK GL unavailable ({err})"
+            );
+            return;
+        }
 
-    let hardened = BrowserEngine::new(BrowserProfile::Hardened, true);
-    assert_eq!(hardened.ipc_token().len(), 36);
-    assert_eq!(hardened.action_token().len(), 36);
-    assert_eq!(hardened.bridge_token().len(), 64);
+        let hardened = BrowserEngine::new(BrowserProfile::Hardened, true);
+        assert_eq!(hardened.ipc_token().len(), 36);
+        assert_eq!(hardened.action_token().len(), 36);
+        assert_eq!(hardened.bridge_token().len(), 64);
 
-    // Verify GTK icon theme switching logic
-    crate::ui::icons::apply_icon_theme_mode(&display, "takeweb");
-    let s = gtk4::Settings::for_display(&display);
-    assert_eq!(s.gtk_icon_theme_name().as_deref(), Some("TakeWeb"));
-    crate::ui::icons::apply_icon_theme_mode(&display, "system");
-    crate::ui::icons::apply_icon_theme_mode(&display, "takeweb");
-    assert_eq!(s.gtk_icon_theme_name().as_deref(), Some("TakeWeb"));
-    assert_ne!(hardened.ipc_token(), hardened.action_token());
-    assert_ne!(hardened.bridge_token(), hardened.ipc_token());
-    assert_ne!(hardened.bridge_token(), hardened.action_token());
-    let priv_sec_before = hardened.private_session_secret();
-    let priv_bridge_before = hardened.private_bridge_token();
-    assert_ne!(priv_sec_before, hardened.session_secret());
-    assert_ne!(priv_bridge_before, hardened.bridge_token());
-    hardened.wipe_ephemeral_network();
-    assert_ne!(hardened.private_session_secret(), priv_sec_before);
-    assert_ne!(hardened.private_bridge_token(), priv_bridge_before);
-    assert!(!hardened.is_fingerprint_disabled_for_url("https://accounts.google.com/"));
-    assert_eq!(
-        hardened.settings_for_uri("https://accounts.google.com/"),
-        &hardened.web_settings
-    );
-    assert_eq!(
-        hardened.settings_for_uri("take://settings"),
-        &hardened.internal_settings
-    );
+        // Verify GTK icon theme switching logic
+        crate::ui::icons::apply_icon_theme_mode(&display, "takeweb");
+        let s = gtk4::Settings::for_display(&display);
+        assert_eq!(s.gtk_icon_theme_name().as_deref(), Some("TakeWeb"));
+        crate::ui::icons::apply_icon_theme_mode(&display, "system");
+        crate::ui::icons::apply_icon_theme_mode(&display, "takeweb");
+        assert_eq!(s.gtk_icon_theme_name().as_deref(), Some("TakeWeb"));
+        assert_ne!(hardened.ipc_token(), hardened.action_token());
+        assert_ne!(hardened.bridge_token(), hardened.ipc_token());
+        assert_ne!(hardened.bridge_token(), hardened.action_token());
+        let priv_sec_before = hardened.private_session_secret();
+        let priv_bridge_before = hardened.private_bridge_token();
+        assert_ne!(priv_sec_before, hardened.session_secret());
+        assert_ne!(priv_bridge_before, hardened.bridge_token());
+        hardened.wipe_ephemeral_network();
+        assert_ne!(hardened.private_session_secret(), priv_sec_before);
+        assert_ne!(hardened.private_bridge_token(), priv_bridge_before);
+        assert!(!hardened.is_fingerprint_disabled_for_url("https://accounts.google.com/"));
+        assert_eq!(
+            hardened.settings_for_uri("https://accounts.google.com/"),
+            &hardened.web_settings
+        );
+        assert_eq!(
+            hardened.settings_for_uri("take://settings"),
+            &hardened.internal_settings
+        );
 
-    let ex = crate::storage::models::SitePrivacyException {
-        domain: "accounts.google.com".to_string(),
-        disable_adblock: false,
-        disable_fingerprint: true,
-        created_at: 0,
-    };
-    hardened.sync_site_privacy_exceptions(&[ex], None::<fn()>);
-    assert!(hardened.is_fingerprint_disabled_for_url("https://accounts.google.com/o/oauth2"));
-    assert_eq!(
-        hardened.settings_for_uri("https://accounts.google.com/o/oauth2"),
-        &hardened.compat_settings
-    );
-    assert_eq!(
-        hardened.compat_settings.user_agent().as_deref(),
-        Settings::new().user_agent().as_deref()
-    );
-    assert_eq!(
-        hardened.web_settings.user_agent().as_deref(),
-        Some(crate::browser::network::HARDENED_USER_AGENT)
-    );
-
-    // Verify runtime privacy setting propagation to lazy and active ephemeral sessions,
-    // plus private-mode-only fingerprint exceptions (keeps WebKit NetworkSession allocations on one thread).
-    let engine = BrowserEngine::new(BrowserProfile::Hardened, true);
-    assert!(!engine.is_standardize_language_enabled());
-    engine.set_standardize_language(true);
-    assert!(engine.is_standardize_language_enabled());
-    engine.set_standardize_language(false);
-    assert!(!engine.is_standardize_language_enabled());
-    assert!(!engine.is_strict_fingerprint_enabled());
-    engine.set_anti_fingerprint(true);
-    engine.set_strict_fingerprint(true);
-    assert!(engine.is_strict_fingerprint_enabled());
-    assert_eq!(
-        engine.web_settings.user_agent().as_deref(),
-        Some(crate::browser::network::HARDENED_USER_AGENT)
-    );
-    assert_eq!(
-        engine.compat_settings.user_agent().as_deref(),
-        Settings::new().user_agent().as_deref()
-    );
-    engine.set_strict_fingerprint(false);
-    assert!(!engine.is_strict_fingerprint_enabled());
-    assert_eq!(
-        engine.web_settings.user_agent().as_deref(),
-        Some(crate::browser::network::HARDENED_USER_AGENT)
-    );
-
-    engine.set_https_only(false);
-    engine.set_itp_enabled(false);
-    engine.set_cookie_policy("never");
-    assert!(!engine.is_https_only());
-
-    let eph = engine.get_or_create_ephemeral_network();
-    assert!(!eph.is_https_only());
-    assert!(!eph.session().is_itp_enabled());
-
-    engine.set_https_only(true);
-    engine.set_itp_enabled(true);
-    assert!(engine.is_https_only());
-    assert!(eph.is_https_only());
-    assert!(eph.session().is_itp_enabled());
-
-    engine.add_private_fp_exception("facebook.com");
-    assert!(!engine.is_fingerprint_disabled_for_url("https://www.facebook.com/"));
-    assert!(engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true));
-    assert_eq!(
-        engine.settings_for_uri_with_privacy("https://www.facebook.com/", true),
-        &engine.compat_settings
-    );
-
-    engine.wipe_ephemeral_network();
-    assert!(!engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true));
-
-    let prod_like = BrowserEngine::new(BrowserProfile::Hardened, false);
-    assert!(prod_like.web_settings.enables_developer_extras());
-    assert!(prod_like.compat_settings.enables_developer_extras());
-    assert_eq!(
-        prod_like.internal_settings.enables_developer_extras(),
-        cfg!(debug_assertions)
-    );
-    assert!(prod_like
-        .settings_for_uri("https://example.com")
-        .enables_developer_extras());
-    assert_eq!(
-        prod_like
-            .settings_for_uri("take://settings")
-            .enables_developer_extras(),
-        cfg!(debug_assertions)
-    );
-
-    let startup_cfg = StartupPrivacyConfig {
-        adblock_enabled: false,
-        anti_fp_enabled: true,
-        strict_fp_enabled: true,
-        standardize_language_enabled: true,
-        itp_enabled: false,
-        https_only_enabled: false,
-        cookie_policy: "never".to_string(),
-        exceptions: vec![crate::storage::models::SitePrivacyException {
-            domain: "example.com".to_string(),
-            disable_adblock: true,
+        let ex = crate::storage::models::SitePrivacyException {
+            domain: "accounts.google.com".to_string(),
+            disable_adblock: false,
             disable_fingerprint: true,
             created_at: 0,
-        }],
-        enabled_filter_lists: StartupPrivacyConfig::default_filter_lists(),
-    };
-    let batched = BrowserEngine::with_startup_privacy(BrowserProfile::Hardened, true, startup_cfg);
-    assert!(batched.is_strict_fingerprint_enabled());
-    assert!(batched.is_standardize_language_enabled());
-    assert!(!batched.is_https_only());
-    assert!(batched.is_adblock_disabled_for_url("https://sub.example.com/"));
-    assert!(batched.is_fingerprint_disabled_for_url("https://sub.example.com/"));
-    assert_eq!(
-        batched.resolve_url_for("http://example.com/path?utm_source=x"),
-        "http://example.com/path"
-    );
-    assert_eq!(
-        batched.resolve_url_with_engine_for("http://example.com/login", "duckduckgo"),
-        "http://example.com/login"
-    );
-    batched.set_https_only(true);
-    assert_eq!(
-        batched.resolve_url_for("http://example.com/path?utm_source=x"),
-        "https://example.com/path"
-    );
+        };
+        hardened.sync_site_privacy_exceptions(&[ex], None::<fn()>);
+        assert!(hardened.is_fingerprint_disabled_for_url("https://accounts.google.com/o/oauth2"));
+        assert_eq!(
+            hardened.settings_for_uri("https://accounts.google.com/o/oauth2"),
+            &hardened.compat_settings
+        );
+        assert_eq!(
+            hardened.compat_settings.user_agent().as_deref(),
+            Settings::new().user_agent().as_deref()
+        );
+        assert_eq!(
+            hardened.web_settings.user_agent().as_deref(),
+            Some(crate::browser::network::HARDENED_USER_AGENT)
+        );
+
+        // Verify runtime privacy setting propagation to lazy and active ephemeral sessions,
+        // plus private-mode-only fingerprint exceptions (keeps WebKit NetworkSession allocations on one thread).
+        let engine = BrowserEngine::new(BrowserProfile::Hardened, true);
+        assert!(!engine.is_standardize_language_enabled());
+        engine.set_standardize_language(true);
+        assert!(engine.is_standardize_language_enabled());
+        engine.set_standardize_language(false);
+        assert!(!engine.is_standardize_language_enabled());
+        assert!(!engine.is_strict_fingerprint_enabled());
+        engine.set_anti_fingerprint(true);
+        engine.set_strict_fingerprint(true);
+        assert!(engine.is_strict_fingerprint_enabled());
+        assert_eq!(
+            engine.web_settings.user_agent().as_deref(),
+            Some(crate::browser::network::HARDENED_USER_AGENT)
+        );
+        assert_eq!(
+            engine.compat_settings.user_agent().as_deref(),
+            Settings::new().user_agent().as_deref()
+        );
+        engine.set_strict_fingerprint(false);
+        assert!(!engine.is_strict_fingerprint_enabled());
+        assert_eq!(
+            engine.web_settings.user_agent().as_deref(),
+            Some(crate::browser::network::HARDENED_USER_AGENT)
+        );
+
+        engine.set_https_only(false);
+        engine.set_itp_enabled(false);
+        engine.set_cookie_policy("never");
+        assert!(!engine.is_https_only());
+
+        let eph = engine.get_or_create_ephemeral_network();
+        assert!(!eph.is_https_only());
+        assert!(!eph.session().is_itp_enabled());
+
+        engine.set_https_only(true);
+        engine.set_itp_enabled(true);
+        assert!(engine.is_https_only());
+        assert!(eph.is_https_only());
+        assert!(eph.session().is_itp_enabled());
+
+        engine.add_private_fp_exception("facebook.com");
+        assert!(!engine.is_fingerprint_disabled_for_url("https://www.facebook.com/"));
+        assert!(
+            engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true)
+        );
+        assert_eq!(
+            engine.settings_for_uri_with_privacy("https://www.facebook.com/", true),
+            &engine.compat_settings
+        );
+
+        engine.wipe_ephemeral_network();
+        assert!(
+            !engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true)
+        );
+
+        let prod_like = BrowserEngine::new(BrowserProfile::Hardened, false);
+        assert!(prod_like.web_settings.enables_developer_extras());
+        assert!(prod_like.compat_settings.enables_developer_extras());
+        assert_eq!(
+            prod_like.internal_settings.enables_developer_extras(),
+            cfg!(debug_assertions)
+        );
+        assert!(prod_like
+            .settings_for_uri("https://example.com")
+            .enables_developer_extras());
+        assert_eq!(
+            prod_like
+                .settings_for_uri("take://settings")
+                .enables_developer_extras(),
+            cfg!(debug_assertions)
+        );
+
+        let startup_cfg = StartupPrivacyConfig {
+            adblock_enabled: false,
+            anti_fp_enabled: true,
+            strict_fp_enabled: true,
+            standardize_language_enabled: true,
+            itp_enabled: false,
+            https_only_enabled: false,
+            cookie_policy: "never".to_string(),
+            exceptions: vec![crate::storage::models::SitePrivacyException {
+                domain: "example.com".to_string(),
+                disable_adblock: true,
+                disable_fingerprint: true,
+                created_at: 0,
+            }],
+            enabled_filter_lists: StartupPrivacyConfig::default_filter_lists(),
+        };
+        let batched =
+            BrowserEngine::with_startup_privacy(BrowserProfile::Hardened, true, startup_cfg);
+        assert!(batched.is_strict_fingerprint_enabled());
+        assert!(batched.is_standardize_language_enabled());
+        assert!(!batched.is_https_only());
+        assert!(batched.is_adblock_disabled_for_url("https://sub.example.com/"));
+        assert!(batched.is_fingerprint_disabled_for_url("https://sub.example.com/"));
+        assert_eq!(
+            batched.resolve_url_for("http://example.com/path?utm_source=x"),
+            "http://example.com/path"
+        );
+        assert_eq!(
+            batched.resolve_url_with_engine_for("http://example.com/login", "duckduckgo"),
+            "http://example.com/login"
+        );
+        batched.set_https_only(true);
+        assert_eq!(
+            batched.resolve_url_for("http://example.com/path?utm_source=x"),
+            "https://example.com/path"
+        );
+    });
 }
 
 #[test]

@@ -103,6 +103,45 @@ pub(super) struct OverviewState {
     pub(super) dock: Rc<TabOverviewDock>,
 }
 
+impl OverviewState {
+    pub(super) fn detach_for_view_switch(&self) -> bool {
+        let old_overview = self.overview.borrow().clone();
+        let was_open = old_overview.is_open();
+        if was_open {
+            old_overview.set_open(false);
+        }
+        // Unparent before clearing view so Libadwaita skips/finishes any close animation on the old TabView.
+        self.overlay.set_child(None::<&gtk4::Widget>);
+        old_overview.set_child(None::<&gtk4::Widget>);
+        old_overview.set_view(None::<&adw::TabView>);
+        was_open
+    }
+
+    pub(super) fn mount(
+        &self,
+        toolbar_view: &adw::ToolbarView,
+        target_view: &adw::TabView,
+    ) -> adw::TabOverview {
+        let new_overview = adw::TabOverview::new();
+        new_overview.set_view(Some(target_view));
+        new_overview.set_enable_search(true);
+        new_overview.set_enable_new_tab(false);
+        new_overview.set_child(Some(toolbar_view));
+        new_overview.add_css_class("take-tab-overview");
+        *self.overview.borrow_mut() = new_overview.clone();
+        self.overlay.set_child(Some(&new_overview));
+        new_overview
+    }
+
+    pub(super) fn finish_view_switch(&self, target_view: &adw::TabView, was_open: bool) {
+        let overview = self.overview.borrow().clone();
+        if was_open && target_view.n_pages() > 0 {
+            overview.set_open(true);
+        }
+        self.dock.set_visible(overview.is_open());
+    }
+}
+
 pub(super) struct WindowBanners {
     pub(super) crash: adw::Banner,
     pub(super) restore: ActionBanner,

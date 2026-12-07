@@ -104,35 +104,16 @@ impl Inner {
     }
 
     pub(crate) fn detach_tab_overview_for_view_switch(&self) -> bool {
-        let old_overview = self.overview.overview.borrow().clone();
-        let was_open = old_overview.is_open();
-        if was_open {
-            old_overview.set_open(false);
-        }
-        self.overview.overlay.set_child(None::<&gtk4::Widget>);
-        old_overview.set_child(None::<&gtk4::Widget>);
-        old_overview.set_view(None::<&adw::TabView>);
-        was_open
+        self.overview.detach_for_view_switch()
     }
 
     pub(crate) fn mount_tab_overview(self: &Rc<Self>, target_view: &adw::TabView) {
-        let new_overview = adw::TabOverview::new();
-        new_overview.set_view(Some(target_view));
-        new_overview.set_enable_search(true);
-        new_overview.set_enable_new_tab(false);
-        new_overview.set_child(Some(&self.toolbar_view));
-        new_overview.add_css_class("take-tab-overview");
+        let new_overview = self.overview.mount(&self.toolbar_view, target_view);
         self.wire_tab_overview_signals(&new_overview);
-        *self.overview.overview.borrow_mut() = new_overview.clone();
-        self.overview.overlay.set_child(Some(&new_overview));
     }
 
     pub(crate) fn finish_tab_overview_switch(&self, target_view: &adw::TabView, was_open: bool) {
-        let overview = self.overview.overview.borrow().clone();
-        if was_open && target_view.n_pages() > 0 {
-            overview.set_open(true);
-        }
-        self.overview.dock.set_visible(overview.is_open());
+        self.overview.finish_view_switch(target_view, was_open);
     }
 
     pub(crate) fn register_tab(self: &Rc<Self>, tab: &Rc<BrowserTab>) {
@@ -607,5 +588,132 @@ impl Inner {
             });
         });
         popover.popup();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    use gtk4::prelude::*;
+    use libadwaita as adw;
+
+    use crate::ui::tab_overview_dock::TabOverviewDock;
+    use crate::ui::window::OverviewState;
+
+    #[test]
+    fn test_tab_overview_view_switch_during_open_and_close_animations() {
+        crate::ui::gtk_test::run_on_gtk_thread(|| {
+            if gtk4::gdk::Display::default().is_none() {
+                eprintln!("Skipping TabOverview smoke test: missing GDK display");
+                return;
+            }
+
+            let normal_view = adw::TabView::new();
+            normal_view.append(&gtk4::Label::new(Some("Normal 1")));
+            normal_view.append(&gtk4::Label::new(Some("Normal 2")));
+
+            let private_view = adw::TabView::new();
+            private_view.append(&gtk4::Label::new(Some("Private 1")));
+
+            let paned = gtk4::Paned::new(gtk4::Orientation::Horizontal);
+            paned.set_start_child(Some(&normal_view));
+
+            let toolbar_view = adw::ToolbarView::new();
+            toolbar_view.set_content(Some(&paned));
+
+            let initial_overview = adw::TabOverview::new();
+            initial_overview.set_view(Some(&normal_view));
+            initial_overview.set_enable_search(true);
+            initial_overview.set_enable_new_tab(false);
+            initial_overview.set_child(Some(&toolbar_view));
+            initial_overview.add_css_class("take-tab-overview");
+
+            let dock = Rc::new(TabOverviewDock::new());
+            let overlay = gtk4::Overlay::new();
+            overlay.set_child(Some(&initial_overview));
+            overlay.add_overlay(&dock.container);
+
+            let overview_cell = Rc::new(RefCell::new(initial_overview.clone()));
+            let state = OverviewState {
+                overview: RefCell::new(initial_overview),
+                overlay,
+                dock,
+            };
+
+            let wire_signals = |st: &OverviewState, ov: &adw::TabOverview| {
+                *overview_cell.borrow_mut() = ov.clone();
+                let cell = Rc::clone(&overview_cell);
+                let dock = Rc::clone(&st.dock);
+                ov.connect_open_notify(move |active| {
+                    if *cell.borrow() == *active {
+                        dock.set_visible(active.is_open());
+                    }
+                });
+            };
+            wire_signals(&state, &state.overview.borrow().clone());
+
+            let window = adw::Window::builder()
+                .default_width(600)
+                .default_height(400)
+                .content(&state.overlay)
+                .build();
+            window.present();
+            crate::ui::gtk_test::pump_main_context(Duration::from_millis(80));
+
+            let switch_to = |target: &adw::TabView| {
+                let was_open = state.detach_for_view_switch();
+                paned.set_start_child(Some(target));
+                let mounted = state.mount(&toolbar_view, target);
+                wire_signals(&state, &mounted);
+                state.finish_view_switch(target, was_open);
+            };
+
+            // 1. Open overview and switch mid-open-animation (50ms): normal -> private -> normal -> private
+            state.overview.borrow().set_open(true);
+            crate::ui::gtk_test::pump_main_context(Duration::from_millis(50));
+            assert!(state.overview.borrow().is_open());
+            assert!(state.dock.container.is_visible());
+
+            switch_to(&private_view);
+            crate::ui::gtk_test::pump_main_context(Duration::from_millis(50));
+            assert!(state.overview.borrow().is_open());
+            assert!(state.dock.container.is_visible());
+
+            switch_to(&normal_view);
+            crate::ui::gtk_test::pump_main_context(Duration::from_millis(50));
+            assert!(state.overview.borrow().is_open());
+            assert!(state.dock.container.is_visible());
+
+            // 2. Let overview settle open, switch steady-state -> private
+            crate::ui::gtk_test::pump_main_context(Duration::from_millis(300));
+            switch_to(&private_view);
+            assert!(state.overview.borrow().is_open());
+            assert!(state.dock.container.is_visible());
+
+            // 3. Start closing and switch mid-close-animation (50ms) -> normal
+            crate::ui::gtk_test::pump_main_context(Duration::from_millis(300));
+            state.overview.borrow().set_open(false);
+            crate::ui::gtk_test::pump_main_context(Duration::from_millis(50));
+            switch_to(&normal_view);
+            assert!(!state.overview.borrow().is_open());
+            assert!(!state.dock.container.is_visible());
+
+            // 4. Reopen and close cleanly
+            state.overview.borrow().set_open(true);
+            crate::ui::gtk_test::pump_main_context(Duration::from_millis(300));
+            assert!(state.overview.borrow().is_open());
+            assert!(state.dock.container.is_visible());
+
+            state.overview.borrow().set_open(false);
+            crate::ui::gtk_test::pump_main_context(Duration::from_millis(350));
+            assert!(!state.overview.borrow().is_open());
+            assert!(!state.dock.container.is_visible());
+
+            window.close();
+            crate::ui::gtk_test::pump_main_context(Duration::from_millis(40));
+        });
     }
 }
