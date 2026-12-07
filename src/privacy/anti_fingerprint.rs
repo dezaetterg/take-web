@@ -659,4 +659,123 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
+
+    #[test]
+    fn test_balanced_preserves_dpr_and_screen_while_strict_clamps() {
+        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("1055"));
+
+        let tmp_dir =
+            std::env::temp_dir().join(format!("takeweb-screen-test-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp_dir).expect("create temp dir for screen test");
+
+        let harness = r#"
+const vm = require('vm');
+const assert = require('assert');
+const fs = require('fs');
+
+function runScript(scriptPath, initialInnerWidth, initialInnerHeight) {
+    function Screen() {}
+    Object.defineProperty(Screen.prototype, 'width', { get() { return 2560; }, configurable: true });
+    Object.defineProperty(Screen.prototype, 'height', { get() { return 1440; }, configurable: true });
+    Object.defineProperty(Screen.prototype, 'availWidth', { get() { return 2560; }, configurable: true });
+    Object.defineProperty(Screen.prototype, 'availHeight', { get() { return 1410; }, configurable: true });
+    Object.defineProperty(Screen.prototype, 'colorDepth', { get() { return 24; }, configurable: true });
+    Object.defineProperty(Screen.prototype, 'pixelDepth', { get() { return 24; }, configurable: true });
+    const screenObj = new Screen();
+    function Navigator() {}
+    const navObj = new Navigator();
+    const origMatchMedia = function(q) { return { matches: false, media: q }; };
+    const sandbox = {
+        console,
+        Screen,
+        screen: screenObj,
+        Navigator,
+        navigator: navObj,
+        innerWidth: initialInnerWidth,
+        innerHeight: initialInnerHeight,
+        devicePixelRatio: 2,
+        matchMedia: origMatchMedia,
+        location: { href: 'https://example.com/', hostname: 'example.com', protocol: 'https:', origin: 'https://example.com' },
+        document: { createElement: () => ({ style: {} }) },
+        addEventListener: () => {},
+        setTimeout,
+        clearTimeout,
+        CustomEvent: function(t, init) { this.type = t; this.detail = init && init.detail; },
+        EventTarget: function() {},
+    };
+    sandbox.window = sandbox;
+    sandbox.self = sandbox;
+    sandbox.top = sandbox;
+    sandbox.parent = sandbox;
+    sandbox.globalThis = sandbox;
+    const code = fs.readFileSync(scriptPath, 'utf8');
+    vm.runInNewContext(code, sandbox);
+    return { sandbox, origMatchMedia };
+}
+
+const balancedPath = process.argv[2];
+const strictPath = process.argv[3];
+
+const bal = runScript(balancedPath, 2560, 1440);
+assert.strictEqual(bal.sandbox.devicePixelRatio, 2);
+assert.strictEqual(bal.sandbox.screen.width, 2560);
+assert.strictEqual(bal.sandbox.screen.availHeight, 1410);
+assert.strictEqual(bal.sandbox.matchMedia, bal.origMatchMedia);
+
+const strictWide = runScript(strictPath, 2560, 1440);
+assert.strictEqual(strictWide.sandbox.devicePixelRatio, 1);
+assert.strictEqual(strictWide.sandbox.screen.width, 2560);
+assert.strictEqual(strictWide.sandbox.screen.height, 1440);
+assert.strictEqual(strictWide.sandbox.screen.availHeight, 1440);
+assert.notStrictEqual(strictWide.sandbox.matchMedia, strictWide.origMatchMedia);
+
+const strictSmall = runScript(strictPath, 1280, 800);
+assert.strictEqual(strictSmall.sandbox.devicePixelRatio, 1);
+assert.strictEqual(strictSmall.sandbox.screen.width, 1920);
+assert.strictEqual(strictSmall.sandbox.screen.height, 1080);
+assert.strictEqual(strictSmall.sandbox.screen.availHeight, 1080);
+"#;
+
+        let balanced = build_script(&AntiFpScriptOptions {
+            secret: &"a".repeat(64),
+            bridge_token: &"b".repeat(24),
+            fp_disabled_domains: &[],
+            adblock_disabled_domains: &[],
+            standardize_language: false,
+            strict_fp_mode: false,
+            adblock_enabled: true,
+            web_extension_active: false,
+        });
+        let strict = build_script(&AntiFpScriptOptions {
+            secret: &"a".repeat(64),
+            bridge_token: &"b".repeat(24),
+            fp_disabled_domains: &[],
+            adblock_disabled_domains: &[],
+            standardize_language: false,
+            strict_fp_mode: true,
+            adblock_enabled: true,
+            web_extension_active: false,
+        });
+
+        let bal_path = tmp_dir.join("balanced.js");
+        let strict_path = tmp_dir.join("strict.js");
+        let harness_path = tmp_dir.join("harness.js");
+        std::fs::write(&bal_path, balanced).unwrap();
+        std::fs::write(&strict_path, strict).unwrap();
+        std::fs::write(&harness_path, harness).unwrap();
+
+        let out = std::process::Command::new("node")
+            .arg(&harness_path)
+            .arg(&bal_path)
+            .arg(&strict_path)
+            .output()
+            .expect("run node screen harness");
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        assert!(
+            out.status.success(),
+            "node screen test failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
