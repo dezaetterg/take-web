@@ -36,19 +36,20 @@ TakeWeb разрабатывается для работы с большим ч�
 **Вкладки и окна**
 - Вертикальная боковая панель со сворачиваемыми группами вкладок, списком для чтения и закладками.
 - Split View (`F3` или `Ctrl+\`): два сайта рядом с раздельным управлением.
-- Обзор вкладок (`Ctrl+Shift+E`): сетка открытых обычных и приватных вкладок.
+- Обзор вкладок (`Ctrl+Shift+O`, `Ctrl+Shift+E` или `F10`): сетка открытых обычных и приватных вкладок.
 - Режим чтения (`F9`): очистка страницы от рекламы, скриптов и лишних блоков с поддержкой светлой и тёмной темы.
+- Веб-инспектор / DevTools (`F12` или `Ctrl+Shift+I`): доступен на веб-страницах в release-сборках (изолирован от внутренних страниц `take://` и заблокирован при блокировке приватной сессии).
 - Режим приложения (`takeweb --app=<URL>`): отдельное окно без адресной строки и генерация ярлыка `.desktop`.
 - Управление медиаплеером по MPRIS (`org.mpris.MediaPlayer2.takeweb`).
 
-| Обзор вкладок (`Ctrl+Shift+E`) | Режим чтения (`F9`) |
+| Обзор вкладок (`Ctrl+Shift+O` / `Ctrl+Shift+E` / `F10`) | Режим чтения (`F9`) |
 | :---: | :---: |
 | <img src="assets/screenshots/tab_overview.png" width="420" alt="Обзор вкладок"> | <img src="assets/screenshots/reader_mode.png" width="420" alt="Режим чтения"> |
 
 **Приватность и безопасность**
 - Блокировка рекламы и трекеров на разделённом движке `adblock-rust` (встроенные списки фильтров плюс WebKit Content Filter). В настройках доступны 4 пресета (`Basic`, `Balanced`, `Strict`, `Maximum` и `Custom`), а в Take Shield можно раздельно отключать блокировщик и anti-fingerprinting для конкретного сайта.
 - Встроенный anti-fingerprinting (`Balanced` по умолчанию, `Strict` опционально): привязанный к домену и сессии шум на чтении Canvas/WebGL, маскировка `AudioContext`, огрубление `Performance.prototype.now()`, WebIDL-согласованные плагины и `MediaDeviceInfo`, системный часовой пояс в `Balanced` или `UTC` в `Strict`, форматирование `en-US`, выравнивание User-Agent под Linux WebKitGTK, изоляция `Worker` / `SharedWorker` и фильтр шрифтов.
-- Усиление ядра и изоляции: HTTPS-Only для переходов, редиректов, форм и сабфреймов; изоляция внутренних IPC-вызовов в мире `takeweb-ipc` с сессионными токенами и rate-limit; схемы `take://` (`display_isolated`) и `take-bergamot://` с проверкой хоста; права `0700`/`0600` на профиль; блокировка `PrivateSessionGuard` (`Ctrl+Shift+L`) на PBKDF2-HMAC-SHA256 с задержкой перебора.
+- Усиление ядра и изоляции: HTTPS-Only для переходов, редиректов, форм и сабфреймов; изоляция внутренних IPC-вызовов в мире `takeweb-ipc` с сессионными токенами и rate-limit; схемы `take://` (`display_isolated`) и `take-bergamot://` с проверкой хоста; права `0700`/`0600` на профиль; переключение приватного режима (`Ctrl+Shift+P`) и блокировка `PrivateSessionGuard` (`Ctrl+Shift+L`) на PBKDF2-HMAC-SHA256 в фоновых потоках с задержкой перебора.
 - Совместимость по доменам: для `facebook.com` выводится баннер быстрого добавления исключения anti-FP. Приватные окна работают в эфемерном контексте в ОЗУ с отдельным ротируемым ключом сессии и временными исключениями, очищаемыми при закрытии.
 - Очистка ссылок: удаление `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, `_openstat` и других трекинговых параметров при переходе и копировании.
 - Сторонние cookie отключены по умолчанию; `Accept-Language`, `navigator.languages` и поисковые запросы привязаны к языку интерфейса.
@@ -82,7 +83,7 @@ TakeWeb разрабатывается для работы с большим ч�
 
 - Linux x86_64.
 - **Wayland или X11.** Ручная проверка проводилась на GNOME (Wayland) с Intel HD Graphics 5500, AMD Radeon R7 360, NVIDIA RTX 3070 / RTX 4060 и на Linux Mint Cinnamon (X11) с Intel HD Graphics 4000. На проприетарном драйвере NVIDIA в Wayland-сессиях по умолчанию используется нативный Wayland (`GDK_BACKEND=wayland`, `GSK_RENDERER=gl` на GTK 4.16+ или `ngl` на GTK 4.14-4.15, `WEBKIT_FORCE_DMABUF_RENDERER=1`, `EGL_PLATFORM=wayland`), с фолбэком совместимости на X11/XWayland (`--x11` или `graphics_backend = x11`).
-- GTK 4.12+, Libadwaita 1.5+, WebKitGTK 6.0 (2.52+), SQLite 3.40+, GStreamer 1.22+ (`good`, `bad`, `ugly`, `libav`).
+- GTK >= 4.12, Libadwaita >= 1.5, WebKitGTK 6.0 (>= 2.52), SQLite >= 3.40, GStreamer >= 1.22 (`good`, `bad`, `ugly`, `libav`). Для установки готового `.deb` и сборки из исходников нужен дистрибутив с `WebKitGTK >= 2.52`.
 - Для сборки: Rust 1.92+ и заголовочные файлы библиотек выше.
 - Bubblewrap (`bwrap`) для песочницы `WebKitWebProcess`.
 
@@ -135,7 +136,7 @@ TakeWeb разделён на три уровня процессов: UI-про�
 ## Тесты и бенчмарки
 
 Проверка сборки состоит из трёх уровней:
-1. **CI и юнит-тесты (`cargo test --workspace`):** 215 модульных тестов (`184` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
+1. **CI и юнит-тесты (`cargo test --workspace`):** 223 модульных тестов (`192` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
 2. **Интеграционные проверки движка:** `takeweb --test-suite` проверяет `backdrop-filter`, веб-шрифты, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`; `benchmarks/privacy_stress_audit.py` проверяет защиту от фингерпринтинга в режимах `Balanced`, `Strict` и HTTP Worker / Strict CSP.
 3. **Замеры памяти и скорости дерева процессов:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) запускает TakeWeb и Google Chrome в изолированных временных профилях и суммирует `PSS` и `RSS` по `/proc/<pid>/smaps_rollup` для всех дочерних процессов.
 
@@ -193,7 +194,12 @@ Chrome запускается быстрее, тогда как TakeWeb расх
 | `TAKEWEB_GPU_VENDOR` | `0x10de`, `0x8086`, `0x1002` | Ручное указание vendor ID GPU (NVIDIA, Intel, AMD) |
 | `TAKEWEB_VAAPI_VENDOR` | `0x8086`, `0x1002` | Указание vendor ID GPU для декодирования видео через VA-API |
 | `TAKEWEB_WEB_EXTENSION_DIR` | путь | Дополнительный каталог поиска `libtakeweb_web_extension.so` |
-| `TAKEWEB_APP_ID` | строка | Переопределение D-Bus Application ID (по умолчанию `io.github.takeweb.Browser`) |
+| `TAKEWEB_APP_ID` | строка | Переопределение D-Bus Application ID (по умолчанию `io.github.dezaetterg.TakeWeb`) |
+
+## Известные ограничения
+
+- Расширения браузера (WebExtensions API) не поддерживаются.
+- Воспроизведение защищённого контента Widevine DRM не поддерживается.
 
 ## Разработка
 

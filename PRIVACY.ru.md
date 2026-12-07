@@ -44,7 +44,7 @@
 ### Cookie, HTTPS-Only и изоляция хранилища
 - **Предотвращение отслеживания и cookie:** в стандартных профилях (`Balanced`, `Strict`, `Maximum`) включён WebKit Intelligent Tracking Prevention (ITP), а политика cookie по умолчанию установлена в `no_third_party`.
 - **HTTPS-Only:** принудительно обновляет `http://` (без учёта регистра схемы) на прямых переходах, редиректах, `GET`-формах, JS-навигациях, сабфреймах и auth/OAuth-адресах, а также блокирует небезопасную отправку `POST`-форм.
-- **Приватные окна и блокировка сессии:** приватные окна используют эфемерный `NetworkSession` в ОЗУ с отдельным ротируемым `private_session_secret` и `private_bridge_token` (отпечатки не связываются с обычным профилем); флаг `--private <url>` включает эфемерный режим до открытия ссылок; каталоги и файлы профилей создаются с правами `0700`/`0600`; `PrivateSessionGuard` (`Ctrl+Shift+L`) использует PBKDF2-HMAC-SHA256 (`600 000` итераций в release), экспоненциальную задержку после 3 ошибок, зануление секретов через `write_volatile` и интерфейсы блокировки экрана в D-Bus.
+- **Приватные окна и блокировка сессии:** приватные окна используют эфемерный `NetworkSession` в ОЗУ с отдельным ротируемым `private_session_secret` и `private_bridge_token` (отпечатки не связываются с обычным профилем); `--private <url>` передаётся в уже запущенный экземпляр через `HANDLES_COMMAND_LINE` и включает эфемерный режим до открытия ссылок; `Ctrl+Shift+P` переключает приватный режим, а `Ctrl+Shift+L` блокирует и закрывает приватную сессию; каталоги и файлы профилей создаются с правами `0700`/`0600`; `PrivateSessionGuard` выносит PBKDF2-HMAC-SHA256 (`600 000` итераций в release) в фоновые потоки без блокировки UI, применяет экспоненциальную задержку после 3 ошибок, зануление секретов через `write_volatile` и слушает интерфейсы блокировки экрана D-Bus.
 - **Изоляция схем и обоев:** `take://` зарегистрирована как `display_isolated` + `local` с `Cross-Origin-Resource-Policy: same-origin`. Кастомные обои стартовой страницы проверяются на размер, magic-байты и IHDR-лимиты и отдаются раздельно через `take://start/custom_wallpaper` (`0o600` на диске, запрет в эфемерном режиме) и `take://start/private_custom_wallpaper` (только RAM, только в эфемерных вкладках). `take-bergamot://` проверяет точный хост `take://translator` и CORS, а `take://test-suite` работает только с `--test-suite`.
 - **Защита навигации, загрузок и диалогов:** переходы со страниц на `file://`/`take://` блокируются при клике, средней кнопке мыши, контекстном меню и `window.open("")`. Диалог выбора файла проверяет активную вкладку/панель и режим и выводит домен-источник в заголовке. Страница ошибки применяет строгий CSP и `data-*` атрибуты без inline-обработчиков. Имена загрузок усекаются по границе UTF-8 символов с проверкой путей (`symlink_metadata`/`canonicalize`), а PWA `.desktop` экранируют спецсимволы Freedesktop.
 
@@ -106,17 +106,17 @@
 Для сетевого стека GIO / libsoup задаётся строка приоритетов GnuTLS в [`src/browser/network.rs`](src/browser/network.rs#L23-L24):
 
 ```text
-NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-KX-ALL:+ECDHE-ECDSA:+ECDHE-RSA:-CIPHER-ALL:+AES-128-GCM:+AES-256-GCM:+CHACHA20-POLY1305:-MAC-ALL:+AEAD:-GROUP-ALL:+GROUP-X25519:+GROUP-SECP256R1:+GROUP-SECP384R1
+NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2
 ```
 
 - **Протоколы:** только `TLS 1.2` и `TLS 1.3` (`SSL 3.0`, `TLS 1.0`, `TLS 1.1` отключены).
-- **Шифры и обмен ключами:** AEAD (`AES-128-GCM`, `AES-256-GCM`, `CHACHA20-POLY1305`), `ECDHE-ECDSA` / `ECDHE-RSA` и явно перечисленные группы `X25519`, `secp256r1`, `secp384r1` (исключают лишний `HelloRetryRequest`).
+- **Шифры и обмен ключами:** используется системный профиль приоритетов GnuTLS `NORMAL` для TLS 1.2 и TLS 1.3 без жёсткого переопределения списка шифров и эллиптических кривых.
 
 ---
 
 ## 4. Проверка и ограничения
 
-1. **Автоматические тесты (`cargo test --workspace` - 215 тестов: `184` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`):**
+1. **Автоматические тесты (`cargo test --workspace` - 223 теста: `192` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`):**
    - Очистка URL, O(1)-поиск, лимит 16 КБ от DoS и сохранение OAuth/фрагментов (`takeweb_privacy::url_cleaner::tests`, `tracker_classify::tests`, `adblock_engine::tests`).
    - Scoping заголовков plain `http://` vs subresources (`takeweb-web-extension`), TLS-приоритеты, HTTPS-Only, CSP на странице ошибки, изоляция `take://` + проверка хоста `take://translator` для Bergamot, безопасность имён загрузок, диалога выбора файлов и PWA `.desktop`.
    - Кэширование примордиалов, арность и формат обёрток JSC, изоляция воркеров (`DOMAIN_SEED`), WebIDL-геттеры `plugins`/`mimeTypes`/`pdfViewerEnabled`, `ClientRects`, Audio/Canvas/WebGL/WebRTC, приватные исключения и `PrivateSessionGuard` (lockout/zeroize).

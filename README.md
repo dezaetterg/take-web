@@ -36,19 +36,20 @@ Other hardware and compositor setups are untested. Expect bugs in site compatibi
 **Tabs and Window Management**
 - Vertical sidebar with collapsible tab groups, reading list, and bookmarks.
 - Split View (`F3` or `Ctrl+\`): two sites side-by-side with separate navigation controls.
-- Tab Overview (`Ctrl+Shift+E`): grid view of open normal and private tabs.
+- Tab Overview (`Ctrl+Shift+O`, `Ctrl+Shift+E`, or `F10`): grid view of open normal and private tabs.
 - Reader Mode (`F9`): strips images, ads, and tracking scripts, with light and dark themes.
+- Web Inspector / DevTools (`F12` or `Ctrl+Shift+I`): available on web pages in release builds (blocked on internal `take://` pages and while the private session is locked).
 - Web App Mode (`takeweb --app=<URL>`): opens a site in a standalone window without address bars and generates `.desktop` shortcuts.
 - Media controls via MPRIS (`org.mpris.MediaPlayer2.takeweb`) for system trays and media keys.
 
-| Tab Overview (`Ctrl+Shift+E`) | Reader Mode (`F9`) |
+| Tab Overview (`Ctrl+Shift+O` / `Ctrl+Shift+E` / `F10`) | Reader Mode (`F9`) |
 | :---: | :---: |
 | <img src="assets/screenshots/tab_overview.png" width="420" alt="Tab Overview"> | <img src="assets/screenshots/reader_mode.png" width="420" alt="Reader Mode"> |
 
 **Privacy and Security**
 - Ad and tracker blocking via split `adblock-rust` engines (bundled filter lists plus WebKit content filters). Settings provide four presets (`Basic`, `Balanced`, `Strict`, `Maximum` plus `Custom`), while Take Shield toggles adblock and anti-fingerprinting independently per site.
 - Built-in anti-fingerprinting (`Balanced` by default, `Strict` optional): per-domain and per-session noise on Canvas and WebGL readbacks, `AudioContext` output masking, coarsened `Performance.prototype.now()`, WebIDL-aligned plugins and `MediaDeviceInfo` masking, native timezone in `Balanced` or `UTC` in `Strict`, `en-US` formatting alignment, Linux WebKit User-Agent alignment, isolated `Worker` / `SharedWorker` contexts, and font probe shielding.
-- Hardened core and isolation: HTTPS-Only upgrades across navigation, redirects, forms, and subframes; isolated `takeweb-ipc` message world with per-session tokens and rate limits; display-isolated `take://` and allowlisted `take-bergamot://` schemes; `0700`/`0600` profile permissions; `PrivateSessionGuard` (`Ctrl+Shift+L`) with PBKDF2-HMAC-SHA256 locking and failed-attempt backoff.
+- Hardened core and isolation: HTTPS-Only upgrades across navigation, redirects, forms, and subframes; isolated `takeweb-ipc` message world with per-session tokens and rate limits; display-isolated `take://` and allowlisted `take-bergamot://` schemes; `0700`/`0600` profile permissions; Private Mode (`Ctrl+Shift+P`) and `PrivateSessionGuard` (`Ctrl+Shift+L`) with background-threaded PBKDF2-HMAC-SHA256 locking and failed-attempt backoff.
 - Per-site compatibility controls: a dismissible banner offers a one-click fingerprint exemption on `facebook.com`. Private windows use an ephemeral in-memory context with separate rotating session keys and RAM-only exemptions cleared on close.
 - Automatic query parameter stripping: removes `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, `_openstat`, and related click IDs on navigation and copy.
 - Third-party cookies disabled by default; HTTP `Accept-Language`, `navigator.languages`, and search queries match the active UI language.
@@ -82,7 +83,7 @@ Detailed specifications are in [PRIVACY.md](PRIVACY.md), storage and process iso
 
 - Linux x86_64.
 - **Wayland or X11.** Tested on GNOME (Wayland) with Intel HD Graphics 5500, AMD Radeon R7 360, NVIDIA RTX 3070 / RTX 4060, and on Linux Mint Cinnamon (X11) with Intel HD Graphics 4000. On NVIDIA proprietary drivers in Wayland sessions, TakeWeb defaults to native Wayland (`GDK_BACKEND=wayland`, `GSK_RENDERER=gl` on GTK 4.16+ or `ngl` on GTK 4.14-4.15, `WEBKIT_FORCE_DMABUF_RENDERER=1`, `EGL_PLATFORM=wayland`), with X11/XWayland compatibility fallback (`--x11` or `graphics_backend = x11`).
-- GTK 4.12+, Libadwaita 1.5+, WebKitGTK 6.0 (2.52+), SQLite 3.40+, GStreamer 1.22+ (`good`, `bad`, `ugly`, `libav`).
+- GTK >= 4.12, Libadwaita >= 1.5, WebKitGTK 6.0 (>= 2.52), SQLite >= 3.40, GStreamer >= 1.22 (`good`, `bad`, `ugly`, `libav`). Prebuilt `.deb` packages and source builds require a distribution shipping `WebKitGTK >= 2.52`.
 - Build dependencies: Rust 1.92+ and development headers for the libraries above.
 - Bubblewrap (`bwrap`) for `WebKitWebProcess` sandboxing.
 
@@ -135,7 +136,7 @@ TakeWeb separates work across three OS process tiers: the GTK4 UI process, the W
 ## Testing and Benchmarks
 
 Verification runs across three layers:
-1. **CI and unit tests (`cargo test --workspace`):** 215 unit tests (`184` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
+1. **CI and unit tests (`cargo test --workspace`):** 223 unit tests (`192` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
 2. **Engine integration checks:** `takeweb --test-suite` verifies `backdrop-filter`, custom fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`; `benchmarks/privacy_stress_audit.py` audits live anti-fingerprinting resistance in `Balanced`, `Strict`, and HTTP Worker/CSP modes.
 3. **Process-tree memory and speed benchmarks:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) spawns TakeWeb and Google Chrome in isolated temporary profiles and sums `PSS` and `RSS` from `/proc/<pid>/smaps_rollup` across all child processes.
 
@@ -193,7 +194,12 @@ Optional environment overrides for graphics debugging, memory limits, and testin
 | `TAKEWEB_GPU_VENDOR` | `0x10de`, `0x8086`, `0x1002` | Override active GPU vendor ID (NVIDIA, Intel, AMD) |
 | `TAKEWEB_VAAPI_VENDOR` | `0x8086`, `0x1002` | Override GPU vendor ID for VA-API video decoding |
 | `TAKEWEB_WEB_EXTENSION_DIR` | path | Prepend custom directory to search for `libtakeweb_web_extension.so` |
-| `TAKEWEB_APP_ID` | string | Override D-Bus application ID (default `io.github.takeweb.Browser`) |
+| `TAKEWEB_APP_ID` | string | Override D-Bus application ID (default `io.github.dezaetterg.TakeWeb`) |
+
+## Known Limitations
+
+- Browser extensions (WebExtensions API) are not supported.
+- Widevine DRM protected playback is not supported.
 
 ## Development
 

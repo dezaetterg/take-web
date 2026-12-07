@@ -213,7 +213,7 @@ fn main() -> glib::ExitCode {
     glib::set_prgname(Some("takeweb"));
     glib::set_application_name("Take Web");
 
-    // Enforce modern TLS 1.2+ with AEAD ciphers across all GIO/GnuTLS/libsoup network operations
+    // Enforce TLS 1.2+ across all GIO/GnuTLS/libsoup network operations
     browser::network::apply_tls_hardening();
 
     // Set graphics, WebKit, and malloc environment variables in-process before GTK/WebKit init

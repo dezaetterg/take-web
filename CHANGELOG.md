@@ -12,7 +12,8 @@ All notable changes to TakeWeb are documented in this file.
 - Separate custom start-page wallpaper endpoints (`take://start/custom_wallpaper` with `0o600` disk permissions and RAM-only `take://start/private_custom_wallpaper`) with magic-byte, size, and pixel-bound validation.
 - Dual light and dark CSS palette architecture across chrome, popovers, overlays, and raw `text/plain` / `*+json` views.
 - Built-in bundled `adblock` filter list updates (`adblock_updater.rs`) with streaming 25 MB cap and 48-hour cooldown.
-- Workspace `cargo test --workspace` coverage expanded to 215 tests plus `benchmarks/privacy_stress_audit.py` live WebKitGTK audit suite.
+- Workspace `cargo test --workspace` coverage expanded to 223 tests plus `benchmarks/privacy_stress_audit.py` live WebKitGTK audit suite.
+- Dedicated shortcuts for Web Inspector (`F12`, `Ctrl+Shift+I`), Private Mode (`Ctrl+Shift+P`), Private Session Lock (`Ctrl+Shift+L`), and Tab Overview (`Ctrl+Shift+O`, `Ctrl+Shift+E`, `F10`).
 
 ### Changed
 - Tightened WebProcess MemoryPressure plans (`768 / 1152 / 1792 MB`, `0.45 / 0.68 / 0.90`, `4s` poll) and `MemoryManager` RSS budgets.
@@ -20,8 +21,15 @@ All notable changes to TakeWeb are documented in this file.
 - Replaced Settings profile selection with four presets (`Basic`, `Balanced`, `Strict`, `Maximum` plus `Custom`) and removed the standalone `Work` profile.
 - Moved `AsyncDb` queue handling to non-starving `next_flush_at` deadlines with bounded channels and consolidated tracker pruning.
 - Hardened URL cleaner, domain list matching, and tracker classifier against 100 KB input DoS stalls with 16 KB caps and O(1) lookups.
+- Updated `takeweb.desktop` to English defaults with `[ru]` localization, and added `pkg-config --atleast-version` checks (`GTK >= 4.12`, `Libadwaita >= 1.5`, `WebKitGTK >= 2.52`) to `install.sh`.
+- Completed English i18n coverage across Settings search engine descriptions, downloads Save File dialog, translator byte units and selection button, Start Page wallpaper/reading-list strings, and Yandex display/monogram localization.
 
 ### Fixed
+- Retained secondary `BrowserWindow` instances in a thread-local window registry with destroy cleanup, MPRIS active-window handoff, and session persistence guards so secondary, private, or `--app` windows cannot drop prematurely or overwrite the main session.
+- Switched primary/secondary CLI dispatch to `ApplicationFlags::HANDLES_COMMAND_LINE` (`connect_command_line`) so `--private <url>` and `--new-window` forward into the running process instead of opening private links in normal windows.
+- Enabled Web Inspector (`developer_extras`) for web views in release builds while isolating and closing DevTools on internal `take://` pages and locked private sessions.
+- Enforced 500 MB LRU HTTP cache pruning strictly before `NetworkSession::new` in release builds while skipping symlinks safely.
+- Offloaded 600k-iteration `PrivateSessionGuard` PBKDF2 key derivation and verification to background worker threads via `gio::spawn_blocking` with generation invalidation and `write_volatile` zeroization.
 - Anti-fingerprinting isolation and WebIDL conformance across `plugins`, `mimeTypes`, `pdfViewerEnabled`, `MediaDeviceInfo.toJSON`, `RTCStatsReport` in `getStats()`, AudioContext `copyFromChannel` / `getByteTimeDomainData`, WebGL `readPixels` / PBO, tiny `<= 2x2` WebP Canvas exports, `Worker` / `SharedWorker` `DOMAIN_SEED` contexts, navigated `srcdoc` / `about:blank` / HTTP iframes, and Strict Font Shield DOM cache invalidation (`DOMTokenList`, `dataset`, `className`/`id`, `CSSStyleDeclaration.removeProperty`, `StyleSheet.disabled`).
 - Security boundaries: isolated `takeweb-ipc` world with CSPRNG tokens and rate limits, `display_isolated` `take://` (`Cross-Origin-Resource-Policy: same-origin`), strict `take://translator` host check for `take-bergamot://`, HTTPS-Only enforcement on redirects/forms/OAuth/subframes, `PrivateSessionGuard` 600k-iteration release PBKDF2 with lockout backoff and `write_volatile` zeroization, and non-blocking `FONTCONFIG_FILE`-free font isolation in `libtakeweb_web_extension.so`.
 - UI regressions: Split View live dark/light theme synchronization, live tracker count routing by `page_id`, file chooser validation by active view/mode, banner hit-testing, and YouTube Shorts non-passive wheel scoping.

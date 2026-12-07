@@ -44,7 +44,7 @@ When anti-fingerprinting (`anti_fingerprint/*.js`) is enabled:
 ### Cookies, HTTPS-Only, and Storage Isolation
 - **Tracking prevention & cookies:** WebKit Intelligent Tracking Prevention (ITP) is enabled in default presets (`Balanced`, `Strict`, `Maximum`), and cookie policy defaults to `no_third_party`.
 - **HTTPS-Only:** Upgrades `http://` (case-insensitive) across direct navigation, redirects, `GET` forms, JS navigations, subframes, and auth/OAuth URLs, and blocks insecure `POST` submissions when HTTPS-Only is enabled.
-- **Private windows & session guard:** Private windows use an ephemeral in-memory `NetworkSession` with a separate rotating `private_session_secret` and `private_bridge_token` (unlinkable from persistent windows); `--private <url>` enters ephemeral mode before opening URLs; profile directories and sensitive files use `0700`/`0600` permissions; `PrivateSessionGuard` (`Ctrl+Shift+L`) uses PBKDF2-HMAC-SHA256 (`600,000` iterations in release builds), exponential lockout after 3 failed attempts, `write_volatile` zeroization, and D-Bus screen-locker interfaces.
+- **Private windows & session guard:** Private windows use an ephemeral in-memory `NetworkSession` with a separate rotating `private_session_secret` and `private_bridge_token` (unlinkable from persistent windows); `--private <url>` forwards via `HANDLES_COMMAND_LINE` and enters ephemeral mode before opening URLs; `Ctrl+Shift+P` toggles private mode and `Ctrl+Shift+L` locks/exits the private session; profile directories and sensitive files use `0700`/`0600` permissions; `PrivateSessionGuard` offloads PBKDF2-HMAC-SHA256 (`600,000` iterations in release builds) to background worker threads with exponential lockout after 3 failed attempts, `write_volatile` zeroization, and D-Bus screen-locker interfaces.
 - **Scheme & wallpaper isolation:** `take://` is registered `display_isolated` + `local` with `Cross-Origin-Resource-Policy: same-origin`. Custom start-page wallpapers are decoded under strict size, magic-byte, and IHDR bounds and served separately via `take://start/custom_wallpaper` (`0o600` on disk, blocked in ephemeral views) and `take://start/private_custom_wallpaper` (RAM-only, ephemeral-gated). `take-bergamot://` enforces exact `take://translator` host authorization and CORS, and `take://test-suite` requires `--test-suite`.
 - **Navigation, file chooser, error page, & download guards:** Transitions to `file://`/`take://` from web content are blocked across link clicks, middle-click, context menu actions, and `window.open("")`. File choosers validate active view/mode and show the origin host in the title. Error pages enforce strict CSP and `data-*` attributes without inline handlers. Download filenames truncate on UTF-8 char boundaries with `symlink_metadata`/`canonicalize` path checks. PWA `.desktop` files escape Freedesktop special characters.
 
@@ -85,7 +85,7 @@ TakeWeb generates a 256-bit CSPRNG session secret from `/dev/urandom` at startup
   - Enables multi-script/vertical-metric Font Shield probes (Latin, Cyrillic, CJK, Arabic, Math, Emoji) with event/DOM-driven cache invalidation (`DOMTokenList`, `dataset`, `className`/`id`, attributes, `<style>`, `CSSStyleSheet`, `document.fonts`) and `MutationObserver`-silent `<style>` + inline font sanitization across `offsetWidth`, `offsetHeight`, `clientWidth`, `clientHeight`, `getBoundingClientRect`, `getClientRects`, `Range.prototype`, and `measureText`.
 
 ### Concrete Values Exposed to Web Content
-- **User-Agent & Platform:** Aligned to Linux WebKitGTK (`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/60.5` and `Linux x86_64`), matching WebKitGTK without `MacIntel` mismatches.
+- **User-Agent & Platform:** Aligned to Linux WebKitGTK (`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15` and `Linux x86_64`), matching WebKitGTK without `MacIntel` mismatches.
 - **Canvas:** Deterministic PRNG noise seeded from origin domain + session key using startup-cached primordials (immune to `createElement` hijacking) across all exported canvases and small probes.
 - **WebGL:** Preserves native WebKitGTK persona (`gl.VENDOR` = `WebKit`, `gl.RENDERER` = `WebKit WebGL`, `WEBGL_debug_renderer_info` = `Apple Inc.` / `Apple GPU` gated behind explicit `getExtension('WEBGL_debug_renderer_info')` with WebGL1/WebGL2 separation), prototype-backed `WebGLShaderPrecisionFormat` in main world and Workers, normalized limits (`16384`), and `readPixels` / PBO perturbation.
 - **AudioContext:** Per-session cloned buffer perturbation across `AudioBuffer`, `AnalyserNode`, and `OfflineAudioContext` (`startRendering` + `oncomplete` getter/setter) using cached math primordials.
@@ -106,17 +106,17 @@ TakeWeb generates a 256-bit CSPRNG session secret from `/dev/urandom` at startup
 GIO / libsoup networking enforces [`HARDENED_TLS_PRIORITY`](src/browser/network.rs#L23-L24) via `G_TLS_GNUTLS_PRIORITY`:
 
 ```text
-NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-KX-ALL:+ECDHE-ECDSA:+ECDHE-RSA:-CIPHER-ALL:+AES-128-GCM:+AES-256-GCM:+CHACHA20-POLY1305:-MAC-ALL:+AEAD:-GROUP-ALL:+GROUP-X25519:+GROUP-SECP256R1:+GROUP-SECP384R1
+NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2
 ```
 
 - **Protocols:** TLS 1.2 and TLS 1.3 only (`SSL 3.0`, `TLS 1.0`, `TLS 1.1` disabled).
-- **Ciphers and Key Exchange:** AEAD ciphers (`AES-128-GCM`, `AES-256-GCM`, `CHACHA20-POLY1305`) with `ECDHE-ECDSA` / `ECDHE-RSA` over `X25519`, `secp256r1`, and `secp384r1` (explicit group list avoids `HelloRetryRequest` extra round-trips).
+- **Ciphers and Key Exchange:** Uses the system GnuTLS `NORMAL` priority profile for TLS 1.2 and TLS 1.3 ciphers and key-exchange groups without pinning a custom subset.
 
 ---
 
 ## 4. Verification and Caveats
 
-1. **Automated Unit Tests (`cargo test --workspace` - 215 tests: `184` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`):**
+1. **Automated Unit Tests (`cargo test --workspace` - 223 tests: `192` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`):**
    - Tracking-parameter stripping, `O(1)` lookup, `16 KB` DoS bounds, and OAuth/fragment preservation (`takeweb_privacy::url_cleaner::tests`, `tracker_classify::tests`, `adblock_engine::tests`).
    - Plain-HTTP top-document vs subresource header scoping (`takeweb-web-extension`), TLS priority enforcement, HTTPS-Only rules, error-page CSP escaping, isolated schemes + `take://translator` Bergamot host checks, download path safety, and file chooser / PWA escaping.
    - Primordial caching, stealth wrapper arity/format, Worker `DOMAIN_SEED` isolation, WebIDL `plugins`/`mimeTypes`/`pdfViewerEnabled` getters, ClientRects, audio/Canvas/WebGL/WebRTC guards, private exception isolation, and `PrivateSessionGuard` lockout/zeroize.
