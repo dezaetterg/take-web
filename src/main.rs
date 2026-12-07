@@ -4,9 +4,6 @@ mod privacy;
 mod storage;
 mod ui;
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use gtk4::prelude::*;
 use libadwaita as adw;
 use ui::BrowserWindow;
@@ -49,6 +46,84 @@ fn resolve_set_graphics_backend_arg(args: &[String]) -> Option<&str> {
     None
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CliInvocation {
+    is_private: bool,
+    is_new_window: bool,
+    urls: Vec<String>,
+}
+
+fn normalize_cli_target(raw: &str, allow_test_suite: bool) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("about:") {
+        let target = rest.trim_start_matches('/').trim_end_matches('/');
+        if target == "blank" || target.is_empty() {
+            return Some("about:blank".to_string());
+        }
+    }
+    if !allow_test_suite
+        && (lower == "take://test-suite" || lower.starts_with("take://test-suite/"))
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn parse_cli_invocation(args: &[String], allow_test_suite: bool) -> CliInvocation {
+    let mut inv = CliInvocation::default();
+    let mut skip_next = false;
+    let mut after_double_dash = false;
+
+    for arg in args.iter().skip(1) {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if !after_double_dash {
+            if arg == "--" {
+                after_double_dash = true;
+                continue;
+            }
+            if arg == "--app" || arg == "--set-graphics-backend" {
+                skip_next = true;
+                continue;
+            }
+            if arg.starts_with("--app=")
+                || arg.starts_with("--set-graphics-backend=")
+                || arg == "--test-suite"
+                || arg == "--wayland"
+                || arg == "--x11"
+                || arg == "-h"
+                || arg == "--help"
+                || arg == "-v"
+                || arg == "--version"
+            {
+                continue;
+            }
+            if arg == "--private" || arg == "-p" {
+                inv.is_private = true;
+                continue;
+            }
+            if arg == "--new-window" {
+                inv.is_new_window = true;
+                continue;
+            }
+            if arg.starts_with('-') {
+                continue;
+            }
+        }
+        if let Some(url) = normalize_cli_target(arg, allow_test_suite) {
+            inv.urls.push(url);
+        }
+    }
+
+    inv
+}
+
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
 
@@ -64,14 +139,19 @@ fn main() -> glib::ExitCode {
         );
         println!("Usage:\n  takeweb [OPTIONS] [URL...]\n");
         println!("Options:");
-        println!("  -h, --help          Show this help message");
-        println!("  -v, --version       Show version information");
-        println!("  -p, --private       Open a private browsing window");
-        println!("  --new-window        Open a new browser window");
-        println!("  --app=<URL>         Run web app in standalone chromeless mode");
-        println!("  --wayland           Use native Wayland backend (default on Wayland sessions)");
-        println!("  --x11               Use X11/XWayland compatibility backend");
-        println!("  --test-suite        Run built-in browser test suite\n");
+        println!("  -h, --help                         Show this help message");
+        println!("  -v, --version                      Show version information");
+        println!("  -p, --private                      Open URLs in a private browsing session");
+        println!("  --new-window                       Open a new browser window");
+        println!("  --app=<URL>                        Run web app in standalone chromeless mode");
+        println!(
+            "  --wayland                          Use native Wayland backend (default on Wayland)"
+        );
+        println!("  --x11                              Use X11/XWayland compatibility backend");
+        println!(
+            "  --set-graphics-backend=<val>       Save backend preference (auto, wayland, x11)"
+        );
+        println!("  --test-suite                       Run built-in browser test suite\n");
         return glib::ExitCode::SUCCESS;
     }
 
@@ -190,8 +270,6 @@ fn main() -> glib::ExitCode {
     i18n::init_locale(configured_lang.as_deref());
 
     let is_test_suite = args.iter().any(|arg| arg == "--test-suite");
-    let is_private = args.iter().any(|arg| arg == "--private" || arg == "-p");
-    let is_new_window = args.iter().any(|arg| arg == "--new-window");
     let app_url = args.iter().enumerate().find_map(|(i, arg)| {
         if let Some(url) = arg.strip_prefix("--app=") {
             Some(url.to_string())
@@ -202,29 +280,24 @@ fn main() -> glib::ExitCode {
         }
     });
 
-    let cli_urls: Vec<String> = args
-        .iter()
-        .skip(1)
-        .filter(|arg| !arg.starts_with('-'))
-        .cloned()
-        .collect();
-
     let mut skip_next = false;
     let mut gtk_args = Vec::new();
-    for arg in &args {
+    for (idx, arg) in args.iter().enumerate() {
+        if idx == 0 {
+            gtk_args.push(arg.clone());
+            continue;
+        }
         if skip_next {
             skip_next = false;
             continue;
         }
-        if arg == "--app" {
+        if arg == "--app" || arg == "--set-graphics-backend" {
             skip_next = true;
             continue;
         }
         if arg.starts_with("--app=")
+            || arg.starts_with("--set-graphics-backend=")
             || arg == "--test-suite"
-            || arg == "--private"
-            || arg == "-p"
-            || arg == "--new-window"
             || arg == "--wayland"
             || arg == "--x11"
         {
@@ -233,8 +306,8 @@ fn main() -> glib::ExitCode {
         gtk_args.push(arg.clone());
     }
 
-    let mut flags = gtk4::gio::ApplicationFlags::HANDLES_OPEN;
-    if is_test_suite || is_new_window || app_url.is_some() || cli_backend.is_some() {
+    let mut flags = gtk4::gio::ApplicationFlags::HANDLES_COMMAND_LINE;
+    if is_test_suite || app_url.is_some() || cli_backend.is_some() {
         flags |= gtk4::gio::ApplicationFlags::NON_UNIQUE;
     }
 
@@ -252,19 +325,9 @@ fn main() -> glib::ExitCode {
         gtk4::Window::set_default_icon_name("takeweb");
     });
 
-    // The window's signal handlers only hold weak references to its state,
-    // so something has to own it for as long as the application runs.
-    let browser: Rc<RefCell<Option<BrowserWindow>>> = Rc::new(RefCell::new(None));
-
-    let browser_activate = Rc::clone(&browser);
-    let urls_activate = cli_urls.clone();
     let app_url_activate = app_url.clone();
     app.connect_activate(move |app| {
-        let mut slot = browser_activate.borrow_mut();
-        if let Some(existing) = slot.as_ref() {
-            if is_private {
-                existing.enter_private_mode();
-            }
+        if let Some(existing) = BrowserWindow::active_or_first() {
             existing.present();
             return;
         }
@@ -272,57 +335,47 @@ fn main() -> glib::ExitCode {
         let window = if let Some(ref target_url) = app_url_activate {
             BrowserWindow::new_app_mode(app, target_url)
         } else {
-            BrowserWindow::new(app, is_test_suite, &urls_activate, is_private)
+            BrowserWindow::new(app, is_test_suite, &[], false)
         };
         window.present();
-        *slot = Some(window);
     });
 
-    let browser_open = Rc::clone(&browser);
-    let app_url_open = app_url.clone();
-    app.connect_open(move |app, files, _hint| {
-        let uris: Vec<String> = files
-            .iter()
-            .map(|f| {
-                let uri = f.uri().to_string();
-                if let Some(rest) = uri.strip_prefix("about:") {
-                    let target = rest.trim_start_matches('/').trim_end_matches('/');
-                    if target == "blank" || target.is_empty() {
-                        return "about:blank".to_string();
-                    }
-                }
-                if uri.starts_with("file://") && !f.query_exists(gtk4::gio::Cancellable::NONE) {
-                    if let Some(path) = f.path() {
-                        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                            if name.contains('.') && !name.contains(' ') {
-                                return name.to_string();
-                            }
-                        }
-                    }
-                }
-                uri
-            })
+    let app_url_cmd = app_url.clone();
+    app.connect_command_line(move |app, cmdline| {
+        let raw_args: Vec<String> = cmdline
+            .arguments()
+            .into_iter()
+            .map(|os| os.to_string_lossy().into_owned())
             .collect();
-        let mut slot = browser_open.borrow_mut();
-        if let Some(existing) = slot.as_ref() {
-            if is_private {
-                existing.open_private_tabs(&uris);
+        let inv = parse_cli_invocation(&raw_args, is_test_suite);
+
+        if let Some(existing) = BrowserWindow::active_or_first() {
+            if inv.is_new_window {
+                let win = BrowserWindow::new(app, is_test_suite, &inv.urls, inv.is_private);
+                win.present();
+            } else if inv.is_private {
+                if inv.urls.is_empty() {
+                    existing.enter_private_mode();
+                } else {
+                    existing.open_private_tabs(&inv.urls);
+                }
+                existing.present();
             } else {
-                for (i, uri) in uris.iter().enumerate() {
+                for (i, uri) in inv.urls.iter().enumerate() {
                     existing.open_tab(uri, i == 0);
                 }
+                existing.present();
             }
-            existing.present();
-            return;
+            return glib::ExitCode::SUCCESS;
         }
 
-        let window = if let Some(ref target_url) = app_url_open {
+        let window = if let Some(ref target_url) = app_url_cmd {
             BrowserWindow::new_app_mode(app, target_url)
         } else {
-            BrowserWindow::new(app, is_test_suite, &uris, is_private)
+            BrowserWindow::new(app, is_test_suite, &inv.urls, inv.is_private)
         };
         window.present();
-        *slot = Some(window);
+        glib::ExitCode::SUCCESS
     });
 
     app.run_with_args(&gtk_args)
@@ -331,7 +384,8 @@ fn main() -> glib::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::{
-        normalize_graphics_backend, resolve_cli_graphics_backend, resolve_set_graphics_backend_arg,
+        normalize_graphics_backend, parse_cli_invocation, resolve_cli_graphics_backend,
+        resolve_set_graphics_backend_arg,
     };
 
     #[test]
@@ -366,5 +420,37 @@ mod tests {
             "x11".into(),
         ];
         assert_eq!(resolve_set_graphics_backend_arg(&sep_args), Some("x11"));
+    }
+
+    #[test]
+    fn cli_invocation_preserves_private_new_window_and_filters_internal_test_suite() {
+        let args = vec![
+            "takeweb".into(),
+            "--private".into(),
+            "https://example.com".into(),
+            "about://blank".into(),
+            "take://test-suite".into(),
+        ];
+        let inv = parse_cli_invocation(&args, false);
+        assert!(inv.is_private);
+        assert!(!inv.is_new_window);
+        assert_eq!(
+            inv.urls,
+            vec!["https://example.com".to_string(), "about:blank".to_string()]
+        );
+
+        let nw_args = vec![
+            "takeweb".into(),
+            "-p".into(),
+            "--new-window".into(),
+            "--wayland".into(),
+            "--set-graphics-backend".into(),
+            "wayland".into(),
+            "example.org".into(),
+        ];
+        let nw = parse_cli_invocation(&nw_args, true);
+        assert!(nw.is_private);
+        assert!(nw.is_new_window);
+        assert_eq!(nw.urls, vec!["example.org".to_string()]);
     }
 }

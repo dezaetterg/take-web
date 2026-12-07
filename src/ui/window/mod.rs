@@ -283,6 +283,20 @@ impl BrowserWindow {
         self.inner.tab_view()
     }
 
+    pub fn active_or_first() -> Option<Self> {
+        LIVE_WINDOWS.with(|windows| {
+            let list = windows.borrow();
+            let chosen = list
+                .iter()
+                .find(|w| w.window.is_active())
+                .or_else(|| list.iter().rfind(|w| !w.is_app_mode.get()))
+                .or_else(|| list.last());
+            chosen.map(|inner| Self {
+                inner: Rc::clone(inner),
+            })
+        })
+    }
+
     pub(crate) fn has_other_normal_window(current: &Rc<Inner>) -> bool {
         LIVE_WINDOWS.with(|windows| {
             windows.borrow().iter().any(|w| {
