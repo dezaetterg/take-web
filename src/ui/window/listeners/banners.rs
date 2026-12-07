@@ -13,12 +13,13 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
     {
         let weak_restore = Rc::downgrade(inner);
         inner
-            .restore_banner
+            .banners
+            .restore
             .primary_button
             .connect_clicked(move |_| {
                 if let Some(this) = weak_restore.upgrade() {
                     this.close_all_popovers();
-                    this.restore_banner.set_visible_revealed(false);
+                    this.banners.restore.set_visible_revealed(false);
                     if let Some(session) = this.session.last_crashed.borrow_mut().take() {
                         if this.is_private_mode.get() {
                             this.exit_private_browsing();
@@ -32,12 +33,13 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
     {
         let weak_dismiss = Rc::downgrade(inner);
         inner
-            .restore_banner
+            .banners
+            .restore
             .dismiss_button
             .connect_clicked(move |_| {
                 if let Some(this) = weak_dismiss.upgrade() {
                     this.close_all_popovers();
-                    this.restore_banner.set_visible_revealed(false);
+                    this.banners.restore.set_visible_revealed(false);
                     let _ = this.session.last_crashed.borrow_mut().take();
                     let has_tabs = !this.snapshot_open_tabs().is_empty();
                     this.save_current_session(!has_tabs);
@@ -48,7 +50,7 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
     // Connect crash banner reload button
     {
         let weak_crash = Rc::downgrade(inner);
-        inner.crash_banner.connect_button_clicked(move |banner| {
+        inner.banners.crash.connect_button_clicked(move |banner| {
             if let Some(this) = weak_crash.upgrade() {
                 banner.set_revealed(false);
                 banner.set_visible(false);
@@ -86,11 +88,12 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
     {
         let weak_fb = Rc::downgrade(inner);
         inner
-            .fb_compat_banner
+            .banners
+            .fb_compat
             .primary_button
             .connect_clicked(move |_| {
                 if let Some(this) = weak_fb.upgrade() {
-                    this.fb_compat_banner.set_visible_revealed(false);
+                    this.banners.fb_compat.set_visible_revealed(false);
                     let private = this.is_private_mode.get()
                         || this.current_tab().is_some_and(|t| t.is_private);
                     let view_weak = this
@@ -169,12 +172,13 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
     {
         let weak_fb_dismiss = Rc::downgrade(inner);
         inner
-            .fb_compat_banner
+            .banners
+            .fb_compat
             .dismiss_button
             .connect_clicked(move |_| {
                 if let Some(this) = weak_fb_dismiss.upgrade() {
-                    this.fb_compat_dismissed.set(true);
-                    this.fb_compat_banner.set_visible_revealed(false);
+                    this.banners.fb_compat_dismissed.set(true);
+                    this.banners.fb_compat.set_visible_revealed(false);
                     if let Err(e) = this.db.set_setting("fb_compat_dismissed", "1") {
                         log::warn!("failed to persist fb_compat_dismissed: {e}");
                     }
@@ -214,11 +218,12 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
 
     // Connect Tab Overview & Floating Dock
     {
-        inner.wire_tab_overview_signals(&inner.tab_overview.borrow());
+        inner.wire_tab_overview_signals(&inner.overview.overview.borrow());
 
         let weak_normal = Rc::downgrade(inner);
         inner
-            .overview_dock
+            .overview
+            .dock
             .normal_tabs_button
             .connect_clicked(move |_| {
                 if let Some(this) = weak_normal.upgrade() {
@@ -228,7 +233,8 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
 
         let weak_priv = Rc::downgrade(inner);
         inner
-            .overview_dock
+            .overview
+            .dock
             .private_tabs_button
             .connect_clicked(move |_| {
                 if let Some(this) = weak_priv.upgrade() {

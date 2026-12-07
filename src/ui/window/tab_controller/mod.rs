@@ -87,7 +87,7 @@ impl Inner {
     }
 
     pub(crate) fn toggle_tab_overview(self: &Rc<Self>) {
-        let overview = self.tab_overview.borrow().clone();
+        let overview = self.overview.overview.borrow().clone();
         overview.set_open(!overview.is_open());
     }
 
@@ -96,20 +96,20 @@ impl Inner {
         overview.connect_open_notify(move |ov| {
             let open = ov.is_open();
             if let Some(this) = weak_dock.upgrade() {
-                if *this.tab_overview.borrow() == *ov {
-                    this.overview_dock.set_visible(open);
+                if *this.overview.overview.borrow() == *ov {
+                    this.overview.dock.set_visible(open);
                 }
             }
         });
     }
 
     pub(crate) fn detach_tab_overview_for_view_switch(&self) -> bool {
-        let old_overview = self.tab_overview.borrow().clone();
+        let old_overview = self.overview.overview.borrow().clone();
         let was_open = old_overview.is_open();
         if was_open {
             old_overview.set_open(false);
         }
-        self.overview_overlay.set_child(None::<&gtk4::Widget>);
+        self.overview.overlay.set_child(None::<&gtk4::Widget>);
         old_overview.set_child(None::<&gtk4::Widget>);
         old_overview.set_view(None::<&adw::TabView>);
         was_open
@@ -123,16 +123,16 @@ impl Inner {
         new_overview.set_child(Some(&self.toolbar_view));
         new_overview.add_css_class("take-tab-overview");
         self.wire_tab_overview_signals(&new_overview);
-        *self.tab_overview.borrow_mut() = new_overview.clone();
-        self.overview_overlay.set_child(Some(&new_overview));
+        *self.overview.overview.borrow_mut() = new_overview.clone();
+        self.overview.overlay.set_child(Some(&new_overview));
     }
 
     pub(crate) fn finish_tab_overview_switch(&self, target_view: &adw::TabView, was_open: bool) {
-        let overview = self.tab_overview.borrow().clone();
+        let overview = self.overview.overview.borrow().clone();
         if was_open && target_view.n_pages() > 0 {
             overview.set_open(true);
         }
-        self.overview_dock.set_visible(overview.is_open());
+        self.overview.dock.set_visible(overview.is_open());
     }
 
     pub(crate) fn register_tab(self: &Rc<Self>, tab: &Rc<BrowserTab>) {

@@ -295,7 +295,7 @@ impl Inner {
             self.memory_manager.switch_to_tab(tab.id);
         }
 
-        self.overview_dock.set_private_mode(true);
+        self.overview.dock.set_private_mode(true);
         self.sidebar.set_anonymous_mode(true);
 
         self.sync_chrome();
@@ -345,7 +345,7 @@ impl Inner {
             self.memory_manager.switch_to_tab(tab.id);
         }
 
-        self.overview_dock.set_private_mode(false);
+        self.overview.dock.set_private_mode(false);
         self.sidebar.set_anonymous_mode(false);
 
         self.sync_chrome();
@@ -361,7 +361,7 @@ impl Inner {
         if self.is_private_mode.get() {
             self.exit_private_browsing();
         } else {
-            self.overview_dock.set_private_mode(false);
+            self.overview.dock.set_private_mode(false);
         }
 
         self.switching_group.set(true);

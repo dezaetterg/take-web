@@ -172,6 +172,19 @@ pub(super) struct LibraryCache {
     pub(super) cached_group_counts: RefCell<Vec<(String, String, usize)>>,
 }
 
+pub(super) struct OverviewState {
+    pub(super) overview: RefCell<adw::TabOverview>,
+    pub(super) overlay: Overlay,
+    pub(super) dock: Rc<TabOverviewDock>,
+}
+
+pub(super) struct WindowBanners {
+    pub(super) crash: adw::Banner,
+    pub(super) restore: ActionBanner,
+    pub(super) fb_compat: ActionBanner,
+    pub(super) fb_compat_dismissed: Cell<bool>,
+}
+
 pub(super) struct WindowPrefs {
     pub(super) omnibox_suggestions: Cell<bool>,
     pub(super) open_tabs_related: Cell<bool>,
@@ -197,18 +210,13 @@ pub(crate) struct Inner {
     pub(super) session_guard: Rc<PrivateSessionGuard>,
     pub(super) tab_bar: adw::TabBar,
     pub(super) toolbar_view: adw::ToolbarView,
-    pub(super) tab_overview: RefCell<adw::TabOverview>,
-    pub(super) overview_overlay: Overlay,
-    pub(super) overview_dock: Rc<TabOverviewDock>,
+    pub(super) overview: OverviewState,
     pub(super) split_view: adw::OverlaySplitView,
     pub(super) toast_overlay: adw::ToastOverlay,
     pub(super) status_label: Label,
     pub(super) find_bar: Rc<FindBar>,
     pub(super) permission_bar: Rc<PermissionBar>,
-    pub(super) crash_banner: adw::Banner,
-    pub(super) restore_banner: ActionBanner,
-    pub(super) fb_compat_banner: ActionBanner,
-    pub(super) fb_compat_dismissed: Cell<bool>,
+    pub(super) banners: WindowBanners,
     pub(super) session: SessionPersistence,
     pub(super) download_manager: Rc<DownloadManager>,
     pub(super) downloads_popover: Rc<DownloadsPopover>,
@@ -672,18 +680,22 @@ impl BrowserWindow {
             session_guard: Rc::clone(&session_guard),
             tab_bar: tab_bar.clone(),
             toolbar_view,
-            tab_overview: RefCell::new(tab_overview),
-            overview_overlay,
-            overview_dock,
+            overview: OverviewState {
+                overview: RefCell::new(tab_overview),
+                overlay: overview_overlay,
+                dock: overview_dock,
+            },
             split_view,
             toast_overlay,
             status_label,
             find_bar,
             permission_bar,
-            crash_banner,
-            restore_banner,
-            fb_compat_banner,
-            fb_compat_dismissed: Cell::new(fb_compat_dismissed),
+            banners: WindowBanners {
+                crash: crash_banner,
+                restore: restore_banner,
+                fb_compat: fb_compat_banner,
+                fb_compat_dismissed: Cell::new(fb_compat_dismissed),
+            },
             session: SessionPersistence {
                 path: session_path,
                 pending_save: RefCell::new(None),
@@ -974,7 +986,7 @@ impl BrowserWindow {
                     inner.restore_session(&session);
                 }
             } else if !start_private && had_crash && target.is_none() && !is_test_suite {
-                inner.restore_banner.set_visible_revealed(true);
+                inner.banners.restore.set_visible_revealed(true);
             }
 
             if !start_private {
@@ -1154,26 +1166,29 @@ impl Inner {
     pub(super) fn update_crash_banner(&self, reason: Option<WebProcessTerminationReason>) {
         match reason {
             Some(WebProcessTerminationReason::ExceededMemoryLimit) => {
-                self.crash_banner
+                self.banners
+                    .crash
                     .set_title(crate::i18n::tr("app.crash_oom"));
-                self.crash_banner.set_visible(true);
-                self.crash_banner.set_revealed(true);
+                self.banners.crash.set_visible(true);
+                self.banners.crash.set_revealed(true);
             }
             Some(WebProcessTerminationReason::Crashed) => {
-                self.crash_banner
+                self.banners
+                    .crash
                     .set_title(crate::i18n::tr("app.crash_process"));
-                self.crash_banner.set_visible(true);
-                self.crash_banner.set_revealed(true);
+                self.banners.crash.set_visible(true);
+                self.banners.crash.set_revealed(true);
             }
             Some(WebProcessTerminationReason::TerminatedByApi) | None => {
-                self.crash_banner.set_revealed(false);
-                self.crash_banner.set_visible(false);
+                self.banners.crash.set_revealed(false);
+                self.banners.crash.set_visible(false);
             }
             _ => {
-                self.crash_banner
+                self.banners
+                    .crash
                     .set_title(crate::i18n::tr("app.crash_killed"));
-                self.crash_banner.set_visible(true);
-                self.crash_banner.set_revealed(true);
+                self.banners.crash.set_visible(true);
+                self.banners.crash.set_revealed(true);
             }
         }
     }
@@ -1198,7 +1213,7 @@ impl Inner {
     }
 
     pub(super) fn update_compat_banner(&self) {
-        let should_show = if self.fb_compat_dismissed.get() {
+        let should_show = if self.banners.fb_compat_dismissed.get() {
             false
         } else if let Some(tab) = self.current_tab() {
             let url = {
@@ -1223,7 +1238,7 @@ impl Inner {
         } else {
             false
         };
-        self.fb_compat_banner.set_visible_revealed(should_show);
+        self.banners.fb_compat.set_visible_revealed(should_show);
     }
 
     pub(super) fn tab_view(&self) -> &adw::TabView {

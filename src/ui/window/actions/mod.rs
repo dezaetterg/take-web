@@ -49,7 +49,7 @@ impl Inner {
                     if !session.tabs.is_empty() {
                         self.restore_session(&session);
                         self.toast(crate::i18n::tr("app.session_restored"));
-                        self.restore_banner.set_visible_revealed(false);
+                        self.banners.restore.set_visible_revealed(false);
                         let _ = self.session.last_crashed.borrow_mut().take();
                     } else {
                         self.toast(crate::i18n::tr("app.session_empty"));
