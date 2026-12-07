@@ -1,4 +1,6 @@
 mod actions;
+mod bootstrap;
+mod layout;
 mod listeners;
 mod menu;
 mod omnibox;
@@ -12,13 +14,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gtk4::gio;
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Label, Orientation, Overlay, Paned};
+use gtk4::{Box as GtkBox, Label, Overlay, Paned};
 use libadwaita as adw;
 use webkit6::prelude::*;
 use webkit6::WebProcessTerminationReason;
 
+pub(crate) use layout::ActionBanner;
 pub(crate) use session::{ClosedTab, TabRecord};
 
 use super::app_menu::AppMenu;
@@ -55,83 +57,6 @@ pub(super) const PREVIEW_SCRIPT: &str = r#"
     return '';
 })()
 "#;
-
-/// Top notification banner bar with primary action and dismiss buttons.
-pub(super) struct ActionBanner {
-    pub(super) revealer: gtk4::Revealer,
-    pub(super) primary_button: gtk4::Button,
-    pub(super) dismiss_button: gtk4::Button,
-}
-
-impl ActionBanner {
-    /// Builds a slide-down top banner bar with primary and dismiss buttons.
-    pub(super) fn new(
-        label_text: &str,
-        primary_text: &str,
-        dismiss_text: &str,
-        banner_class: &str,
-        label_class: &str,
-        primary_btn_class: &str,
-    ) -> Self {
-        let label = Label::new(Some(label_text));
-        label.add_css_class(label_class);
-        label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        label.set_halign(gtk4::Align::Center);
-        label.set_margin_start(12);
-        label.set_margin_end(12);
-        label.set_can_target(false);
-
-        let left_spacer = GtkBox::new(Orientation::Horizontal, 0);
-        left_spacer.set_hexpand(true);
-        left_spacer.set_can_target(false);
-
-        let right_spacer = GtkBox::new(Orientation::Horizontal, 0);
-        right_spacer.set_hexpand(true);
-        right_spacer.set_can_target(false);
-
-        let dismiss_button = gtk4::Button::with_label(dismiss_text);
-        dismiss_button.add_css_class("take-restore-dismiss-btn");
-        dismiss_button.set_focus_on_click(false);
-
-        let primary_button = gtk4::Button::with_label(primary_text);
-        primary_button.add_css_class(primary_btn_class);
-        primary_button.set_focus_on_click(false);
-
-        let actions_box = GtkBox::new(Orientation::Horizontal, 8);
-        actions_box.set_valign(gtk4::Align::Center);
-        actions_box.append(&dismiss_button);
-        actions_box.append(&primary_button);
-
-        let bar = GtkBox::new(Orientation::Horizontal, 8);
-        bar.add_css_class(banner_class);
-        bar.set_hexpand(true);
-        bar.append(&left_spacer);
-        bar.append(&label);
-        bar.append(&right_spacer);
-        bar.append(&actions_box);
-
-        let revealer = gtk4::Revealer::new();
-        revealer.set_transition_type(gtk4::RevealerTransitionType::SlideDown);
-        revealer.set_transition_duration(150);
-        revealer.set_child(Some(&bar));
-        revealer.set_reveal_child(false);
-        revealer.set_can_target(false);
-        revealer.set_visible(false);
-
-        Self {
-            revealer,
-            primary_button,
-            dismiss_button,
-        }
-    }
-
-    /// Shows or collapses the banner without leaving residual height or stale input targets.
-    pub(super) fn set_visible_revealed(&self, visible: bool) {
-        self.revealer.set_can_target(visible);
-        self.revealer.set_visible(visible);
-        self.revealer.set_reveal_child(visible);
-    }
-}
 
 pub(super) struct SplitPaneState {
     pub(super) active: Cell<bool>,
@@ -261,8 +186,8 @@ pub struct BrowserWindow {
 }
 
 thread_local! {
-    static MPRIS_ACTIVE_WINDOW: std::cell::RefCell<Option<std::rc::Weak<Inner>>> = const { std::cell::RefCell::new(None) };
-    static LIVE_WINDOWS: RefCell<Vec<Rc<Inner>>> = const { RefCell::new(Vec::new()) };
+    pub(super) static MPRIS_ACTIVE_WINDOW: std::cell::RefCell<Option<std::rc::Weak<Inner>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static LIVE_WINDOWS: RefCell<Vec<Rc<Inner>>> = const { RefCell::new(Vec::new()) };
 }
 
 impl BrowserWindow {
@@ -325,300 +250,39 @@ impl BrowserWindow {
         let (db, db_path) = Self::open_database(is_test_suite);
         let async_db = AsyncDb::open(db_path.as_deref());
 
-        let initial_is_dark = crate::ui::styles::resolve_initial_is_dark(
-            db.get_setting("theme").ok().flatten().as_deref(),
-        );
-        let gtk_theme_mode = db
-            .get_setting("gtk_theme_mode")
-            .ok()
-            .flatten()
+        let settings = db.get_all_settings().unwrap_or_default();
+        let initial_is_dark =
+            crate::ui::styles::resolve_initial_is_dark(settings.get("theme").map(|s| s.as_str()));
+        let gtk_theme_mode = settings
+            .get("gtk_theme_mode")
+            .cloned()
             .unwrap_or_else(|| "takeweb".to_string());
         crate::ui::styles::apply_style(&gtk_theme_mode, initial_is_dark);
 
-        let header = BrowserHeaderBar::new();
-        let sidebar = BrowserSidebar::new();
-
-        let normal_tab_view = adw::TabView::new();
-        normal_tab_view.set_hexpand(true);
-        normal_tab_view.set_vexpand(true);
-
-        let private_tab_view = adw::TabView::new();
-        private_tab_view.set_hexpand(true);
-        private_tab_view.set_vexpand(true);
-
-        let tab_bar = adw::TabBar::new();
-        tab_bar.set_view(Some(&normal_tab_view));
-        tab_bar.set_autohide(false);
-        tab_bar.set_expand_tabs(true);
-        tab_bar.set_end_action_widget(Some(&header.new_tab_button));
-        tab_bar.add_css_class("take-tab-bar");
-
-        let progress = header.progress_bar.clone();
-        progress.set_can_target(false);
-
-        let status_label = Label::new(None);
-        status_label.add_css_class("take-status-pill");
-        status_label.set_halign(gtk4::Align::Start);
-        status_label.set_valign(gtk4::Align::End);
-        status_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
-        status_label.set_max_width_chars(80);
-        status_label.set_can_target(false);
-        status_label.set_visible(false);
-
-        let find_bar = FindBar::new();
-        let permission_bar = PermissionBar::new();
-        let crash_banner = adw::Banner::new(crate::i18n::tr("app.crash_banner"));
-        crash_banner.set_button_label(Some(crate::i18n::tr("app.crash_reload")));
-        crash_banner.set_revealed(false);
-        crash_banner.set_visible(false);
-        crash_banner.add_css_class("take-crash-banner");
-
-        let restore_banner = ActionBanner::new(
-            crate::i18n::tr("app.restore_banner"),
-            crate::i18n::tr("app.restore_tabs"),
-            crate::i18n::tr("app.restore_dismiss"),
-            "take-restore-banner",
-            "take-restore-label",
-            "take-restore-confirm-btn",
+        let fb_compat_dismissed = settings
+            .get("fb_compat_dismissed")
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let layout = layout::build_window_layout(
+            app,
+            is_test_suite,
+            is_app_mode,
+            &gtk_theme_mode,
+            fb_compat_dismissed,
         );
 
-        let fb_compat_banner = ActionBanner::new(
-            crate::i18n::tr("app.fb_fp_banner"),
-            crate::i18n::tr("app.fb_fp_disable_btn"),
-            crate::i18n::tr("app.restore_dismiss"),
-            "take-compat-banner",
-            "take-compat-label",
-            "take-compat-confirm-btn",
-        );
-
-        let view_paned = Paned::new(Orientation::Horizontal);
-        view_paned.set_hexpand(true);
-        view_paned.set_vexpand(true);
-        view_paned.set_start_child(Some(&normal_tab_view));
-        view_paned.set_shrink_start_child(true);
-        view_paned.set_resize_start_child(true);
-        view_paned.set_shrink_end_child(true);
-        view_paned.set_resize_end_child(true);
-        view_paned.add_css_class("take-view-paned");
-
-        let content_overlay = Overlay::new();
-        content_overlay.set_child(Some(&view_paned));
-        content_overlay.add_overlay(&progress);
-        content_overlay.add_overlay(&status_label);
-        content_overlay.add_overlay(find_bar.widget());
-        content_overlay.add_overlay(permission_bar.widget());
-
-        let split_view = adw::OverlaySplitView::new();
-        split_view.set_sidebar(Some(&sidebar.container));
-        split_view.set_content(Some(&content_overlay));
-        split_view.set_min_sidebar_width(220.0);
-        split_view.set_max_sidebar_width(320.0);
-        split_view.set_sidebar_width_fraction(0.2);
-        split_view.set_show_sidebar(true);
-        split_view.set_enable_hide_gesture(true);
-        // One-way binding (sidebar -> button); the button drives the sidebar through
-        // `set_sidebar_visible` so the show/hide skips the width animation.
-        split_view
-            .bind_property("show-sidebar", &header.sidebar_toggle, "active")
-            .sync_create()
-            .build();
-        {
-            let split = split_view.clone();
-            let paned_for_sidebar = view_paned.clone();
-            header.sidebar_toggle.connect_toggled(move |btn| {
-                set_sidebar_visible(&split, btn.is_active());
-                if paned_for_sidebar.end_child().is_some() {
-                    let p = paned_for_sidebar.clone();
-                    glib::idle_add_local_once(move || {
-                        let w = p.width();
-                        if w > 100 {
-                            p.set_position(w / 2);
-                        }
-                    });
-                }
-            });
-        }
-
-        if is_app_mode {
-            tab_bar.set_visible(false);
-            header.sidebar_toggle.set_visible(false);
-            header.back_button.set_visible(false);
-            header.forward_button.set_visible(false);
-            header.reload_button.set_visible(false);
-            header.address_capsule.set_visible(false);
-            header.app_title_label.set_visible(true);
-            header.new_tab_button.set_visible(false);
-            header.tab_overview_button.set_visible(false);
-            header.burger_button.set_visible(false);
-            header.downloads_button.set_visible(false);
-            split_view.set_show_sidebar(false);
-            split_view.set_enable_hide_gesture(false);
-        }
-
-        let toast_overlay = adw::ToastOverlay::new();
-        toast_overlay.set_child(Some(&split_view));
-
-        let toolbar_view = adw::ToolbarView::new();
-        toolbar_view.set_top_bar_style(adw::ToolbarStyle::Flat);
-        toolbar_view.add_top_bar(&header.container);
-        if !is_app_mode {
-            toolbar_view.add_top_bar(&tab_bar);
-        }
-        toolbar_view.add_top_bar(&restore_banner.revealer);
-        toolbar_view.add_top_bar(&crash_banner);
-        toolbar_view.add_top_bar(&fb_compat_banner.revealer);
-        toolbar_view.set_content(Some(&toast_overlay));
-
-        let tab_overview = adw::TabOverview::new();
-        tab_overview.set_view(Some(&normal_tab_view));
-        tab_overview.set_enable_search(true);
-        tab_overview.set_enable_new_tab(false);
-        tab_overview.set_child(Some(&toolbar_view));
-        tab_overview.add_css_class("take-tab-overview");
-
-        let overview_dock = Rc::new(TabOverviewDock::new());
-
-        let overview_overlay = Overlay::new();
-        overview_overlay.add_css_class("take-overview-overlay");
-        overview_overlay.set_child(Some(&tab_overview));
-        overview_overlay.add_overlay(&overview_dock.container);
-
-        let window = adw::ApplicationWindow::builder()
-            .application(app)
-            .title(if is_test_suite {
-                "Take Test Suite"
-            } else {
-                "Take Web"
-            })
-            .default_width(1280)
-            .default_height(840)
-            .content(&overview_overlay)
-            .icon_name("takeweb")
-            .build();
-        window.set_resizable(true);
-        window.add_css_class("take-browser-window");
-        if gtk_theme_mode == "system" {
-            window.add_css_class("takeweb-system-theme");
-        } else {
-            window.add_css_class("takeweb-standalone");
-        }
-        if is_app_mode {
-            window.add_css_class("take-app-mode-window");
-        }
-
-        let download_manager = DownloadManager::new();
-        download_manager.set_parent_window(Some(window.clone().upcast::<gtk4::Window>()));
-        let downloads_popover = DownloadsPopover::new(Rc::clone(&download_manager));
-        header
-            .downloads_button
-            .set_popover(Some(downloads_popover.popover()));
-
-        let omnibox_popup = OmniboxPopup::new(&header.address_capsule);
-
-        let shield_popover = ShieldPopover::new();
-        let search_engine_popover = SearchEnginePopover::new();
-        header
-            .security_button
-            .set_popover(Some(search_engine_popover.popover()));
-        header
-            .security_button
-            .set_tooltip_text(Some(crate::i18n::tr("header.search_engine_picker_tooltip")));
-
-        let translate_popover = TranslatePopover::new();
-        header
-            .translate_button
-            .set_popover(Some(translate_popover.popover()));
-
-        let settings = db.get_all_settings().unwrap_or_default();
-        let strict_fp = match settings
-            .get("shield_strict_fingerprint")
-            .map(|s| s.as_str())
-        {
-            Some(val) => val == "true",
-            None => matches!(
-                settings.get("privacy_level").map(|s| s.as_str()),
-                Some("3") | Some("4")
-            ),
-        };
-        let letterboxing_enabled = match settings.get("shield_letterboxing").map(|s| s.as_str()) {
-            Some(val) => val == "true",
-            None => strict_fp,
-        };
-        let is_ru_ui = crate::i18n::current_language() == crate::i18n::UiLanguage::Ru;
-        let enabled_filter_lists: Vec<takeweb_privacy::filter_lists::FilterListId> =
-            takeweb_privacy::filter_lists::FilterListId::ALL
-                .iter()
-                .copied()
-                .filter(|id| {
-                    settings
-                        .get(id.setting_key())
-                        .map(|v| v != "false")
-                        .unwrap_or_else(|| id.default_enabled(is_ru_ui))
-                })
-                .collect();
-        let adblock_auto_update = settings
-            .get("adblock_auto_update")
-            .map(|v| v != "false")
-            .unwrap_or(true);
-        let startup_privacy = crate::browser::engine::StartupPrivacyConfig {
-            adblock_enabled: settings
-                .get("shield_adblock")
-                .map(|v| v != "false")
-                .unwrap_or(true),
-            anti_fp_enabled: settings
-                .get("shield_fingerprint")
-                .map(|v| v != "false")
-                .unwrap_or(true),
-            strict_fp_enabled: strict_fp,
-            standardize_language_enabled: settings
-                .get("shield_standardize_language")
-                .map(|v| v == "true")
-                .unwrap_or(false),
-            itp_enabled: settings
-                .get("shield_itp")
-                .map(|v| v != "false")
-                .unwrap_or(true),
-            https_only_enabled: settings
-                .get("shield_https_only")
-                .map(|v| v != "false")
-                .unwrap_or(true),
-            cookie_policy: settings
-                .get("cookie_policy")
-                .cloned()
-                .unwrap_or_else(|| "no_third_party".to_string()),
-            exceptions: db.get_all_site_privacy_exceptions().unwrap_or_default(),
-            enabled_filter_lists,
-        };
+        let (startup_privacy, letterboxing_enabled, adblock_auto_update) =
+            bootstrap::build_startup_privacy_config(&db, &settings);
         let engine = BrowserEngine::with_startup_privacy(
             BrowserProfile::Hardened,
             is_test_suite,
             startup_privacy,
         );
-        let dl_mgr = Rc::clone(&download_manager);
-        let dl_popover = Rc::clone(&downloads_popover);
-        let dl_header = header.clone();
-        engine
-            .network_manager()
-            .session()
-            .connect_download_started(move |_session, download| {
-                dl_header.downloads_button.set_visible(true);
-                dl_mgr.handle_download(download, false);
-                dl_popover.popup();
-            });
-
-        let dl_mgr_eph = Rc::clone(&download_manager);
-        let dl_popover_eph = Rc::clone(&downloads_popover);
-        let dl_header_eph = header.clone();
-        engine.set_on_ephemeral_session_created(move |session| {
-            let mgr = Rc::clone(&dl_mgr_eph);
-            let popover = Rc::clone(&dl_popover_eph);
-            let hdr = dl_header_eph.clone();
-            session.connect_download_started(move |_session, download| {
-                hdr.downloads_button.set_visible(true);
-                mgr.handle_download(download, true);
-                popover.popup();
-            });
-        });
+        bootstrap::wire_download_sessions(
+            &engine,
+            &layout.download_manager,
+            &layout.downloads_popover,
+            &layout.header,
+        );
 
         let memory_manager = MemoryManager::new();
         let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
@@ -647,9 +311,6 @@ impl BrowserWindow {
             None
         };
 
-        let fb_compat_dismissed = settings
-            .get("fb_compat_dismissed")
-            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
         let auto_translate_enabled = settings
             .get("translate_auto_enabled")
             .is_some_and(|v| v == "true");
@@ -666,49 +327,41 @@ impl BrowserWindow {
         let cached_group_counts = db.get_tab_group_counts().unwrap_or_default();
 
         let session_guard = Rc::new(PrivateSessionGuard::new());
+        let tab_bar_for_listeners = layout.tab_bar.clone();
 
         let inner = Rc::new(Inner {
-            window,
+            window: layout.window,
             is_test_suite,
             is_creating_tab: Cell::new(false),
-            header,
-            sidebar,
-            normal_tab_view,
-            private_tab_view,
-            content_overlay,
+            header: layout.header,
+            sidebar: layout.sidebar,
+            normal_tab_view: layout.normal_tab_view,
+            private_tab_view: layout.private_tab_view,
+            content_overlay: layout.content_overlay,
             is_private_mode: Cell::new(false),
             session_guard: Rc::clone(&session_guard),
-            tab_bar: tab_bar.clone(),
-            toolbar_view,
-            overview: OverviewState {
-                overview: RefCell::new(tab_overview),
-                overlay: overview_overlay,
-                dock: overview_dock,
-            },
-            split_view,
-            toast_overlay,
-            status_label,
-            find_bar,
-            permission_bar,
-            banners: WindowBanners {
-                crash: crash_banner,
-                restore: restore_banner,
-                fb_compat: fb_compat_banner,
-                fb_compat_dismissed: Cell::new(fb_compat_dismissed),
-            },
+            tab_bar: layout.tab_bar,
+            toolbar_view: layout.toolbar_view,
+            overview: layout.overview,
+            split_view: layout.split_view,
+            toast_overlay: layout.toast_overlay,
+            status_label: layout.status_label,
+            find_bar: layout.find_bar,
+            permission_bar: layout.permission_bar,
+            banners: layout.banners,
             session: SessionPersistence {
                 path: session_path,
                 pending_save: RefCell::new(None),
                 save_inflight: Cell::new(false),
                 last_crashed: RefCell::new(last_crashed_session),
             },
-            download_manager,
-            downloads_popover,
-            shield_popover: Rc::clone(&shield_popover),
-            search_engine_popover: Rc::clone(&search_engine_popover),
+            download_manager: layout.download_manager,
+            downloads_popover: layout.downloads_popover,
+            shield_popover: Rc::clone(&layout.shield_popover),
+            search_engine_popover: Rc::clone(&layout.search_engine_popover),
             one_off_search_engine: RefCell::new(None),
             translator: TranslatorState {
-                popover: Rc::clone(&translate_popover),
+                popover: Rc::clone(&layout.translate_popover),
                 download_cancellable: RefCell::new(None),
                 view: RefCell::new(None),
                 idle_source: RefCell::new(None),
@@ -722,7 +375,7 @@ impl BrowserWindow {
             },
             history_popover: RefCell::new(None),
             app_menu: RefCell::new(None),
-            omnibox_popup,
+            omnibox_popup: layout.omnibox_popup,
             prefs: WindowPrefs {
                 omnibox_suggestions: Cell::new(true),
                 open_tabs_related: Cell::new(true),
@@ -765,7 +418,7 @@ impl BrowserWindow {
             split: SplitPaneState {
                 active: Cell::new(false),
                 focused: Cell::new(false),
-                paned: view_paned,
+                paned: layout.view_paned,
                 container: RefCell::new(None),
                 web_view: RefCell::new(None),
                 requested_url: RefCell::new(String::new()),
@@ -775,257 +428,16 @@ impl BrowserWindow {
             latest_update: RefCell::new(None),
         });
 
-        // Connect dynamic memory pressure tuning to the engine
-        {
-            let weak_engine = Rc::downgrade(&inner);
-            inner
-                .memory_manager
-                .set_on_low_memory_mode_changed(move |low| {
-                    if let Some(this) = weak_engine.upgrade() {
-                        this.engine.borrow().update_memory_pressure_mode(low);
-                    }
-                });
-        }
-
-        // Connect tab discarding callback to truly drop WebView and destroy child WebKitWebProcess
-        {
-            let weak_inner = Rc::downgrade(&inner);
-            inner.memory_manager.set_on_discard_tab(move |tab_id| {
-                if let Some(this) = weak_inner.upgrade() {
-                    this.discard_tab(tab_id)
-                } else {
-                    false
-                }
-            });
-        }
-        {
-            let weak_tick = Rc::downgrade(&inner);
-            inner.memory_manager.set_on_tick(move || {
-                if let Some(this) = weak_tick.upgrade() {
-                    this.enforce_max_live_tabs();
-                }
-            });
-        }
-
-        // Track focus when clicking left pane in Split View
-        for tv in [&inner.normal_tab_view, &inner.private_tab_view] {
-            let click_left = gtk4::GestureClick::new();
-            click_left.set_propagation_phase(gtk4::PropagationPhase::Capture);
-            click_left.set_button(0);
-            let weak_left = Rc::downgrade(&inner);
-            click_left.connect_pressed(move |gesture, _, _, _| {
-                gesture.set_state(gtk4::EventSequenceState::Denied);
-                if let Some(this) = weak_left.upgrade() {
-                    if this.split.active.get() && this.split.focused.get() {
-                        this.set_split_pane_focused(false);
-                    }
-                }
-            });
-            tv.add_controller(click_left);
-        }
-
-        // Initialize MPRIS media playback controller
-        let weak_mpris = Rc::downgrade(&inner);
-        MPRIS_ACTIVE_WINDOW.with(|w| {
-            *w.borrow_mut() = Some(weak_mpris);
-        });
-
-        {
-            let weak_focus = Rc::downgrade(&inner);
-            inner.window.connect_is_active_notify(move |win| {
-                if win.is_active() {
-                    let weak = weak_focus.clone();
-                    MPRIS_ACTIVE_WINDOW.with(|w| {
-                        *w.borrow_mut() = Some(weak);
-                    });
-                }
-            });
-        }
-
-        let mpris_controller = Arc::new(crate::browser::mpris::MprisController::new(move |cmd| {
-            glib::idle_add_once(move || {
-                MPRIS_ACTIVE_WINDOW.with(|w| {
-                    if let Some(ref weak) = *w.borrow() {
-                        if let Some(this) = weak.upgrade() {
-                            this.dispatch_media_command(cmd);
-                        }
-                    }
-                });
-            });
-        }));
-        *inner.mpris_controller.borrow_mut() = Some(mpris_controller);
-
-        LIVE_WINDOWS.with(|windows| {
-            windows.borrow_mut().push(Rc::clone(&inner));
-        });
-        {
-            let weak_destroy = Rc::downgrade(&inner);
-            inner.window.connect_destroy(move |_| {
-                let Some(destroyed) = weak_destroy.upgrade() else {
-                    return;
-                };
-                if let Some(id) = destroyed.reorder_refresh_source.borrow_mut().take() {
-                    id.remove();
-                }
-                if let Some(id) = destroyed.reclaim_source.borrow_mut().take() {
-                    id.remove();
-                }
-                if let Some(id) = destroyed.translator.idle_source.borrow_mut().take() {
-                    id.remove();
-                }
-                let next_active = LIVE_WINDOWS.with(|windows| {
-                    let mut list = windows.borrow_mut();
-                    list.retain(|w| !Rc::ptr_eq(w, &destroyed));
-                    list.last().map(Rc::downgrade)
-                });
-                MPRIS_ACTIVE_WINDOW.with(|slot| {
-                    let replace = slot
-                        .borrow()
-                        .as_ref()
-                        .and_then(|w| w.upgrade())
-                        .is_none_or(|cur| Rc::ptr_eq(&cur, &destroyed));
-                    if replace {
-                        *slot.borrow_mut() = next_active;
-                    }
-                });
-            });
-        }
-
-        // Connect Reader Mode header button
-        {
-            let weak_reader = Rc::downgrade(&inner);
-            inner.header.reader_button.connect_clicked(move |_| {
-                if let Some(this) = weak_reader.upgrade() {
-                    this.toggle_reader_mode();
-                }
-            });
-        }
-
-        // Connect Shield Popover actions
-        listeners::setup_window_listeners(&inner, &tab_bar, app);
-        if !is_empty {
-            let test_url = std::env::var("TAKEWEB_TEST_URL").ok();
-            let target = start_urls.first().cloned().or(test_url.clone());
-            let startup_action = inner
-                .db
-                .get_setting("startup_action")
-                .unwrap_or(None)
-                .unwrap_or_else(|| "startpage".to_string());
-
-            if start_private {
-                inner.session_guard.set_has_prompted(true);
-                let private_urls: Vec<String> = if !start_urls.is_empty() {
-                    start_urls
-                        .iter()
-                        .map(|u| inner.engine.borrow().resolve_url_for(u))
-                        .collect()
-                } else if let Some(ref url) = test_url {
-                    vec![inner.engine.borrow().resolve_url_for(url)]
-                } else {
-                    Vec::new()
-                };
-                inner.enter_private_browsing_with_urls(private_urls);
-            } else {
-                let initial_url = match (target.as_deref(), is_test_suite) {
-                    (Some(url), _) => inner.engine.borrow().resolve_url_for(url),
-                    (None, true) => "take://test-suite".to_string(),
-                    (None, false) => match startup_action.as_str() {
-                        "blank" => "about:blank".to_string(),
-                        _ => inner.effective_start_url(),
-                    },
-                };
-                inner.open_tab(&initial_url, None, true);
-
-                if start_urls.len() > 1 {
-                    for extra_url in &start_urls[1..] {
-                        let resolved = inner.engine.borrow().resolve_url_for(extra_url);
-                        inner.open_tab(&resolved, None, false);
-                    }
-                }
-            }
-
-            inner.refresh_library();
-            inner.refresh_tabs_and_groups();
-
-            if std::env::var("TAKEWEB_TEST_CYCLE_TABS").is_ok() {
-                let cycle_ms: u64 = std::env::var("TAKEWEB_TEST_CYCLE_MS")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .filter(|&ms| ms >= 100)
-                    .unwrap_or(1200);
-                let inner_cycle = Rc::clone(&inner);
-                glib::timeout_add_seconds_local(2, move || {
-                    let idx = Rc::new(std::cell::Cell::new(0u32));
-                    let inner_step = Rc::clone(&inner_cycle);
-                    glib::timeout_add_local(
-                        std::time::Duration::from_millis(cycle_ms),
-                        move || {
-                            let view = inner_step.tab_view();
-                            let n = view.n_pages() as u32;
-                            let current = idx.get();
-                            if current >= n {
-                                return glib::ControlFlow::Break;
-                            }
-                            let page = view.nth_page(current as i32);
-                            view.set_selected_page(&page);
-                            idx.set(current + 1);
-                            if current + 1 >= n {
-                                glib::ControlFlow::Break
-                            } else {
-                                glib::ControlFlow::Continue
-                            }
-                        },
-                    );
-                    glib::ControlFlow::Break
-                });
-            }
-
-            if !start_private && target.is_none() && !is_test_suite && startup_action == "restore" {
-                let session_path = SessionManager::default_session_path();
-                if let Ok(Some(session)) = SessionManager::load_session(&session_path) {
-                    inner.restore_session(&session);
-                }
-            } else if !start_private && had_crash && target.is_none() && !is_test_suite {
-                inner.banners.restore.set_visible_revealed(true);
-            }
-
-            if !start_private {
-                inner.save_current_session(false);
-            }
-        } else {
-            if start_private {
-                inner.session_guard.set_has_prompted(true);
-                inner.enter_private_browsing();
-            }
-            inner.refresh_library();
-            inner.refresh_tabs_and_groups();
-        }
-
-        // Pre-warm thumbnail rendering on first launch so the very first
-        // transition to Tab Overview doesn't freeze the compositor.
-        {
-            let weak_warm = Rc::downgrade(&inner);
-            glib::timeout_add_local_once(std::time::Duration::from_millis(600), move || {
-                if let Some(this) = weak_warm.upgrade() {
-                    if let Some(page) = this.tab_view().selected_page() {
-                        page.invalidate_thumbnail();
-                    }
-                }
-            });
-        }
-
-        // Background AdBlock filter list auto-update (non-blocking, 20s after startup, max once per 48h).
-        if !is_test_suite && adblock_auto_update {
-            let weak_adblock = Rc::downgrade(&inner);
-            glib::timeout_add_seconds_local_once(20, move || {
-                if let Some(this) = weak_adblock.upgrade() {
-                    let cache_root = crate::browser::adblock_updater::adblock_cache_root();
-                    if crate::browser::adblock_updater::should_auto_update(&cache_root, true) {
-                        this.trigger_adblock_list_update(false);
-                    }
-                }
-            });
-        }
+        bootstrap::wire_runtime_hooks(&inner, &tab_bar_for_listeners, app);
+        bootstrap::open_initial_tabs_and_timers(
+            &inner,
+            start_urls,
+            start_private,
+            is_empty,
+            is_test_suite,
+            had_crash,
+            adblock_auto_update,
+        );
 
         Self { inner }
     }
