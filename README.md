@@ -140,20 +140,7 @@ Verification runs across three layers:
 2. **Engine integration checks:** `takeweb --test-suite` verifies `backdrop-filter`, custom fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`; `benchmarks/privacy_stress_audit.py` audits live anti-fingerprinting resistance in `Balanced`, `Strict`, and HTTP Worker/CSP modes.
 3. **Process-tree memory and speed benchmarks:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) spawns TakeWeb, Google Chrome, and LibreWolf in isolated temporary profiles and sums `PSS` and `RSS` from `/proc/<pid>/smaps_rollup` across all child processes.
 
-Measured on December 8, 2026 on an **RTX 4060, Ryzen 5 5600, 32 GiB RAM, PikaOS 4 / GNOME Wayland**. Memory figures are PSS for the whole browser process tree. [Full results and methodology](BENCHMARKS.md)
-
-| Scenario | TakeWeb | Google Chrome |
-| :--- | ---: | ---: |
-| Cold start (about:blank, 5 s) | 595.4 MiB | 573.6 MiB |
-| 1 local page (8 s) | 566.4 MiB | 595.8 MiB |
-| 10 tabs, 1 loaded in TakeWeb and all 10 in Chrome | 565.4 MiB | 686.0 MiB |
-| After cycling 10 tabs in TakeWeb (26 s), Chrome loads all 10 at launch (14 s) | 886.0 MiB | 686.0 MiB |
-| 10 tabs with accelerated hibernation timers | 1924.6 → 566.6 MiB | — |
-| Warm startup (local /ping) | 540.5 ms | 288.7 ms |
-
-TakeWeb defaults to four live tabs on proprietary NVIDIA drivers (where WebKitGTK + DMA-BUF carries a higher per-process baseline than Chrome). The hibernation test temporarily raises the cap to ten.
-
-Measured on December 8, 2026 on an **Intel Core i5-5300U, Intel HD Graphics 5500 (Wayland, discrete GeForce 830M unused), 16 GiB RAM, Arch Linux / GNOME 51.1, WebKitGTK 2.54.4** against **LibreWolf 161.0.1-1** (`--offline` local fixtures, Chrome not installed). Memory figures are PSS for the whole process tree. [Laptop details](BENCHMARKS.md#5-intel-core-i5-5300u--hd-graphics-5500-laptop-benchmarks-arch-linux-gnome-511-wayland-webkitgtk-2544)
+Measured on December 8, 2026 on an **Intel Core i5-5300U, Intel HD Graphics 5500 (Wayland, discrete GeForce 830M unused), 16 GiB RAM, Arch Linux / GNOME 51.1, WebKitGTK 2.54.4** against **LibreWolf 161.0.1-1** (`--offline` local fixtures, Chrome not installed). Memory figures are PSS for the whole process tree. [Laptop details](BENCHMARKS.md#2-intel-core-i5-5300u--hd-graphics-5500-laptop-benchmarks-arch-linux-gnome-511-wayland-webkitgtk-2544)
 
 | Scenario | TakeWeb | LibreWolf |
 | :--- | ---: | ---: |
@@ -167,6 +154,19 @@ Measured on December 8, 2026 on an **Intel Core i5-5300U, Intel HD Graphics 5500
 | Warm startup (local /ping) | 1217.1 ms | 3031.7 ms |
 
 TakeWeb defaults to eight live tabs on 16 GiB Intel hardware and loads inactive tabs lazily; LibreWolf loads all tabs at launch.
+
+**Experimental NVIDIA WebKitGTK (proprietary driver):** Measured on December 8, 2026 on an **RTX 4060, Ryzen 5 5600, 32 GiB RAM, PikaOS 4 / GNOME Wayland**. Memory figures are PSS for the whole browser process tree. [NVIDIA desktop details](BENCHMARKS.md#3-memory-on-the-rtx-4060-experimental-nvidia-wayland)
+
+| Scenario | TakeWeb | Google Chrome |
+| :--- | ---: | ---: |
+| Cold start (about:blank, 5 s) | 595.4 MiB | 573.6 MiB |
+| 1 local page (8 s) | 566.4 MiB | 595.8 MiB |
+| 10 tabs, 1 loaded in TakeWeb and all 10 in Chrome | 565.4 MiB | 686.0 MiB |
+| After cycling 10 tabs in TakeWeb (26 s), Chrome loads all 10 at launch (14 s) | 886.0 MiB | 686.0 MiB |
+| 10 tabs with accelerated hibernation timers | 1924.6 → 566.6 MiB | — |
+| Warm startup (local /ping) | 540.5 ms | 288.7 ms |
+
+TakeWeb defaults to four live tabs on proprietary NVIDIA drivers (where WebKitGTK + DMA-BUF carries a higher per-process baseline than Chrome). The hibernation test temporarily raises the cap to ten.
 
 ## Environment Variables
 
