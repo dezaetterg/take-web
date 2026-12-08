@@ -168,6 +168,7 @@ impl BrowserEngine {
             return;
         }
         self.strict_fp_enabled.set(enabled);
+        Self::configure_strict_privacy_features(&self.web_settings, enabled);
         self.web_settings
             .set_user_agent(Some(self.active_hardened_user_agent()));
         self.compat_settings.set_user_agent(None);

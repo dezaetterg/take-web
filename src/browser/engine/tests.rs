@@ -1,5 +1,57 @@
 use super::*;
 
+fn webkit_feature_state(settings: &Settings, target_id: &str) -> Option<bool> {
+    let features = Settings::all_features()?;
+    for i in 0..features.length() {
+        let Some(feat) = features.get(i) else {
+            continue;
+        };
+        if feat.identifier().as_deref() == Some(target_id) {
+            return Some(settings.is_feature_enabled(&feat));
+        }
+    }
+    None
+}
+
+fn assert_feature_if_present(settings: &Settings, target_id: &str, expected: bool) {
+    if let Some(actual) = webkit_feature_state(settings, target_id) {
+        assert_eq!(
+            actual, expected,
+            "unexpected WebKitFeature {target_id} state: expected {expected}, got {actual}"
+        );
+    }
+}
+
+fn assert_common_hardened_and_compat_features(engine: &BrowserEngine) {
+    for (id, expected) in [
+        ("BlobFileAccessEnforcement", true),
+        ("ContentDispositionAttachmentSandbox", true),
+        ("HiddenPageDOMTimerThrottlingAutoIncreases", true),
+        ("ShouldDropNearSuspendedAssertionAfterDelay", true),
+        ("VerifyWindowOpenUserGestureFromUIProcess", true),
+        ("GlobalPrivacyControl", true),
+        ("ShouldAllowUserInstalledFonts", false),
+        ("EnumeratingVisibleNetworkInterfaces", false),
+        ("ExposeCaptureDevicesAfterCapture", false),
+        ("ExposeDefaultSpeakerAsSpecificDevice", false),
+    ] {
+        assert_feature_if_present(&engine.web_settings, id, expected);
+    }
+
+    for (id, expected) in [
+        ("BlobFileAccessEnforcement", true),
+        ("ContentDispositionAttachmentSandbox", true),
+        ("HiddenPageDOMTimerThrottlingAutoIncreases", true),
+        ("ShouldDropNearSuspendedAssertionAfterDelay", true),
+        ("ShouldAllowUserInstalledFonts", true),
+        ("Gamepads", true),
+        ("SpeechSynthesisAPI", true),
+        ("BeaconAPI", true),
+    ] {
+        assert_feature_if_present(&engine.compat_settings, id, expected);
+    }
+}
+
 #[test]
 fn test_url_resolution() {
     assert_eq!(BrowserEngine::resolve_url(""), "take://start");
@@ -307,6 +359,15 @@ fn test_engine_webkit_profiles_and_sessions() {
         // Verify runtime privacy setting propagation to lazy and active ephemeral sessions,
         // plus private-mode-only fingerprint exceptions (keeps WebKit NetworkSession allocations on one thread).
         let engine = BrowserEngine::new(BrowserProfile::Hardened, true);
+        assert_common_hardened_and_compat_features(&engine);
+        for id in [
+            "Gamepads",
+            "GamepadVibrationActuator",
+            "SpeechSynthesisAPI",
+            "BeaconAPI",
+        ] {
+            assert_feature_if_present(&engine.web_settings, id, true);
+        }
         assert!(!engine.is_standardize_language_enabled());
         engine.set_standardize_language(true);
         assert!(engine.is_standardize_language_enabled());
@@ -316,6 +377,15 @@ fn test_engine_webkit_profiles_and_sessions() {
         engine.set_anti_fingerprint(true);
         engine.set_strict_fingerprint(true);
         assert!(engine.is_strict_fingerprint_enabled());
+        for id in [
+            "Gamepads",
+            "GamepadVibrationActuator",
+            "SpeechSynthesisAPI",
+            "BeaconAPI",
+        ] {
+            assert_feature_if_present(&engine.web_settings, id, false);
+            assert_feature_if_present(&engine.compat_settings, id, true);
+        }
         assert_eq!(
             engine.web_settings.user_agent().as_deref(),
             Some(crate::browser::network::HARDENED_USER_AGENT)
@@ -326,6 +396,14 @@ fn test_engine_webkit_profiles_and_sessions() {
         );
         engine.set_strict_fingerprint(false);
         assert!(!engine.is_strict_fingerprint_enabled());
+        for id in [
+            "Gamepads",
+            "GamepadVibrationActuator",
+            "SpeechSynthesisAPI",
+            "BeaconAPI",
+        ] {
+            assert_feature_if_present(&engine.web_settings, id, true);
+        }
         assert_eq!(
             engine.web_settings.user_agent().as_deref(),
             Some(crate::browser::network::HARDENED_USER_AGENT)
@@ -397,6 +475,15 @@ fn test_engine_webkit_profiles_and_sessions() {
         let batched =
             BrowserEngine::with_startup_privacy(BrowserProfile::Hardened, true, startup_cfg);
         assert!(batched.is_strict_fingerprint_enabled());
+        assert_common_hardened_and_compat_features(&batched);
+        for id in [
+            "Gamepads",
+            "GamepadVibrationActuator",
+            "SpeechSynthesisAPI",
+            "BeaconAPI",
+        ] {
+            assert_feature_if_present(&batched.web_settings, id, false);
+        }
         assert!(batched.is_standardize_language_enabled());
         assert!(!batched.is_https_only());
         assert!(batched.is_adblock_disabled_for_url("https://sub.example.com/"));

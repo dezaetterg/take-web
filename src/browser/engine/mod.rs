@@ -85,6 +85,12 @@ impl StartupPrivacyConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EngineFeatureProfile {
+    Hardened { strict_fp: bool },
+    Compat,
+}
+
 pub struct BrowserEngine {
     pub(super) web_context: WebContext,
     pub(super) network_manager: NetworkManager,
@@ -311,13 +317,17 @@ impl BrowserEngine {
 
         let force_compositing = super::performance::gpu::should_force_compositing_mode();
         let giant_tiles = super::performance::gpu::is_hardware_compositing_active();
-        Self::configure_scroll_and_compositing_features(
+        Self::configure_engine_features(
             &web_settings,
+            EngineFeatureProfile::Hardened {
+                strict_fp: config.strict_fp_enabled,
+            },
             force_compositing,
             giant_tiles,
         );
-        Self::configure_scroll_and_compositing_features(
+        Self::configure_engine_features(
             &compat_settings,
+            EngineFeatureProfile::Compat,
             force_compositing,
             giant_tiles,
         );
@@ -473,10 +483,9 @@ impl BrowserEngine {
             .unwrap_or(false)
     }
 
-    fn configure_scroll_and_compositing_features(
+    fn apply_features_if_present(
         settings: &Settings,
-        force_compositing: bool,
-        giant_tiles: bool,
+        mut resolve: impl FnMut(&str) -> Option<bool>,
     ) {
         let Some(features) = Settings::all_features() else {
             return;
@@ -488,21 +497,59 @@ impl BrowserEngine {
             let Some(id) = feat.identifier() else {
                 continue;
             };
-            match id.as_str() {
-                "AcceleratedCompositingForFixedPosition"
-                | "EventHandlerDrivenSmoothKeyboardScrolling"
-                | "UseDamagingInformationForCompositing" => {
-                    settings.set_feature_enabled(&feat, true);
-                }
-                "UseGiantTiles" if giant_tiles => {
-                    settings.set_feature_enabled(&feat, true);
-                }
-                "ForceCompositingMode" if force_compositing => {
-                    settings.set_feature_enabled(&feat, true);
-                }
-                _ => {}
+            if let Some(enabled) = resolve(id.as_str()) {
+                settings.set_feature_enabled(&feat, enabled);
             }
         }
+    }
+
+    pub(super) fn configure_engine_features(
+        settings: &Settings,
+        profile: EngineFeatureProfile,
+        force_compositing: bool,
+        giant_tiles: bool,
+    ) {
+        Self::apply_features_if_present(settings, |id| match id {
+            // Compositing & smooth scroll
+            "AcceleratedCompositingForFixedPosition"
+            | "EventHandlerDrivenSmoothKeyboardScrolling"
+            | "UseDamagingInformationForCompositing" => Some(true),
+            "UseGiantTiles" if giant_tiles => Some(true),
+            "ForceCompositingMode" if force_compositing => Some(true),
+            // Security & background power/CPU throttling (shared across profiles)
+            "BlobFileAccessEnforcement"
+            | "ContentDispositionAttachmentSandbox"
+            | "HiddenPageDOMTimerThrottlingAutoIncreases"
+            | "ShouldDropNearSuspendedAssertionAfterDelay" => Some(true),
+            // Hardened-only privacy & anti-popunder enforcement
+            "VerifyWindowOpenUserGestureFromUIProcess" | "GlobalPrivacyControl" => {
+                matches!(profile, EngineFeatureProfile::Hardened { .. }).then_some(true)
+            }
+            "ShouldAllowUserInstalledFonts"
+            | "EnumeratingVisibleNetworkInterfaces"
+            | "ExposeCaptureDevicesAfterCapture"
+            | "ExposeDefaultSpeakerAsSpecificDevice" => {
+                matches!(profile, EngineFeatureProfile::Hardened { .. }).then_some(false)
+            }
+            // Extra fingerprinting / tracking surfaces stripped in Strict mode
+            "Gamepads" | "GamepadVibrationActuator" | "SpeechSynthesisAPI" | "BeaconAPI" => {
+                match profile {
+                    EngineFeatureProfile::Hardened { strict_fp } => Some(!strict_fp),
+                    EngineFeatureProfile::Compat => None,
+                }
+            }
+            _ => None,
+        });
+    }
+
+    pub(super) fn configure_strict_privacy_features(settings: &Settings, strict_fp: bool) {
+        Self::apply_features_if_present(settings, |id| {
+            matches!(
+                id,
+                "Gamepads" | "GamepadVibrationActuator" | "SpeechSynthesisAPI" | "BeaconAPI"
+            )
+            .then_some(!strict_fp)
+        });
     }
 
     /// Safely triggers memory pressure relief and evicts idle `WebProcessCache` children via
