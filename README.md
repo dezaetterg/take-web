@@ -136,7 +136,7 @@ TakeWeb separates work across three OS process tiers: the GTK4 UI process, the W
 ## Testing and Benchmarks
 
 Verification runs across three layers:
-1. **CI and unit tests (`cargo test --workspace`):** 235 unit tests (`204` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
+1. **CI and unit tests (`cargo test --workspace`):** 236 unit tests (`205` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
 2. **Engine integration checks:** `takeweb --test-suite` verifies `backdrop-filter`, custom fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`; `benchmarks/privacy_stress_audit.py` audits live anti-fingerprinting resistance in `Balanced`, `Strict`, and HTTP Worker/CSP modes.
 3. **Process-tree memory and speed benchmarks:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) spawns TakeWeb, Google Chrome, and LibreWolf in isolated temporary profiles and sums `PSS` and `RSS` from `/proc/<pid>/smaps_rollup` across all child processes.
 

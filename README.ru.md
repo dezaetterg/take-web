@@ -136,7 +136,7 @@ TakeWeb разделён на три уровня процессов: UI-про�
 ## Тесты и бенчмарки
 
 Проверка сборки состоит из трёх уровней:
-1. **CI и юнит-тесты (`cargo test --workspace`):** 235 модульных тестов (`204` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
+1. **CI и юнит-тесты (`cargo test --workspace`):** 236 модульных тестов (`205` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
 2. **Интеграционные проверки движка:** `takeweb --test-suite` проверяет `backdrop-filter`, веб-шрифты, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`; `benchmarks/privacy_stress_audit.py` проверяет защиту от фингерпринтинга в режимах `Balanced`, `Strict` и HTTP Worker / Strict CSP.
 3. **Замеры памяти и скорости дерева процессов:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) запускает TakeWeb, Google Chrome и LibreWolf в изолированных временных профилях и суммирует `PSS` и `RSS` по `/proc/<pid>/smaps_rollup` для всех дочерних процессов.
 

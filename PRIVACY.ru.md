@@ -77,12 +77,18 @@
   - Защищает Canvas (`toDataURL`, `toBlob`, `getImageData`, `isPointInPath`, `<= 2x2` WebP и серии `1x1`/`4x4`, плюс `OffscreenCanvas.convertToBlob` в воркерах).
   - Защищает WebGL (`readPixels` через кросс-контекстные буферы `ArrayBuffer.isView` и WebGL2 `PIXEL_PACK_BUFFER` `getBufferSubData`).
   - Защищает AudioContext (`getChannelData`, `copyFromChannel` с защитой от повторных вызовов и нулевых буферов, `AnalyserNode` включая `getByteTimeDomainData`, `OfflineAudioContext`, `ScriptProcessorNode`).
-  - Маскирует WebRTC (`getStats()` с сохранением прототипа `RTCStatsReport`), `navigator.hardwareConcurrency`, согласованные `plugins`/`mimeTypes`/`pdfViewerEnabled`, WebIDL `MediaDeviceInfo.toJSON`, User-Agent / `platform`, форматирование `en-US` в `.toLocaleString()`, `Screen` + MQ4 `matchMedia`, touch-API, прототипную изоляцию `Worker`/`SharedWorker`/вложенных воркеров (`srcdoc`/`about:blank` + навигации в iframe) и `FontFaceSet.prototype.check` / `queryLocalFonts`.
-  - Сохраняет системный часовой пояс и быстрый синхронный доступ к геометрии DOM (`offsetWidth`, `getBoundingClientRect`).
+  - Маскирует WebRTC (`getStats()` с сохранением прототипа `RTCStatsReport`), `navigator.hardwareConcurrency`, согласованные `plugins`/`mimeTypes`/`pdfViewerEnabled`, WebIDL `MediaDeviceInfo.toJSON`, User-Agent / `platform`, форматирование `en-US` в `.toLocaleString()`, touch-API, прототипную изоляцию `Worker`/`SharedWorker`/вложенных воркеров (`srcdoc`/`about:blank` + навигации в iframe) и `FontFaceSet.prototype.check` / `queryLocalFonts`.
+  - Сохраняет системный часовой пояс, нативные `screen` / `devicePixelRatio` / `matchMedia` и быстрый синхронный доступ к геометрии DOM (`offsetWidth`, `getBoundingClientRect`).
 - **Strict (`STRICT_FP_MODE = true`):**
-  - Переключает часовой пояс в `UTC` для `Date`, не-ISO строк в `Date.parse`, `Intl` и воркеров.
+  - Переключает часовой пояс в `UTC` для `Date`, не-ISO строк в `Date.parse`, `Intl` и воркеров, а также нормализует `Screen` / `devicePixelRatio = 1` / `ScreenOrientation` / JS `window.matchMedia` (с ограничением снизу по размеру viewport).
   - Расширяет `HW_CORE_POOL` до `[2, 4, 6, 8, 10, 12, 16, 24]` и включает доменную фильтрацию подмножества плагинов.
   - Включает многописьменные и вертикальные пробы Font Shield (латиница, кириллица, CJK, арабский, математические символы, эмодзи) с событийной/DOM инвалидацией кэша (`DOMTokenList`, `dataset`, `className`/`id`, атрибуты, `<style>`, `CSSStyleSheet`, `document.fonts`) и `MutationObserver`-невидимой санитизацией `<style>` и inline-шрифтов для `offsetWidth`, `offsetHeight`, `clientWidth`, `clientHeight`, `getBoundingClientRect`, `getClientRects`, `Range.prototype` и `measureText`.
+
+### Нативные флаги движка WebKitGTK (`WebKitFeature`)
+Там, где в апстриме WebKitGTK есть готовые C++ переключатели ([`configure_engine_features`](src/browser/engine/mod.rs)), TakeWeb выставляет их напрямую в движке вместо одних JS-обёрток:
+- **Защищённые вкладки (`Balanced` и `Strict`):** отключает `ShouldAllowUserInstalledFonts`, `EnumeratingVisibleNetworkInterfaces`, `ExposeCaptureDevicesAfterCapture` и `ExposeDefaultSpeakerAsSpecificDevice`; включает `GlobalPrivacyControl` и `VerifyWindowOpenUserGestureFromUIProcess`.
+- **Общие меры безопасности и экономии фона (`Hardened` и `Compat`):** включает `BlobFileAccessEnforcement`, `ContentDispositionAttachmentSandbox`, `HiddenPageDOMTimerThrottlingAutoIncreases` и `ShouldDropNearSuspendedAssertionAfterDelay`.
+- **Только режим `Strict`:** отключает `Gamepads`, `GamepadVibrationActuator`, `SpeechSynthesisAPI` и `BeaconAPI` на уровне движка (при исключении совместимости для домена они остаются включёнными).
 
 ### Конкретные подставляемые значения
 - **User-Agent и платформа:** согласованы с Linux WebKitGTK (`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15` и `Linux x86_64`) без расхождения с `MacIntel`.
@@ -117,13 +123,13 @@ NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2
 
 ## 4. Проверка и ограничения
 
-1. **Автоматические тесты (`cargo test --workspace` - 221 тест: `190` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`):**
+1. **Автоматические тесты (`cargo test --workspace` - 236 тестов: `205` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`):**
    - Очистка URL, O(1)-поиск, лимит 16 КБ от DoS и сохранение OAuth/фрагментов (`takeweb_privacy::url_cleaner::tests`, `tracker_classify::tests`, `adblock_engine::tests`).
-   - Scoping заголовков plain `http://` vs subresources (`takeweb-web-extension`), TLS-приоритеты, HTTPS-Only, CSP на странице ошибки, изоляция `take://` + проверка хоста `take://translator` для Bergamot, безопасность имён загрузок, диалога выбора файлов и PWA `.desktop`.
-   - Кэширование примордиалов, арность и формат обёрток JSC, изоляция воркеров (`DOMAIN_SEED`), WebIDL-геттеры `plugins`/`mimeTypes`/`pdfViewerEnabled`, `ClientRects`, Audio/Canvas/WebGL/WebRTC, приватные исключения и `PrivateSessionGuard` (lockout/zeroize).
+   - Scoping заголовков plain `http://` vs subresources (`takeweb-web-extension`), TLS-приоритеты, HTTPS-Only + сессионные исключения TLS, CSP на странице ошибки, изоляция `take://` + проверка хоста `take://translator` для Bergamot, безопасность имён загрузок, диалога выбора файлов, PWA `.desktop` и состояние нативных `WebKitFeature` в профилях Balanced, Compat и Strict.
+   - Кэширование примордиалов, арность и формат обёрток JSC, изоляция воркеров (`DOMAIN_SEED`), детект iframe через `CustomEvent` независимо от нативного GPC, WebIDL-геттеры `plugins`/`mimeTypes`/`pdfViewerEnabled`, `ClientRects`, Audio/Canvas/WebGL/WebRTC, приватные исключения и `PrivateSessionGuard` (lockout/zeroize).
    - Неголодающая очередь `AsyncDb` и изоляция таблиц SQLite.
 2. **Живой аудит движка WebKitGTK (`benchmarks/privacy_stress_audit.py`):**
-   - Проверяет в реальном WebKitGTK 6 (`Balanced`, `Strict` и HTTP Worker/CSP) пробы Canvas `1x1`/`4x4`/`2x2` WebP, кросс-контекстный `readPixels`, `copyFromChannel` / `getByteTimeDomainData`, `MediaDeviceInfo.toJSON`, согласованность `plugins`/`mimeTypes`/`pdfViewerEnabled`, same-tick DOM-инвалидацию Font Shield, изоляцию `Worker`/`SharedWorker` под строгим CSP и kill-switch, cross-frame `Function.prototype.toString` через навигации, `Date.parse` и пропускную способность DOM/Rect.
+   - Проверяет в реальном WebKitGTK 6 (`Balanced`, `Strict` и HTTP Worker/CSP) нативные флаги `WebKitFeature`, пробы Canvas `1x1`/`4x4`/`2x2` WebP, кросс-контекстный `readPixels`, `copyFromChannel` / `getByteTimeDomainData`, `MediaDeviceInfo.toJSON`, согласованность `plugins`/`mimeTypes`/`pdfViewerEnabled`, same-tick DOM-инвалидацию Font Shield, изоляцию `Worker`/`SharedWorker` под строгим CSP и kill-switch, cross-frame `Function.prototype.toString` через навигации, `Date.parse` и пропускную способность DOM/Rect.
 3. **Публичные чекеры и ограничения:**
-   - На ранних сборках браузер прогонялся на EFF [Cover Your Tracks](https://coveryourtracks.eff.org) (`assets/screenshots/privacy_test.png`) и [BrowserLeaks](https://browserleaks.com).
-   - **Ограничение:** веб-чекеры и внутренние авто-аудиты не являются формальной криптографической сертификацией; сайты со специфичными поведенческими пробами WebKit, детектом CSS-фич или корреляцией по реальному IP-адресу всё ещё могут различать сессии.
+   - Проверен на EFF [Cover Your Tracks](https://coveryourtracks.eff.org) (`assets/screenshots/privacy_test.png`), [BrowserLeaks](https://browserleaks.com) (сессионная ротация хэшей Canvas/WebGL, `No Leak` WebRTC, GPC `true`) и [CreepJS](https://abrahamjuliot.github.io/creepjs/) (`0% stealth`, `0% headless`, новый FP ID на каждую сессию).
+   - **Ограничение:** веб-чекеры и внутренние авто-аудиты не являются формальной криптографической сертификацией; в режиме Strict CSS-медиазапросы `<style> @media` отражают реальный viewport движка независимо от `window.matchMedia`, а сайты со специфичными поведенческими пробами WebKit или корреляцией по реальному IP всё ещё могут различать сессии.

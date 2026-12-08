@@ -77,12 +77,18 @@ TakeWeb generates a 256-bit CSPRNG session secret from `/dev/urandom` at startup
   - Protects Canvas (`toDataURL`, `toBlob`, `getImageData`, `isPointInPath`, `<= 2x2` WebP and `1x1`/`4x4` probes, plus Worker `OffscreenCanvas.convertToBlob`).
   - Protects WebGL (`readPixels` across cross-realm `ArrayBuffer.isView` buffers and WebGL2 `PIXEL_PACK_BUFFER` `getBufferSubData`).
   - Protects AudioContext (`getChannelData`, `copyFromChannel` immune to repeat-call/zero-buffer bypasses, `AnalyserNode` float and `getByteTimeDomainData`, `OfflineAudioContext`, `ScriptProcessorNode`).
-  - Masks WebRTC (`RTCStatsReport.prototype`-preserving `getStats()` redaction), `navigator.hardwareConcurrency`, coherent `plugins`/`mimeTypes`/`pdfViewerEnabled`, WebIDL `MediaDeviceInfo.toJSON`, `navigator.platform` / User-Agent, `en-US` `.toLocaleString()` formatting, `Screen` + MQ4 `matchMedia`, touch APIs, prototype-isolated `Worker`/`SharedWorker`/nested-Worker realms (`srcdoc`/`about:blank` + navigated iframes), and `FontFaceSet.prototype.check` / `queryLocalFonts`.
-  - Preserves host timezone and fast synchronous DOM geometry (`offsetWidth`, `getBoundingClientRect`).
+  - Masks WebRTC (`RTCStatsReport.prototype`-preserving `getStats()` redaction), `navigator.hardwareConcurrency`, coherent `plugins`/`mimeTypes`/`pdfViewerEnabled`, WebIDL `MediaDeviceInfo.toJSON`, `navigator.platform` / User-Agent, `en-US` `.toLocaleString()` formatting, touch APIs, prototype-isolated `Worker`/`SharedWorker`/nested-Worker realms (`srcdoc`/`about:blank` + navigated iframes), and `FontFaceSet.prototype.check` / `queryLocalFonts`.
+  - Preserves host timezone, native `screen` / `devicePixelRatio` / `matchMedia`, and fast synchronous DOM geometry (`offsetWidth`, `getBoundingClientRect`).
 - **Strict (`STRICT_FP_MODE = true`):**
-  - Aligns timezone to `UTC` across `Date`, non-ISO `Date.parse`, `Intl`, and Workers.
+  - Aligns timezone to `UTC` across `Date`, non-ISO `Date.parse`, `Intl`, and Workers, and normalizes `Screen` / `devicePixelRatio = 1` / `ScreenOrientation` / JS `window.matchMedia` (clamped `>=` viewport).
   - Expands `HW_CORE_POOL` to `[2, 4, 6, 8, 10, 12, 16, 24]` and applies per-domain plugin subset farbling.
   - Enables multi-script/vertical-metric Font Shield probes (Latin, Cyrillic, CJK, Arabic, Math, Emoji) with event/DOM-driven cache invalidation (`DOMTokenList`, `dataset`, `className`/`id`, attributes, `<style>`, `CSSStyleSheet`, `document.fonts`) and `MutationObserver`-silent `<style>` + inline font sanitization across `offsetWidth`, `offsetHeight`, `clientWidth`, `clientHeight`, `getBoundingClientRect`, `getClientRects`, `Range.prototype`, and `measureText`.
+
+### Native WebKitGTK Engine Features (`WebKitFeature`)
+Where upstream WebKitGTK provides native C++ toggles in [`configure_engine_features`](src/browser/engine/mod.rs), TakeWeb enforces them directly at the engine layer rather than relying solely on JS wrappers:
+- **Hardened tabs (`Balanced` and `Strict`):** disables `ShouldAllowUserInstalledFonts`, `EnumeratingVisibleNetworkInterfaces`, `ExposeCaptureDevicesAfterCapture`, and `ExposeDefaultSpeakerAsSpecificDevice`; enables `GlobalPrivacyControl` and `VerifyWindowOpenUserGestureFromUIProcess`.
+- **Shared security & background throttling (`Hardened` and `Compat`):** enables `BlobFileAccessEnforcement`, `ContentDispositionAttachmentSandbox`, `HiddenPageDOMTimerThrottlingAutoIncreases`, and `ShouldDropNearSuspendedAssertionAfterDelay`.
+- **`Strict` mode only:** disables `Gamepads`, `GamepadVibrationActuator`, `SpeechSynthesisAPI`, and `BeaconAPI` in the engine (sites with an anti-FP compatibility exemption keep them enabled).
 
 ### Concrete Values Exposed to Web Content
 - **User-Agent & Platform:** Aligned to Linux WebKitGTK (`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15` and `Linux x86_64`), matching WebKitGTK without `MacIntel` mismatches.
@@ -117,13 +123,13 @@ NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2
 
 ## 4. Verification and Caveats
 
-1. **Automated Unit Tests (`cargo test --workspace` - 221 tests: `190` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`):**
+1. **Automated Unit Tests (`cargo test --workspace` - 236 tests: `205` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`):**
    - Tracking-parameter stripping, `O(1)` lookup, `16 KB` DoS bounds, and OAuth/fragment preservation (`takeweb_privacy::url_cleaner::tests`, `tracker_classify::tests`, `adblock_engine::tests`).
-   - Plain-HTTP top-document vs subresource header scoping (`takeweb-web-extension`), TLS priority enforcement, HTTPS-Only rules, error-page CSP escaping, isolated schemes + `take://translator` Bergamot host checks, download path safety, and file chooser / PWA escaping.
-   - Primordial caching, stealth wrapper arity/format, Worker `DOMAIN_SEED` isolation, WebIDL `plugins`/`mimeTypes`/`pdfViewerEnabled` getters, ClientRects, audio/Canvas/WebGL/WebRTC guards, private exception isolation, and `PrivateSessionGuard` lockout/zeroize.
+   - Plain-HTTP top-document vs subresource header scoping (`takeweb-web-extension`), TLS priority enforcement, HTTPS-Only + session TLS exceptions, error-page CSP escaping, isolated schemes + `take://translator` Bergamot host checks, download path safety, file chooser / PWA escaping, and native `WebKitFeature` toggles across Balanced, Compat, and Strict profiles.
+   - Primordial caching, stealth wrapper arity/format, Worker `DOMAIN_SEED` isolation, CustomEvent iframe realm detection independent of native GPC, WebIDL `plugins`/`mimeTypes`/`pdfViewerEnabled` getters, ClientRects, audio/Canvas/WebGL/WebRTC guards, private exception isolation, and `PrivateSessionGuard` lockout/zeroize.
    - Non-starving `AsyncDb` flush timing and database isolation.
 2. **Live WebKitGTK Audit (`benchmarks/privacy_stress_audit.py`):**
-   - Verifies Balanced, Strict, and HTTP Worker/CSP modes inside real `WebKitGTK 6` processes covering `1x1`/`4x4`/`2x2` WebP Canvas probes, cross-realm `readPixels`, `copyFromChannel` / `getByteTimeDomainData`, `MediaDeviceInfo.toJSON`, coherent `plugins`/`mimeTypes`/`pdfViewerEnabled`, Font Shield same-tick DOM invalidation, Worker/SharedWorker strict-CSP & kill-switch resistance, cross-frame `Function.prototype.toString` across navigated iframes, `Date.parse`, and DOM/Rect throughput.
+   - Verifies Balanced, Strict, and HTTP Worker/CSP modes inside real `WebKitGTK 6` processes covering native `WebKitFeature` state, `1x1`/`4x4`/`2x2` WebP Canvas probes, cross-realm `readPixels`, `copyFromChannel` / `getByteTimeDomainData`, `MediaDeviceInfo.toJSON`, coherent `plugins`/`mimeTypes`/`pdfViewerEnabled`, Font Shield same-tick DOM invalidation, Worker/SharedWorker strict-CSP & kill-switch resistance, cross-frame `Function.prototype.toString` across navigated iframes, `Date.parse`, and DOM/Rect throughput.
 3. **Public Web Checkers & Limitations:**
-   - Earlier builds were checked against EFF [Cover Your Tracks](https://coveryourtracks.eff.org) (`assets/screenshots/privacy_test.png`) and [BrowserLeaks](https://browserleaks.com).
-   - **Limitations:** Online checkers and self-audits are point-in-time tests on a single machine, not a formal cryptographic audit. Sites using custom WebKit behavioral probes, CSS feature detection, or your real IP address can still correlate or distinguish sessions.
+   - Checked against EFF [Cover Your Tracks](https://coveryourtracks.eff.org) (`assets/screenshots/privacy_test.png`), [BrowserLeaks](https://browserleaks.com) (per-session randomized Canvas/WebGL hashes, `No Leak` WebRTC, GPC `true`), and [CreepJS](https://abrahamjuliot.github.io/creepjs/) (`0% stealth`, `0% headless`, per-session FP ID rotation).
+   - **Limitations:** Online checkers and self-audits are point-in-time tests on a single machine, not a formal cryptographic audit. In Strict mode, `<style>` CSS `@media` queries still reflect the engine's layout viewport independently of `window.matchMedia`, and sites using custom WebKit behavioral probes or your real IP address can still correlate sessions.
