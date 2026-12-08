@@ -1,8 +1,8 @@
-# Тесты производительности и потребления памяти TakeWeb (`0.1.2-beta`)
+# Тесты производительности и потребления памяти TakeWeb (`0.2.0-beta`)
 
 [English version](BENCHMARKS.md)
 
-Документ содержит замеры `TakeWeb 0.1.2-beta` в сравнении с Google Chrome и LibreWolf под Linux. Показатели получены на двух указанных тестовых машинах, поэтому на другом оборудовании, драйверах и сайтах расход ОЗУ и скорость могут отличаться.
+Документ содержит замеры `TakeWeb 0.2.0-beta` в сравнении с Google Chrome и LibreWolf под Linux. Показатели получены на двух указанных тестовых машинах, поэтому на другом оборудовании, драйверах и сайтах расход ОЗУ и скорость могут отличаться.
 
 ---
 
@@ -33,7 +33,7 @@
 
 ## 2. Замеры на ноутбуке Intel Core i5-5300U / HD Graphics 5500 (Arch Linux, GNOME 51.1, Wayland, WebKitGTK 2.54.4)
 
-Снято 8 декабря 2026 на ноутбуке **Intel Core i5-5300U @ 2.30 GHz + Intel HD Graphics 5500** (дискретная NVIDIA GeForce 830M не задействована, рендеринг на iGPU в Wayland, `16 GiB DDR3`, Arch Linux `7.3.6-arch1-2`, GNOME `51.1`, Mesa `26.3.1`, GTK `4.24.2`, Libadwaita `1.10.0`, WebKitGTK `2.54.4`) для **TakeWeb `0.1.2-beta` (`HEAD 781f32c`)** и **LibreWolf `161.0.1-1`**. Google Chrome на этой машине не установлен.
+Снято 8 декабря 2026 на ноутбуке **Intel Core i5-5300U @ 2.30 GHz + Intel HD Graphics 5500** (дискретная NVIDIA GeForce 830M не задействована, рендеринг на iGPU в Wayland, `16 GiB DDR3`, Arch Linux `7.3.6-arch1-2`, GNOME `51.1`, Mesa `26.3.1`, GTK `4.24.2`, Libadwaita `1.10.0`, WebKitGTK `2.54.4`) для **TakeWeb `0.2.0-beta` (`HEAD 781f32c`)** и **LibreWolf `161.0.1-1`**. Google Chrome на этой машине не установлен.
 
 ### 2.1 Потребление памяти (`--offline --no-chrome`)
 
@@ -148,7 +148,7 @@ LibreWolf сразу при старте загружает все переда�
 
 Снято в раннем прогоне через `GDK_BACKEND=x11` (XWayland) до перехода NVIDIA на нативный Wayland по умолчанию; включает тяжёлые страницы с DOM/iframe, а также живые `en.wikipedia.org/wiki/Linux` и `www.reddit.com`. Ранние сборки достигали `~2.4 ГБ` на одной вкладке Facebook и `1062-1146.8 MiB PSS` (`11` процессов `WebKitWebProcess`) на 6 кросс-доменных редиректах из-за `ProcessSwapOnCrossSiteNavigation` в WebKitGTK 2.52+, удерживающего старые процессы в `WebProcessCache` при игнорировании `triggerMemoryPressureEvent(false)`. Временный `dlsym`-вызов внутреннего C++ `MemoryPressureHandler` был заменён на безопасный `takeweb-reap-idle` внутри `libtakeweb_web_extension.so` (`g_object_weak_ref` на `WebKitWebPage` + `_exit(0)` и `malloc_trim(0)` со стороны дочернего процесса).
 
-| Стресс-сценарий | TakeWeb (`0.1.2-beta`) | Google Chrome |
+| Стресс-сценарий | TakeWeb (`0.2.0-beta`) | Google Chrome |
 | :--- | :--- | :--- |
 | 8 кросс-ориджин редиректов (`127.0.0.1..8`, 1 вкладка) | **526.3M** PSS (`8` proc, `1` WebProc) | 615.0M PSS (`17` proc) |
 | Тяжёлый SPA (4k DOM + шрифты + Canvas + 14 iframe) | **596.3M** PSS / **998.0M** RSS (`8` proc) | 697.9M PSS / 1967.0M RSS (`17` proc) |

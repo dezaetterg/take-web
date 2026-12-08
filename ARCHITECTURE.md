@@ -2,7 +2,7 @@
 
 # TakeWeb Architecture
 
-This document describes the process model, memory management, graphics configuration, storage subsystem, and auxiliary components of TakeWeb (`0.1.2-beta`).
+This document describes the process model, memory management, graphics configuration, storage subsystem, and auxiliary components of TakeWeb (`0.2.0-beta`).
 
 ## 1. Process Model and Privilege Separation
 

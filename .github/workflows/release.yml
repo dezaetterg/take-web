@@ -11,16 +11,18 @@ permissions:
 
 jobs:
   deb-and-tarball:
-    name: Build .deb and Portable Tarball (Ubuntu 24.04)
+    name: Build .deb and Portable Tarball (Debian Sid)
     runs-on: ubuntu-24.04
+    container: debian:sid
     steps:
-      - uses: actions/checkout@v4
-
       - name: Install system dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          DEBIAN_FRONTEND=noninteractive apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential \
+            ca-certificates \
+            curl \
+            git \
             pkg-config \
             libgtk-4-dev \
             libadwaita-1-dev \
@@ -30,7 +32,12 @@ jobs:
             dpkg-dev
           pkg-config --atleast-version=2.52 webkitgtk-6.0
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Build release binaries
         run: cargo build --locked --release --workspace

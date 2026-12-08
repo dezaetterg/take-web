@@ -257,8 +257,8 @@ install -m 644 share/icons/hicolor/scalable/apps/takeweb.svg %{buildroot}%{_data
 %{_datadir}/icons/hicolor/*/apps/takeweb.*
 
 %changelog
-* Sun Nov 29 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.1.2-1
-- Release 0.1.2: adblock-rust engine + WebProcess extension, WebProcessCache idle reclaim, split-view sync & NVIDIA X11 GPU fixes, dual CSS theme palettes, and coherent Linux WebKitGTK anti-fingerprinting
+* Tue Dec 08 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.2.0-1
+- Release 0.2.0: split adblock-rust engine + WebProcess extension, offline Bergamot translation, PrivateSessionGuard, WebProcessCache idle reclaim, native NVIDIA Wayland default, drag-and-drop reordering, and coherent Linux WebKitGTK anti-fingerprinting
 * Thu Nov 05 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.1.1-1
 - Release 0.1.1: memory optimizations, mimalloc, lazy tab loading, true tab discarding
 * Wed Nov 04 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.1.0-1

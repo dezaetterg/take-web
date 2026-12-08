@@ -1,8 +1,8 @@
-# TakeWeb Privacy and Security Architecture (`0.1.2-beta`)
+# TakeWeb Privacy and Security Architecture (`0.2.0-beta`)
 
 [Русская версия](PRIVACY.ru.md)
 
-This document specifies the privacy and isolation mechanisms in `TakeWeb 0.1.2-beta`, along with their practical limits and compatibility tradeoffs.
+This document specifies the privacy and isolation mechanisms in `TakeWeb 0.2.0-beta`, along with their practical limits and compatibility tradeoffs.
 
 ## Threat Model and Beta Disclaimer
 

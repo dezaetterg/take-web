@@ -4,7 +4,7 @@ default-members = [".", "crates/takeweb-privacy", "crates/takeweb-web-extension"
 
 [package]
 name = "takeweb"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 authors = ["dezaetterg <dezaetterg@users.noreply.github.com>"]
 description = "Fast, privacy-focused open-source web browser for Linux"

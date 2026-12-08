@@ -6,7 +6,7 @@
 
 A Linux browser built with GTK4, Libadwaita, and WebKitGTK. Vertical tabs, engine-level tracker blocking, and local page translation.
 
-[![Version](https://img.shields.io/badge/version-0.1.2--beta-blue.svg?style=flat-square)](https://github.com/dezaetterg/take-web/releases)
+[![Version](https://img.shields.io/badge/version-0.2.0--beta-blue.svg?style=flat-square)](https://github.com/dezaetterg/take-web/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green.svg?style=flat-square)](LICENSE)
 [![CI](https://img.shields.io/github/actions/workflow/status/dezaetterg/take-web/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/dezaetterg/take-web/actions)
 
@@ -18,7 +18,7 @@ A Linux browser built with GTK4, Libadwaita, and WebKitGTK. Vertical tabs, engin
 
 TakeWeb is a native GTK4/Libadwaita browser for Linux with zero telemetry or cloud dependencies, vertical tab management, engine-level tracker blocking, offline Bergamot page translation, and lazy tab loading / hibernation to bound RAM across many open tabs (especially on integrated GPUs and constrained laptops). On proprietary NVIDIA drivers, WebKitGTK carries higher baseline VRAM/RAM overhead than Chromium, as shown in the benchmarks below.
 
-**Status: Beta (`0.1.2-beta`).** Used daily, tested manually across five Linux setups:
+**Status: Beta (`0.2.0-beta`).** Used daily, tested manually across five Linux setups:
 - Intel Core i7-3520M + Intel HD Graphics 4000 (Linux Mint, Cinnamon on X11)
 - Intel Core i5-5300U + Intel HD Graphics 5500, 16 GiB DDR3 RAM (Arch Linux, GNOME 51.1 on Wayland)
 - AMD Radeon R7 360 (Debian 13 Trixie, GNOME on Wayland)
@@ -93,10 +93,10 @@ Prebuilt `.deb` and `.tar.gz` packages are published on [Releases](https://githu
 
 ```bash
 # Debian Sid / Testing and APT distros with WebKitGTK >= 2.52
-sudo apt install ./takeweb_0.1.2_amd64.deb
+sudo apt install ./takeweb_0.2.0_amd64.deb
 
 # Portable archive (requires system GTK4 / Libadwaita / WebKitGTK 6.0)
-tar -xzf takeweb-0.1.2-linux-x86_64.tar.gz && cd takeweb-0.1.2-linux-x86_64 && ./bin/takeweb
+tar -xzf takeweb-0.2.0-linux-x86_64.tar.gz && cd takeweb-0.2.0-linux-x86_64 && ./bin/takeweb
 ```
 
 Build and install from source (no root required):

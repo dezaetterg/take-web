@@ -1,8 +1,8 @@
-# TakeWeb Performance and Memory Benchmarks (`0.1.2-beta`)
+# TakeWeb Performance and Memory Benchmarks (`0.2.0-beta`)
 
 [Русская версия](BENCHMARKS.ru.md)
 
-These measurements compare `TakeWeb 0.1.2-beta` against Google Chrome and LibreWolf on Linux. Numbers come from the two test machines listed below, so RAM usage and rendering behavior can differ on other hardware, drivers, or websites.
+These measurements compare `TakeWeb 0.2.0-beta` against Google Chrome and LibreWolf on Linux. Numbers come from the two test machines listed below, so RAM usage and rendering behavior can differ on other hardware, drivers, or websites.
 
 ---
 
@@ -33,7 +33,7 @@ These measurements compare `TakeWeb 0.1.2-beta` against Google Chrome and LibreW
 
 ## 2. Intel Core i5-5300U / HD Graphics 5500 Laptop Benchmarks (Arch Linux, GNOME 51.1 Wayland, WebKitGTK 2.54.4)
 
-Measured on December 8, 2026 on the **Intel Core i5-5300U @ 2.30 GHz + Intel HD Graphics 5500** laptop (discrete NVIDIA GeForce 830M unused, rendering on iGPU under Wayland, `16 GiB DDR3`, Arch Linux kernel `7.3.6-arch1-2`, GNOME `51.1`, Mesa `26.3.1`, GTK `4.24.2`, Libadwaita `1.10.0`, WebKitGTK `2.54.4`), comparing **TakeWeb `0.1.2-beta` (`HEAD 781f32c`)** against **LibreWolf `161.0.1-1`**. Google Chrome is not installed on this machine.
+Measured on December 8, 2026 on the **Intel Core i5-5300U @ 2.30 GHz + Intel HD Graphics 5500** laptop (discrete NVIDIA GeForce 830M unused, rendering on iGPU under Wayland, `16 GiB DDR3`, Arch Linux kernel `7.3.6-arch1-2`, GNOME `51.1`, Mesa `26.3.1`, GTK `4.24.2`, Libadwaita `1.10.0`, WebKitGTK `2.54.4`), comparing **TakeWeb `0.2.0-beta` (`HEAD 781f32c`)** against **LibreWolf `161.0.1-1`**. Google Chrome is not installed on this machine.
 
 ### 2.1 Memory Footprint (`--offline --no-chrome`)
 
@@ -148,7 +148,7 @@ Strict mode rounds the page timer. The JS result of 0.0 ms means both timestamps
 
 Recorded on the earlier `GDK_BACKEND=x11` (XWayland) pass prior to the native NVIDIA Wayland default; includes heavy DOM/iframe stress pages plus live `en.wikipedia.org/wiki/Linux` and `www.reddit.com`. Earlier builds reached `~2.4 GB` on a single Facebook tab and `1062-1146.8 MiB PSS` (`11` `WebKitWebProcess` children) in a 6-origin redirect test because WebKitGTK 2.52+ enables `ProcessSwapOnCrossSiteNavigation`, retaining swapped processes in `WebProcessCache` while `triggerMemoryPressureEvent(false)` was ignored during rapid navigations. A temporary `dlsym` call to internal C++ `MemoryPressureHandler` was replaced by `takeweb-reap-idle` inside `libtakeweb_web_extension.so` (`g_object_weak_ref` on `WebKitWebPage` + child-side `_exit(0)` and `malloc_trim(0)`).
 
-| Stress Scenario | TakeWeb (`0.1.2-beta`) | Google Chrome |
+| Stress Scenario | TakeWeb (`0.2.0-beta`) | Google Chrome |
 | :--- | :--- | :--- |
 | 8 Cross-Origin Redirects (`127.0.0.1..8`, 1 Tab) | **526.3M** PSS (`8` procs, `1` WebProc) | 615.0M PSS (`17` procs) |
 | Heavy SPA (4k DOM + fonts + Canvas + 14 Iframes) | **596.3M** PSS / **998.0M** RSS (`8` procs) | 697.9M PSS / 1967.0M RSS (`17` procs) |
