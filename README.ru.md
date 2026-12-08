@@ -136,9 +136,9 @@ TakeWeb разделён на три уровня процессов: UI-про�
 ## Тесты и бенчмарки
 
 Проверка сборки состоит из трёх уровней:
-1. **CI и юнит-тесты (`cargo test --workspace`):** 232 модульный тест (`201` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
+1. **CI и юнит-тесты (`cargo test --workspace`):** 235 модульных тестов (`204` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
 2. **Интеграционные проверки движка:** `takeweb --test-suite` проверяет `backdrop-filter`, веб-шрифты, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`; `benchmarks/privacy_stress_audit.py` проверяет защиту от фингерпринтинга в режимах `Balanced`, `Strict` и HTTP Worker / Strict CSP.
-3. **Замеры памяти и скорости дерева процессов:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) запускает TakeWeb и Google Chrome в изолированных временных профилях и суммирует `PSS` и `RSS` по `/proc/<pid>/smaps_rollup` для всех дочерних процессов.
+3. **Замеры памяти и скорости дерева процессов:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) запускает TakeWeb, Google Chrome и LibreWolf в изолированных временных профилях и суммирует `PSS` и `RSS` по `/proc/<pid>/smaps_rollup` для всех дочерних процессов.
 
 Замеры 8 декабря 2026 на **RTX 4060, Ryzen 5 5600, 32 GiB RAM, PikaOS 4 / GNOME Wayland**. В таблице приведён PSS всего дерева процессов. [Полные результаты и методика](BENCHMARKS.ru.md)
 
@@ -153,19 +153,20 @@ TakeWeb разделён на три уровня процессов: UI-про�
 
 У TakeWeb на этом драйвере по умолчанию четыре живые вкладки. В тесте гибернации лимит временно поднят до десяти.
 
-Замеры только памяти на ноутбуке (**Intel Core i5-5300U, Intel HD Graphics 5500 на нативном Wayland, дискретная NVIDIA GeForce 830M не задействована, 16 GiB DDR3, Arch Linux, GNOME 51.1, WebKitGTK 2.54.3**, ревизия `HEAD 9c29f43`, флаги `--mem-only --offline --no-chrome` и `--sleep-test`, скорость старта не переснималась, Chrome не установлен). Тестируемые страницы: `about:blank`, локальные фикстуры `--offline` (`http://127.0.0.1/fixture/0..9.html`, 60 DOM-карточек + `<canvas>` `320x180`) и 8 локальных доменов редиректа (`127.0.0.1..8`); внешние сайты в этом прогоне не открывались:
+Замеры 8 декабря 2026 на ноутбуке **Intel Core i5-5300U, Intel HD Graphics 5500 (Wayland, дискретная NVIDIA GeForce 830M не задействована), 16 GiB RAM, Arch Linux / GNOME 51.1, WebKitGTK 2.54.4** в сравнении с **LibreWolf 161.0.1-1** (локальные фикстуры `--offline`, Chrome не установлен). В таблице приведён PSS всего дерева процессов. [Подробнее о ноутбуке](BENCHMARKS.ru.md#5-замеры-на-ноутбуке-intel-core-i5-5300u--hd-graphics-5500-arch-linux-gnome-511-wayland-webkitgtk-2544)
 
-| Сценарий | TakeWeb (`HEAD 9c29f43`) | Примечание |
-| :--- | :--- | :--- |
-| Холодный старт (`about:blank`, 5s) | `192.7 MiB` PSS / `340.3 MiB` RSS (`8` proc) | До открытия страниц |
-| 1 вкладка (`--offline` страница, 8s) | `292.0 MiB` PSS / `490.6 MiB` RSS (`8` proc) | `takeweb` + Network + `1` WebProc |
-| 5 вкладок (`1 активная, 4 lazy`, 9s) | `292.7 MiB` PSS / `490.9 MiB` RSS (`8` proc) | `1` активный WebProc + `4` lazy-заглушки |
-| 5 вкладок по кругу (`Default` / `LRU Cap=4`, 21s) | `554.8` / `449.1 MiB` PSS (`1308.6` / `1064.4 MiB` RSS) | `32` / `26` proc (`5` / `4` живых WebProc) |
-| 10 вкладок (`1 активная, 9 lazy`, 10s) | `297.4 MiB` PSS / `496.1 MiB` RSS (`8` proc) | `1` активный WebProc + `9` lazy-заглушек |
-| 10 вкладок по кругу (`Default` / `LRU Cap=4`, 26s) | `711.9` / `480.3 MiB` PSS (`1888.1` / `1098.4 MiB` RSS) | `50` / `26` proc (`8` / `4` живых WebProc) |
-| 1 вкладка, 8 кросс-ориджин редиректов (13s) | `346.4 MiB` PSS / `742.6 MiB` RSS (`20` proc) | `3` WebProc после `takeweb-reap-idle` |
-| 10 активных вкладок до сна (15s цикл) | `866.3 MiB` PSS / `2318.7 MiB` RSS (`62` proc) | Пик перед гибернацией |
-| 10 вкладок после гибернации (+22s простоя) | `268.5 MiB` PSS (`-69.0%`) / `471.4 MiB` RSS (`-79.7%`, `8` proc) | Все фоновые вкладки выгружены |
+| Сценарий | TakeWeb | LibreWolf |
+| :--- | ---: | ---: |
+| Холодный старт (about:blank, 5 с) | 261.5 MiB | 510.0 MiB |
+| 1 локальная страница (8 с) | 294.0 MiB | 529.4 MiB |
+| 5 вкладок, загружена 1 в TakeWeb и все 5 в LibreWolf | 302.8 MiB | 643.5 MiB |
+| После обхода 5 вкладок в TakeWeb (авто / лимит 4) и все 5 в LibreWolf | 548.0 / 451.1 MiB | 643.5 MiB |
+| 10 вкладок, загружена 1 в TakeWeb и все 10 в LibreWolf | 300.8 MiB | 709.0 MiB |
+| После обхода 10 вкладок в TakeWeb (лимит 8 / лимит 4) и все 10 в LibreWolf | 712.3 / 471.2 MiB | 709.0 MiB |
+| Гибернация 10 вкладок с ускоренными таймерами | 867.2 → 267.9 MiB | — |
+| Тёплый запуск (локальный /ping) | 1217.1 мс | 3031.7 мс |
+
+На системе Intel с 16 GiB ОЗУ у TakeWeb по умолчанию восемь живых вкладок и ленивая загрузка неактивных, а LibreWolf загружает все вкладки сразу при запуске.
 
 ## Переменные окружения
 

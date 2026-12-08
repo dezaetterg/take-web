@@ -136,9 +136,9 @@ TakeWeb separates work across three OS process tiers: the GTK4 UI process, the W
 ## Testing and Benchmarks
 
 Verification runs across three layers:
-1. **CI and unit tests (`cargo test --workspace`):** 232 unit tests (`201` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
+1. **CI and unit tests (`cargo test --workspace`):** 235 unit tests (`204` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
 2. **Engine integration checks:** `takeweb --test-suite` verifies `backdrop-filter`, custom fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`; `benchmarks/privacy_stress_audit.py` audits live anti-fingerprinting resistance in `Balanced`, `Strict`, and HTTP Worker/CSP modes.
-3. **Process-tree memory and speed benchmarks:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) spawns TakeWeb and Google Chrome in isolated temporary profiles and sums `PSS` and `RSS` from `/proc/<pid>/smaps_rollup` across all child processes.
+3. **Process-tree memory and speed benchmarks:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) spawns TakeWeb, Google Chrome, and LibreWolf in isolated temporary profiles and sums `PSS` and `RSS` from `/proc/<pid>/smaps_rollup` across all child processes.
 
 Measured on December 8, 2026 on an **RTX 4060, Ryzen 5 5600, 32 GiB RAM, PikaOS 4 / GNOME Wayland**. Memory figures are PSS for the whole browser process tree. [Full results and methodology](BENCHMARKS.md)
 
@@ -153,19 +153,20 @@ Measured on December 8, 2026 on an **RTX 4060, Ryzen 5 5600, 32 GiB RAM, PikaOS 
 
 TakeWeb defaults to four live tabs on this driver. The hibernation test temporarily raises the cap to ten.
 
-RAM-only benchmarks on the laptop setup (**Intel Core i5-5300U, Intel HD Graphics 5500 on native Wayland, discrete NVIDIA GeForce 830M unused, 16 GiB DDR3, Arch Linux, GNOME 51.1, WebKitGTK 2.54.3**, `HEAD 9c29f43`, `--mem-only --offline --no-chrome` and `--sleep-test`, Chrome not installed, startup speed not re-run). Tested pages: `about:blank`, `--offline` local HTML+Canvas fixtures (`http://127.0.0.1/fixture/0..9.html`, 60 DOM cards + `320x180` `<canvas>`), and 8 local redirect origins (`127.0.0.1..8`); no external live websites:
+Measured on December 8, 2026 on an **Intel Core i5-5300U, Intel HD Graphics 5500 (Wayland, discrete GeForce 830M unused), 16 GiB RAM, Arch Linux / GNOME 51.1, WebKitGTK 2.54.4** against **LibreWolf 161.0.1-1** (`--offline` local fixtures, Chrome not installed). Memory figures are PSS for the whole process tree. [Laptop details](BENCHMARKS.md#5-intel-core-i5-5300u--hd-graphics-5500-laptop-benchmarks-arch-linux-gnome-511-wayland-webkitgtk-2544)
 
-| Scenario | TakeWeb (`HEAD 9c29f43`) | Notes |
-| :--- | :--- | :--- |
-| Cold Start (`about:blank`, 5s) | `192.7 MiB` PSS / `340.3 MiB` RSS (`8` procs) | Before opening pages |
-| 1 Tab (`--offline` fixture, 8s) | `292.0 MiB` PSS / `490.6 MiB` RSS (`8` procs) | `takeweb` + Network + `1` WebProc |
-| 5 Tabs (`1 Active, 4 Lazy`, 9s) | `292.7 MiB` PSS / `490.9 MiB` RSS (`8` procs) | `1` active WebProc + `4` lazy stubs |
-| 5 Tabs Cycled (`Default` / `LRU Cap=4`, 21s) | `554.8` / `449.1 MiB` PSS (`1308.6` / `1064.4 MiB` RSS) | `32` / `26` procs (`5` / `4` live WebProc) |
-| 10 Tabs (`1 Active, 9 Lazy`, 10s) | `297.4 MiB` PSS / `496.1 MiB` RSS (`8` procs) | `1` active WebProc + `9` lazy stubs |
-| 10 Tabs Cycled (`Default` / `LRU Cap=4`, 26s) | `711.9` / `480.3 MiB` PSS (`1888.1` / `1098.4 MiB` RSS) | `50` / `26` procs (`8` / `4` live WebProc) |
-| 1 Tab Cross-Origin (8 local origins, 13s) | `346.4 MiB` PSS / `742.6 MiB` RSS (`20` procs) | `3` WebProc after `takeweb-reap-idle` |
-| 10 Tabs Active (Pre-Sleep, 15s cycle) | `866.3 MiB` PSS / `2318.7 MiB` RSS (`62` procs) | Peak before idle hibernation |
-| 10 Tabs Idle Hibernation (+22s wait) | `268.5 MiB` PSS (`-69.0%`) / `471.4 MiB` RSS (`-79.7%`, `8` procs) | All background tabs discarded |
+| Scenario | TakeWeb | LibreWolf |
+| :--- | ---: | ---: |
+| Cold start (about:blank, 5 s) | 261.5 MiB | 510.0 MiB |
+| 1 local page (8 s) | 294.0 MiB | 529.4 MiB |
+| 5 tabs, 1 loaded in TakeWeb and all 5 in LibreWolf | 302.8 MiB | 643.5 MiB |
+| After cycling 5 tabs in TakeWeb (default / cap 4) vs LibreWolf all 5 | 548.0 / 451.1 MiB | 643.5 MiB |
+| 10 tabs, 1 loaded in TakeWeb and all 10 in LibreWolf | 300.8 MiB | 709.0 MiB |
+| After cycling 10 tabs in TakeWeb (default cap 8 / cap 4) vs LibreWolf all 10 | 712.3 / 471.2 MiB | 709.0 MiB |
+| 10 tabs with accelerated hibernation timers | 867.2 → 267.9 MiB | — |
+| Warm startup (local /ping) | 1217.1 ms | 3031.7 ms |
+
+TakeWeb defaults to eight live tabs on 16 GiB Intel hardware and loads inactive tabs lazily; LibreWolf loads all tabs at launch.
 
 ## Environment Variables
 

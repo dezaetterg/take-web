@@ -2,7 +2,7 @@
 
 [English version](BENCHMARKS.md)
 
-Документ содержит замеры `TakeWeb 0.1.2-beta` в сравнении с Google Chrome под Linux. Показатели получены на двух указанных тестовых машинах, поэтому на другом оборудовании, драйверах и сайтах расход ОЗУ и скорость могут отличаться.
+Документ содержит замеры `TakeWeb 0.1.2-beta` в сравнении с Google Chrome и LibreWolf под Linux. Показатели получены на двух указанных тестовых машинах, поэтому на другом оборудовании, драйверах и сайтах расход ОЗУ и скорость могут отличаться.
 
 ---
 
@@ -10,7 +10,7 @@
 
 ### Учёт дерева процессов (`PSS` и `RSS`)
 Скрипт [`benchmarks/benchmark.py`](benchmarks/benchmark.py) снимает данные напрямую из Linux `/proc` без сторонних утилит:
-1. `_collect_descendants` за один проход читает `/proc/<pid>/stat` и строит дерево дочерних PID (исключая зомби `'Z'`). Для TakeWeb учитываются `takeweb`, `WebKitNetworkProcess`, все `WebKitWebProcess`, `bwrap` и `xdg-dbus-proxy`. Для Chrome - главный процесс, GPU, сеть, zygote и рендереры.
+1. `_collect_descendants` за один проход читает `/proc/<pid>/stat` и строит дерево дочерних PID (исключая зомби `'Z'`). Для TakeWeb учитываются `takeweb`, `WebKitNetworkProcess`, все `WebKitWebProcess`, `bwrap` и `xdg-dbus-proxy`. Для Chrome - главный процесс, GPU, сеть, zygote и рендереры. Для LibreWolf - главный процесс, socket/RDD/utility-процессы и обработчики Web Content.
 2. `measure_tree_memory` суммирует `Pss:` и `Rss:` из `/proc/<pid>/smaps_rollup` по всем PID дерева в MiB.
 
 **Зачем рядом с `RSS` используется `PSS`:** сложение `RSS` по 8-30 процессам в песочнице многократно учитывает общие библиотеки (`libwebkitgtk-6.0`, `libgtk-4`, `libjavascriptcoregtk`, `Mesa`, `glibc`). `PSS` делит общие страницы пропорционально числу отображающих их процессов.
@@ -18,15 +18,16 @@
 ### Изоляция профилей
 - TakeWeb запускается во временных каталогах `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, с `GSETTINGS_BACKEND=memory` и уникальным `TAKEWEB_APP_ID`.
 - Chrome запускается с отдельным `--user-data-dir` и `--no-first-run --no-default-browser-check --disable-sync --password-store=basic`.
+- LibreWolf запускается с изолированными каталогами `XDG_*`, `MOZ_NO_REMOTE=1`, `--no-remote --new-instance --profile <tmp>` и минимальным `user.js`, отключающим диалоги первого запуска и восстановления сессии без изменения стандартных настроек приватности LibreWolf.
 
 ### Наборы проверок
-1. **Модульные тесты (`cargo test --workspace`):** 232 тест (`201` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) проверяют очистку URL, классификатор трекеров, строку GnuTLS, параметры anti-FP, парсеры `/proc`, эвристики давления памяти, конфиг NVIDIA Wayland/X11, разделённый движок `adblock-rust`, `takeweb-reap-idle`, SQLite / `AsyncDb`, гибернацию, `PrivateSessionGuard`, заголовки plain `http://` и паритет `644` ключей `en.json`/`ru.json`.
+1. **Модульные тесты (`cargo test --workspace`):** 235 тестов (`204` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) проверяют очистку URL, классификатор трекеров, строку GnuTLS, параметры anti-FP, парсеры `/proc`, эвристики давления памяти, конфиг NVIDIA Wayland/X11, разделённый движок `adblock-rust`, `takeweb-reap-idle`, SQLite / `AsyncDb`, гибернацию, `PrivateSessionGuard`, заголовки plain `http://` и паритет `644` ключей `en.json`/`ru.json`.
 2. **Интеграционные проверки движка (`takeweb --test-suite`) и аудит приватности ([`benchmarks/privacy_stress_audit.py`](benchmarks/privacy_stress_audit.py)):** проверяют `backdrop-filter`, веб-шрифты, WebGL, хранилища, медиа и anti-FP векторы в реальном `WebKitGTK 6`.
 3. **Стенд замеров ([`benchmarks/benchmark.py`](benchmarks/benchmark.py)):** `--offline` поднимает локальные страницы на `127.0.0.1` (`60` DOM-карточек и `<canvas>`); `--speed` измеряет старт `/ping` и проходы JS/DOM/Font/Canvas/rAF; `--mem-only`, `--sleep-test` и `--cross-origin-test` изолируют замеры памяти.
 
 ### Тестовые машины
 - **Десктоп (разделы 2–3, замер 8 декабря 2026):** NVIDIA RTX 4060, Ryzen 5 5600, 32 GiB DDR4, PikaOS 4, Linux `6.18.55-pikaos`, GNOME 51.0 Wayland, драйвер NVIDIA `580.196.07`, GTK `4.24.0`, Libadwaita `1.10.0`, WebKitGTK `2.52.5`, Chrome `158.0.8127.88`. TakeWeb использовал нативный Wayland, GTK GL и DMA-BUF. В разделе 4 приведены более ранние замеры XWayland.
-- **Ноутбук (раздел 5):** Intel Core i5-5300U @ 2.30 GHz (2 ядра / 4 потока), Intel HD Graphics 5500 (рендеринг на iGPU в GNOME 51.1 Wayland; в системе также установлена дискретная NVIDIA GeForce 830M), 16 GiB DDR3 RAM (Arch Linux, ядро `7.3.6-arch1-1`, Mesa `26.3.1`, GTK `4.24.2`, Libadwaita `1.10.0`, WebKitGTK `2.54.3`).
+- **Ноутбук (раздел 5, замер 8 декабря 2026):** Intel Core i5-5300U @ 2.30 GHz (2 ядра / 4 потока), Intel HD Graphics 5500 (рендеринг на iGPU в GNOME 51.1 Wayland; в системе также установлена дискретная NVIDIA GeForce 830M), 16 GiB DDR3 RAM, Arch Linux, ядро `7.3.6-arch1-2`, Mesa `26.3.1`, GTK `4.24.2`, Libadwaita `1.10.0`, WebKitGTK `2.54.4`, LibreWolf `161.0.1-1`.
 
 ---
 
@@ -97,38 +98,46 @@
 
 ---
 
-## 5. Замеры на ноутбуке Intel Core i5-5300U / HD Graphics 5500 (Arch Linux, GNOME 51.1, Wayland, WebKitGTK 2.54.3)
+## 5. Замеры на ноутбуке Intel Core i5-5300U / HD Graphics 5500 (Arch Linux, GNOME 51.1, Wayland, WebKitGTK 2.54.4)
 
-Снято на ноутбуке **Intel Core i5-5300U @ 2.30 GHz + Intel HD Graphics 5500** (в системе также есть дискретная NVIDIA GeForce 830M, рендеринг на iGPU в Wayland, `16 GiB DDR3`, Arch Linux `7.3.6-arch1-1`, GNOME `51.1`, Mesa `26.3.1`, GTK `4.24.2`, WebKitGTK `2.54.3`). Google Chrome на этой машине не установлен.
+Снято 8 декабря 2026 на ноутбуке **Intel Core i5-5300U @ 2.30 GHz + Intel HD Graphics 5500** (дискретная NVIDIA GeForce 830M не задействована, рендеринг на iGPU в Wayland, `16 GiB DDR3`, Arch Linux `7.3.6-arch1-2`, GNOME `51.1`, Mesa `26.3.1`, GTK `4.24.2`, Libadwaita `1.10.0`, WebKitGTK `2.54.4`) для **TakeWeb `0.1.2-beta` (`HEAD 781f32c`)** и **LibreWolf `161.0.1-1`**. Google Chrome на этой машине не установлен.
 
-### 5.1 Потребление памяти (`HEAD 9c29f43`, `--mem-only --offline --no-chrome` и `--sleep-test`)
+### 5.1 Потребление памяти (`--offline --no-chrome`)
 
 Тестируемые страницы: `about:blank`, локальные фикстуры `--offline` (`http://127.0.0.1/fixture/0..9.html`, по 60 DOM-блоков `.card` и `<canvas>` `320x180`) и 8 локальных доменов редиректа (`127.0.0.1..8`); внешние сайты не загружались.
 
 | Сценарий | Браузер | PSS (MiB) | RSS (MiB) | Процессов | Примечание |
 | :--- | :--- | ---: | ---: | ---: | :--- |
-| Холодный старт (`about:blank`, 5s) | TakeWeb | **192.7** | **340.3** | 8 | До загрузки веб-страниц |
-| 1 вкладка (`Main Page`, 8s) | TakeWeb | **292.0** | **490.6** | 8 | `takeweb` + Network + 1 WebProc |
-| 5 вкладок (`1 активная, 4 lazy`, 9s) | TakeWeb | **292.7** | **490.9** | 8 | 1 активный WebProc + 4 lazy-заглушки |
-| 5 вкладок (`прокликивание, лимиты по умолчанию`, 21s) | TakeWeb | 554.8 | 1308.6 | 32 | Все 5 вкладок загружены (`5` WebProc) |
-| 5 вкладок (`прокликивание, LRU Cap=4`, 21s) | TakeWeb | **449.1** | **1064.4** | 26 | `4` живых WebProc, 1 выгружена |
-| 10 вкладок (`1 активная, 9 lazy`, 10s) | TakeWeb | **297.4** | **496.1** | 8 | 1 активный WebProc + 9 lazy-заглушек |
-| 10 вкладок (`прокликивание, лимиты по умолчанию`, 26s) | TakeWeb | 711.9 | 1888.1 | 50 | Лимит `8` живых WebProc на 16 GiB RAM |
-| 10 вкладок (`прокликивание, LRU Cap=4`, 26s) | TakeWeb | **480.3** | **1098.4** | 26 | `4` живых WebProc, 6 выгружены |
-| 1 вкладка кросс-ориджин (8 доменов, 13s) | TakeWeb | **346.4** | **742.6** | 20 | `3` WebProc после `takeweb-reap-idle` |
-| 10 вкладок активны (до сна, 15s цикл) | TakeWeb | 866.3 | 2318.7 | 62 | Пик перед гибернацией |
-| 10 вкладок после гибернации (+22s) | TakeWeb | **268.5** | **471.4** | 8 | **`-69.0%` PSS**, **`-79.7%` RSS** |
+| Холодный старт (`about:blank`, 5s) | TakeWeb | **261.5** | **405.5** | 8 | До загрузки веб-страниц |
+| Холодный старт (`about:blank`, 5s) | LibreWolf | 510.0 | 1177.6 | 16 | `librewolf` + socket/utility + content-процессы |
+| 1 вкладка (`Main Page`, 8s) | TakeWeb | **294.0** | **489.4** | 8 | `takeweb` + Network + 1 WebProc |
+| 1 вкладка (`Main Page`, 8s) | LibreWolf | 529.4 | 1206.4 | 16 | 1 загруженная страница |
+| 5 вкладок (`1 активная, 4 lazy`, 9s) | TakeWeb | **302.8** | **497.7** | 8 | 1 активный WebProc + 4 lazy-заглушки |
+| 5 вкладок (`все загружены`, 11s) | LibreWolf | 643.5 | 1626.2 | 19 | Все 5 вкладок загружены при старте |
+| 5 вкладок (`прокликивание, лимиты по умолчанию`, 21s) | TakeWeb | 548.0 | 1300.6 | 32 | Все 5 вкладок загружены (`5` WebProc) |
+| 5 вкладок (`прокликивание, LRU Cap=4`, 21s) | TakeWeb | **451.1** | **1060.8** | 26 | `4` живых WebProc, 1 выгружена |
+| 10 вкладок (`1 активная, 9 lazy`, 10s) | TakeWeb | **300.8** | **495.8** | 8 | 1 активный WebProc + 9 lazy-заглушек |
+| 10 вкладок (`все загружены`, 14s) | LibreWolf | 709.0 | 1697.7 | 19 | Все 10 вкладок загружены при старте |
+| 10 вкладок (`прокликивание, лимиты по умолчанию`, 26s) | TakeWeb | 712.3 | 1888.3 | 50 | Лимит `8` живых WebProc на 16 GiB RAM |
+| 10 вкладок (`прокликивание, LRU Cap=4`, 26s) | TakeWeb | **471.2** | **1084.8** | 26 | `4` живых WebProc, 6 выгружены |
+| 1 вкладка кросс-ориджин (8 доменов, 13s) | TakeWeb | **300.5** | **576.4** | 23 | `2` WebProc после `takeweb-reap-idle` (`257.9` MiB / `1` WebProc отдельно) |
+| 10 вкладок активны (до сна, 15s цикл) | TakeWeb | 867.2 | 2317.6 | 62 | Пик перед гибернацией |
+| 10 вкладок после гибернации (+22s) | TakeWeb | **267.9** | **467.1** | 8 | **`-69.1%` PSS**, **`-79.8%` RSS** |
 
-### 5.2 Скорость запуска и движка (`--offline` Speed Suite)
+LibreWolf сразу при старте загружает все переданные вкладки в общий пул процессов Gecko (`709.0` MiB PSS на 10 вкладок). TakeWeb открывает неактивные вкладки лениво (`300.8` MiB PSS) и на Intel с 16 GiB ОЗУ ставит автолимит в 8 живых вкладок: после обхода всех 10 вкладок расход по умолчанию почти совпадает с LibreWolf (`712.3` против `709.0` MiB PSS), тогда как `LRU Cap=4` удерживает 10 прокликанных вкладок в `471.2` MiB PSS, а гибернация возвращает процессное дерево к `267.9` MiB PSS.
+
+### 5.2 Скорость запуска и движка (`--offline --no-chrome --speed`)
 
 | Браузер / Режим | Boot ms | Total ms | JS ms | DOM/Rect | Font ms | Canvas ms | rAF 25 | PSS (MiB) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| TakeWeb Balanced (Cold, пустой XDG) | 6029.4 | 7901.6 | 68.0 | 126.0 | 938.0 | 90.0 | 436.0 | 309.3 |
-| TakeWeb Balanced (Warm) | **1301.8** | **3032.7** | **48.0** | **106.0** | 874.0 | 54.0 | **422.0** | **261.5** |
-| TakeWeb Strict (Cold, пустой XDG) | 5845.9 | 8088.7 | 60.0 | 260.0 | **700.0** | 120.0 | 780.0 | 312.9 |
-| TakeWeb Strict (Warm) | 1423.9 | **2951.2** | 100.0 | 300.0 | **740.0** | **40.0** | 480.0 | 272.5 |
+| LibreWolf (Cold, пустой XDG) | **3580.1** | 9255.6 | 100.0 | **33.3** | **266.7** | 200.0 | 516.7 | 667.4 |
+| LibreWolf (Warm) | 3031.7 | 5477.8 | 50.0 | **50.0** | **250.0** | 66.7 | 600.0 | 606.2 |
+| TakeWeb Balanced (Cold, пустой XDG) | 5406.3 | 7197.3 | 100.0 | 118.0 | 776.0 | 94.0 | 408.0 | 329.6 |
+| TakeWeb Balanced (Warm) | **1217.1** | **2753.7** | 60.0 | 88.0 | 676.0 | **50.0** | 406.0 | **267.1** |
+| TakeWeb Strict (Cold, пустой XDG) | 5636.5 | **7096.9** | 100.0 | 220.0 | 860.0 | 80.0 | 440.0 | 337.1 |
+| TakeWeb Strict (Warm) | 1260.5 | 2847.2 | **40.0** | 280.0 | 740.0 | 60.0 | **400.0** | 307.5 |
 
-Вынос загрузки `adblock-rust` за пределы главного потока GTK снизил холодный старт на пустом `XDG_CACHE_HOME` с `~8.0 с` (`6.7-7.3 с` ранее) до `5.8-6.0 с`, а тёплый старт - до `1.30-1.42 с`. Оставшееся время холодного старта в пустом временном профиле уходит на компиляцию шейдеров Mesa `26.3.1` для Intel HD 5500 в `mesa_shader_cache/`.
+У LibreWolf по умолчанию включён `privacy.resistFingerprinting`, округляющий `performance.now()` с шагом `16.67 мс` (`60 Гц`). На пустом `XDG_CACHE_HOME` LibreWolf стартует быстрее, так как WebKitGTK и Mesa в холодном профиле компилируют шейдеры Intel HD 5500, а нативный C++ `RFP` быстрее на замерах DOM и шрифтов (`33.3–50.0 мс` и `250.0–266.7 мс`) без накладных расходов JS-прослойки. На прогретом кэше TakeWeb запускается заметно быстрее (`1217.1 мс` против `3031.7 мс` до `/ping`, `2753.7 мс` против `5477.8 мс` итого) и потребляет вдвое меньше ОЗУ (`267.1` против `606.2` MiB PSS).
 
 ### 5.3 Разделение `adblock`, `takeweb-reap-idle` и тюнинг скролла
 
@@ -161,4 +170,4 @@ cd take-web
 ./benchmarks/run_benchmark.sh --offline --json /tmp/takeweb_bench.json
 ```
 
-Флаг `--mem-only` запускает только тесты памяти, `--no-chrome` отключает сравнение с Chrome, а запуск без `--offline` использует реальные сайты `DEFAULT_URLS_10` из [`benchmarks/benchmark.py`](benchmarks/benchmark.py).
+Флаг `--mem-only` запускает только тесты памяти, `--no-chrome` и `--no-librewolf` отключают сравнение с соответствующим браузером (`--chrome-bin` / `--librewolf-bin` задают путь вручную), а запуск без `--offline` использует реальные сайты `DEFAULT_URLS_10` из [`benchmarks/benchmark.py`](benchmarks/benchmark.py).
