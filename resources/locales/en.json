@@ -98,6 +98,8 @@
   "header": {
     "address_placeholder": "Search or enter address",
     "sidebar_toggle": "Sidebar (Ctrl+Shift+S)",
+    "sidebar_hide": "Hide Sidebar & Vertical Tabs (Ctrl+Shift+S)",
+    "sidebar_show": "Show Sidebar & Vertical Tabs (Ctrl+Shift+S)",
     "back": "Back (Alt+←)",
     "forward": "Forward (Alt+→)",
     "reload": "Reload (Ctrl+R)",

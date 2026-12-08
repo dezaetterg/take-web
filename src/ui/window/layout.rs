@@ -219,10 +219,15 @@ pub(super) fn build_window_layout(
         .bind_property("show-sidebar", &header.sidebar_toggle, "active")
         .sync_create()
         .build();
+    super::super::header_bar::BrowserHeaderBar::sync_sidebar_toggle(
+        &header.sidebar_toggle,
+        header.sidebar_toggle.is_active(),
+    );
     {
         let split = split_view.clone();
         let paned_for_sidebar = view_paned.clone();
         header.sidebar_toggle.connect_toggled(move |btn| {
+            super::super::header_bar::BrowserHeaderBar::sync_sidebar_toggle(btn, btn.is_active());
             set_sidebar_visible(&split, btn.is_active());
             if paned_for_sidebar.end_child().is_some() {
                 let p = paned_for_sidebar.clone();

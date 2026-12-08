@@ -98,6 +98,8 @@
   "header": {
     "address_placeholder": "Поиск или веб-адрес",
     "sidebar_toggle": "Боковая панель (Ctrl+Shift+S)",
+    "sidebar_hide": "Скрыть боковую панель и вкладки (Ctrl+Shift+S)",
+    "sidebar_show": "Показать боковую панель и вкладки (Ctrl+Shift+S)",
     "back": "Назад (Alt+←)",
     "forward": "Вперёд (Alt+→)",
     "reload": "Обновить (Ctrl+R)",

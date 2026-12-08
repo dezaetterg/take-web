@@ -44,11 +44,10 @@ impl BrowserHeaderBar {
         container.add_css_class("take-headerbar");
 
         let sidebar_toggle = ToggleButton::builder()
-            .icon_name("sidebar-show-symbolic")
-            .tooltip_text(crate::i18n::tr("header.sidebar_toggle"))
             .css_classes(["flat", "take-nav-button"])
             .active(true)
             .build();
+        Self::sync_sidebar_toggle(&sidebar_toggle, true);
         container.pack_start(&sidebar_toggle);
 
         let nav_box = GtkBox::new(Orientation::Horizontal, 2);
@@ -324,9 +323,44 @@ impl BrowserHeaderBar {
         self.reload_button.set_tooltip_text(Some(tooltip));
     }
 
+    pub fn sidebar_toggle_icon_name(sidebar_visible: bool) -> &'static str {
+        if sidebar_visible {
+            "sidebar-hide-symbolic"
+        } else {
+            "sidebar-show-symbolic"
+        }
+    }
+
+    pub fn sync_sidebar_toggle(button: &ToggleButton, sidebar_visible: bool) {
+        button.set_icon_name(Self::sidebar_toggle_icon_name(sidebar_visible));
+        let tooltip = if sidebar_visible {
+            crate::i18n::tr("header.sidebar_hide")
+        } else {
+            crate::i18n::tr("header.sidebar_show")
+        };
+        button.set_tooltip_text(Some(tooltip));
+    }
+
     pub fn set_progress(&self, fraction: f64) {
         self.progress_bar.set_fraction(fraction);
         self.progress_bar
             .set_visible(fraction > 0.0 && fraction < 1.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BrowserHeaderBar;
+
+    #[test]
+    fn test_sidebar_toggle_icon_name_two_state() {
+        assert_eq!(
+            BrowserHeaderBar::sidebar_toggle_icon_name(true),
+            "sidebar-hide-symbolic"
+        );
+        assert_eq!(
+            BrowserHeaderBar::sidebar_toggle_icon_name(false),
+            "sidebar-show-symbolic"
+        );
     }
 }

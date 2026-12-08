@@ -63,6 +63,7 @@ static EMBEDDED_ICONS: &[(&str, &str)] = &[
     ("preferences-system-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/preferences-system-symbolic.svg")),
     ("process-stop-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/process-stop-symbolic.svg")),
     ("security-high-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/security-high-symbolic.svg")),
+    ("sidebar-hide-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/sidebar-hide-symbolic.svg")),
     ("sidebar-show-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/sidebar-show-symbolic.svg")),
     ("starred-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/starred-symbolic.svg")),
     ("system-search-symbolic.svg", include_str!("../../resources/icons/TakeWeb/scalable/actions/system-search-symbolic.svg")),
@@ -197,8 +198,8 @@ mod tests {
     fn test_embedded_icons_count_and_content() {
         assert_eq!(
             EMBEDDED_ICONS.len(),
-            64,
-            "Must embed all 64 required symbolic icons"
+            65,
+            "Must embed all 65 required symbolic icons"
         );
         for (name, svg) in EMBEDDED_ICONS {
             assert!(
@@ -222,6 +223,7 @@ mod tests {
         let actions = path.join("TakeWeb/scalable/actions");
         assert!(actions.exists());
         assert!(path.join("TakeWeb/index.theme").exists());
+        assert!(actions.join("sidebar-hide-symbolic.svg").exists());
         assert!(actions.join("sidebar-show-symbolic.svg").exists());
         assert!(actions.join("open-book-symbolic.svg").exists());
         assert!(path.join("TakeWeb/.stamp").exists());
