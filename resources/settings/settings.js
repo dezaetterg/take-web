@@ -1,4 +1,4 @@
-// settings.js - Take Web Browser Settings Page Controller
+// settings.js - TakeWeb Browser Settings Page Controller
 
 (function () {
     'use strict';
@@ -803,24 +803,11 @@
         });
     }
 
-    // Change download directory button handler
+    // Change download directory button handler (native GTK4 FileDialog)
     const chooseDownloadBtn = document.getElementById('choose-download-dir');
-    const downloadDesc = document.getElementById('download-dir-desc');
-    if (downloadDesc) {
-        const savedDir = localStorage.getItem('download_dir');
-        if (savedDir) downloadDesc.textContent = savedDir;
-    }
-
-    if (chooseDownloadBtn && downloadDesc) {
+    if (chooseDownloadBtn) {
         chooseDownloadBtn.addEventListener('click', () => {
-            const newPath = prompt(tr('settings.prompt_download_dir', 'Enter the folder path for saving downloads:'), downloadDesc.textContent);
-            if (newPath && newPath.trim()) {
-                const path = newPath.trim();
-                downloadDesc.textContent = path;
-                localStorage.setItem('download_dir', path);
-                notifySettingChanged('download_dir', path);
-                showToast(tr('settings.toast_download_dir', 'Downloads folder: {path}', { path }));
-            }
+            notifySettingChanged('choose_download_dir', 'true');
         });
     }
 
@@ -1151,6 +1138,7 @@
             const key = input.dataset.settingKey;
             if (data[key] !== undefined && data[key] !== null) {
                 input.value = data[key];
+                input.dataset.lastSyncedValue = String(data[key]).trim();
             }
         });
         if (data['default_search_engine'] === 'custom') {
@@ -1261,21 +1249,25 @@
     function initTextInputs() {
         document.querySelectorAll('input.text-input[data-setting-key]').forEach(input => {
             const key = input.dataset.settingKey;
-            const saved = localStorage.getItem(key);
-            if (saved !== null) {
-                input.value = saved;
+            if (input.dataset.lastSyncedValue === undefined) {
+                const saved = localStorage.getItem(key);
+                if (saved !== null) {
+                    input.value = saved;
+                }
+                input.dataset.lastSyncedValue = input.value.trim();
             }
-            input.addEventListener('change', () => {
+            const sendIfChanged = (toastOnChange) => {
                 const val = input.value.trim();
+                if (input.dataset.lastSyncedValue === val) return;
+                input.dataset.lastSyncedValue = val;
                 localStorage.setItem(key, val);
                 notifySettingChanged(key, val);
-                showToast(val || key);
-            });
-            input.addEventListener('blur', () => {
-                const val = input.value.trim();
-                localStorage.setItem(key, val);
-                notifySettingChanged(key, val);
-            });
+                if (toastOnChange) {
+                    showToast(val || key);
+                }
+            };
+            input.addEventListener('change', () => sendIfChanged(true));
+            input.addEventListener('blur', () => sendIfChanged(false));
         });
         const searchSelect = document.getElementById('select-default-search-engine');
         if (searchSelect && searchSelect.dataset.value === 'custom') {

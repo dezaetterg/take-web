@@ -269,13 +269,13 @@ impl Inner {
         self.header.set_bookmarked(self.is_bookmarked(&url));
 
         let title = if url == START_URL {
-            "Take Web".to_string()
+            "TakeWeb".to_string()
         } else if url == "take://test-suite" {
             "Take Test Suite".to_string()
         } else if url == TRACKERS_URL || url == PRIVACY_URL {
-            format!("{} — Take Web", crate::i18n::tr("tab.trackers_title"))
+            format!("{} — TakeWeb", crate::i18n::tr("tab.trackers_title"))
         } else if url == SETTINGS_URL || url.starts_with("take://settings") {
-            format!("{} — Take Web", crate::i18n::tr("tab.settings_title"))
+            format!("{} — TakeWeb", crate::i18n::tr("tab.settings_title"))
         } else {
             match maybe_view
                 .as_ref()
@@ -286,18 +286,18 @@ impl Inner {
                     if self.is_app_mode.get() {
                         title.to_string()
                     } else {
-                        format!("{title} — Take Web")
+                        format!("{title} — TakeWeb")
                     }
                 }
                 None => {
                     if let Some(ref state) = *tab.discarded_state.borrow() {
                         if !state.title.is_empty() {
-                            format!("{} — Take Web", state.title)
+                            format!("{} — TakeWeb", state.title)
                         } else {
-                            "Take Web".to_string()
+                            "TakeWeb".to_string()
                         }
                     } else {
-                        "Take Web".to_string()
+                        "TakeWeb".to_string()
                     }
                 }
             }

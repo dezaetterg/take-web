@@ -106,6 +106,7 @@ fn apply_initial_settings(inner: &Rc<Inner>) {
             inner.prefs.sidebar_default_visible.set(show);
             set_sidebar_visible(&inner.split_view, show);
         }
+        inner.sync_tab_bar_visibility();
     }
     if let Some(v) = get_s("close_window_with_last_tab") {
         inner.prefs.close_window_with_last_tab.set(v != "false");

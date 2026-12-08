@@ -47,6 +47,13 @@ impl Inner {
         }
     }
 
+    pub(crate) fn sync_tab_bar_visibility(&self) {
+        let visible = !self.is_app_mode.get()
+            && self.toolbar_view.reveals_top_bars()
+            && !self.split_view.shows_sidebar();
+        self.tab_bar.set_visible(visible);
+    }
+
     pub(crate) fn enter_fullscreen(&self) {
         self.fullscreen_prev_sidebar
             .set(self.split_view.shows_sidebar());
@@ -60,9 +67,9 @@ impl Inner {
     pub(crate) fn leave_fullscreen(&self) {
         self.window.unfullscreen();
         self.header.container.set_visible(true);
-        self.tab_bar.set_visible(!self.is_app_mode.get());
         self.toolbar_view.set_reveal_top_bars(true);
         set_sidebar_visible(&self.split_view, self.fullscreen_prev_sidebar.get());
+        self.sync_tab_bar_visibility();
     }
 
     pub(crate) fn toggle_fullscreen(&self) {

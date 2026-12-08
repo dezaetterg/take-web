@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "Take Web",
+    "name": "TakeWeb",
     "profile_work": "Work (Performance)",
     "profile_hardened": "Hardened (Privacy)",
     "profile_work_badge": "Work",
@@ -93,7 +93,7 @@
     "zoom_reset": "Reset Zoom (Ctrl+0)",
     "fullscreen": "Fullscreen (F11)",
     "toggle_theme": "Toggle Theme",
-    "about": "About Take Web"
+    "about": "About TakeWeb"
   },
   "header": {
     "address_placeholder": "Search or enter address",
@@ -236,7 +236,7 @@
     "clear_site_data": "Clear Cookies and Site Data",
     "privacy_settings": "Privacy Settings",
     "internal_page": "Internal Page",
-    "internal_page_desc": "Local Take Web services run with privacy protection.",
+    "internal_page_desc": "Local TakeWeb services run with privacy protection.",
     "insecure_connection": "Insecure Connection",
     "blocked_count": "Blocked trackers: {count}",
     "etp_disabled": "Enhanced Tracking Protection is disabled",
@@ -276,7 +276,7 @@
     "close_tooltip": "Close Split View (F3)",
     "picker_title": "Choose a tab to add to split view",
     "search_tabs": "Search tabs",
-    "new_startpage": "Take Web Start Page",
+    "new_startpage": "TakeWeb Start Page",
     "change_tab_tooltip": "Choose another tab",
     "back_tooltip": "Back",
     "forward_tooltip": "Forward",
@@ -359,7 +359,7 @@
     "network_down_title": "No Network Connection",
     "network_down_desc": "Your computer is offline. Check your network cables, Wi-Fi or router.",
     "generic_title": "Page Loading Error",
-    "generic_desc": "Take Web was unable to load this web page.",
+    "generic_desc": "TakeWeb was unable to load this web page.",
     "badge_network_error": "Network Error",
     "btn_reload": "Reload",
     "btn_connecting": "Connecting...",
@@ -380,7 +380,7 @@
     "tls_exception_hint": "If you trust this server (for example, a local router or development host), you can accept the certificate for this session using the warning bar above."
   },
   "settings": {
-    "title": "Settings - Take Web",
+    "title": "Settings - TakeWeb",
     "header": "Settings",
     "search_placeholder": "Search settings...",
     "nav_general": "General",
@@ -394,7 +394,7 @@
     "section_downloads": "Files & Downloads",
     "section_about": "About Browser",
     "language_title": "Interface Language",
-    "language_desc": "Choose the display language for Take Web",
+    "language_desc": "Choose the display language for TakeWeb",
     "language_auto": "System Default (Auto)",
     "language_en": "English",
     "language_ru": "Русский (Russian)",
@@ -416,7 +416,7 @@
     "custom_search_url_title": "Custom Search URL",
     "custom_search_url_desc": "Enter search URL with %s placeholder (e.g. https://duckduckgo.com/?q=%s)",
     "startup_title": "On Startup",
-    "startup_desc": "Choose what opens when Take Web starts",
+    "startup_desc": "Choose what opens when TakeWeb starts",
     "startup_new_tab": "Open Start Page",
     "startup_restore": "Restore previous session",
     "startup_blank": "Open blank page",
@@ -561,6 +561,7 @@
     "toast_permissions_cleared": "Site permissions reset",
     "prompt_download_dir": "Enter the folder path for saving downloads:",
     "toast_download_dir": "Downloads folder: {path}",
+    "toast_download_dir_invalid": "Invalid or restricted downloads folder",
     "toast_bergamot_all_deleted": "Local Bergamot translation models deleted",
     "bergamot_empty": "No downloaded language packs. Models (~16–20 MB) download automatically when you click Translate.",
     "bergamot_pack_name": "Language pack {pair}",
@@ -594,10 +595,10 @@
     "privacy_report": "Privacy Report",
     "reading_list": "Reading List",
     "privacy_blocked_none": "No trackers blocked yet.",
-    "privacy_blocked_some": "Take Web prevented surveillance ({count} network trackers in 7 days).",
+    "privacy_blocked_some": "TakeWeb prevented surveillance ({count} network trackers in 7 days).",
     "reading_list_empty": "Reading list is empty",
     "reading_list_empty_hint": "Add pages via Ctrl+Shift+D.",
-    "welcome_title": "Welcome to Take Web",
+    "welcome_title": "Welcome to TakeWeb",
     "welcome_preview": "Fast, lightweight, privacy-focused browser built with Rust and GTK4.",
     "choose_search_engine": "Choose search engine for this query",
     "customize_btn": "Customize",
@@ -638,7 +639,7 @@
     "add_favorite_cancel": "Cancel"
   },
   "trackers": {
-    "title": "Privacy Protection Report - Take Web",
+    "title": "Privacy Protection Report - TakeWeb",
     "header": "Privacy Protection Report",
     "subtitle": "Built-in Take Shield Privacy System",
     "back_to_start": "Home",
@@ -703,7 +704,7 @@
     "time_recently": "Recently"
   },
   "mpris": {
-    "player_identity": "Take Web"
+    "player_identity": "TakeWeb"
   },
   "omnibox": {
     "badge_bookmark": "Bookmark",

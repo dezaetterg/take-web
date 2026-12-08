@@ -94,7 +94,10 @@ pub async fn update_enabled_lists(
     enabled_lists: &[FilterListId],
 ) -> Result<usize, String> {
     let lists_dir = lists_subdir(cache_root);
-    std::fs::create_dir_all(&lists_dir)
+    let dir_to_create = lists_dir.clone();
+    gio::spawn_blocking(move || std::fs::create_dir_all(&dir_to_create))
+        .await
+        .map_err(|e| format!("spawn_blocking failed: {e:?}"))?
         .map_err(|e| format!("Failed to create {}: {e}", lists_dir.display()))?;
 
     let session = soup::Session::new();
@@ -126,39 +129,47 @@ pub async fn update_enabled_lists(
         if !ok {
             continue;
         }
-        if let Err(err) = validate_filter_list_text(&combined) {
-            log::warn!(
-                "adblock_updater: validation failed for {}: {err}",
-                id.as_str()
-            );
-            last_err = Some(err);
-            continue;
-        }
         let target = lists_dir.join(format!("{}.txt", id.as_str()));
         let tmp = lists_dir.join(format!("{}.txt.tmp.{}", id.as_str(), std::process::id()));
-        if let Err(err) = std::fs::write(&tmp, combined.as_bytes()) {
-            last_err = Some(format!("write failed: {err}"));
-            continue;
+        let write_res = gio::spawn_blocking(move || -> Result<(), String> {
+            validate_filter_list_text(&combined)?;
+            std::fs::write(&tmp, combined.as_bytes())
+                .map_err(|err| format!("write failed: {err}"))?;
+            if let Err(err) = std::fs::rename(&tmp, &target) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("rename failed: {err}"));
+            }
+            Ok(())
+        })
+        .await;
+        match write_res {
+            Ok(Ok(())) => updated_count += 1,
+            Ok(Err(err)) => {
+                log::warn!("adblock_updater: failed to store {}: {err}", id.as_str());
+                last_err = Some(err);
+            }
+            Err(err) => {
+                last_err = Some(format!("write task panicked: {err:?}"));
+            }
         }
-        if let Err(err) = std::fs::rename(&tmp, &target) {
-            let _ = std::fs::remove_file(&tmp);
-            last_err = Some(format!("rename failed: {err}"));
-            continue;
-        }
-        updated_count += 1;
     }
 
     if updated_count > 0 {
-        let prev = read_lists_state(cache_root);
-        let new_state = FilterListsState {
-            last_updated_unix: now_unix_secs(),
-            rule_count: prev.rule_count,
-            active_lists: enabled_lists
-                .iter()
-                .map(|id| id.as_str().to_string())
-                .collect(),
-        };
-        write_lists_state(cache_root, &new_state);
+        let cache_root_owned = cache_root.to_path_buf();
+        let active_lists: Vec<String> = enabled_lists
+            .iter()
+            .map(|id| id.as_str().to_string())
+            .collect();
+        let _ = gio::spawn_blocking(move || {
+            let prev = read_lists_state(&cache_root_owned);
+            let new_state = FilterListsState {
+                last_updated_unix: now_unix_secs(),
+                rule_count: prev.rule_count,
+                active_lists,
+            };
+            write_lists_state(&cache_root_owned, &new_state);
+        })
+        .await;
         Ok(updated_count)
     } else {
         Err(last_err.unwrap_or_else(|| "No filter lists could be updated".to_string()))

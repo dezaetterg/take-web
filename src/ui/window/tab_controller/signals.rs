@@ -91,7 +91,7 @@ impl Inner {
                     let title = v
                         .title()
                         .map(|t| t.to_string())
-                        .unwrap_or_else(|| "Take Web".to_string());
+                        .unwrap_or_else(|| "TakeWeb".to_string());
                     this.window.set_title(Some(&title));
                     this.header.app_title_label.set_label(&title);
                 }

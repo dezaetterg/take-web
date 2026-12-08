@@ -405,6 +405,9 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
 
         let weak_sb = Rc::downgrade(inner);
         inner.split_view.connect_show_sidebar_notify(move |_| {
+            if let Some(this) = weak_sb.upgrade() {
+                this.sync_tab_bar_visibility();
+            }
             let w = weak_sb.clone();
             glib::idle_add_local_once(move || {
                 if let Some(this) = w.upgrade() {

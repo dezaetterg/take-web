@@ -20,6 +20,11 @@ fn stage_extension_into_cache(so_path: &Path) -> Option<PathBuf> {
     if std::fs::create_dir_all(&stage_dir).is_err() {
         return None;
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&stage_dir, std::fs::Permissions::from_mode(0o700));
+    }
     let target = stage_dir.join(EXT_FILENAME);
     let needs_copy = match (std::fs::metadata(so_path), std::fs::metadata(&target)) {
         (Ok(src_m), Ok(dst_m)) => {
@@ -31,10 +36,20 @@ fn stage_extension_into_cache(so_path: &Path) -> Option<PathBuf> {
     if needs_copy {
         let tmp = stage_dir.join(format!("{EXT_FILENAME}.tmp"));
         if std::fs::copy(so_path, &tmp).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700));
+            }
             let _ = std::fs::rename(&tmp, &target);
         }
     }
     if target.exists() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700));
+        }
         Some(stage_dir)
     } else {
         None
@@ -87,17 +102,20 @@ pub fn resolve_web_extension_dir() -> Option<PathBuf> {
         }
     }
 
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for so_path in [
-        manifest_dir
-            .join("target")
-            .join("release")
-            .join(EXT_FILENAME),
-        manifest_dir.join("target").join("debug").join(EXT_FILENAME),
-    ] {
-        if so_path.is_file() {
-            if let Some(staged) = stage_extension_into_cache(&so_path) {
-                return Some(staged);
+    #[cfg(debug_assertions)]
+    {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        for so_path in [
+            manifest_dir
+                .join("target")
+                .join("release")
+                .join(EXT_FILENAME),
+            manifest_dir.join("target").join("debug").join(EXT_FILENAME),
+        ] {
+            if so_path.is_file() {
+                if let Some(staged) = stage_extension_into_cache(&so_path) {
+                    return Some(staged);
+                }
             }
         }
     }

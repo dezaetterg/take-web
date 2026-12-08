@@ -140,6 +140,7 @@ pub(super) fn build_window_layout(
     tab_bar.set_expand_tabs(true);
     tab_bar.set_end_action_widget(Some(&header.new_tab_button));
     tab_bar.add_css_class("take-tab-bar");
+    tab_bar.set_visible(false);
 
     let progress = header.progress_bar.clone();
     progress.set_can_target(false);
@@ -292,7 +293,7 @@ pub(super) fn build_window_layout(
         .title(if is_test_suite {
             "Take Test Suite"
         } else {
-            "Take Web"
+            "TakeWeb"
         })
         .default_width(1280)
         .default_height(840)

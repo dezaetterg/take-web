@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "Take Web",
+    "name": "TakeWeb",
     "profile_work": "Рабочий (Производительность)",
     "profile_hardened": "Защищенный (Приватность)",
     "profile_work_badge": "Рабочий",
@@ -93,7 +93,7 @@
     "zoom_reset": "Сбросить масштаб (Ctrl+0)",
     "fullscreen": "Полноэкранный режим (F11)",
     "toggle_theme": "Сменить тему",
-    "about": "О браузере Take Web"
+    "about": "О браузере TakeWeb"
   },
   "header": {
     "address_placeholder": "Поиск или веб-адрес",
@@ -236,7 +236,7 @@
     "clear_site_data": "Удалить куки и данные сайтов",
     "privacy_settings": "Настройки приватности",
     "internal_page": "Внутренняя страница",
-    "internal_page_desc": "Локальные сервисы Take Web работают с защитой приватности.",
+    "internal_page_desc": "Локальные сервисы TakeWeb работают с защитой приватности.",
     "insecure_connection": "Небезопасное соединение",
     "blocked_count": "Заблокировано элементов отслеживания: {count}",
     "etp_disabled": "Улучшенная защита от отслеживания отключена",
@@ -276,7 +276,7 @@
     "close_tooltip": "Закрыть разделенный экран (F3)",
     "picker_title": "Выберите вкладку для добавления в разделённый просмотр",
     "search_tabs": "Поиск во вкладках",
-    "new_startpage": "Стартовая страница Take Web",
+    "new_startpage": "Стартовая страница TakeWeb",
     "change_tab_tooltip": "Выбрать другую вкладку",
     "back_tooltip": "Назад",
     "forward_tooltip": "Вперед",
@@ -359,7 +359,7 @@
     "network_down_title": "Отсутствует подключение к сети",
     "network_down_desc": "Ваш компьютер отключен от сети. Проверьте сетевой кабель, Wi-Fi или роутер.",
     "generic_title": "Ошибка загрузки страницы",
-    "generic_desc": "Take Web не смог загрузить эту веб-страницу.",
+    "generic_desc": "TakeWeb не смог загрузить эту веб-страницу.",
     "badge_network_error": "Сетевая ошибка",
     "btn_reload": "Перезагрузить",
     "btn_connecting": "Подключение...",
@@ -380,7 +380,7 @@
     "tls_exception_hint": "Если вы доверяете этому серверу (например, локальному роутеру или dev-серверу), можно принять сертификат на текущую сессию через верхнюю панель предупреждения."
   },
   "settings": {
-    "title": "Настройки - Take Web",
+    "title": "Настройки - TakeWeb",
     "header": "Настройки",
     "search_placeholder": "Поиск в настройках...",
     "nav_general": "Основные",
@@ -394,7 +394,7 @@
     "section_downloads": "Файлы и Загрузки",
     "section_about": "О браузере",
     "language_title": "Язык интерфейса",
-    "language_desc": "Выберите язык интерфейса Take Web",
+    "language_desc": "Выберите язык интерфейса TakeWeb",
     "language_auto": "Системный по умолчанию (Авто)",
     "language_en": "English",
     "language_ru": "Русский (Russian)",
@@ -561,6 +561,7 @@
     "toast_permissions_cleared": "Разрешения сайтов успешно сброшены",
     "prompt_download_dir": "Укажите путь для сохранения загрузок:",
     "toast_download_dir": "Папка загрузок: {path}",
+    "toast_download_dir_invalid": "Недопустимая или системная папка загрузок",
     "toast_bergamot_all_deleted": "Локальные модели перевода Bergamot удалены",
     "bergamot_empty": "Нет скачанных языковых пакетов. Модели (~16–20 МБ) загружаются автоматически при нажатии «Перевести».",
     "bergamot_pack_name": "Языковой пакет {pair}",
@@ -594,10 +595,10 @@
     "privacy_report": "Отчет о конфиденциальности",
     "reading_list": "Список для чтения",
     "privacy_blocked_none": "Трекеры пока не блокировались.",
-    "privacy_blocked_some": "Take Web предотвратил сбор данных ({count} сетевых трекеров за 7 дней).",
+    "privacy_blocked_some": "TakeWeb предотвратил сбор данных ({count} сетевых трекеров за 7 дней).",
     "reading_list_empty": "Список для чтения пуст",
     "reading_list_empty_hint": "Добавьте страницу через Ctrl+Shift+D.",
-    "welcome_title": "Добро пожаловать в Take Web",
+    "welcome_title": "Добро пожаловать в TakeWeb",
     "welcome_preview": "Быстрый, легкий браузер с упором на приватность, созданный на Rust и GTK4.",
     "choose_search_engine": "Выбрать поисковик на один запрос",
     "customize_btn": "Настройка",
@@ -638,7 +639,7 @@
     "add_favorite_cancel": "Отмена"
   },
   "trackers": {
-    "title": "Отчет о защите приватности - Take Web",
+    "title": "Отчет о защите приватности - TakeWeb",
     "header": "Отчет о защите приватности",
     "subtitle": "Встроенная система конфиденциальности Take Shield",
     "back_to_start": "Главная",
@@ -703,7 +704,7 @@
     "time_recently": "Недавно"
   },
   "mpris": {
-    "player_identity": "Take Web"
+    "player_identity": "TakeWeb"
   },
   "omnibox": {
     "badge_bookmark": "Закладка",

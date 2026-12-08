@@ -211,7 +211,7 @@ fn main() -> glib::ExitCode {
     }
 
     glib::set_prgname(Some("takeweb"));
-    glib::set_application_name("Take Web");
+    glib::set_application_name("TakeWeb");
 
     // Enforce TLS 1.2+ across all GIO/GnuTLS/libsoup network operations
     browser::network::apply_tls_hardening();

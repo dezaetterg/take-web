@@ -1,4 +1,4 @@
-// Take Web Privacy & Trackers Dashboard Controller
+// TakeWeb Privacy & Trackers Dashboard Controller
 
 let currentData = {
     total_blocked_7d: 0,

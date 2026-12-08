@@ -76,7 +76,7 @@ body {
     color: var(--accent);
 }
 
-.brand-raccoon-img {
+.brand-logo-img {
     width: 28px;
     height: 28px;
     object-fit: contain;
@@ -639,7 +639,7 @@ input:checked + .slider:before {
     flex-shrink: 0;
 }
 
-.about-raccoon-logo {
+.about-brand-logo {
     width: 76px;
     height: 76px;
     object-fit: contain;
@@ -890,11 +890,11 @@ body.light-mode {
     contain: paint;
 }
 
-:root[data-theme="light"] .brand-raccoon-img {
+:root[data-theme="light"] .brand-logo-img {
     filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.12));
 }
 
-:root[data-theme="light"] .about-raccoon-logo {
+:root[data-theme="light"] .about-brand-logo {
     filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.12));
 }
 

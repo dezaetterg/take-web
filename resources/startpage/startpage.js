@@ -1,4 +1,4 @@
-// Take Web Start Page Controller
+// TakeWeb Start Page Controller
 
 function sendTakeAction(payload) {
     const msg = Object.assign({ token: window.__TAKE_ACTION_TOKEN__ || '' }, payload);
@@ -865,7 +865,7 @@ window.updateStartPageData = function(data) {
         if (countEl) countEl.textContent = total;
         if (textEl) {
             if (total > 0) {
-                const tmpl = tr('startpage.privacy_blocked_some', 'Take Web prevented surveillance ({count} network trackers in 7 days).');
+                const tmpl = tr('startpage.privacy_blocked_some', 'TakeWeb prevented surveillance ({count} network trackers in 7 days).');
                 textEl.textContent = tmpl.replace('{count}', total);
             } else {
                 textEl.textContent = tr('startpage.privacy_blocked_none', 'No trackers blocked yet.');

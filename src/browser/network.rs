@@ -107,7 +107,10 @@ impl NetworkManager {
         static CACHE_PRUNE_ONCE: std::sync::Once = std::sync::Once::new();
         CACHE_PRUNE_ONCE.call_once(|| {
             const MAX_DISK_CACHE_BYTES: u64 = 500 * 1024 * 1024;
-            Self::prune_disk_cache_dir(&cache_dir, MAX_DISK_CACHE_BYTES);
+            let prune_dir = cache_dir.clone();
+            gio::spawn_blocking(move || {
+                Self::prune_disk_cache_dir(&prune_dir, MAX_DISK_CACHE_BYTES);
+            });
         });
 
         // 2. Persistent NetworkSession using ~/.cache/takeweb/http-cache/

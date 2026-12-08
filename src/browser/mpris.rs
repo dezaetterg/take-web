@@ -52,7 +52,7 @@ impl Default for MediaState {
     fn default() -> Self {
         Self {
             status: PlaybackStatus::Stopped,
-            title: "Take Web".to_string(),
+            title: "TakeWeb".to_string(),
             artist: String::new(),
             url: String::new(),
         }
@@ -233,7 +233,7 @@ fn read_root_property(name: &str) -> glib::Variant {
     match name {
         "CanQuit" | "CanRaise" => true.to_variant(),
         "CanSetFullscreen" | "HasTrackList" | "Fullscreen" => false.to_variant(),
-        "Identity" => "Take Web".to_variant(),
+        "Identity" => "TakeWeb".to_variant(),
         "DesktopEntry" => "takeweb".to_variant(),
         "SupportedUriSchemes" => vec!["http", "https"].to_variant(),
         "SupportedMimeTypes" => {
@@ -449,7 +449,7 @@ mod tests {
     fn test_media_state_default() {
         let state = MediaState::default();
         assert_eq!(state.status, PlaybackStatus::Stopped);
-        assert_eq!(state.title, "Take Web");
+        assert_eq!(state.title, "TakeWeb");
     }
 
     #[test]

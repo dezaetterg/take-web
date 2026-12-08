@@ -4,6 +4,39 @@ use webkit6::prelude::*;
 
 use super::super::{set_sidebar_visible, BrowserTab, Inner};
 
+pub(crate) fn validate_custom_search_engine_url(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 2048 || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("invalid characters or length");
+    }
+    let probe = trimmed.replace("%s", "query");
+    crate::storage::BrowserDatabase::validate_http_url(&probe)
+        .ok_or("must be a valid http(s) URL")?;
+    Ok(trimmed.to_string())
+}
+
+pub(crate) fn validate_custom_start_page_url(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.eq_ignore_ascii_case("take://start") {
+        return Ok("take://start".to_string());
+    }
+    if trimmed.eq_ignore_ascii_case("about:blank") {
+        return Ok("about:blank".to_string());
+    }
+    if trimmed.len() > 2048 || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("invalid characters or length");
+    }
+    crate::storage::BrowserDatabase::validate_http_url(trimmed)
+        .ok_or("must be take://start, about:blank, or a valid http(s) URL")?;
+    Ok(trimmed.to_string())
+}
+
 impl Inner {
     pub(crate) fn collect_enabled_filter_lists(
         &self,
@@ -194,6 +227,7 @@ impl Inner {
                 | "close_window_with_last_tab"
                 | "sidebar_default_visible"
                 | "download_dir"
+                | "choose_download_dir"
                 | "ask_download_location"
                 | "hardware_acceleration"
                 | "smooth_scrolling"
@@ -216,7 +250,9 @@ impl Inner {
                 | "update_adblock_lists"
                 | "cookie_policy"
                 | "default_search_engine"
+                | "custom_search_engine_url"
                 | "startup_action"
+                | "custom_start_page_url"
                 | "privacy_level"
                 | "ui_language"
                 | "graphics_backend"
@@ -229,16 +265,52 @@ impl Inner {
             return;
         }
 
+        if key == "choose_download_dir" {
+            self.open_download_dir_picker();
+            return;
+        }
+
         if key == "download_dir" {
             let path = std::path::PathBuf::from(value.trim());
             if !crate::browser::DownloadManager::is_safe_download_dir(&path) {
                 log::warn!("Rejected invalid or dangerous download directory: {value}");
+                self.refresh_settings_pages();
+                self.toast(crate::i18n::tr("settings.toast_download_dir_invalid"));
                 return;
             }
             if !self.download_manager.set_download_dir(Some(path)) {
+                self.refresh_settings_pages();
+                self.toast(crate::i18n::tr("settings.toast_download_dir_invalid"));
                 return;
             }
             let _ = self.db.set_setting(key, value.trim());
+            self.refresh_settings_pages();
+            return;
+        }
+
+        if key == "custom_search_engine_url" {
+            match validate_custom_search_engine_url(value) {
+                Ok(clean) => {
+                    let _ = self.db.set_setting(key, &clean);
+                }
+                Err(reason) => {
+                    log::warn!("Rejected invalid custom_search_engine_url: {reason}");
+                    self.refresh_settings_pages();
+                }
+            }
+            return;
+        }
+
+        if key == "custom_start_page_url" {
+            match validate_custom_start_page_url(value) {
+                Ok(clean) => {
+                    let _ = self.db.set_setting(key, &clean);
+                }
+                Err(reason) => {
+                    log::warn!("Rejected invalid custom_start_page_url: {reason}");
+                    self.refresh_settings_pages();
+                }
+            }
             return;
         }
 
@@ -504,5 +576,103 @@ impl Inner {
             }
             _ => {}
         }
+    }
+
+    pub(crate) fn open_download_dir_picker(self: &Rc<Self>) {
+        let dialog = gtk4::FileDialog::new();
+        dialog.set_modal(true);
+        dialog.set_title(crate::i18n::tr("settings.download_dir_title"));
+        let initial = self.download_manager.active_download_dir();
+        if initial.is_dir() {
+            dialog.set_initial_folder(Some(&gio::File::for_path(&initial)));
+        }
+
+        let weak = Rc::downgrade(self);
+        dialog.select_folder(Some(&self.window), None::<&gio::Cancellable>, move |res| {
+            let Ok(file) = res else {
+                return;
+            };
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let Some(path) = file.path() else {
+                this.toast(crate::i18n::tr("settings.toast_download_dir_invalid"));
+                return;
+            };
+            if !crate::browser::DownloadManager::is_safe_download_dir(&path)
+                || !this.download_manager.set_download_dir(Some(path.clone()))
+            {
+                log::warn!(
+                    "Rejected invalid or dangerous download directory from picker: {}",
+                    path.display()
+                );
+                this.toast(crate::i18n::tr("settings.toast_download_dir_invalid"));
+                return;
+            }
+            let path_str = path.to_string_lossy().to_string();
+            let _ = this.db.set_setting("download_dir", &path_str);
+            this.refresh_settings_pages();
+            let msg = crate::i18n::tr("settings.toast_download_dir").replace("{path}", &path_str);
+            this.toast(&msg);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_custom_search_engine_url() {
+        assert_eq!(validate_custom_search_engine_url("   ").unwrap(), "");
+        assert_eq!(
+            validate_custom_search_engine_url(" https://kagi.com/search?q=%s ").unwrap(),
+            "https://kagi.com/search?q=%s"
+        );
+        assert_eq!(
+            validate_custom_search_engine_url("http://localhost:8080/search?q=%s").unwrap(),
+            "http://localhost:8080/search?q=%s"
+        );
+        assert_eq!(
+            validate_custom_search_engine_url("https://duckduckgo.com/?q=").unwrap(),
+            "https://duckduckgo.com/?q="
+        );
+
+        assert!(validate_custom_search_engine_url("javascript:alert(1)").is_err());
+        assert!(validate_custom_search_engine_url("file:///etc/passwd").is_err());
+        assert!(validate_custom_search_engine_url("data:text/html,hi").is_err());
+        assert!(validate_custom_search_engine_url("not a url").is_err());
+        assert!(validate_custom_search_engine_url("https://example.com/a b").is_err());
+        let oversized = format!("https://example.com/{}", "a".repeat(2040));
+        assert!(validate_custom_search_engine_url(&oversized).is_err());
+    }
+
+    #[test]
+    fn test_validate_custom_start_page_url() {
+        assert_eq!(validate_custom_start_page_url("  ").unwrap(), "");
+        assert_eq!(
+            validate_custom_start_page_url("take://start").unwrap(),
+            "take://start"
+        );
+        assert_eq!(
+            validate_custom_start_page_url("TAKE://START").unwrap(),
+            "take://start"
+        );
+        assert_eq!(
+            validate_custom_start_page_url("about:blank").unwrap(),
+            "about:blank"
+        );
+        assert_eq!(
+            validate_custom_start_page_url("https://example.org").unwrap(),
+            "https://example.org"
+        );
+
+        assert!(validate_custom_start_page_url("take://settings").is_err());
+        assert!(validate_custom_start_page_url("javascript:alert(1)").is_err());
+        assert!(validate_custom_start_page_url("file:///etc/passwd").is_err());
+        assert!(validate_custom_start_page_url("data:text/html,x").is_err());
+        assert!(validate_custom_start_page_url("https://example.org/foo bar").is_err());
+        let oversized = format!("https://example.org/{}", "a".repeat(2040));
+        assert!(validate_custom_start_page_url(&oversized).is_err());
     }
 }

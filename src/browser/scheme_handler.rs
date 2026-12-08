@@ -827,7 +827,7 @@ mod tests {
     fn test_interpolate_html() {
         let template = "<html lang=\"{{current_lang}}\"><title>{{app.name}}</title><body>{{settings.header}}</body><script>{{locales_json}}</script></html>";
         let rendered = interpolate_html(template);
-        assert!(rendered.contains("Take Web"));
+        assert!(rendered.contains("TakeWeb"));
         assert!(rendered.contains("<html lang=\""));
         assert!(rendered.contains("\"app\":"));
     }

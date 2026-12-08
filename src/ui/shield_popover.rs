@@ -422,7 +422,7 @@ impl ShieldPopover {
         let is_internal = url.starts_with("take://") || url.starts_with("about:") || url.is_empty();
 
         if is_internal {
-            self.domain_label.set_label("Take Web");
+            self.domain_label.set_label("TakeWeb");
             self.domain_icon.set_icon_name(Some("go-home-symbolic"));
             self.connection_label
                 .set_label(crate::i18n::tr("shield.internal_page"));

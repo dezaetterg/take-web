@@ -124,7 +124,7 @@ impl BrowserHeaderBar {
         address_capsule.append(&reading_list_button);
 
         let app_title_label = gtk4::Label::builder()
-            .label("Take Web")
+            .label("TakeWeb")
             .css_classes(["take-app-mode-title"])
             .ellipsize(gtk4::pango::EllipsizeMode::End)
             .max_width_chars(60)
