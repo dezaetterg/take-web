@@ -16,7 +16,7 @@
 
 ## Назначение
 
-TakeWeb разрабатывается для работы с большим числом вкладок при ограниченном потреблении ОЗУ, без телеметрии и облачных сервисов, с интерфейсом на GTK4 и вертикальной панелью вкладок.
+TakeWeb — нативный браузер для Linux на GTK4 и Libadwaita без телеметрии и облачных зависимостей: с вертикальной панелью вкладок, блокировкой трекеров на уровне движка, локальным переводом страниц через Bergamot и ленивой загрузкой / гибернацией вкладок для сдерживания ОЗУ (особенно на встроенной графике и ноутбуках). На проприетарном драйвере NVIDIA у WebKitGTK более высокий базовый оверхед RAM/VRAM по сравнению с Chromium, что честно отражено в замерах ниже.
 
 **Статус: бета (`0.1.2-beta`).** Используется ежедневно, вручную проверялся на пяти конфигурациях Linux:
 - Intel Core i7-3520M + Intel HD Graphics 4000 (Linux Mint Cinnamon, X11)
@@ -136,7 +136,7 @@ TakeWeb разделён на три уровня процессов: UI-про�
 ## Тесты и бенчмарки
 
 Проверка сборки состоит из трёх уровней:
-1. **CI и юнит-тесты (`cargo test --workspace`):** 237 модульных тестов (`206` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
+1. **CI и юнит-тесты (`cargo test --workspace`):** 245 модульных тестов (`214` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
 2. **Интеграционные проверки движка:** `takeweb --test-suite` проверяет `backdrop-filter`, веб-шрифты, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`; `benchmarks/privacy_stress_audit.py` проверяет защиту от фингерпринтинга в режимах `Balanced`, `Strict` и HTTP Worker / Strict CSP.
 3. **Замеры памяти и скорости дерева процессов:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) запускает TakeWeb, Google Chrome и LibreWolf в изолированных временных профилях и суммирует `PSS` и `RSS` по `/proc/<pid>/smaps_rollup` для всех дочерних процессов.
 
@@ -151,7 +151,7 @@ TakeWeb разделён на три уровня процессов: UI-про�
 | Гибернация 10 вкладок с ускоренными таймерами | 1924.6 → 566.6 MiB | — |
 | Тёплый запуск (локальный /ping) | 540.5 мс | 288.7 мс |
 
-У TakeWeb на этом драйвере по умолчанию четыре живые вкладки. В тесте гибернации лимит временно поднят до десяти.
+На проприетарном драйвере NVIDIA у TakeWeb по умолчанию ограничение в четыре живые вкладки (из-за более высокого базового расхода памяти WebKitGTK + DMA-BUF относительно Chrome). В тесте гибернации лимит временно поднят до десяти.
 
 Замеры 8 декабря 2026 на ноутбуке **Intel Core i5-5300U, Intel HD Graphics 5500 (Wayland, дискретная NVIDIA GeForce 830M не задействована), 16 GiB RAM, Arch Linux / GNOME 51.1, WebKitGTK 2.54.4** в сравнении с **LibreWolf 161.0.1-1** (локальные фикстуры `--offline`, Chrome не установлен). В таблице приведён PSS всего дерева процессов. [Подробнее о ноутбуке](BENCHMARKS.ru.md#5-замеры-на-ноутбуке-intel-core-i5-5300u--hd-graphics-5500-arch-linux-gnome-511-wayland-webkitgtk-2544)
 
@@ -183,8 +183,8 @@ TakeWeb разделён на три уровня процессов: UI-про�
 | `TAKEWEB_SOFTWARE_RENDERING` | `1`, `0` (по умолчанию) | Принудительный программный рендеринг Cairo без DMA-BUF и композитинга |
 | `TAKEWEB_MAX_LIVE_TABS` | целое (`>=1`) | Ручной лимит живых вкладок |
 | `TAKEWEB_MIN_INACTIVE_AGE_SECS` | целое | Порог простоя в секундах до LRU-выгрузки |
-| `TAKEWEB_SUSPEND_TIMEOUT_SECS` | целое | Таймаут простоя до фонового усыпления в `MemoryManager` (по умолчанию `15`) |
-| `TAKEWEB_HIBERNATE_TIMEOUT_SECS` | целое | Таймаут простоя до гибернации вкладок (по умолчанию `600`) |
+| `TAKEWEB_SUSPEND_TIMEOUT_SECS` | целое | Таймаут простоя до фонового усыпления в `MemoryManager` (по умолчанию `180`, `60` при дефиците ОЗУ / >6 фоновых вкладок) |
+| `TAKEWEB_HIBERNATE_TIMEOUT_SECS` | целое | Таймаут простоя до гибернации вкладок (по умолчанию `900`, `300` при дефиците ОЗУ / >6 фоновых вкладок) |
 | `TAKEWEB_ENABLE_PAGE_CACHE` | `1`, `0` (по умолчанию) | Включение Back/Forward PageCache в памяти WebKit |
 | `TAKEWEB_FORCE_GRAPHICS_REEXEC` | `1`, `0` (по умолчанию) | Разрешить перезапуск через `exec()` при несовпадении env на старте |
 | `TAKEWEB_NVIDIA` | `1`, `0` | Переопределение детекта проприетарного драйвера NVIDIA |

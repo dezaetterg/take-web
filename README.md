@@ -16,7 +16,7 @@ A Linux browser built with GTK4, Libadwaita, and WebKitGTK. Vertical tabs, engin
 
 ## Motivation
 
-TakeWeb is built to keep RAM usage bounded across multiple open tabs without telemetry or cloud dependencies, using a native GTK4 interface and vertical tab management.
+TakeWeb is a native GTK4/Libadwaita browser for Linux with zero telemetry or cloud dependencies, vertical tab management, engine-level tracker blocking, offline Bergamot page translation, and lazy tab loading / hibernation to bound RAM across many open tabs (especially on integrated GPUs and constrained laptops). On proprietary NVIDIA drivers, WebKitGTK carries higher baseline VRAM/RAM overhead than Chromium, as shown in the benchmarks below.
 
 **Status: Beta (`0.1.2-beta`).** Used daily, tested manually across five Linux setups:
 - Intel Core i7-3520M + Intel HD Graphics 4000 (Linux Mint, Cinnamon on X11)
@@ -136,7 +136,7 @@ TakeWeb separates work across three OS process tiers: the GTK4 UI process, the W
 ## Testing and Benchmarks
 
 Verification runs across three layers:
-1. **CI and unit tests (`cargo test --workspace`):** 237 unit tests (`206` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
+1. **CI and unit tests (`cargo test --workspace`):** 245 unit tests (`214` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
 2. **Engine integration checks:** `takeweb --test-suite` verifies `backdrop-filter`, custom fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`; `benchmarks/privacy_stress_audit.py` audits live anti-fingerprinting resistance in `Balanced`, `Strict`, and HTTP Worker/CSP modes.
 3. **Process-tree memory and speed benchmarks:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) spawns TakeWeb, Google Chrome, and LibreWolf in isolated temporary profiles and sums `PSS` and `RSS` from `/proc/<pid>/smaps_rollup` across all child processes.
 
@@ -151,7 +151,7 @@ Measured on December 8, 2026 on an **RTX 4060, Ryzen 5 5600, 32 GiB RAM, PikaOS 
 | 10 tabs with accelerated hibernation timers | 1924.6 → 566.6 MiB | — |
 | Warm startup (local /ping) | 540.5 ms | 288.7 ms |
 
-TakeWeb defaults to four live tabs on this driver. The hibernation test temporarily raises the cap to ten.
+TakeWeb defaults to four live tabs on proprietary NVIDIA drivers (where WebKitGTK + DMA-BUF carries a higher per-process baseline than Chrome). The hibernation test temporarily raises the cap to ten.
 
 Measured on December 8, 2026 on an **Intel Core i5-5300U, Intel HD Graphics 5500 (Wayland, discrete GeForce 830M unused), 16 GiB RAM, Arch Linux / GNOME 51.1, WebKitGTK 2.54.4** against **LibreWolf 161.0.1-1** (`--offline` local fixtures, Chrome not installed). Memory figures are PSS for the whole process tree. [Laptop details](BENCHMARKS.md#5-intel-core-i5-5300u--hd-graphics-5500-laptop-benchmarks-arch-linux-gnome-511-wayland-webkitgtk-2544)
 
@@ -183,8 +183,8 @@ Optional environment overrides for graphics debugging, memory limits, and testin
 | `TAKEWEB_SOFTWARE_RENDERING` | `1`, `0` (default) | Force Cairo software rendering and disable DMA-BUF/compositing |
 | `TAKEWEB_MAX_LIVE_TABS` | integer (`>=1`) | Override the automatic limit on live tabs |
 | `TAKEWEB_MIN_INACTIVE_AGE_SECS` | integer | Override idle grace seconds before LRU tab eviction |
-| `TAKEWEB_SUSPEND_TIMEOUT_SECS` | integer | Override inactivity seconds before `MemoryManager` background suspend (`15` default) |
-| `TAKEWEB_HIBERNATE_TIMEOUT_SECS` | integer | Override inactivity seconds before idle tab hibernation (`600` default) |
+| `TAKEWEB_SUSPEND_TIMEOUT_SECS` | integer | Override inactivity seconds before `MemoryManager` background suspend (`180` default, `60` under low memory / >6 background tabs) |
+| `TAKEWEB_HIBERNATE_TIMEOUT_SECS` | integer | Override inactivity seconds before idle tab hibernation (`900` default, `300` under low memory / >6 background tabs) |
 | `TAKEWEB_ENABLE_PAGE_CACHE` | `1`, `0` (default) | Enable WebKit in-memory Back/Forward PageCache |
 | `TAKEWEB_FORCE_GRAPHICS_REEXEC` | `1`, `0` (default) | Opt into startup `exec()` re-apply when environment differs |
 | `TAKEWEB_NVIDIA` | `1`, `0` | Override automatic NVIDIA driver detection |
