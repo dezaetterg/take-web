@@ -594,14 +594,6 @@ pub fn calculate_graphics_config() -> Vec<(String, String)> {
     needed_changes
 }
 
-pub fn is_hardware_compositing_active() -> bool {
-    !is_software_rendering_forced()
-        && !detect_is_vm()
-        && detect_has_render_node()
-        && env::var("WEBKIT_DISABLE_COMPOSITING_MODE").as_deref() != Ok("1")
-        && env::var("WEBKIT_DISABLE_DMABUF_RENDERER").as_deref() != Ok("1")
-}
-
 pub fn should_force_compositing_mode() -> bool {
     if let Ok(v) = env::var("TAKEWEB_FORCE_COMPOSITING_MODE") {
         return v == "1" || v.eq_ignore_ascii_case("true");

@@ -316,20 +316,17 @@ impl BrowserEngine {
         }
 
         let force_compositing = super::performance::gpu::should_force_compositing_mode();
-        let giant_tiles = super::performance::gpu::is_hardware_compositing_active();
         Self::configure_engine_features(
             &web_settings,
             EngineFeatureProfile::Hardened {
                 strict_fp: config.strict_fp_enabled,
             },
             force_compositing,
-            giant_tiles,
         );
         Self::configure_engine_features(
             &compat_settings,
             EngineFeatureProfile::Compat,
             force_compositing,
-            giant_tiles,
         );
 
         // Apply standardized Linux WebKit User-Agent strictly to fingerprinted views.
@@ -507,14 +504,11 @@ impl BrowserEngine {
         settings: &Settings,
         profile: EngineFeatureProfile,
         force_compositing: bool,
-        giant_tiles: bool,
     ) {
         Self::apply_features_if_present(settings, |id| match id {
-            // Compositing & smooth scroll
-            "AcceleratedCompositingForFixedPosition"
-            | "EventHandlerDrivenSmoothKeyboardScrolling"
+            // Compositing & smooth scroll (keep UseGiantTiles and AcceleratedCompositingForFixedPosition at upstream defaults)
+            "EventHandlerDrivenSmoothKeyboardScrolling"
             | "UseDamagingInformationForCompositing" => Some(true),
-            "UseGiantTiles" if giant_tiles => Some(true),
             "ForceCompositingMode" if force_compositing => Some(true),
             // Security & background power/CPU throttling (shared across profiles)
             "BlobFileAccessEnforcement"

@@ -24,6 +24,8 @@ fn assert_feature_if_present(settings: &Settings, target_id: &str, expected: boo
 
 fn assert_common_hardened_and_compat_features(engine: &BrowserEngine) {
     for (id, expected) in [
+        ("UseGiantTiles", false),
+        ("AcceleratedCompositingForFixedPosition", false),
         ("BlobFileAccessEnforcement", true),
         ("ContentDispositionAttachmentSandbox", true),
         ("HiddenPageDOMTimerThrottlingAutoIncreases", true),
@@ -39,6 +41,8 @@ fn assert_common_hardened_and_compat_features(engine: &BrowserEngine) {
     }
 
     for (id, expected) in [
+        ("UseGiantTiles", false),
+        ("AcceleratedCompositingForFixedPosition", false),
         ("BlobFileAccessEnforcement", true),
         ("ContentDispositionAttachmentSandbox", true),
         ("HiddenPageDOMTimerThrottlingAutoIncreases", true),
