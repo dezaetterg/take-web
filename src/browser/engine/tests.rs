@@ -36,6 +36,8 @@ fn assert_common_hardened_and_compat_features(engine: &BrowserEngine) {
         ("EnumeratingVisibleNetworkInterfaces", false),
         ("ExposeCaptureDevicesAfterCapture", false),
         ("ExposeDefaultSpeakerAsSpecificDevice", false),
+        ("Gamepads", true),
+        ("SpeechSynthesisAPI", true),
     ] {
         assert_feature_if_present(&engine.web_settings, id, expected);
     }
@@ -53,6 +55,21 @@ fn assert_common_hardened_and_compat_features(engine: &BrowserEngine) {
         ("BeaconAPI", true),
     ] {
         assert_feature_if_present(&engine.compat_settings, id, expected);
+    }
+
+    // Keep Gamepads and SpeechSynthesisAPI identical across all Settings instances so
+    // `view.set_settings(...)` transitions cannot trigger WebKitGTK's `createNewPage` crash.
+    for id in ["Gamepads", "SpeechSynthesisAPI"] {
+        assert_eq!(
+            webkit_feature_state(&engine.web_settings, id),
+            webkit_feature_state(&engine.internal_settings, id),
+            "{id} must match between web_settings and internal_settings"
+        );
+        assert_eq!(
+            webkit_feature_state(&engine.web_settings, id),
+            webkit_feature_state(&engine.compat_settings, id),
+            "{id} must match between web_settings and compat_settings"
+        );
     }
 }
 
@@ -364,12 +381,7 @@ fn test_engine_webkit_profiles_and_sessions() {
         // plus private-mode-only fingerprint exceptions (keeps WebKit NetworkSession allocations on one thread).
         let engine = BrowserEngine::new(BrowserProfile::Hardened, true);
         assert_common_hardened_and_compat_features(&engine);
-        for id in [
-            "Gamepads",
-            "GamepadVibrationActuator",
-            "SpeechSynthesisAPI",
-            "BeaconAPI",
-        ] {
+        for id in ["GamepadVibrationActuator", "BeaconAPI"] {
             assert_feature_if_present(&engine.web_settings, id, true);
         }
         assert!(!engine.is_standardize_language_enabled());
@@ -381,15 +393,11 @@ fn test_engine_webkit_profiles_and_sessions() {
         engine.set_anti_fingerprint(true);
         engine.set_strict_fingerprint(true);
         assert!(engine.is_strict_fingerprint_enabled());
-        for id in [
-            "Gamepads",
-            "GamepadVibrationActuator",
-            "SpeechSynthesisAPI",
-            "BeaconAPI",
-        ] {
+        for id in ["GamepadVibrationActuator", "BeaconAPI"] {
             assert_feature_if_present(&engine.web_settings, id, false);
             assert_feature_if_present(&engine.compat_settings, id, true);
         }
+        assert_common_hardened_and_compat_features(&engine);
         assert_eq!(
             engine.web_settings.user_agent().as_deref(),
             Some(crate::browser::network::HARDENED_USER_AGENT)
@@ -400,12 +408,7 @@ fn test_engine_webkit_profiles_and_sessions() {
         );
         engine.set_strict_fingerprint(false);
         assert!(!engine.is_strict_fingerprint_enabled());
-        for id in [
-            "Gamepads",
-            "GamepadVibrationActuator",
-            "SpeechSynthesisAPI",
-            "BeaconAPI",
-        ] {
+        for id in ["GamepadVibrationActuator", "BeaconAPI"] {
             assert_feature_if_present(&engine.web_settings, id, true);
         }
         assert_eq!(
@@ -480,12 +483,7 @@ fn test_engine_webkit_profiles_and_sessions() {
             BrowserEngine::with_startup_privacy(BrowserProfile::Hardened, true, startup_cfg);
         assert!(batched.is_strict_fingerprint_enabled());
         assert_common_hardened_and_compat_features(&batched);
-        for id in [
-            "Gamepads",
-            "GamepadVibrationActuator",
-            "SpeechSynthesisAPI",
-            "BeaconAPI",
-        ] {
+        for id in ["GamepadVibrationActuator", "BeaconAPI"] {
             assert_feature_if_present(&batched.web_settings, id, false);
         }
         assert!(batched.is_standardize_language_enabled());

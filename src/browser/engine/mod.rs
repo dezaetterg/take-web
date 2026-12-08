@@ -525,24 +525,23 @@ impl BrowserEngine {
             | "ExposeDefaultSpeakerAsSpecificDevice" => {
                 matches!(profile, EngineFeatureProfile::Hardened { .. }).then_some(false)
             }
-            // Extra fingerprinting / tracking surfaces stripped in Strict mode
-            "Gamepads" | "GamepadVibrationActuator" | "SpeechSynthesisAPI" | "BeaconAPI" => {
-                match profile {
-                    EngineFeatureProfile::Hardened { strict_fp } => Some(!strict_fp),
-                    EngineFeatureProfile::Compat => None,
-                }
-            }
+            // Extra fingerprinting / tracking surfaces stripped in Strict mode.
+            // Note: intentionally do NOT toggle native `Gamepads` or `SpeechSynthesisAPI` here —
+            // in WebKitGTK 2.54.4, differing values across `set_settings()` swaps (e.g. internal/compat
+            // -> strict web_settings) trigger a UI-process SIGSEGV in `WebPageProxy::createNewPage`
+            // (`newPage->m_mainFrame == NULL`) on `window.open()` OAuth popups. Both APIs are still
+            // masked in JS (`07_webrtc_network.js`).
+            "GamepadVibrationActuator" | "BeaconAPI" => match profile {
+                EngineFeatureProfile::Hardened { strict_fp } => Some(!strict_fp),
+                EngineFeatureProfile::Compat => None,
+            },
             _ => None,
         });
     }
 
     pub(super) fn configure_strict_privacy_features(settings: &Settings, strict_fp: bool) {
         Self::apply_features_if_present(settings, |id| {
-            matches!(
-                id,
-                "Gamepads" | "GamepadVibrationActuator" | "SpeechSynthesisAPI" | "BeaconAPI"
-            )
-            .then_some(!strict_fp)
+            matches!(id, "GamepadVibrationActuator" | "BeaconAPI").then_some(!strict_fp)
         });
     }
 

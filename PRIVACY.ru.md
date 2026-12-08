@@ -88,7 +88,7 @@
 Там, где в апстриме WebKitGTK есть готовые C++ переключатели ([`configure_engine_features`](src/browser/engine/mod.rs)), TakeWeb выставляет их напрямую в движке вместо одних JS-обёрток:
 - **Защищённые вкладки (`Balanced` и `Strict`):** отключает `ShouldAllowUserInstalledFonts`, `EnumeratingVisibleNetworkInterfaces`, `ExposeCaptureDevicesAfterCapture` и `ExposeDefaultSpeakerAsSpecificDevice`; включает `GlobalPrivacyControl` и `VerifyWindowOpenUserGestureFromUIProcess`.
 - **Общие меры безопасности и экономии фона (`Hardened` и `Compat`):** включает `BlobFileAccessEnforcement`, `ContentDispositionAttachmentSandbox`, `HiddenPageDOMTimerThrottlingAutoIncreases` и `ShouldDropNearSuspendedAssertionAfterDelay`.
-- **Только режим `Strict`:** отключает `Gamepads`, `GamepadVibrationActuator`, `SpeechSynthesisAPI` и `BeaconAPI` на уровне движка (при исключении совместимости для домена они остаются включёнными).
+- **Только режим `Strict`:** отключает `GamepadVibrationActuator` и `BeaconAPI` на уровне движка (при исключении совместимости для домена они остаются включёнными); `navigator.getGamepads()` и `speechSynthesis.getVoices()` маскируются anti-fingerprint слоем без нативного переключения флагов, чтобы смена профилей `WebKitSettings` не вызывала краш OAuth-попапов в WebKitGTK.
 
 ### Конкретные подставляемые значения
 - **User-Agent и платформа:** согласованы с Linux WebKitGTK (`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15` и `Linux x86_64`) без расхождения с `MacIntel`.

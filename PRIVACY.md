@@ -88,7 +88,7 @@ TakeWeb generates a 256-bit CSPRNG session secret from `/dev/urandom` at startup
 Where upstream WebKitGTK provides native C++ toggles in [`configure_engine_features`](src/browser/engine/mod.rs), TakeWeb enforces them directly at the engine layer rather than relying solely on JS wrappers:
 - **Hardened tabs (`Balanced` and `Strict`):** disables `ShouldAllowUserInstalledFonts`, `EnumeratingVisibleNetworkInterfaces`, `ExposeCaptureDevicesAfterCapture`, and `ExposeDefaultSpeakerAsSpecificDevice`; enables `GlobalPrivacyControl` and `VerifyWindowOpenUserGestureFromUIProcess`.
 - **Shared security & background throttling (`Hardened` and `Compat`):** enables `BlobFileAccessEnforcement`, `ContentDispositionAttachmentSandbox`, `HiddenPageDOMTimerThrottlingAutoIncreases`, and `ShouldDropNearSuspendedAssertionAfterDelay`.
-- **`Strict` mode only:** disables `Gamepads`, `GamepadVibrationActuator`, `SpeechSynthesisAPI`, and `BeaconAPI` in the engine (sites with an anti-FP compatibility exemption keep them enabled).
+- **`Strict` mode only:** disables `GamepadVibrationActuator` and `BeaconAPI` in the engine (sites with an anti-FP compatibility exemption keep them enabled); `navigator.getGamepads()` and `speechSynthesis.getVoices()` stay masked by the anti-fingerprint layer rather than toggled natively so WebKitGTK settings transitions cannot crash OAuth popups.
 
 ### Concrete Values Exposed to Web Content
 - **User-Agent & Platform:** Aligned to Linux WebKitGTK (`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15` and `Linux x86_64`), matching WebKitGTK without `MacIntel` mismatches.

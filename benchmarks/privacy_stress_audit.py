@@ -873,24 +873,26 @@ async function runAllStressTests() {
     try {
         const nativeCaps = /*__AUDIT_NATIVE_CAPS__*/;
         const gpcOk = navigator.globalPrivacyControl === true;
+        const gamepadsOk = typeof navigator.getGamepads !== 'function'
+            || (() => {
+                const pads = navigator.getGamepads();
+                return Array.isArray(pads) && pads.every(p => p === null);
+            })();
+        const voices = window.speechSynthesis && typeof window.speechSynthesis.getVoices === 'function'
+            ? window.speechSynthesis.getVoices()
+            : null;
+        const voicesEmpty = !window.speechSynthesis || (Array.isArray(voices) && voices.length === 0);
         if (STRICT_MODE) {
-            const gamepadsOk = nativeCaps.Gamepads ? (typeof navigator.getGamepads === 'undefined') : true;
             const beaconOk = nativeCaps.BeaconAPI ? (typeof navigator.sendBeacon === 'undefined') : true;
-            const speechOk = nativeCaps.SpeechSynthesisAPI ? (typeof window.speechSynthesis === 'undefined') : true;
             results.native_webkit_features = {
                 mode: 'strict',
                 gpc: gpcOk,
-                gamepads_removed: gamepadsOk,
+                gamepads_masked: gamepadsOk,
                 beacon_removed: beaconOk,
-                speech_removed: speechOk,
-                vulnerable: !gpcOk || !gamepadsOk || !beaconOk || !speechOk
+                voices_empty: voicesEmpty,
+                vulnerable: !gpcOk || !gamepadsOk || !beaconOk || !voicesEmpty
             };
         } else {
-            const gamepadsOk = typeof navigator.getGamepads !== 'function' || Array.isArray(navigator.getGamepads());
-            const voices = window.speechSynthesis && typeof window.speechSynthesis.getVoices === 'function'
-                ? window.speechSynthesis.getVoices()
-                : null;
-            const voicesEmpty = !window.speechSynthesis || (Array.isArray(voices) && voices.length === 0);
             const beaconFn = typeof navigator.sendBeacon === 'function';
             results.native_webkit_features = {
                 mode: 'balanced',
@@ -941,9 +943,7 @@ def apply_hardened_engine_features(settings, strict_mode=False):
         "EnumeratingVisibleNetworkInterfaces": False,
         "ExposeCaptureDevicesAfterCapture": False,
         "ExposeDefaultSpeakerAsSpecificDevice": False,
-        "Gamepads": not strict_mode,
         "GamepadVibrationActuator": not strict_mode,
-        "SpeechSynthesisAPI": not strict_mode,
         "BeaconAPI": not strict_mode,
     }
     present = {}
@@ -998,9 +998,7 @@ def run_audit(strict_mode=False):
         AUDIT_HTML
         .replace("/*__AUDIT_STRICT__*/", "true" if strict_mode else "false")
         .replace("/*__AUDIT_NATIVE_CAPS__*/", json.dumps({
-            "Gamepads": bool(native_caps.get("Gamepads")),
             "BeaconAPI": bool(native_caps.get("BeaconAPI")),
-            "SpeechSynthesisAPI": bool(native_caps.get("SpeechSynthesisAPI")),
         }))
     )
 
