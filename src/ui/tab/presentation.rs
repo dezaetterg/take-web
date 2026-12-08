@@ -82,25 +82,38 @@ impl BrowserTab {
         }
     }
 
+    pub fn internal_icon_name_for_url(url: &str) -> Option<&'static str> {
+        let logical = BrowserEngine::logical_url(url);
+        match logical.as_str() {
+            START_URL => Some("go-home-symbolic"),
+            SETTINGS_URL => Some("preferences-system-symbolic"),
+            TRACKERS_URL | PRIVACY_URL => Some("security-high-symbolic"),
+            _ if BrowserEngine::is_internal_uri(url) => Some("web-browser-symbolic"),
+            _ => None,
+        }
+    }
+
     pub(super) fn sync_icon(page: &adw::TabPage, view: &WebView, is_private: bool) {
-        if view.uri().as_deref() == Some("about:blank") && page.icon().is_some() {
-            return;
+        if let Some(uri) = view.uri() {
+            if uri.as_str() == "about:blank" && page.icon().is_some() {
+                return;
+            }
+            if let Some(internal_icon) = Self::internal_icon_name_for_url(&uri) {
+                page.set_icon(Some(&ThemedIcon::new(internal_icon)));
+                return;
+            }
         }
         if let Some(texture) = view.favicon() {
             page.set_icon(Some(&texture));
             if !is_private {
                 if let Some(uri) = view.uri() {
-                    let domain = crate::browser::favicon::FaviconManager::extract_domain(&uri);
-                    crate::browser::favicon::FaviconManager::global()
-                        .save_texture(&domain, &texture);
+                    if !BrowserEngine::is_internal_uri(&uri) {
+                        let domain = crate::browser::favicon::FaviconManager::extract_domain(&uri);
+                        crate::browser::favicon::FaviconManager::global()
+                            .save_texture(&domain, &texture);
+                    }
                 }
             }
-        } else if Self::is_start_page(view) {
-            page.set_icon(Some(&ThemedIcon::new("go-home-symbolic")));
-        } else if Self::is_settings_page(view) {
-            page.set_icon(Some(&ThemedIcon::new("preferences-system-symbolic")));
-        } else if Self::is_trackers_page(view) {
-            page.set_icon(Some(&ThemedIcon::new("security-high-symbolic")));
         } else {
             page.set_icon(Some(&ThemedIcon::new("web-browser-symbolic")));
         }
@@ -218,6 +231,47 @@ impl BrowserTab {
             Some(crate::browser::engine::IPC_WORLD),
             None::<&gtk4::gio::Cancellable>,
             |_| {},
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BrowserTab;
+
+    #[test]
+    fn test_internal_icon_name_for_url() {
+        assert_eq!(
+            BrowserTab::internal_icon_name_for_url("take://start"),
+            Some("go-home-symbolic")
+        );
+        assert_eq!(
+            BrowserTab::internal_icon_name_for_url("take://start/"),
+            Some("go-home-symbolic")
+        );
+        assert_eq!(
+            BrowserTab::internal_icon_name_for_url("take://settings"),
+            Some("preferences-system-symbolic")
+        );
+        assert_eq!(
+            BrowserTab::internal_icon_name_for_url("take://settings/#about"),
+            Some("preferences-system-symbolic")
+        );
+        assert_eq!(
+            BrowserTab::internal_icon_name_for_url("take://trackers"),
+            Some("security-high-symbolic")
+        );
+        assert_eq!(
+            BrowserTab::internal_icon_name_for_url("take://privacy"),
+            Some("security-high-symbolic")
+        );
+        assert_eq!(
+            BrowserTab::internal_icon_name_for_url("take://test-suite/"),
+            Some("web-browser-symbolic")
+        );
+        assert_eq!(
+            BrowserTab::internal_icon_name_for_url("https://www.reddit.com/"),
+            None
         );
     }
 }
