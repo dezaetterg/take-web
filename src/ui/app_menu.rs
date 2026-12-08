@@ -288,9 +288,11 @@ impl AppMenu {
             .build();
 
         let cb = on_action.clone();
-        let pop = popover.clone();
+        let pop = popover.downgrade();
         button.connect_clicked(move |_| {
-            pop.popdown();
+            if let Some(pop) = pop.upgrade() {
+                pop.popdown();
+            }
             cb(action);
         });
 
@@ -361,9 +363,11 @@ impl AppMenu {
             .css_classes(["flat", "circular", "take-menu-fullscreen-btn"])
             .build();
         let cb = on_action.clone();
-        let pop = popover.clone();
+        let pop = popover.downgrade();
         fs_btn.connect_clicked(move |_| {
-            pop.popdown();
+            if let Some(pop) = pop.upgrade() {
+                pop.popdown();
+            }
             cb(AppMenuAction::ToggleFullscreen);
         });
         controls.append(&fs_btn);
@@ -374,5 +378,23 @@ impl AppMenu {
 
     pub fn set_zoom_text(&self, text: &str) {
         self.zoom_label.set_label(text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_app_menu_releases_popover_on_drop() {
+        crate::ui::gtk_test::run_on_gtk_thread(|| {
+            let menu = AppMenu::new(Rc::new(|_| {}));
+            let weak = menu.popover.downgrade();
+            drop(menu);
+            assert!(
+                weak.upgrade().is_none(),
+                "AppMenu popover leaked after drop"
+            );
+        });
     }
 }
