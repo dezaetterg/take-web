@@ -1,7 +1,7 @@
 mod library;
 mod tabs;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::gdk::Rectangle;
@@ -380,7 +380,9 @@ impl BrowserSidebar {
 
         let payload_prepare = Rc::clone(&self.drag_payload);
         let key_prepare = target_key.clone();
-        source.connect_prepare(move |_, _, _| {
+        let hotspot = Rc::new(Cell::new((0i32, 0i32)));
+        let hotspot_prepare = Rc::clone(&hotspot);
+        source.connect_prepare(move |_, x, y| {
             let payload = match &key_prepare {
                 DragTargetKey::Tab(pages) => DragPayload::Tabs(pages.borrow().clone()),
                 DragTargetKey::Group(id) => DragPayload::Group(id.clone()),
@@ -391,6 +393,7 @@ impl BrowserSidebar {
                 },
             };
             *payload_prepare.borrow_mut() = Some(payload);
+            hotspot_prepare.set(((x.round() as i32).max(0), (y.round() as i32).max(0)));
             Some(gtk4::gdk::ContentProvider::for_value(&tag.to_value()))
         });
 
@@ -399,7 +402,8 @@ impl BrowserSidebar {
             if let Some(r) = row_begin.upgrade() {
                 r.add_css_class("take-dragging");
                 let paintable = gtk4::WidgetPaintable::new(Some(&r));
-                src.set_icon(Some(&paintable), 0, 0);
+                let (hx, hy) = hotspot.get();
+                src.set_icon(Some(&paintable), hx, hy);
             }
         });
 

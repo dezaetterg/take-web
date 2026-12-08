@@ -515,42 +515,77 @@ function attachFavoritesDragAndDrop(grid) {
     if (!grid || grid.dataset.dndBound) return;
     grid.dataset.dndBound = '1';
 
-    let draggedEl = null;
-    let initialOrder = [];
+    grid.querySelectorAll('a.favorite-item').forEach((a) => {
+        a.draggable = false;
+    });
+
+    let activeDrag = null;
     let suppressClickUntil = 0;
 
     const getOrder = () => Array.from(grid.querySelectorAll('a.favorite-item[data-fav-id]'))
         .map(el => el.dataset.favId);
 
     grid.addEventListener('dragstart', (e) => {
-        if (e.target.closest('.favorite-delete-btn') || e.target.closest('.add-favorite-btn')) {
+        if (e.target.closest('a.favorite-item')) {
             e.preventDefault();
-            return;
         }
-        const item = e.target.closest('a.favorite-item[data-fav-id]');
-        if (!item || !grid.contains(item)) return;
-        draggedEl = item;
-        initialOrder = getOrder();
-        if (e.dataTransfer) {
-            e.dataTransfer.effectAllowed = 'move';
-            e.dataTransfer.setData('text/plain', item.dataset.favId || '');
-        }
-        requestAnimationFrame(() => {
-            if (draggedEl) draggedEl.classList.add('dragging');
-        });
     });
 
-    grid.addEventListener('dragover', (e) => {
-        if (!draggedEl) return;
+    grid.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || activeDrag) return;
+        if (e.target.closest('.favorite-delete-btn') || e.target.closest('.add-favorite-btn')) return;
+        const item = e.target.closest('a.favorite-item[data-fav-id]');
+        if (!item || !grid.contains(item)) return;
+
+        activeDrag = {
+            item,
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            started: false,
+            ghost: null,
+            initialOrder: getOrder(),
+        };
+    });
+
+    window.addEventListener('pointermove', (e) => {
+        if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+        const dx = e.clientX - activeDrag.startX;
+        const dy = e.clientY - activeDrag.startY;
+
+        if (!activeDrag.started) {
+            if (Math.hypot(dx, dy) < 5) return;
+            activeDrag.started = true;
+
+            const rect = activeDrag.item.getBoundingClientRect();
+            const ghost = activeDrag.item.cloneNode(true);
+            ghost.classList.remove('dragging');
+            ghost.classList.add('favorite-drag-ghost');
+            ghost.draggable = false;
+            ghost.querySelectorAll('.favorite-delete-btn').forEach(btn => btn.remove());
+            ghost.style.left = `${rect.left}px`;
+            ghost.style.top = `${rect.top}px`;
+            ghost.style.width = `${rect.width}px`;
+            ghost.style.height = `${rect.height}px`;
+            document.body.appendChild(ghost);
+            activeDrag.ghost = ghost;
+            activeDrag.item.classList.add('dragging');
+        }
+
         e.preventDefault();
-        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-        const target = e.target.closest('a.favorite-item[data-fav-id]');
-        if (!target || target === draggedEl || !grid.contains(target)) return;
-        const rect = target.getBoundingClientRect();
-        const after = e.clientX > rect.left + rect.width / 2;
+        if (activeDrag.ghost) {
+            activeDrag.ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.03)`;
+        }
+
+        const hit = document.elementFromPoint(e.clientX, e.clientY);
+        const target = hit && hit.closest('a.favorite-item[data-fav-id]');
+        if (!target || target === activeDrag.item || !grid.contains(target)) return;
+
+        const targetRect = target.getBoundingClientRect();
+        const after = e.clientX > targetRect.left + targetRect.width / 2;
         const refNode = after ? target.nextElementSibling : target;
-        if (refNode !== draggedEl && refNode !== draggedEl.nextElementSibling) {
-            grid.insertBefore(draggedEl, refNode);
+        if (refNode !== activeDrag.item && refNode !== activeDrag.item.nextElementSibling) {
+            grid.insertBefore(activeDrag.item, refNode);
         }
         const addBtn = grid.querySelector('#add-favorite-btn');
         if (addBtn && grid.lastElementChild !== addBtn) {
@@ -558,16 +593,17 @@ function attachFavoritesDragAndDrop(grid) {
         }
     });
 
-    grid.addEventListener('drop', (e) => {
-        if (draggedEl) e.preventDefault();
-    });
+    const finishDrag = (e, cancelled) => {
+        if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+        const { item, started, ghost, initialOrder } = activeDrag;
+        activeDrag = null;
+        if (!started) return;
 
-    grid.addEventListener('dragend', () => {
-        if (!draggedEl) return;
-        draggedEl.classList.remove('dragging');
-        draggedEl = null;
-        suppressClickUntil = Date.now() + 150;
+        if (ghost) ghost.remove();
+        item.classList.remove('dragging');
+        suppressClickUntil = Date.now() + 200;
 
+        if (cancelled) return;
         const nextOrder = getOrder();
         const changed = nextOrder.length === initialOrder.length
             && nextOrder.some((id, idx) => id !== initialOrder[idx]);
@@ -579,7 +615,10 @@ function attachFavoritesDragAndDrop(grid) {
                 sendTakeAction({ action: 'reorder_favorites', ids: orderedIds });
             }
         }
-    });
+    };
+
+    window.addEventListener('pointerup', (e) => finishDrag(e, false));
+    window.addEventListener('pointercancel', (e) => finishDrag(e, true));
 
     grid.addEventListener('click', (e) => {
         if (Date.now() < suppressClickUntil) {
@@ -614,7 +653,7 @@ function renderFavorites(favorites) {
         const a = document.createElement('a');
         a.className = 'favorite-item';
         a.href = fav.url;
-        a.draggable = true;
+        a.draggable = false;
         if (fav.id !== undefined && fav.id !== null) {
             a.dataset.favId = String(fav.id);
         }
