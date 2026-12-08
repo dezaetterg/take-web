@@ -4,7 +4,8 @@ use std::rc::Rc;
 
 use gtk4::gio;
 use webkit6::{
-    CookieAcceptPolicy, MemoryPressureSettings, NetworkSession, TLSErrorsPolicy, WebsiteDataTypes,
+    CookieAcceptPolicy, CookiePersistentStorage, MemoryPressureSettings, NetworkSession,
+    TLSErrorsPolicy, WebsiteDataTypes,
 };
 
 /// Standard Accept-Encoding header supported by libsoup3 / WebKitGTK
@@ -112,9 +113,24 @@ impl NetworkManager {
         // 2. Persistent NetworkSession using ~/.cache/takeweb/http-cache/
         let session = NetworkSession::new(data_str, cache_str);
 
-        // 3. Intelligent Tracking Prevention (ITP) & default third-party cookie isolation
+        // 3. Persistent SQLite cookie jar (normal session only), ITP, and third-party cookie isolation
         session.set_itp_enabled(true);
+        let cookie_db = Self::persistent_cookie_storage_path(&data_dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let p600 = std::fs::Permissions::from_mode(0o600);
+            for suffix in ["", "-wal", "-shm"] {
+                let candidate = PathBuf::from(format!("{}{suffix}", cookie_db.display()));
+                if candidate.exists() {
+                    let _ = std::fs::set_permissions(&candidate, p600.clone());
+                }
+            }
+        }
         if let Some(cm) = session.cookie_manager() {
+            if let Some(cookie_str) = cookie_db.to_str() {
+                cm.set_persistent_storage(cookie_str, CookiePersistentStorage::Sqlite);
+            }
             cm.set_accept_policy(CookieAcceptPolicy::NoThirdParty);
         }
 
@@ -127,14 +143,20 @@ impl NetworkManager {
         session.set_tls_errors_policy(TLSErrorsPolicy::Fail);
 
         log::info!(
-            "NetworkSession initialized: cache_dir={}, itp=true, https_only=true",
+            "NetworkSession initialized: cache_dir={}, cookies_db={}, itp=true, https_only=true",
             cache_dir.display(),
+            cookie_db.display(),
         );
 
         Self {
             session,
             https_only: Rc::new(Cell::new(true)),
         }
+    }
+
+    /// Returns the SQLite cookie storage path inside the normal-session network data directory.
+    pub fn persistent_cookie_storage_path(data_dir: &Path) -> PathBuf {
+        data_dir.join("cookies.sqlite")
     }
 
     /// Creates an isolated in-memory ephemeral NetworkSession for Private Browsing.
@@ -488,5 +510,13 @@ mod tests {
         apply_tls_hardening();
         let prio = std::env::var("G_TLS_GNUTLS_PRIORITY").unwrap();
         assert_eq!(prio, HARDENED_TLS_PRIORITY);
+    }
+
+    #[test]
+    fn test_persistent_cookie_storage_path() {
+        assert_eq!(
+            NetworkManager::persistent_cookie_storage_path(Path::new("/tmp/net")),
+            PathBuf::from("/tmp/net/cookies.sqlite")
+        );
     }
 }
