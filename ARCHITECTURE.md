@@ -75,9 +75,9 @@ When a background tab exceeds its idle timeout or is evicted by the LRU cap:
 
 ### 2.4. LRU Process Cap and Eviction Guards
 The adaptive live-tab controller in [`src/ui/window/tab_controller/lifecycle.rs`](src/ui/window/tab_controller/lifecycle.rs) enforces the following rules:
-* **Adaptive live-tab limit:** Unless `TAKEWEB_MAX_LIVE_TABS` is set, `calculate_max_live_tabs_for_ram` sets the cap to `4` (<=4 GiB), `6` (<=8 GiB), `8` (<=16 GiB), or `10` (>16 GiB), halved to `(cap / 2).max(3)` when `low_memory_mode` is active.
+* **Adaptive live-tab limit:** Unless `TAKEWEB_MAX_LIVE_TABS` is set, the base cap is `4` (<=4 GiB), `6` (<=8 GiB), `8` (<=16 GiB), or `10` (>16 GiB). With the proprietary NVIDIA driver the base cap is at most `4`. Low memory mode reduces the automatic cap to `(cap / 2).max(3)`.
 * **Dirty form protection (`has_dirty_form`):** Input in `input`, `textarea`, and `contenteditable` fields is reported over `takeMedia` IPC. Tabs with unsubmitted form data are skipped during normal eviction; when eviction skips a protected tab, `MemoryManager` applies a `60s` cooldown (`discard_cooldown_until`).
-* **Inactivity thresholds:** Minimum idle age before eviction is `5s` when an explicit cap is configured or `total_live > max_live_tabs * 2`, and `10s` otherwise (overridable via `TAKEWEB_MIN_INACTIVE_AGE_SECS`). Background suspend and deep hibernate timers default to `15s` (`TAKEWEB_SUSPEND_TIMEOUT_SECS`) and `600s` (`TAKEWEB_HIBERNATE_TIMEOUT_SECS`).
+* **Inactivity thresholds:** Minimum idle age before eviction is `5s` with the NVIDIA cap, when an explicit cap is configured, or `total_live > max_live_tabs * 2`, and `10s` otherwise (overridable via `TAKEWEB_MIN_INACTIVE_AGE_SECS`). Background suspend and deep hibernate timers default to `15s` (`TAKEWEB_SUSPEND_TIMEOUT_SECS`) and `600s` (`TAKEWEB_HIBERNATE_TIMEOUT_SECS`).
 * **Navigation URL sync:** In-page navigations and redirects update `requested_url` via `connect_uri_notify` and `LoadEvent::Committed` so restored tabs reopen the current URL rather than the initial URL.
 * **Active and audio safeguards:** The currently selected tab and any tab playing audio (`view.is_playing_audio()`) are excluded from eviction.
 

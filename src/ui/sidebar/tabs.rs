@@ -196,8 +196,8 @@ impl BrowserSidebar {
             let click = GestureClick::new();
             click.set_button(0);
             let handler = self.handler.clone();
-            let parent = self.container.clone();
-            let row_for_click = row.clone();
+            let parent = self.container.downgrade();
+            let row_for_click = row.downgrade();
             let pages_click = Rc::clone(&pages_rc);
 
             click.connect_pressed(move |gesture, _, _, _| {
@@ -221,7 +221,11 @@ impl BrowserSidebar {
                         }
                     }
                     3 => {
-                        if let Some(rect) = Self::anchor_rect(&row_for_click, &parent) {
+                        let (Some(row), Some(parent)) = (row_for_click.upgrade(), parent.upgrade())
+                        else {
+                            return;
+                        };
+                        if let Some(rect) = Self::anchor_rect(&row, &parent) {
                             Self::dispatch(
                                 &handler,
                                 SidebarAction::TabContextMenu(pages[0].clone(), rect),
@@ -330,11 +334,13 @@ impl BrowserSidebar {
                 crate::i18n::tr("sidebar.group_actions"),
             );
             let handler = self.handler.clone();
-            let parent = self.container.clone();
+            let parent = self.container.downgrade();
             let group_id = group.id.clone();
-            let row_for_menu = row.clone();
+            let row_for_menu = row.downgrade();
             more.connect_clicked(move |_| {
-                Self::popup_group_menu(&parent, &row_for_menu, &group_id, &handler);
+                if let (Some(parent), Some(row)) = (parent.upgrade(), row_for_menu.upgrade()) {
+                    Self::popup_group_menu(&parent, &row, &group_id, &handler);
+                }
             });
             row.append(&more);
 
@@ -412,9 +418,11 @@ impl BrowserSidebar {
                 button.add_css_class("destructive");
             }
             let handler = handler.clone();
-            let popover_for_click = popover.clone();
+            let popover_for_click = popover.downgrade();
             button.connect_clicked(move |_| {
-                popover_for_click.popdown();
+                if let Some(popover) = popover_for_click.upgrade() {
+                    popover.popdown();
+                }
                 Self::dispatch(&handler, action.clone());
             });
             menu.append(&button);

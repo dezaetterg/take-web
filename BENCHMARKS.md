@@ -20,56 +20,62 @@ These measurements compare `TakeWeb 0.1.2-beta` against Google Chrome on Linux. 
 - Chrome runs with a clean `--user-data-dir` and `--no-first-run --no-default-browser-check --disable-sync --password-store=basic`.
 
 ### Test Suites
-1. **Unit tests (`cargo test --workspace`):** 221 tests (`190` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`) covering URL cleaning, tracker classification, GnuTLS cipher priority, anti-FP flags, `/proc` parsers, memory-pressure heuristics, NVIDIA Wayland/X11 config, split `adblock-rust` engines, `takeweb-reap-idle`, SQLite / `AsyncDb`, hibernation logic, `PrivateSessionGuard`, plain-HTTP headers, and `en.json`/`ru.json` key parity (`644` keys).
+1. **Unit tests (`cargo test --workspace`):** 232 tests (`201` `takeweb`, `26` `takeweb-privacy`, `5` `takeweb-web-extension`) covering URL cleaning, tracker classification, GnuTLS cipher priority, anti-FP flags, `/proc` parsers, memory-pressure heuristics, NVIDIA Wayland/X11 config, split `adblock-rust` engines, `takeweb-reap-idle`, SQLite / `AsyncDb`, hibernation logic, `PrivateSessionGuard`, plain-HTTP headers, and `en.json`/`ru.json` key parity (`644` keys).
 2. **Engine smoke suite (`takeweb --test-suite`) and privacy audit ([`benchmarks/privacy_stress_audit.py`](benchmarks/privacy_stress_audit.py)):** verify CSS `backdrop-filter`, fonts, WebGL, storage, media, and anti-fingerprinting vectors in real `WebKitGTK 6`.
 3. **Benchmark harness ([`benchmarks/benchmark.py`](benchmarks/benchmark.py)):** `--offline` serves deterministic pages on `127.0.0.1` (`60` styled `.card` blocks plus `<canvas>` rendering); `--speed` measures `/ping` startup and JS/DOM/Font/Canvas/rAF throughput; `--mem-only`, `--sleep-test`, and `--cross-origin-test` isolate RAM suites.
 
 ### Test Machines
-- **Desktop (Sections 2-3 on `HEAD 1a01e41` native Wayland; Section 4 on earlier XWayland pass):** NVIDIA RTX 4060, AMD Ryzen 5 5600, 32 GiB DDR4 RAM (PikaOS / Debian Sid base, Linux 6.18.55 x86_64, GNOME on Wayland, `GDK_BACKEND=wayland`, `GSK_RENDERER=gl`, Libadwaita 1.5.0+, WebKitGTK 2.52+).
+- **Desktop (Sections 2–3, December 8, 2026):** NVIDIA RTX 4060, Ryzen 5 5600, 32 GiB DDR4, PikaOS 4, Linux `6.18.55-pikaos`, GNOME 51.0 Wayland, NVIDIA driver `580.196.07`, GTK `4.24.0`, Libadwaita `1.10.0`, WebKitGTK `2.52.5`, Chrome `158.0.8127.88`. TakeWeb used native Wayland, GTK GL, and DMA-BUF. Section 4 records an earlier XWayland run.
 - **Laptop (Section 5):** Intel Core i5-5300U @ 2.30 GHz (2 cores / 4 threads), Intel HD Graphics 5500 (rendering on iGPU under GNOME 51.1 Wayland; system also carries a discrete NVIDIA GeForce 830M), 16 GiB DDR3 RAM (Arch Linux, kernel `7.3.6-arch1-1`, Mesa `26.3.1`, GTK `4.24.2`, Libadwaita `1.10.0`, WebKitGTK `2.54.3`).
 
 ---
 
-## 2. Memory Results (`benchmarks/benchmark.py --offline`, RTX 4060 Desktop, Native Wayland `1a01e41`)
+## 2. Memory on the RTX 4060
 
-Tested pages: `about:blank`, deterministic `--offline` local fixtures (`http://127.0.0.1/fixture/0..9.html`, 60 DOM `.card` blocks + `320x180` `<canvas>` each), and 8 local redirect origins (`127.0.0.1..8`).
+One measurement per scenario from `benchmarks/benchmark.py --offline` in the release build with the tab eviction and sidebar leak fixes. In the cycled scenarios, TakeWeb visits every tab in order. Chrome loads all its pages at launch. The automatic cap on this driver is four live tabs.
 
-| Scenario | Browser | PSS (MiB) | RSS (MiB) | OS Procs |
+| Scenario | Browser | PSS (MiB) | RSS (MiB) | Processes |
 | :--- | :--- | ---: | ---: | ---: |
-| Cold Start (`about:blank`, 5s) | TakeWeb | 615.0 | **1059.7** | 8 |
-| Cold Start (`about:blank`, 5s) | Google Chrome | **583.4** | 1936.4 | 18 |
-| 1 Tab (`Main Page`, 8s) | TakeWeb | **596.9** | **1050.2** | 8 |
-| 1 Tab (`Main Page`, 8s) | Google Chrome | 612.3 | 1982.2 | 18 |
-| 5 Tabs (`1 Active, 4 Lazy`, 9s) | TakeWeb | **592.0** | **1045.3** | 8 |
-| 5 Tabs (`All Loaded`, 11s) | Google Chrome | 653.1 | 2462.7 | 22 |
-| 5 Tabs (`Cycled, Default Limits`, 21s) | TakeWeb | 1208.9 | 2772.1 | 32 |
-| 5 Tabs (`Cycled, LRU Cap=4`, 21s) | TakeWeb | 1053.6 | 2336.8 | 26 |
-| 10 Tabs (`1 Active, 9 Lazy`, 10s) | TakeWeb | **602.1** | **1055.3** | 8 |
-| 10 Tabs (`All Loaded`, 14s) | Google Chrome | 705.7 | 3041.5 | 27 |
-| 10 Tabs (`Cycled, Default Limits`, 26s) | TakeWeb | 1222.4 | 2785.8 | 32 |
-| 10 Tabs (`Cycled, LRU Cap=4`, 26s) | TakeWeb | 907.4 | 2168.5 | 26 |
-| 1 Tab Cross-Origin (`8 origins`, 13s, `2` WebProc) | TakeWeb | 609.2 | 1156.1 | 17 |
-| 10 Tabs Active (Pre-Sleep, 15s cycle) | TakeWeb | 1958.2 | 4921.3 | 62 |
-| 10 Tabs After Idle Hibernation (+22s) | TakeWeb | **607.8** (`-69.0%`) | **1066.0** (`-78.3%`) | 8 |
+| Cold start (about:blank, 5 s) | TakeWeb | 595.4 | 1027.2 | 8 |
+| Cold start (about:blank, 5 s) | Google Chrome | 573.6 | 1784.9 | 17 |
+| 1 local page (8 s) | TakeWeb | 566.4 | 1009.3 | 8 |
+| 1 local page (8 s) | Google Chrome | 595.8 | 1928.8 | 18 |
+| 5 tabs, 1 loaded (9 s) | TakeWeb | 563.8 | 1007.1 | 8 |
+| 5 tabs, all loaded (11 s) | Google Chrome | 637.5 | 2432.7 | 22 |
+| 5 tabs cycled, automatic cap (21 s) | TakeWeb | 1031.8 | 2291.6 | 26 |
+| 5 tabs cycled, explicit cap of 4 (21 s) | TakeWeb | 1029.3 | 2289.5 | 26 |
+| 10 tabs, 1 loaded (10 s) | TakeWeb | 565.4 | 1008.6 | 8 |
+| 10 tabs, all loaded (14 s) | Google Chrome | 686.0 | 2984.8 | 27 |
+| 10 tabs cycled, automatic cap (26 s) | TakeWeb | 886.0 | 2123.3 | 26 |
+| 10 tabs cycled, explicit cap of 4 (26 s) | TakeWeb | 901.2 | 2138.6 | 26 |
+| 1 tab after navigation across 8 loopback origins (13 s) | TakeWeb | 585.6 | 1115.4 | 17 |
+| 10 tabs before hibernation (15 s) | TakeWeb | 1924.6 | 4835.6 | 62 |
+| 10 tabs after hibernation (22 s later) | TakeWeb | 566.6 | 1015.0 | 8 |
 
-When all 10 tabs are cycled rapidly without waiting for idle timers, Chrome uses less `PSS` (`705.7 MiB` vs `907.4`-`1222.4 MiB`) because each sandboxed WebKitGTK process carries a larger per-process runtime baseline than Chrome's renderer model. On proprietary NVIDIA Wayland (`EGL_PLATFORM=wayland`, `WEBKIT_FORCE_DMABUF_RENDERER=1`), `libnvidia-glcore` and driver EGL/GBM/DMA-BUF allocations create a ~`600 MiB` PSS floor across Cold Start (`615.0 MiB`), 1 Tab (`596.9 MiB`), 5/10 Lazy Tabs (`592.0`/`602.1 MiB`, only `+5.2 MiB` for 9 lazy stubs), and post-hibernation (`607.8 MiB`), whereas Intel/Mesa on native Wayland (Section 5) starts at `192.7 MiB` PSS.
+The hibernation test raises the cap to ten, sets the suspend and hibernation timers to 5 and 10 seconds, and measures PSS before and after 22 seconds of idle time. PSS fell by 70.6%.
+
+### Regression measurements
+
+A separate test sampled PSS once per second for 28 seconds while cycling through ten local pages. The median sampled peak fell from 1,884 to 1,069 MiB, and PSS at 28 seconds fell from 1,158 to 851 MiB. The old automatic cap ran twice and the new one ran three times. Both builds counted only successful tab evictions.
+
+In the sidebar stress test, one local page changed its title 300 times at 80 ms intervals while 39 tabs stayed unloaded. Across two runs per build, median UI PSS fell from 657 to 280 MiB and median browser PSS fell from 889 to 513 MiB. Both builds used the NVIDIA tab cap. The [GTK row lifetime test](src/ui/sidebar/mod.rs) also checks this leak.
 
 ---
 
-## 3. Startup and Engine Speed (`--offline` Speed Suite, RTX 4060 Desktop, Native Wayland `1a01e41`)
+## 3. Startup and Engine Speed on the RTX 4060
 
-| Browser / Mode | Boot ms | Total ms | JS ms | DOM/Rect | Font ms | Canvas ms | rAF 25 frames | PSS |
+Cold runs use a fresh profile. Warm runs reuse a profile. Boot measures the time until the local `/ping` page responds. Total includes startup and the work on the benchmark page.
+
+Strict mode rounds the page timer. The JS result of 0.0 ms means both timestamps fell in the same timer interval.
+
+| Browser / mode | Boot (ms) | Total (ms) | JS (ms) | DOM (ms) | Fonts (ms) | Canvas (ms) | 25 rAF frames (ms) | PSS (MiB) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Google Chrome (Cold) | **263.4** | **706.2** | 13.5 | 17.8 | **65.8** | 86.8 | **142.5** | 643.0M |
-| Google Chrome (Warm) | **261.6** | **711.2** | 10.8 | 18.2 | **65.2** | 93.2 | **136.8** | 641.4M |
-| TakeWeb Balanced (Cold) | 2208.5 | 2879.5 | **6.0** | 18.0 | 176.0 | **86.0** | 390.0 | **621.2M** |
-| TakeWeb Balanced (Warm) | 536.6 | 1215.5 | **8.0** | **16.0** | 174.0 | **22.0** | 362.0 | **498.0M** |
-| TakeWeb Strict (Cold) | 2380.1 | 3099.3 | 20.0 | 40.0 | 200.0 | 60.0 | 400.0 | **616.0M** |
-| TakeWeb Strict (Warm) | 525.4 | 1289.5 | 20.0 | 40.0 | 200.0 | 20.0 | 380.0 | 513.8M |
-
-Tradeoffs observed:
-- **Startup:** Chrome starts faster (`263.4 ms / 261.6 ms` vs `2208.5 ms / 536.6 ms`) due to cold GTK4, WebKitGTK, Bubblewrap, and empty `XDG_CACHE_HOME` shader compilation. Warm Boot in `1a01e41` dropped to `536.6 ms` (`Total 1215.5 ms`).
-- **Balanced vs Strict anti-FP:** `Strict` adds overhead to `DOM/Rect` (`40.0 ms` vs `16.0 ms`) and font probes (`200.0 ms` vs `174.0 ms`), so `Balanced` remains the default.
+| Google Chrome (Cold) | 269.9 | 851.8 | 14.0 | 19.7 | 77.2 | 98.3 | 250.4 | 629.9 |
+| Google Chrome (Warm) | 288.7 | 859.8 | 11.4 | 18.9 | 68.9 | 107.5 | 256.5 | 627.2 |
+| TakeWeb Balanced (Cold) | 2114.3 | 2938.6 | 8.0 | 20.0 | 174.0 | 100.0 | 390.0 | 576.2 |
+| TakeWeb Balanced (Warm) | 540.5 | 1214.7 | 6.0 | 16.0 | 172.0 | 20.0 | 362.0 | 469.6 |
+| TakeWeb Strict (Cold) | 2134.2 | 3030.5 | 0.0 | 40.0 | 200.0 | 60.0 | 400.0 | 570.4 |
+| TakeWeb Strict (Warm) | 564.6 | 1310.8 | 0.0 | 40.0 | 200.0 | 20.0 | 380.0 | 482.2 |
 
 ---
 

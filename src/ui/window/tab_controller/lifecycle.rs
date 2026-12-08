@@ -4,6 +4,7 @@ use webkit6::prelude::*;
 
 use super::super::{Inner, START_URL};
 use crate::browser::favicon::FaviconManager;
+use crate::browser::performance::{self, HardwareProfile};
 use crate::browser::BrowserEngine;
 use crate::ui::private_lock_dialog::{show_setup_password_dialog, show_unlock_password_dialog};
 use crate::ui::tab::BrowserTab;
@@ -618,18 +619,27 @@ impl Inner {
         }
     }
 
-    /// Enforces the LRU cap on live (non-discarded) WebViews.
-    /// In normal browsing, scales live tabs to system RAM (8 to 20 live tabs) and requires
-    /// Keeps the live WebProcess count within `TAKEWEB_MAX_LIVE_TABS` (or RAM-based defaults)
-    /// while sparing the selected tab, audio tabs, and recently active tabs.
     pub(crate) fn enforce_max_live_tabs(self: &Rc<Self>) {
         let explicit_cap = std::env::var("TAKEWEB_MAX_LIVE_TABS")
             .ok()
             .and_then(|v| v.parse::<usize>().ok());
+        let use_nvidia_cap = explicit_cap.is_none()
+            && matches!(
+                performance::detect_hardware_profile(),
+                HardwareProfile::NvidiaProprietaryWaylandX11
+                    | HardwareProfile::NvidiaProprietaryPureWayland
+                    | HardwareProfile::NvidiaProprietaryX11
+            );
         let is_low_memory = self.memory_manager.is_low_memory_mode();
         let max_live_tabs: usize = explicit_cap
             .unwrap_or_else(|| {
-                let base_cap = Self::calculate_default_max_live_tabs();
+                let ram_cap =
+                    Self::calculate_max_live_tabs_for_ram(performance::detect_total_ram_mb());
+                let base_cap = if use_nvidia_cap {
+                    ram_cap.min(4)
+                } else {
+                    ram_cap
+                };
                 if is_low_memory {
                     (base_cap / 2).max(3)
                 } else {
@@ -653,7 +663,10 @@ impl Inner {
             .and_then(|v| v.parse::<u64>().ok())
         {
             std::time::Duration::from_secs(secs)
-        } else if explicit_cap.is_some() || total_live > max_live_tabs * 2 {
+        } else if use_nvidia_cap
+            || explicit_cap.is_some()
+            || total_live > max_live_tabs.saturating_mul(2)
+        {
             std::time::Duration::from_secs(5)
         } else {
             std::time::Duration::from_secs(10)
@@ -685,21 +698,27 @@ impl Inner {
         // Sort by last_active ascending (oldest first = LRU)
         candidates.sort_by_key(|t| t.last_active.get());
 
-        let need_to_discard = total_live.saturating_sub(max_live_tabs);
-        for tab in candidates.into_iter().take(need_to_discard) {
+        let mut remaining = total_live - max_live_tabs;
+        for tab in candidates {
+            if !self.discard_tab(tab.id) {
+                continue;
+            }
             if tab.is_private {
                 log::debug!(
-                    "LRU Process Cap reached ({total_live} > {max_live_tabs}): discarding private tab #{}",
+                    "LRU Process Cap reached ({total_live} > {max_live_tabs}): discarded private tab #{}",
                     tab.id
                 );
             } else {
                 log::debug!(
-                    "LRU Process Cap reached ({total_live} > {max_live_tabs}): discarding tab #{} ({})",
+                    "LRU Process Cap reached ({total_live} > {max_live_tabs}): discarded tab #{} ({})",
                     tab.id,
                     tab.logical_url()
                 );
             }
-            self.discard_tab(tab.id);
+            remaining -= 1;
+            if remaining == 0 {
+                break;
+            }
         }
     }
 
@@ -713,9 +732,5 @@ impl Inner {
         } else {
             10
         }
-    }
-
-    fn calculate_default_max_live_tabs() -> usize {
-        Self::calculate_max_live_tabs_for_ram(crate::browser::performance::detect_total_ram_mb())
     }
 }

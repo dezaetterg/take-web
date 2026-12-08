@@ -275,13 +275,15 @@ impl BrowserSidebar {
         let click = GestureClick::new();
         click.set_button(0);
         let handler = self.handler.clone();
-        let parent = self.container.clone();
-        let row_for_menu = row.clone();
+        let parent = self.container.downgrade();
+        let row_for_menu = row.downgrade();
         click.connect_pressed(move |gesture, _, _, _| match gesture.current_button() {
             1 => Self::dispatch(&handler, primary.clone()),
             3 => {
-                if let Some(group_id) = &menu_group {
-                    Self::popup_group_menu(&parent, &row_for_menu, group_id, &handler);
+                if let (Some(group_id), Some(parent), Some(row)) =
+                    (&menu_group, parent.upgrade(), row_for_menu.upgrade())
+                {
+                    Self::popup_group_menu(&parent, &row, group_id, &handler);
                 }
             }
             _ => {}
@@ -304,6 +306,49 @@ impl BrowserSidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_rebuilt_sidebar_releases_detached_rows() {
+        crate::ui::gtk_test::run_on_gtk_thread(|| {
+            let sidebar = BrowserSidebar::new();
+            let view = adw::TabView::new();
+            let page = view.append(&gtk4::Label::new(Some("Tab")));
+            let mut old_rows = Vec::new();
+
+            for generation in 0..100 {
+                page.set_title(&format!("Title {generation}"));
+                sidebar.render_tabs(&[TabEntry {
+                    page: page.clone(),
+                    selected: true,
+                    url: "https://example.com".to_string(),
+                }]);
+                sidebar.render_groups(
+                    &[GroupEntry {
+                        id: "group".to_string(),
+                        name: "Group".to_string(),
+                        tab_count: 1,
+                    }],
+                    None,
+                );
+                old_rows.extend(
+                    [&sidebar.tabs_box, &sidebar.groups_box]
+                        .into_iter()
+                        .flat_map(|list| {
+                            std::iter::successors(list.first_child(), |row| row.next_sibling())
+                        })
+                        .map(|row| row.downgrade()),
+                );
+            }
+            sidebar.render_tabs(&[]);
+            sidebar.render_groups(&[], None);
+
+            let retained_rows = old_rows
+                .iter()
+                .filter(|row| row.upgrade().is_some())
+                .count();
+            assert_eq!(retained_rows, 0, "rows still alive after sidebar rebuilds");
+        });
+    }
 
     #[test]
     fn test_sidebar_anonymous_mode_and_tab_dedup_smoke() {
