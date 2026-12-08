@@ -870,6 +870,41 @@ async function runAllStressTests() {
         results.strict_font_shield_dom_invalidation = { error: String(e) };
     }
 
+    try {
+        const nativeCaps = /*__AUDIT_NATIVE_CAPS__*/;
+        const gpcOk = navigator.globalPrivacyControl === true;
+        if (STRICT_MODE) {
+            const gamepadsOk = nativeCaps.Gamepads ? (typeof navigator.getGamepads === 'undefined') : true;
+            const beaconOk = nativeCaps.BeaconAPI ? (typeof navigator.sendBeacon === 'undefined') : true;
+            const speechOk = nativeCaps.SpeechSynthesisAPI ? (typeof window.speechSynthesis === 'undefined') : true;
+            results.native_webkit_features = {
+                mode: 'strict',
+                gpc: gpcOk,
+                gamepads_removed: gamepadsOk,
+                beacon_removed: beaconOk,
+                speech_removed: speechOk,
+                vulnerable: !gpcOk || !gamepadsOk || !beaconOk || !speechOk
+            };
+        } else {
+            const gamepadsOk = typeof navigator.getGamepads !== 'function' || Array.isArray(navigator.getGamepads());
+            const voices = window.speechSynthesis && typeof window.speechSynthesis.getVoices === 'function'
+                ? window.speechSynthesis.getVoices()
+                : null;
+            const voicesEmpty = !window.speechSynthesis || (Array.isArray(voices) && voices.length === 0);
+            const beaconFn = typeof navigator.sendBeacon === 'function';
+            results.native_webkit_features = {
+                mode: 'balanced',
+                gpc: gpcOk,
+                gamepads_ok: gamepadsOk,
+                beacon_ok: beaconFn,
+                voices_empty: voicesEmpty,
+                vulnerable: !gpcOk || !gamepadsOk || !beaconFn || !voicesEmpty
+            };
+        }
+    } catch (e) {
+        results.native_webkit_features = { error: String(e) };
+    }
+
     return results;
 }
 </script>
@@ -894,14 +929,40 @@ def build_audit_script(strict_mode=False):
     )
 
 
+def apply_hardened_engine_features(settings, strict_mode=False):
+    desired = {
+        "BlobFileAccessEnforcement": True,
+        "ContentDispositionAttachmentSandbox": True,
+        "VerifyWindowOpenUserGestureFromUIProcess": True,
+        "HiddenPageDOMTimerThrottlingAutoIncreases": True,
+        "ShouldDropNearSuspendedAssertionAfterDelay": True,
+        "GlobalPrivacyControl": True,
+        "ShouldAllowUserInstalledFonts": False,
+        "EnumeratingVisibleNetworkInterfaces": False,
+        "ExposeCaptureDevicesAfterCapture": False,
+        "ExposeDefaultSpeakerAsSpecificDevice": False,
+        "Gamepads": not strict_mode,
+        "GamepadVibrationActuator": not strict_mode,
+        "SpeechSynthesisAPI": not strict_mode,
+        "BeaconAPI": not strict_mode,
+    }
+    present = {}
+    features = WebKit.Settings.get_all_features()
+    for i in range(features.get_length()):
+        feat = features.get(i)
+        ident = feat.get_identifier()
+        if ident in desired:
+            settings.set_feature_enabled(feat, desired[ident])
+            present[ident] = True
+    return present
+
+
 def run_audit(strict_mode=False):
     try:
         script = build_audit_script(strict_mode=strict_mode)
     except OSError as e:
         print(f"Error loading anti_fingerprint modules: {e}", file=sys.stderr)
         return None
-
-    html = AUDIT_HTML.replace("/*__AUDIT_STRICT__*/", "true" if strict_mode else "false")
 
     ucm = WebKit.UserContentManager()
     user_script = WebKit.UserScript.new(
@@ -932,6 +993,16 @@ def run_audit(strict_mode=False):
     settings = WebKit.Settings()
     settings.set_enable_webgl(True)
     settings.set_enable_javascript(True)
+    native_caps = apply_hardened_engine_features(settings, strict_mode=strict_mode)
+    html = (
+        AUDIT_HTML
+        .replace("/*__AUDIT_STRICT__*/", "true" if strict_mode else "false")
+        .replace("/*__AUDIT_NATIVE_CAPS__*/", json.dumps({
+            "Gamepads": bool(native_caps.get("Gamepads")),
+            "BeaconAPI": bool(native_caps.get("BeaconAPI")),
+            "SpeechSynthesisAPI": bool(native_caps.get("SpeechSynthesisAPI")),
+        }))
+    )
 
     view = WebKit.WebView(user_content_manager=ucm)
     view.set_settings(settings)
@@ -1091,7 +1162,11 @@ def run_worker_http_and_csp_audit():
         ucm.register_script_message_handler("auditResults")
         ucm.connect("script-message-received::auditResults", on_msg)
         GLib.timeout_add_seconds(5, lambda: loop.quit() or False)
+        settings = WebKit.Settings()
+        settings.set_enable_javascript(True)
+        apply_hardened_engine_features(settings, strict_mode=True)
         view = WebKit.WebView(user_content_manager=ucm)
+        view.set_settings(settings)
         view.load_uri(f"http://127.0.0.1:{port}{path}")
         loop.run()
         return res
