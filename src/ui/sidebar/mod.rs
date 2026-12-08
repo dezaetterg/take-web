@@ -320,7 +320,7 @@ mod tests {
                 sidebar.render_tabs(&[TabEntry {
                     page: page.clone(),
                     selected: true,
-                    url: "https://example.com".to_string(),
+                    url: format!("https://example.com/{generation}"),
                 }]);
                 sidebar.render_groups(
                     &[GroupEntry {
@@ -347,6 +347,37 @@ mod tests {
                 .filter(|row| row.upgrade().is_some())
                 .count();
             assert_eq!(retained_rows, 0, "rows still alive after sidebar rebuilds");
+        });
+    }
+
+    #[test]
+    fn test_sidebar_title_change_updates_row_in_place() {
+        crate::ui::gtk_test::run_on_gtk_thread(|| {
+            let sidebar = BrowserSidebar::new();
+            let view = adw::TabView::new();
+            let page = view.append(&gtk4::Label::new(Some("Tab")));
+            page.set_title("Inbox");
+
+            sidebar.render_tabs(&[TabEntry {
+                page: page.clone(),
+                selected: true,
+                url: "https://example.com/chat".to_string(),
+            }]);
+            let initial_row = sidebar.tabs_box.first_child().expect("initial tab row");
+
+            page.set_title("(1) Inbox");
+            sidebar.render_tabs(&[TabEntry {
+                page: page.clone(),
+                selected: true,
+                url: "https://example.com/chat".to_string(),
+            }]);
+
+            assert_eq!(
+                sidebar.tabs_box.first_child().as_ref(),
+                Some(&initial_row),
+                "title change should reuse existing row widget"
+            );
+            assert_eq!(sidebar.tab_rows.borrow()[0].title_label.text(), "(1) Inbox");
         });
     }
 

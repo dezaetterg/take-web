@@ -69,10 +69,10 @@ impl BrowserSidebar {
 
         let mut rows = self.tab_rows.borrow_mut();
         let can_update_in_place = rows.len() == groups.len()
-            && rows.iter().zip(groups.iter()).all(|(h, g)| {
-                let prev = h.state.borrow();
-                prev.url == g.url && prev.title == g.title
-            });
+            && rows
+                .iter()
+                .zip(groups.iter())
+                .all(|(h, g)| h.state.borrow().url == g.url);
 
         if can_update_in_place {
             for (handle, group) in rows.iter().zip(groups) {
