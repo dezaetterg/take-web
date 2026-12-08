@@ -410,61 +410,72 @@ impl Inner {
         self.toast(crate::i18n::tr("app.private_session_ended"));
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn is_tab_evictable(
+        is_selected: bool,
+        is_discarded: bool,
+        is_pinned: bool,
+        is_playing_audio: bool,
+        is_loading: bool,
+        has_dirty_form: bool,
+        is_low_memory: bool,
+        url: &str,
+    ) -> bool {
+        if is_selected || is_discarded || is_pinned || is_playing_audio || is_loading {
+            return false;
+        }
+        if has_dirty_form && !is_low_memory {
+            return false;
+        }
+        !url.is_empty() && url != "about:blank" && !BrowserEngine::is_internal_uri(url)
+    }
+
+    fn effective_tab_url(tab: &BrowserTab) -> String {
+        if let Some(view) = tab.view() {
+            if let Some(uri) = view.uri() {
+                let logical = BrowserEngine::logical_url(&uri);
+                if !logical.is_empty() && logical != "about:blank" {
+                    return logical;
+                }
+            }
+        }
+        tab.logical_url()
+    }
+
     pub(crate) fn discard_tab(self: &Rc<Self>, tab_id: u64) -> bool {
         let tab = self.tabs.borrow().iter().find(|t| t.id == tab_id).cloned();
         let Some(tab) = tab else {
             return false;
         };
 
-        // Do not discard if user has unsaved form input, unless under low memory pressure.
-        if tab.has_dirty_form.get() && !self.memory_manager.is_low_memory_mode() {
-            log::debug!("Skipping discard for tab #{}: unsaved form input", tab.id);
-            return false;
-        }
+        let is_selected = self.tab_view().selected_page().as_ref() == Some(&tab.page);
+        let is_discarded = tab.is_discarded();
+        let is_pinned = tab.page.is_pinned();
+        let (is_playing_audio, is_loading) = tab
+            .view()
+            .map(|v| (v.is_playing_audio(), v.is_loading()))
+            .unwrap_or((false, false));
+        let is_low_memory = self.memory_manager.is_low_memory_mode();
+        let url = Self::effective_tab_url(&tab);
 
-        // Safety invariant: never discard the currently active/selected tab!
-        if self.tab_view().selected_page().as_ref() == Some(&tab.page) {
-            log::debug!("Skipping discard for currently active tab #{}", tab.id);
-            return false;
-        }
-        if tab.is_discarded() {
-            return false;
-        }
-
-        if let Some(view) = tab.view() {
-            if view.is_playing_audio() {
-                log::debug!(
-                    "Skipping discard for tab #{} because audio is playing",
-                    tab.id
-                );
-                return false;
-            }
-        }
-
-        // 1. Extract the actual current URL and page title BEFORE taking and dropping the WebView!
-        let url = if let Some(view) = tab.view() {
-            if let Some(uri) = view.uri() {
-                let logical = BrowserEngine::logical_url(&uri);
-                if !logical.is_empty() && logical != "about:blank" {
-                    logical
-                } else {
-                    tab.logical_url()
-                }
-            } else {
-                tab.logical_url()
-            }
-        } else {
-            tab.logical_url()
-        };
-
-        if url.is_empty() || url == "about:blank" {
+        if !Self::is_tab_evictable(
+            is_selected,
+            is_discarded,
+            is_pinned,
+            is_playing_audio,
+            is_loading,
+            tab.has_dirty_form.get(),
+            is_low_memory,
+            &url,
+        ) {
             log::debug!(
-                "Skipping discard for tab #{} with blank or empty URL",
+                "Skipping discard for protected or non-evictable tab #{}",
                 tab.id
             );
             return false;
         }
 
+        // 1. Record the actual current URL and page title BEFORE taking and dropping the WebView!
         tab.set_requested_url(&url);
 
         let page_title = tab.page.title().to_string();
@@ -648,14 +659,13 @@ impl Inner {
             })
             .max(1);
 
-        let tabs = self.tabs.borrow().clone();
-        let selected_page = self.tab_view().selected_page();
-
         let total_live = self.live_tab_count();
-
         if total_live <= max_live_tabs {
             return;
         }
+
+        let tabs = self.tabs.borrow().clone();
+        let selected_page = self.tab_view().selected_page();
 
         let now = std::time::Instant::now();
         let min_inactive_age = if let Some(secs) = std::env::var("TAKEWEB_MIN_INACTIVE_AGE_SECS")
@@ -672,23 +682,24 @@ impl Inner {
             std::time::Duration::from_secs(10)
         };
 
-        // Candidates for discard: live, not selected, not playing audio, and inactive for at least min_inactive_age
+        // Candidates for discard: live, evictable, and inactive for at least min_inactive_age
         let mut candidates: Vec<Rc<BrowserTab>> = tabs
             .into_iter()
             .filter(|tab| {
-                if tab.web_view.borrow().is_none() || tab.is_discarded() {
+                let Some(view) = tab.view() else {
                     return false;
-                }
-                if selected_page.as_ref() == Some(&tab.page) {
-                    return false;
-                }
-                if let Some(view) = tab.view() {
-                    if view.is_playing_audio() {
-                        return false;
-                    }
-                }
-                // Protect tab with active unsubmitted form content from eviction during normal multitasking
-                if !is_low_memory && tab.has_dirty_form.get() {
+                };
+                let url = Self::effective_tab_url(tab);
+                if !Self::is_tab_evictable(
+                    selected_page.as_ref() == Some(&tab.page),
+                    tab.is_discarded(),
+                    tab.page.is_pinned(),
+                    view.is_playing_audio(),
+                    view.is_loading(),
+                    tab.has_dirty_form.get(),
+                    is_low_memory,
+                    &url,
+                ) {
                     return false;
                 }
                 now.duration_since(tab.last_active.get()) >= min_inactive_age
@@ -732,5 +743,123 @@ impl Inner {
         } else {
             10
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Inner;
+
+    #[test]
+    fn test_is_tab_evictable_guards() {
+        assert!(Inner::is_tab_evictable(
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            "https://example.com/"
+        ));
+
+        // Selected, discarded, pinned, audio, and loading tabs stay live.
+        assert!(!Inner::is_tab_evictable(
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            "https://example.com/"
+        ));
+        assert!(!Inner::is_tab_evictable(
+            false,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            "https://example.com/"
+        ));
+        assert!(!Inner::is_tab_evictable(
+            false,
+            false,
+            true,
+            false,
+            false,
+            false,
+            false,
+            "https://example.com/"
+        ));
+        assert!(!Inner::is_tab_evictable(
+            false,
+            false,
+            false,
+            true,
+            false,
+            false,
+            false,
+            "https://example.com/"
+        ));
+        assert!(!Inner::is_tab_evictable(
+            false,
+            false,
+            false,
+            false,
+            true,
+            false,
+            false,
+            "https://example.com/"
+        ));
+
+        // Dirty forms are spared in normal mode, allowed under low memory pressure.
+        assert!(!Inner::is_tab_evictable(
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+            false,
+            "https://example.com/"
+        ));
+        assert!(Inner::is_tab_evictable(
+            false,
+            false,
+            false,
+            false,
+            false,
+            true,
+            true,
+            "https://example.com/"
+        ));
+
+        // Internal, blank, and empty URLs are skipped.
+        assert!(!Inner::is_tab_evictable(
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            "take://settings/"
+        ));
+        assert!(!Inner::is_tab_evictable(
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            "about:blank"
+        ));
+        assert!(!Inner::is_tab_evictable(
+            false, false, false, false, false, false, false, ""
+        ));
     }
 }
