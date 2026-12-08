@@ -287,6 +287,29 @@ box.take-overview-dock.linked {
     box-shadow: 0 4px 14px @take_dock_private_shadow;
 }
 
+/* Tab Overview Top-Right New Tab Button */
+button.take-overview-new-tab-btn {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 9999px;
+    background-color: @take_bg_dock;
+    color: @take_text_primary;
+    border: 1px solid @take_border_strong;
+    box-shadow: 0 2px 8px @take_dock_active_shadow;
+    -gtk-icon-size: 16px;
+    transition: background-color 160ms ease, border-color 160ms ease, transform 140ms ease;
+}
+
+button.take-overview-new-tab-btn:hover {
+    background-color: @take_dock_active_bg;
+    border-color: @take_dock_active_border;
+}
+
+button.take-overview-new-tab-btn:active {
+    background-color: @take_find_btn_active;
+}
+
 /* Dialogs & Sheets */
 dialog,
 dialog sheet,

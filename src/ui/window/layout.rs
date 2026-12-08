@@ -285,6 +285,7 @@ pub(super) fn build_window_layout(
     overview_overlay.add_css_class("take-overview-overlay");
     overview_overlay.set_child(Some(&tab_overview));
     overview_overlay.add_overlay(&overview_dock.container);
+    overview_overlay.add_overlay(&overview_dock.new_tab_button);
 
     let window = adw::ApplicationWindow::builder()
         .application(app)

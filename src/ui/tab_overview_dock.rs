@@ -13,6 +13,7 @@ pub struct TabOverviewDock {
     pub container: GtkBox,
     pub normal_tabs_button: Button,
     pub private_tabs_button: Button,
+    pub new_tab_button: Button,
 }
 
 impl Default for TabOverviewDock {
@@ -22,6 +23,23 @@ impl Default for TabOverviewDock {
 }
 
 impl TabOverviewDock {
+    pub fn new_tab_margin_end(decoration_layout: Option<&str>) -> i32 {
+        let right_buttons = match decoration_layout {
+            Some(layout) => layout
+                .split_once(':')
+                .map(|(_, right)| {
+                    right
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|item| !item.is_empty() && !matches!(*item, "icon" | "spacer"))
+                        .count()
+                })
+                .unwrap_or(0),
+            None => 1,
+        };
+        12 + (right_buttons as i32) * 36
+    }
+
     pub fn new() -> Self {
         let container = GtkBox::new(Orientation::Horizontal, 0);
         container.add_css_class("linked");
@@ -66,10 +84,35 @@ impl TabOverviewDock {
         container.append(&normal_tabs_button);
         container.append(&private_tabs_button);
 
+        let new_tab_button = Button::builder()
+            .icon_name("tab-new-symbolic")
+            .tooltip_text(crate::i18n::tr("header.new_tab_tooltip"))
+            .halign(gtk4::Align::End)
+            .valign(gtk4::Align::Start)
+            .margin_top(7)
+            .visible(false)
+            .build();
+        new_tab_button.add_css_class("circular");
+        new_tab_button.add_css_class("take-overview-new-tab-btn");
+        let initial_layout = gtk4::Settings::default()
+            .and_then(|s| s.gtk_decoration_layout())
+            .map(|s| s.to_string());
+        new_tab_button.set_margin_end(Self::new_tab_margin_end(initial_layout.as_deref()));
+        if let Some(settings) = gtk4::Settings::default() {
+            let btn_weak = new_tab_button.downgrade();
+            settings.connect_gtk_decoration_layout_notify(move |s| {
+                if let Some(btn) = btn_weak.upgrade() {
+                    let layout = s.gtk_decoration_layout();
+                    btn.set_margin_end(Self::new_tab_margin_end(layout.as_deref()));
+                }
+            });
+        }
+
         Self {
             container,
             normal_tabs_button,
             private_tabs_button,
+            new_tab_button,
         }
     }
 
@@ -86,11 +129,28 @@ impl TabOverviewDock {
 
     pub fn set_visible(&self, visible: bool) {
         self.container.set_visible(visible);
+        self.new_tab_button.set_visible(visible);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::TabOverviewDock;
+
+    #[test]
+    fn test_new_tab_margin_end_respects_decoration_layout() {
+        assert_eq!(
+            TabOverviewDock::new_tab_margin_end(Some("close,minimize,maximize:")),
+            12
+        );
+        assert_eq!(TabOverviewDock::new_tab_margin_end(Some(":close")), 48);
+        assert_eq!(
+            TabOverviewDock::new_tab_margin_end(Some(":minimize,maximize,close")),
+            120
+        );
+        assert_eq!(TabOverviewDock::new_tab_margin_end(None), 48);
+    }
+
     #[test]
     fn test_dock_constants() {
         assert_eq!(

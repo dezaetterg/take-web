@@ -286,6 +286,18 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
                     this.enter_private_browsing();
                 }
             });
+
+        let weak_new_tab = Rc::downgrade(inner);
+        inner
+            .overview
+            .dock
+            .new_tab_button
+            .connect_clicked(move |_| {
+                if let Some(this) = weak_new_tab.upgrade() {
+                    this.overview.overview.borrow().set_open(false);
+                    this.open_user_tab();
+                }
+            });
     }
 
     // Window-level key events (Escape for fullscreen, Alt/Super to dismiss open popovers on switch)

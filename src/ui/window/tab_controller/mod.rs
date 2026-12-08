@@ -637,6 +637,7 @@ mod tests {
             let overlay = gtk4::Overlay::new();
             overlay.set_child(Some(&initial_overview));
             overlay.add_overlay(&dock.container);
+            overlay.add_overlay(&dock.new_tab_button);
 
             let overview_cell = Rc::new(RefCell::new(initial_overview.clone()));
             let state = OverviewState {
@@ -678,22 +679,26 @@ mod tests {
             crate::ui::gtk_test::pump_main_context(Duration::from_millis(50));
             assert!(state.overview.borrow().is_open());
             assert!(state.dock.container.is_visible());
+            assert!(state.dock.new_tab_button.is_visible());
 
             switch_to(&private_view);
             crate::ui::gtk_test::pump_main_context(Duration::from_millis(50));
             assert!(state.overview.borrow().is_open());
             assert!(state.dock.container.is_visible());
+            assert!(state.dock.new_tab_button.is_visible());
 
             switch_to(&normal_view);
             crate::ui::gtk_test::pump_main_context(Duration::from_millis(50));
             assert!(state.overview.borrow().is_open());
             assert!(state.dock.container.is_visible());
+            assert!(state.dock.new_tab_button.is_visible());
 
             // 2. Let overview settle open, switch steady-state -> private
             crate::ui::gtk_test::pump_main_context(Duration::from_millis(300));
             switch_to(&private_view);
             assert!(state.overview.borrow().is_open());
             assert!(state.dock.container.is_visible());
+            assert!(state.dock.new_tab_button.is_visible());
 
             // 3. Start closing and switch mid-close-animation (50ms) -> normal
             crate::ui::gtk_test::pump_main_context(Duration::from_millis(300));
@@ -702,17 +707,20 @@ mod tests {
             switch_to(&normal_view);
             assert!(!state.overview.borrow().is_open());
             assert!(!state.dock.container.is_visible());
+            assert!(!state.dock.new_tab_button.is_visible());
 
             // 4. Reopen and close cleanly
             state.overview.borrow().set_open(true);
             crate::ui::gtk_test::pump_main_context(Duration::from_millis(300));
             assert!(state.overview.borrow().is_open());
             assert!(state.dock.container.is_visible());
+            assert!(state.dock.new_tab_button.is_visible());
 
             state.overview.borrow().set_open(false);
             crate::ui::gtk_test::pump_main_context(Duration::from_millis(350));
             assert!(!state.overview.borrow().is_open());
             assert!(!state.dock.container.is_visible());
+            assert!(!state.dock.new_tab_button.is_visible());
 
             window.close();
             crate::ui::gtk_test::pump_main_context(Duration::from_millis(40));
