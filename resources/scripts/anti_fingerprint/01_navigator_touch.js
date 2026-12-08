@@ -526,7 +526,9 @@
             try { delete navProto.deviceMemory; } catch (_) {}
             definePropertyStealth(navProto, 'hardwareConcurrency', TARGET_HW_CONCURRENCY, NavCtor);
             definePropertyStealth(navProto, 'maxTouchPoints', 0, NavCtor);
-            definePropertyStealth(navProto, 'globalPrivacyControl', true, NavCtor);
+            if (!navInst || navInst.globalPrivacyControl !== true) {
+                definePropertyStealth(navProto, 'globalPrivacyControl', true, NavCtor);
+            }
             definePropertyStealth(navProto, 'language', TARGET_NAV_LANG, NavCtor);
             definePropertyStealth(navProto, 'languages', TARGET_NAV_LANGS, NavCtor);
         }
@@ -553,7 +555,9 @@
         // Per-domain desktop core bucket consistent across main thread and workers
         definePropertyStealth(Navigator.prototype, 'hardwareConcurrency', TARGET_HW_CONCURRENCY);
         definePropertyStealth(Navigator.prototype, 'maxTouchPoints', 0);
-        definePropertyStealth(Navigator.prototype, 'globalPrivacyControl', true);
+        if (typeof navigator === 'undefined' || navigator.globalPrivacyControl !== true) {
+            definePropertyStealth(Navigator.prototype, 'globalPrivacyControl', true);
+        }
         definePropertyStealth(Navigator.prototype, 'language', TARGET_NAV_LANG);
         definePropertyStealth(Navigator.prototype, 'languages', TARGET_NAV_LANGS);
     }

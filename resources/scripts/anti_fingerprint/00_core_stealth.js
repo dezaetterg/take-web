@@ -9,6 +9,28 @@
     }
     // Injected by BrowserEngine at runtime or fallback seed
     const SESSION_SALT = "/*__TAKE_SESSION_SECRET__*/";
+    const REALM_TOKEN = "/*__TAKE_BRIDGE_TOKEN__*/";
+    const REALM_PING_CH = '__take_realm_' + (
+        REALM_TOKEN && REALM_TOKEN.indexOf('__TAKE_') === -1 && REALM_TOKEN.length >= 24
+            ? REALM_TOKEN.slice(0, 24)
+            : 'fallback'
+    );
+    const NativeRealmCustomEvent = typeof CustomEvent === 'function' ? CustomEvent : null;
+    const nativeRealmAddEventListener = (typeof EventTarget !== 'undefined' && EventTarget.prototype && typeof EventTarget.prototype.addEventListener === 'function')
+        ? EventTarget.prototype.addEventListener
+        : (typeof window !== 'undefined' && typeof window.addEventListener === 'function' ? window.addEventListener : null);
+    const nativeRealmDispatchEvent = (typeof EventTarget !== 'undefined' && EventTarget.prototype && typeof EventTarget.prototype.dispatchEvent === 'function')
+        ? EventTarget.prototype.dispatchEvent
+        : (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' ? window.dispatchEvent : null);
+    if (typeof window !== 'undefined' && nativeRealmAddEventListener) {
+        try {
+            nativeRealmAddEventListener.call(window, REALM_PING_CH, function(ev) {
+                if (ev && ev.detail && typeof ev.detail === 'object') {
+                    ev.detail.installed = true;
+                }
+            }, { capture: true });
+        } catch (_) {}
+    }
     const STRICT_FP_MODE = /*__TAKE_STRICT_FP_MODE__*/;
     const ADBLOCK_ENABLED = /*__TAKE_ADBLOCK_ENABLED__*/;
     const WEB_EXTENSION_ACTIVE = /*__TAKE_WEB_EXTENSION_ACTIVE__*/;
@@ -449,7 +471,15 @@
             let nav = null;
             try {
                 nav = w.navigator || null;
-                hasOwnScript = Boolean(nav && nav.globalPrivacyControl === true);
+                if (NativeRealmCustomEvent && nativeRealmDispatchEvent) {
+                    const probe = { installed: false };
+                    const ev = new NativeRealmCustomEvent(REALM_PING_CH, { detail: probe });
+                    const dispatchFn = (w.EventTarget && w.EventTarget.prototype && typeof w.EventTarget.prototype.dispatchEvent === 'function')
+                        ? w.EventTarget.prototype.dispatchEvent
+                        : nativeRealmDispatchEvent;
+                    dispatchFn.call(w, ev);
+                    hasOwnScript = probe.installed === true;
+                }
             } catch (_) {
                 return;
             }

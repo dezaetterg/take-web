@@ -778,4 +778,165 @@ assert.strictEqual(strictSmall.sandbox.screen.availHeight, 1080);
             String::from_utf8_lossy(&out.stderr)
         );
     }
+
+    #[test]
+    fn test_iframe_realm_detection_survives_native_gpc() {
+        let tmp_dir =
+            std::env::temp_dir().join(format!("takeweb_fp_realm_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+
+        let harness = r#"
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+function makeSandbox(withFakeIframes) {
+    function CustomEvent(t, init) { this.type = t; this.detail = init && init.detail; }
+    function EventTarget() { this.__listeners = Object.create(null); }
+    EventTarget.prototype.addEventListener = function(type, fn) {
+        if (!this.__listeners) this.__listeners = Object.create(null);
+        if (!this.__listeners[type]) this.__listeners[type] = [];
+        this.__listeners[type].push(fn);
+    };
+    EventTarget.prototype.dispatchEvent = function(ev) {
+        const list = this.__listeners && this.__listeners[ev.type];
+        if (list) {
+            for (const fn of list) fn.call(this, ev);
+        }
+        return true;
+    };
+    function Navigator() {}
+    Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get() { return true; }, configurable: true, enumerable: true });
+    Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get() { return 32; }, configurable: true, enumerable: true });
+    const navObj = new Navigator();
+
+    function HTMLIFrameElement() {}
+    const iframeCWStore = new WeakMap();
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+        get() { return iframeCWStore.get(this) || null; },
+        configurable: true
+    });
+
+    const sandbox = {
+        console,
+        CustomEvent,
+        EventTarget,
+        Navigator,
+        navigator: navObj,
+        HTMLIFrameElement,
+        HTMLFrameElement: function() {},
+        location: { href: 'https://example.com/', hostname: 'example.com', protocol: 'https:', origin: 'https://example.com' },
+        document: { createElement: () => ({ style: {} }) },
+        addEventListener: EventTarget.prototype.addEventListener,
+        dispatchEvent: EventTarget.prototype.dispatchEvent,
+        setTimeout,
+        clearTimeout,
+    };
+    Object.setPrototypeOf(sandbox, EventTarget.prototype);
+    sandbox.__listeners = Object.create(null);
+    sandbox.window = sandbox;
+    sandbox.self = sandbox;
+    sandbox.top = sandbox;
+    sandbox.parent = sandbox;
+    sandbox.globalThis = sandbox;
+
+    if (withFakeIframes) {
+        const makeChildWindow = () => {
+            function ChildNav() {}
+            const cNav = new ChildNav();
+            Object.defineProperty(ChildNav.prototype, 'globalPrivacyControl', {
+                get() { return true; },
+                configurable: true
+            });
+            Object.defineProperty(ChildNav.prototype, 'hardwareConcurrency', {
+                get() { return 32; },
+                configurable: true
+            });
+            function ChildET() { this.__listeners = Object.create(null); }
+            ChildET.prototype.addEventListener = EventTarget.prototype.addEventListener;
+            ChildET.prototype.dispatchEvent = EventTarget.prototype.dispatchEvent;
+            const cw = {
+                Navigator: ChildNav,
+                navigator: cNav,
+                EventTarget: ChildET,
+                CustomEvent,
+                location: { href: 'about:blank', hostname: '', protocol: 'about:', origin: 'null' },
+                document: { createElement: () => ({ style: {} }) },
+                Function: Function,
+                HTMLIFrameElement: function() {},
+                HTMLFrameElement: function() {},
+            };
+            Object.setPrototypeOf(cw, ChildET.prototype);
+            cw.__listeners = Object.create(null);
+            cw.window = cw;
+            cw.self = cw;
+            return cw;
+        };
+
+        sandbox.__makeChildWindow = makeChildWindow;
+        sandbox.__iframeCWStore = iframeCWStore;
+    }
+
+    return sandbox;
+}
+
+const scriptPath = process.argv[2];
+const code = fs.readFileSync(scriptPath, 'utf8');
+
+const parent = makeSandbox(true);
+vm.runInNewContext(code, parent);
+assert.strictEqual(parent.navigator.globalPrivacyControl, true);
+const parentCores = parent.navigator.hardwareConcurrency;
+assert.ok(parentCores !== 32, 'parent should spoof hardwareConcurrency');
+
+// Case 1: unpatched about:blank iframe whose native navigator.globalPrivacyControl is already true
+const unpatchedIframe = new parent.HTMLIFrameElement();
+const rawChildWin = parent.__makeChildWindow();
+parent.__iframeCWStore.set(unpatchedIframe, rawChildWin);
+const gotUnpatched = unpatchedIframe.contentWindow;
+assert.strictEqual(gotUnpatched.navigator.globalPrivacyControl, true);
+assert.strictEqual(gotUnpatched.navigator.hardwareConcurrency, parentCores, 'unpatched iframe with native GPC must still be patched');
+
+// Case 2: iframe that already ran its own script (has REALM_PING_CH listener) must not be double-patched
+const patchedIframe = new parent.HTMLIFrameElement();
+const childSandbox = makeSandbox(false);
+vm.runInNewContext(code, childSandbox);
+Object.defineProperty(childSandbox.Navigator.prototype, 'hardwareConcurrency', {
+    get() { return 77; },
+    configurable: true
+});
+parent.__iframeCWStore.set(patchedIframe, childSandbox);
+const gotPatched = patchedIframe.contentWindow;
+assert.strictEqual(gotPatched.navigator.hardwareConcurrency, 77, 'already-patched child realm must not be re-patched');
+"#;
+
+        let built = build_script(&AntiFpScriptOptions {
+            secret: &"c".repeat(64),
+            bridge_token: &"d".repeat(24),
+            fp_disabled_domains: &[],
+            adblock_disabled_domains: &[],
+            standardize_language: false,
+            strict_fp_mode: false,
+            adblock_enabled: true,
+            web_extension_active: false,
+        });
+
+        let script_path = tmp_dir.join("script.js");
+        let harness_path = tmp_dir.join("realm_harness.js");
+        std::fs::write(&script_path, built).unwrap();
+        std::fs::write(&harness_path, harness).unwrap();
+
+        let out = std::process::Command::new("node")
+            .arg(&harness_path)
+            .arg(&script_path)
+            .output()
+            .expect("run node realm harness");
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        assert!(
+            out.status.success(),
+            "node realm detection test failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
