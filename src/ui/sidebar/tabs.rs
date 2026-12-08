@@ -8,7 +8,8 @@ use gtk4::{
 };
 
 use super::{
-    ActionHandler, BrowserSidebar, GroupEntry, SidebarAction, TabEntry, TabRowHandle, TabRowState,
+    ActionHandler, BrowserSidebar, DragTargetKey, GroupEntry, SidebarAction, TabEntry,
+    TabRowHandle, TabRowState,
 };
 
 impl BrowserSidebar {
@@ -69,10 +70,9 @@ impl BrowserSidebar {
 
         let mut rows = self.tab_rows.borrow_mut();
         let can_update_in_place = rows.len() == groups.len()
-            && rows
-                .iter()
-                .zip(groups.iter())
-                .all(|(h, g)| h.state.borrow().url == g.url);
+            && rows.iter().zip(groups.iter()).all(|(h, g)| {
+                h.state.borrow().url == g.url && h.pages.borrow().first() == g.pages.first()
+            });
 
         if can_update_in_place {
             for (handle, group) in rows.iter().zip(groups) {
@@ -195,40 +195,64 @@ impl BrowserSidebar {
 
             let click = GestureClick::new();
             click.set_button(0);
-            let handler = self.handler.clone();
+            let handler_press = self.handler.clone();
             let parent = self.container.downgrade();
-            let row_for_click = row.downgrade();
-            let pages_click = Rc::clone(&pages_rc);
-
+            let row_for_menu = row.downgrade();
+            let pages_press = Rc::clone(&pages_rc);
             click.connect_pressed(move |gesture, _, _, _| {
-                let pages = pages_click.borrow().clone();
+                if gesture.current_button() == 3 {
+                    let pages = pages_press.borrow().clone();
+                    if pages.is_empty() {
+                        return;
+                    }
+                    let (Some(row), Some(parent)) = (row_for_menu.upgrade(), parent.upgrade())
+                    else {
+                        return;
+                    };
+                    if let Some(rect) = Self::anchor_rect(&row, &parent) {
+                        Self::dispatch(
+                            &handler_press,
+                            SidebarAction::TabContextMenu(pages[0].clone(), rect),
+                        );
+                    }
+                }
+            });
+
+            let handler_release = self.handler.clone();
+            let content_release = content.downgrade();
+            let pages_release = Rc::clone(&pages_rc);
+            click.connect_released(move |gesture, _, x, y| {
+                let Some(w) = content_release.upgrade() else {
+                    return;
+                };
+                if x < 0.0 || y < 0.0 || x > w.width() as f64 || y > w.height() as f64 {
+                    return;
+                }
+                let pages = pages_release.borrow().clone();
                 if pages.is_empty() {
                     return;
                 }
                 match gesture.current_button() {
                     1 => {
                         if pages.len() > 1 {
-                            Self::dispatch(&handler, SidebarAction::CycleTabGroup(pages));
+                            Self::dispatch(&handler_release, SidebarAction::CycleTabGroup(pages));
                         } else {
-                            Self::dispatch(&handler, SidebarAction::SelectTab(pages[0].clone()));
+                            Self::dispatch(
+                                &handler_release,
+                                SidebarAction::SelectTab(pages[0].clone()),
+                            );
                         }
                     }
                     2 => {
                         if pages.len() > 1 {
-                            Self::dispatch(&handler, SidebarAction::CloseDuplicateTab(pages));
-                        } else {
-                            Self::dispatch(&handler, SidebarAction::CloseTab(pages[0].clone()));
-                        }
-                    }
-                    3 => {
-                        let (Some(row), Some(parent)) = (row_for_click.upgrade(), parent.upgrade())
-                        else {
-                            return;
-                        };
-                        if let Some(rect) = Self::anchor_rect(&row, &parent) {
                             Self::dispatch(
-                                &handler,
-                                SidebarAction::TabContextMenu(pages[0].clone(), rect),
+                                &handler_release,
+                                SidebarAction::CloseDuplicateTab(pages),
+                            );
+                        } else {
+                            Self::dispatch(
+                                &handler_release,
+                                SidebarAction::CloseTab(pages[0].clone()),
                             );
                         }
                     }
@@ -237,6 +261,7 @@ impl BrowserSidebar {
             });
             content.add_controller(click);
             row.append(&content);
+            self.attach_row_dnd(&row, DragTargetKey::Tab(Rc::clone(&pages_rc)));
 
             let close_tooltip = if is_duplicate {
                 crate::i18n::tr("sidebar.close_duplicate_tab")
@@ -343,6 +368,7 @@ impl BrowserSidebar {
                 }
             });
             row.append(&more);
+            self.attach_row_dnd(&row, DragTargetKey::Group(group.id.clone()));
 
             self.groups_box.append(&row);
         }

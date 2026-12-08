@@ -471,10 +471,67 @@ impl Inner {
                 }
             }
             SidebarAction::TabContextMenu(page, rect) => self.popup_tab_menu(&page, &rect),
+            SidebarAction::ReorderTabs {
+                pages,
+                target,
+                insert_after,
+            } => {
+                let tv = self.tab_view().clone();
+                if tv.page_position(&target) >= 0 {
+                    let ordered: Vec<_> = if insert_after {
+                        pages.into_iter().rev().collect()
+                    } else {
+                        pages
+                    };
+                    let mut changed = false;
+                    for page in ordered {
+                        let source_pos = tv.page_position(&page);
+                        let target_pos = tv.page_position(&target);
+                        if source_pos < 0 || target_pos < 0 {
+                            continue;
+                        }
+                        if let Some(dest) = compute_tab_reorder_target(
+                            source_pos,
+                            target_pos,
+                            insert_after,
+                            page.is_pinned(),
+                            tv.n_pinned_pages(),
+                            tv.n_pages(),
+                        ) {
+                            tv.reorder_page(&page, dest);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        self.refresh_tabs_and_groups();
+                    }
+                }
+            }
             SidebarAction::SelectGroup(id) => self.switch_group(id),
             SidebarAction::RenameGroup(id) => self.prompt_group_name(Some(id)),
             SidebarAction::DeleteGroup(id) => self.delete_group(&id),
             SidebarAction::CloseGroupTabs(id) => self.close_group_tabs(&id),
+            SidebarAction::ReorderGroups {
+                source_id,
+                target_id,
+                insert_after,
+            } => {
+                if !self.is_private_mode.get() {
+                    if let Ok(groups) = self.db.get_tab_groups() {
+                        let ids: Vec<String> = groups.into_iter().map(|g| g.id).collect();
+                        if let Some(ordered) =
+                            reorder_ids(&ids, &source_id, &target_id, insert_after)
+                        {
+                            if let Err(err) = self.db.reorder_tab_groups(&ordered) {
+                                log::warn!("failed to reorder tab groups: {err}");
+                            } else {
+                                self.invalidate_tab_group_cache();
+                                self.refresh_tabs_and_groups();
+                            }
+                        }
+                    }
+                }
+            }
             SidebarAction::OpenUrl(url) => self.open_in_current_tab(&url),
             SidebarAction::OpenUrlInNewTab(url) => {
                 self.open_tab(&url, None, false);
@@ -532,6 +589,26 @@ impl Inner {
                 }
                 self.library_changed();
             }
+            SidebarAction::ReorderReadingItems {
+                source_id,
+                target_id,
+                insert_after,
+            } => {
+                if !self.is_private_mode.get() {
+                    if let Ok(items) = self.db.get_reading_list(false) {
+                        let ids: Vec<i64> = items.into_iter().map(|i| i.id).collect();
+                        if let Some(ordered) =
+                            reorder_ids(&ids, &source_id, &target_id, insert_after)
+                        {
+                            if let Err(err) = self.db.reorder_reading_list(&ordered) {
+                                log::warn!("failed to reorder reading list: {err}");
+                            } else {
+                                self.library_changed();
+                            }
+                        }
+                    }
+                }
+            }
             SidebarAction::DeleteBookmark(id) => {
                 match self.db.delete_bookmark(id) {
                     Ok(()) => {
@@ -543,6 +620,39 @@ impl Inner {
                     }
                 }
                 self.library_changed();
+            }
+            SidebarAction::ReorderBookmarks {
+                source_id,
+                target_id,
+                folder,
+                insert_after,
+            } => {
+                if !self.is_private_mode.get() {
+                    let scoped_ids: Option<Vec<i64>> = match folder.as_deref() {
+                        Some(f) if !f.is_empty() => self
+                            .db
+                            .get_bookmarks(Some(f))
+                            .ok()
+                            .map(|bms| bms.into_iter().map(|b| b.id).collect()),
+                        _ => self.db.get_bookmarks(None).ok().map(|bms| {
+                            bms.into_iter()
+                                .filter(|b| b.folder.as_deref().unwrap_or("").is_empty())
+                                .map(|b| b.id)
+                                .collect()
+                        }),
+                    };
+                    if let Some(ids) = scoped_ids {
+                        if let Some(ordered) =
+                            reorder_ids(&ids, &source_id, &target_id, insert_after)
+                        {
+                            if let Err(err) = self.db.reorder_bookmarks(&ordered) {
+                                log::warn!("failed to reorder bookmarks: {err}");
+                            } else {
+                                self.library_changed();
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -581,6 +691,71 @@ impl Inner {
     }
 }
 
+fn compute_tab_reorder_target(
+    source_pos: i32,
+    target_pos: i32,
+    insert_after: bool,
+    is_pinned: bool,
+    n_pinned: i32,
+    n_pages: i32,
+) -> Option<i32> {
+    if n_pages <= 1
+        || source_pos < 0
+        || target_pos < 0
+        || source_pos >= n_pages
+        || target_pos >= n_pages
+        || source_pos == target_pos
+    {
+        return None;
+    }
+    let raw = if source_pos < target_pos {
+        if insert_after {
+            target_pos
+        } else {
+            target_pos - 1
+        }
+    } else if insert_after {
+        target_pos + 1
+    } else {
+        target_pos
+    };
+    let (min_pos, max_pos) = if is_pinned {
+        (0, (n_pinned - 1).clamp(0, n_pages - 1))
+    } else {
+        (n_pinned.clamp(0, n_pages - 1), n_pages - 1)
+    };
+    let clamped = raw.clamp(min_pos, max_pos);
+    (clamped != source_pos).then_some(clamped)
+}
+
+fn reorder_ids<T: PartialEq + Clone>(
+    items: &[T],
+    source: &T,
+    target: &T,
+    insert_after: bool,
+) -> Option<Vec<T>> {
+    if source == target {
+        return None;
+    }
+    let src_idx = items.iter().position(|x| x == source)?;
+    let _ = items.iter().position(|x| x == target)?;
+    let moved = items[src_idx].clone();
+    let mut next: Vec<T> = items
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| i != src_idx)
+        .map(|(_, v)| v.clone())
+        .collect();
+    let tgt_idx = next.iter().position(|x| x == target)?;
+    let insert_idx = if insert_after { tgt_idx + 1 } else { tgt_idx };
+    next.insert(insert_idx, moved);
+    if next.as_slice() == items {
+        None
+    } else {
+        Some(next)
+    }
+}
+
 fn can_toggle_devtools(
     is_private_mode: bool,
     session_locked: bool,
@@ -602,7 +777,56 @@ fn can_toggle_devtools(
 
 #[cfg(test)]
 mod tests {
-    use super::can_toggle_devtools;
+    use super::{can_toggle_devtools, compute_tab_reorder_target, reorder_ids};
+
+    #[test]
+    fn test_compute_tab_reorder_target() {
+        // [A, B, C, D]: move A(0) before C(2) -> 1; move A(0) after C(2) -> 2
+        assert_eq!(
+            compute_tab_reorder_target(0, 2, false, false, 0, 4),
+            Some(1)
+        );
+        assert_eq!(compute_tab_reorder_target(0, 2, true, false, 0, 4), Some(2));
+        // Move C(2) before A(0) -> 0; move C(2) after A(0) -> 1
+        assert_eq!(
+            compute_tab_reorder_target(2, 0, false, false, 0, 4),
+            Some(0)
+        );
+        assert_eq!(compute_tab_reorder_target(2, 0, true, false, 0, 4), Some(1));
+        // Adjacent no-ops return None
+        assert_eq!(compute_tab_reorder_target(0, 1, false, false, 0, 4), None);
+        assert_eq!(compute_tab_reorder_target(1, 0, true, false, 0, 4), None);
+        // Pinned bounds are respected
+        assert_eq!(compute_tab_reorder_target(2, 0, false, false, 2, 4), None);
+        assert_eq!(
+            compute_tab_reorder_target(3, 0, false, false, 2, 4),
+            Some(2)
+        );
+        assert_eq!(compute_tab_reorder_target(0, 3, true, true, 2, 4), Some(1));
+    }
+
+    #[test]
+    fn test_reorder_ids() {
+        let items = vec![10, 20, 30, 40];
+        assert_eq!(
+            reorder_ids(&items, &10, &30, true),
+            Some(vec![20, 30, 10, 40])
+        );
+        assert_eq!(
+            reorder_ids(&items, &10, &30, false),
+            Some(vec![20, 10, 30, 40])
+        );
+        assert_eq!(
+            reorder_ids(&items, &40, &20, false),
+            Some(vec![10, 40, 20, 30])
+        );
+        assert_eq!(
+            reorder_ids(&items, &40, &20, true),
+            Some(vec![10, 20, 40, 30])
+        );
+        assert_eq!(reorder_ids(&items, &10, &20, false), None);
+        assert_eq!(reorder_ids(&items, &20, &10, true), None);
+    }
 
     #[test]
     fn test_can_toggle_devtools() {

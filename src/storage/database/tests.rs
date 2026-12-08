@@ -536,3 +536,68 @@ fn deleted_default_site_exceptions_do_not_resurrect_on_reopen() -> Result<()> {
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[test]
+fn database_reorder_persists_across_bookmarks_reading_list_and_groups() -> Result<()> {
+    let db = BrowserDatabase::in_memory()?;
+
+    let f1 = db.add_bookmark("One", "https://one.example", Some(FAVORITES_FOLDER))?;
+    let f2 = db.add_bookmark("Two", "https://two.example", Some(FAVORITES_FOLDER))?;
+    let f3 = db.add_bookmark("Three", "https://three.example", Some(FAVORITES_FOLDER))?;
+    let loose = db.add_bookmark("Loose", "https://loose.example", None)?;
+
+    // reorder_favorite_bookmarks only updates Favorites, never touching loose bookmarks
+    db.reorder_favorite_bookmarks(&[f3, f1, f2, loose])?;
+    let favs = db.get_bookmarks(Some(FAVORITES_FOLDER))?;
+    assert_eq!(
+        favs.iter().map(|b| b.id).collect::<Vec<_>>(),
+        vec![f3, f1, f2]
+    );
+
+    db.reorder_bookmarks(&[loose, f2, f3, f1])?;
+    let all = db.get_bookmarks(None)?;
+    assert_eq!(
+        all.iter().map(|b| b.id).collect::<Vec<_>>(),
+        vec![loose, f2, f3, f1]
+    );
+
+    let r1 = db.add_reading_item("R1", "https://r1.example", "r1.example", None)?;
+    let r2 = db.add_reading_item("R2", "https://r2.example", "r2.example", None)?;
+    let r3 = db.add_reading_item("R3", "https://r3.example", "r3.example", None)?;
+    assert_eq!(
+        db.get_reading_list(false)?
+            .iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>(),
+        vec![r3, r2, r1]
+    );
+    db.reorder_reading_list(&[r1, r3, r2])?;
+    assert_eq!(
+        db.get_reading_list(false)?
+            .iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>(),
+        vec![r1, r3, r2]
+    );
+
+    db.create_tab_group("g1", "Alpha", None, None)?;
+    db.create_tab_group("g2", "Beta", None, None)?;
+    db.create_tab_group("g3", "Gamma", None, None)?;
+    db.reorder_tab_groups(&["g3".into(), "g1".into(), "g2".into()])?;
+    assert_eq!(
+        db.get_tab_groups()?
+            .iter()
+            .map(|g| g.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["g3", "g1", "g2"]
+    );
+    assert_eq!(
+        db.get_tab_group_counts()?
+            .iter()
+            .map(|(id, _, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["g3", "g1", "g2"]
+    );
+
+    Ok(())
+}

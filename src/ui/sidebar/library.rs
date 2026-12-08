@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Expander, GestureClick, Image, Label, Orientation};
 
-use super::{BrowserSidebar, SidebarAction};
+use super::{BrowserSidebar, DragTargetKey, SidebarAction};
 use crate::storage::models::{Bookmark, ReadingItem};
 
 pub(super) fn group_bookmarks_by_folder(
@@ -89,23 +89,33 @@ impl BrowserSidebar {
             let click = GestureClick::new();
             click.set_button(0);
             let handler = self.handler.clone();
+            let content_release = content.downgrade();
             let url = item.url.clone();
             let offline_path = item.offline_path.clone();
             let id = item.id;
-            click.connect_pressed(move |gesture, _, _, _| match gesture.current_button() {
-                1 => Self::dispatch(
-                    &handler,
-                    SidebarAction::OpenReadingItem {
-                        id,
-                        url: url.clone(),
-                        offline_path: offline_path.clone(),
-                    },
-                ),
-                2 => Self::dispatch(&handler, SidebarAction::OpenUrlInNewTab(url.clone())),
-                _ => {}
+            click.connect_released(move |gesture, _, x, y| {
+                let Some(w) = content_release.upgrade() else {
+                    return;
+                };
+                if x < 0.0 || y < 0.0 || x > w.width() as f64 || y > w.height() as f64 {
+                    return;
+                }
+                match gesture.current_button() {
+                    1 => Self::dispatch(
+                        &handler,
+                        SidebarAction::OpenReadingItem {
+                            id,
+                            url: url.clone(),
+                            offline_path: offline_path.clone(),
+                        },
+                    ),
+                    2 => Self::dispatch(&handler, SidebarAction::OpenUrlInNewTab(url.clone())),
+                    _ => {}
+                }
             });
             content.add_controller(click);
             row.append(&content);
+            self.attach_row_dnd(&row, DragTargetKey::ReadingItem(item.id));
 
             let actions = GtkBox::new(Orientation::Vertical, 0);
             actions.set_valign(Align::Start);
@@ -155,7 +165,7 @@ impl BrowserSidebar {
             let content = GtkBox::new(Orientation::Vertical, 2);
             content.add_css_class("take-folder-content");
             for bookmark in entries {
-                content.append(&self.bookmark_row(bookmark));
+                content.append(&self.bookmark_row(bookmark, Some(name.clone())));
             }
 
             let is_favorites = crate::storage::database::is_favorites_folder(&name);
@@ -181,11 +191,12 @@ impl BrowserSidebar {
         }
 
         for bookmark in loose {
-            self.bookmarks_box.append(&self.bookmark_row(bookmark));
+            self.bookmarks_box
+                .append(&self.bookmark_row(bookmark, None));
         }
     }
 
-    fn bookmark_row(&self, bookmark: &Bookmark) -> GtkBox {
+    fn bookmark_row(&self, bookmark: &Bookmark, folder: Option<String>) -> GtkBox {
         let row = GtkBox::new(Orientation::Horizontal, 8);
         row.add_css_class("take-sidebar-item");
 
@@ -208,14 +219,30 @@ impl BrowserSidebar {
         let click = GestureClick::new();
         click.set_button(0);
         let handler = self.handler.clone();
+        let content_release = content.downgrade();
         let url = bookmark.url.clone();
-        click.connect_pressed(move |gesture, _, _, _| match gesture.current_button() {
-            1 => Self::dispatch(&handler, SidebarAction::OpenUrl(url.clone())),
-            2 => Self::dispatch(&handler, SidebarAction::OpenUrlInNewTab(url.clone())),
-            _ => {}
+        click.connect_released(move |gesture, _, x, y| {
+            let Some(w) = content_release.upgrade() else {
+                return;
+            };
+            if x < 0.0 || y < 0.0 || x > w.width() as f64 || y > w.height() as f64 {
+                return;
+            }
+            match gesture.current_button() {
+                1 => Self::dispatch(&handler, SidebarAction::OpenUrl(url.clone())),
+                2 => Self::dispatch(&handler, SidebarAction::OpenUrlInNewTab(url.clone())),
+                _ => {}
+            }
         });
         content.add_controller(click);
         row.append(&content);
+        self.attach_row_dnd(
+            &row,
+            DragTargetKey::Bookmark {
+                id: bookmark.id,
+                folder,
+            },
+        );
 
         let remove = Self::row_action_button(
             "edit-delete-symbolic",

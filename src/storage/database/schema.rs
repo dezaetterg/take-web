@@ -21,7 +21,8 @@ impl BrowserDatabase {
                 url TEXT NOT NULL UNIQUE,
                 favicon_url TEXT,
                 folder TEXT,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                position INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS history (
@@ -40,7 +41,8 @@ impl BrowserDatabase {
                 preview_text TEXT,
                 is_read INTEGER NOT NULL DEFAULT 0,
                 added_at INTEGER NOT NULL,
-                offline_path TEXT
+                offline_path TEXT,
+                position INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS tracker_stats (
@@ -62,7 +64,8 @@ impl BrowserDatabase {
                 name TEXT NOT NULL,
                 icon TEXT,
                 color TEXT,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                position INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS tab_group_tabs (
@@ -201,6 +204,52 @@ impl BrowserDatabase {
             "ALTER TABLE protection_exceptions ADD COLUMN disable_fingerprint INTEGER NOT NULL DEFAULT 1;",
             [],
         );
+
+        // Migration: add explicit position columns for drag-and-drop ordering
+        if self
+            .conn
+            .execute(
+                "ALTER TABLE bookmarks ADD COLUMN position INTEGER NOT NULL DEFAULT 0;",
+                [],
+            )
+            .is_ok()
+        {
+            let _ = self.conn.execute("UPDATE bookmarks SET position = id;", []);
+        }
+        if self
+            .conn
+            .execute(
+                "ALTER TABLE reading_list ADD COLUMN position INTEGER NOT NULL DEFAULT 0;",
+                [],
+            )
+            .is_ok()
+        {
+            let _ = self.conn.execute(
+                "UPDATE reading_list SET position = (
+                    SELECT COUNT(*) FROM reading_list r2
+                    WHERE r2.added_at > reading_list.added_at
+                       OR (r2.added_at = reading_list.added_at AND r2.id > reading_list.id)
+                );",
+                [],
+            );
+        }
+        if self
+            .conn
+            .execute(
+                "ALTER TABLE tab_groups ADD COLUMN position INTEGER NOT NULL DEFAULT 0;",
+                [],
+            )
+            .is_ok()
+        {
+            let _ = self.conn.execute(
+                "UPDATE tab_groups SET position = (
+                    SELECT COUNT(*) FROM tab_groups g2
+                    WHERE g2.created_at < tab_groups.created_at
+                       OR (g2.created_at = tab_groups.created_at AND g2.rowid < tab_groups.rowid)
+                );",
+                [],
+            );
+        }
 
         // Migration: canonicalize legacy favorites folder name
         let _ = self.conn.execute(

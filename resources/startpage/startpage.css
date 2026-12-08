@@ -265,6 +265,21 @@ body.has-wallpaper .glass-card {
     transform: scale(0.95);
 }
 
+.favorite-item[draggable="true"] {
+    cursor: grab;
+}
+
+.favorite-item.dragging {
+    opacity: 0.4;
+    transform: scale(0.95);
+    cursor: grabbing;
+}
+
+.favorite-item.dragging .favorite-delete-btn {
+    opacity: 0;
+    pointer-events: none;
+}
+
 .squircle-icon {
     width: 64px;
     height: 64px;

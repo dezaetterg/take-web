@@ -11,9 +11,14 @@ impl BrowserDatabase {
         icon: Option<&str>,
         color: Option<&str>,
     ) -> Result<()> {
+        let next_pos: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM tab_groups",
+            [],
+            |row| row.get(0),
+        )?;
         self.conn.execute(
-            "INSERT INTO tab_groups (id, name, icon, color, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, name, icon, color, Self::now_ts()],
+            "INSERT INTO tab_groups (id, name, icon, color, created_at, position) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, name, icon, color, Self::now_ts(), next_pos],
         )?;
         Ok(())
     }
@@ -28,7 +33,7 @@ impl BrowserDatabase {
 
     pub fn get_tab_groups(&self) -> Result<Vec<TabGroup>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, icon, color, created_at FROM tab_groups ORDER BY created_at ASC, rowid ASC",
+            "SELECT id, name, icon, color, created_at FROM tab_groups ORDER BY position ASC, created_at ASC, rowid ASC",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(TabGroup {
@@ -48,7 +53,7 @@ impl BrowserDatabase {
              FROM tab_groups g
              LEFT JOIN tab_group_tabs t ON t.group_id = g.id
              GROUP BY g.id, g.name
-             ORDER BY g.created_at ASC, g.rowid ASC",
+             ORDER BY g.position ASC, g.created_at ASC, g.rowid ASC",
         )?;
         let rows = stmt.query_map([], |row| {
             let count: i64 = row.get(2)?;
@@ -61,6 +66,21 @@ impl BrowserDatabase {
         self.conn
             .execute("DELETE FROM tab_groups WHERE id = ?1", params![id])?;
         Ok(())
+    }
+
+    pub fn reorder_tab_groups(&self, ordered_ids: &[String]) -> Result<()> {
+        if ordered_ids.is_empty() {
+            return Ok(());
+        }
+        self.in_transaction(|db| {
+            let mut stmt = db
+                .conn
+                .prepare("UPDATE tab_groups SET position = ?2 WHERE id = ?1")?;
+            for (idx, id) in ordered_ids.iter().enumerate() {
+                stmt.execute(params![id, idx as i64])?;
+            }
+            Ok(())
+        })
     }
 
     /// Replaces the stored tab set of a group. Each tuple is `(title, url, is_pinned)`.

@@ -93,6 +93,29 @@ overlaysplitview > separator {
     box-shadow: inset 2px 0 0 @take_accent;
 }
 
+.take-sidebar-item.take-dragging,
+.take-reading-card.take-dragging {
+    opacity: 0.45;
+}
+
+.take-sidebar-item.take-drop-before,
+.take-reading-card.take-drop-before {
+    box-shadow: inset 0 2px 0 @take_accent;
+}
+
+.take-sidebar-item.take-drop-after,
+.take-reading-card.take-drop-after {
+    box-shadow: inset 0 -2px 0 @take_accent;
+}
+
+.take-sidebar-item.active.take-drop-before {
+    box-shadow: inset 2px 0 0 @take_accent, inset 0 2px 0 @take_accent;
+}
+
+.take-sidebar-item.active.take-drop-after {
+    box-shadow: inset 2px 0 0 @take_accent, inset 0 -2px 0 @take_accent;
+}
+
 .take-row-icon {
     min-width: 16px;
     min-height: 16px;

@@ -16,15 +16,20 @@ impl BrowserDatabase {
                 "Reading list URL must have a valid http:// or https:// scheme".to_string(),
             )
         })?;
+        let next_pos: i64 = self.conn.query_row(
+            "SELECT COALESCE(MIN(position), 1) - 1 FROM reading_list",
+            [],
+            |row| row.get(0),
+        )?;
         self.conn.execute(
             r#"
-            INSERT INTO reading_list (title, url, domain, preview_text, is_read, added_at)
-            VALUES (?1, ?2, ?3, ?4, 0, ?5)
+            INSERT INTO reading_list (title, url, domain, preview_text, is_read, added_at, position)
+            VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)
             ON CONFLICT(url) DO UPDATE SET
                 title = excluded.title,
                 preview_text = excluded.preview_text
             "#,
-            params![title, valid_url, domain, preview, Self::now_ts()],
+            params![title, valid_url, domain, preview, Self::now_ts(), next_pos],
         )?;
         self.conn.query_row(
             "SELECT id FROM reading_list WHERE url = ?1",
@@ -35,9 +40,9 @@ impl BrowserDatabase {
 
     pub fn get_reading_list(&self, unread_only: bool) -> Result<Vec<ReadingItem>> {
         let sql = if unread_only {
-            "SELECT id, title, url, domain, preview_text, is_read, added_at, offline_path FROM reading_list WHERE is_read = 0 ORDER BY added_at DESC, id DESC"
+            "SELECT id, title, url, domain, preview_text, is_read, added_at, offline_path FROM reading_list WHERE is_read = 0 ORDER BY position ASC, added_at DESC, id DESC"
         } else {
-            "SELECT id, title, url, domain, preview_text, is_read, added_at, offline_path FROM reading_list ORDER BY added_at DESC, id DESC"
+            "SELECT id, title, url, domain, preview_text, is_read, added_at, offline_path FROM reading_list ORDER BY position ASC, added_at DESC, id DESC"
         };
         let mut stmt = self.conn.prepare(sql)?;
         let rows = stmt.query_map([], |row| {
@@ -85,5 +90,20 @@ impl BrowserDatabase {
         self.conn
             .execute("DELETE FROM reading_list WHERE id = ?1", params![id])?;
         Ok(offline_path)
+    }
+
+    pub fn reorder_reading_list(&self, ordered_ids: &[i64]) -> Result<()> {
+        if ordered_ids.is_empty() {
+            return Ok(());
+        }
+        self.in_transaction(|db| {
+            let mut stmt = db
+                .conn
+                .prepare("UPDATE reading_list SET position = ?2 WHERE id = ?1")?;
+            for (idx, id) in ordered_ids.iter().enumerate() {
+                stmt.execute(params![id, idx as i64])?;
+            }
+            Ok(())
+        })
     }
 }

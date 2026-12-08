@@ -30,15 +30,20 @@ impl BrowserDatabase {
                 f
             }
         });
+        let next_pos: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM bookmarks",
+            [],
+            |row| row.get(0),
+        )?;
         self.conn.execute(
             r#"
-            INSERT INTO bookmarks (title, url, folder, created_at)
-            VALUES (?1, ?2, ?3, ?4)
+            INSERT INTO bookmarks (title, url, folder, created_at, position)
+            VALUES (?1, ?2, ?3, ?4, ?5)
             ON CONFLICT(url) DO UPDATE SET
                 title = excluded.title,
                 folder = excluded.folder
             "#,
-            params![title, valid_url, canonical_folder, Self::now_ts()],
+            params![title, valid_url, canonical_folder, Self::now_ts(), next_pos],
         )?;
         // last_insert_rowid() is not updated by the DO UPDATE branch, so look the row up.
         self.conn.query_row(
@@ -64,14 +69,14 @@ impl BrowserDatabase {
             Some(name) => {
                 if is_favorites_folder(name) {
                     let mut stmt = self.conn.prepare(
-                        "SELECT id, title, url, favicon_url, folder, created_at FROM bookmarks WHERE folder = ?1 OR folder = ?2 ORDER BY id ASC",
+                        "SELECT id, title, url, favicon_url, folder, created_at FROM bookmarks WHERE folder = ?1 OR folder = ?2 ORDER BY position ASC, id ASC",
                     )?;
                     let rows = stmt
                         .query_map(params![FAVORITES_FOLDER, LEGACY_FAVORITES_FOLDER], map_row)?;
                     rows.collect()
                 } else {
                     let mut stmt = self.conn.prepare(
-                        "SELECT id, title, url, favicon_url, folder, created_at FROM bookmarks WHERE folder = ?1 ORDER BY id ASC",
+                        "SELECT id, title, url, favicon_url, folder, created_at FROM bookmarks WHERE folder = ?1 ORDER BY position ASC, id ASC",
                     )?;
                     let rows = stmt.query_map(params![name], map_row)?;
                     rows.collect()
@@ -79,7 +84,7 @@ impl BrowserDatabase {
             }
             None => {
                 let mut stmt = self.conn.prepare(
-                    "SELECT id, title, url, favicon_url, folder, created_at FROM bookmarks ORDER BY id ASC",
+                    "SELECT id, title, url, favicon_url, folder, created_at FROM bookmarks ORDER BY position ASC, id ASC",
                 )?;
                 let rows = stmt.query_map([], map_row)?;
                 rows.collect()
@@ -136,5 +141,40 @@ impl BrowserDatabase {
             "DELETE FROM bookmarks WHERE url = ?1 AND (folder = ?2 OR folder = ?3)",
             params![url, FAVORITES_FOLDER, LEGACY_FAVORITES_FOLDER],
         )
+    }
+
+    pub fn reorder_bookmarks(&self, ordered_ids: &[i64]) -> Result<()> {
+        if ordered_ids.is_empty() {
+            return Ok(());
+        }
+        self.in_transaction(|db| {
+            let mut stmt = db
+                .conn
+                .prepare("UPDATE bookmarks SET position = ?2 WHERE id = ?1")?;
+            for (idx, id) in ordered_ids.iter().enumerate() {
+                stmt.execute(params![id, idx as i64])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn reorder_favorite_bookmarks(&self, ordered_ids: &[i64]) -> Result<()> {
+        if ordered_ids.is_empty() {
+            return Ok(());
+        }
+        self.in_transaction(|db| {
+            let mut stmt = db.conn.prepare(
+                "UPDATE bookmarks SET position = ?2 WHERE id = ?1 AND (folder = ?3 OR folder = ?4)",
+            )?;
+            for (idx, id) in ordered_ids.iter().enumerate() {
+                stmt.execute(params![
+                    id,
+                    idx as i64,
+                    FAVORITES_FOLDER,
+                    LEGACY_FAVORITES_FOLDER
+                ])?;
+            }
+            Ok(())
+        })
     }
 }

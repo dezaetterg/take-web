@@ -22,6 +22,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
     // Attach handlers for initial static favorites
     attachFavoriteDeleteHandlers();
+    attachFavoritesDragAndDrop(document.getElementById('favorites-grid'));
 
     // Start page customization drawer and favorite modal
     initCustomization();
@@ -510,6 +511,84 @@ function getDomainKey(url) {
     }
 }
 
+function attachFavoritesDragAndDrop(grid) {
+    if (!grid || grid.dataset.dndBound) return;
+    grid.dataset.dndBound = '1';
+
+    let draggedEl = null;
+    let initialOrder = [];
+    let suppressClickUntil = 0;
+
+    const getOrder = () => Array.from(grid.querySelectorAll('a.favorite-item[data-fav-id]'))
+        .map(el => el.dataset.favId);
+
+    grid.addEventListener('dragstart', (e) => {
+        if (e.target.closest('.favorite-delete-btn') || e.target.closest('.add-favorite-btn')) {
+            e.preventDefault();
+            return;
+        }
+        const item = e.target.closest('a.favorite-item[data-fav-id]');
+        if (!item || !grid.contains(item)) return;
+        draggedEl = item;
+        initialOrder = getOrder();
+        if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', item.dataset.favId || '');
+        }
+        requestAnimationFrame(() => {
+            if (draggedEl) draggedEl.classList.add('dragging');
+        });
+    });
+
+    grid.addEventListener('dragover', (e) => {
+        if (!draggedEl) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        const target = e.target.closest('a.favorite-item[data-fav-id]');
+        if (!target || target === draggedEl || !grid.contains(target)) return;
+        const rect = target.getBoundingClientRect();
+        const after = e.clientX > rect.left + rect.width / 2;
+        const refNode = after ? target.nextElementSibling : target;
+        if (refNode !== draggedEl && refNode !== draggedEl.nextElementSibling) {
+            grid.insertBefore(draggedEl, refNode);
+        }
+        const addBtn = grid.querySelector('#add-favorite-btn');
+        if (addBtn && grid.lastElementChild !== addBtn) {
+            grid.appendChild(addBtn);
+        }
+    });
+
+    grid.addEventListener('drop', (e) => {
+        if (draggedEl) e.preventDefault();
+    });
+
+    grid.addEventListener('dragend', () => {
+        if (!draggedEl) return;
+        draggedEl.classList.remove('dragging');
+        draggedEl = null;
+        suppressClickUntil = Date.now() + 150;
+
+        const nextOrder = getOrder();
+        const changed = nextOrder.length === initialOrder.length
+            && nextOrder.some((id, idx) => id !== initialOrder[idx]);
+        if (changed) {
+            const orderedIds = nextOrder
+                .map(id => Number(id))
+                .filter(id => Number.isInteger(id) && id > 0);
+            if (orderedIds.length > 0) {
+                sendTakeAction({ action: 'reorder_favorites', ids: orderedIds });
+            }
+        }
+    });
+
+    grid.addEventListener('click', (e) => {
+        if (Date.now() < suppressClickUntil) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+    }, true);
+}
+
 function renderFavorites(favorites) {
     const grid = document.getElementById('favorites-grid');
     if (!grid) return;
@@ -535,6 +614,11 @@ function renderFavorites(favorites) {
         const a = document.createElement('a');
         a.className = 'favorite-item';
         a.href = fav.url;
+        a.draggable = true;
+        if (fav.id !== undefined && fav.id !== null) {
+            a.dataset.favId = String(fav.id);
+        }
+        a.dataset.favUrl = fav.url;
 
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
@@ -622,6 +706,7 @@ function renderFavorites(favorites) {
         openAddFavoriteModal();
     });
     grid.appendChild(addBtn);
+    attachFavoritesDragAndDrop(grid);
 }
 
 function createReadingCard({ title, preview, domain, emptyIds }) {

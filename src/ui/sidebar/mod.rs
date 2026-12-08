@@ -21,10 +21,20 @@ pub enum SidebarAction {
     TabContextMenu(adw::TabPage, Rectangle),
     CycleTabGroup(Vec<adw::TabPage>),
     CloseDuplicateTab(Vec<adw::TabPage>),
+    ReorderTabs {
+        pages: Vec<adw::TabPage>,
+        target: adw::TabPage,
+        insert_after: bool,
+    },
     SelectGroup(Option<String>),
     RenameGroup(String),
     DeleteGroup(String),
     CloseGroupTabs(String),
+    ReorderGroups {
+        source_id: String,
+        target_id: String,
+        insert_after: bool,
+    },
     OpenUrl(String),
     OpenUrlInNewTab(String),
     OpenReadingItem {
@@ -37,8 +47,35 @@ pub enum SidebarAction {
         read: bool,
     },
     DeleteReadingItem(i64),
+    ReorderReadingItems {
+        source_id: i64,
+        target_id: i64,
+        insert_after: bool,
+    },
     DeleteBookmark(i64),
+    ReorderBookmarks {
+        source_id: i64,
+        target_id: i64,
+        folder: Option<String>,
+        insert_after: bool,
+    },
     ClosePrivateSession,
+}
+
+#[derive(Clone)]
+pub(super) enum DragPayload {
+    Tabs(Vec<adw::TabPage>),
+    Group(String),
+    ReadingItem(i64),
+    Bookmark { id: i64, folder: Option<String> },
+}
+
+#[derive(Clone)]
+pub(super) enum DragTargetKey {
+    Tab(Rc<RefCell<Vec<adw::TabPage>>>),
+    Group(String),
+    ReadingItem(i64),
+    Bookmark { id: i64, folder: Option<String> },
 }
 
 pub type ActionHandler = Rc<dyn Fn(SidebarAction)>;
@@ -91,11 +128,13 @@ pub struct BrowserSidebar {
     pub(super) reading_box: GtkBox,
     pub(super) bookmarks_box: GtkBox,
     pub(super) handler: Rc<RefCell<Option<ActionHandler>>>,
+    pub(super) drag_payload: Rc<RefCell<Option<DragPayload>>>,
 }
 
 impl BrowserSidebar {
     pub fn new() -> Self {
         let handler: Rc<RefCell<Option<ActionHandler>>> = Rc::new(RefCell::new(None));
+        let drag_payload: Rc<RefCell<Option<DragPayload>>> = Rc::new(RefCell::new(None));
 
         let root = GtkBox::new(Orientation::Vertical, 4);
         root.add_css_class("take-sidebar");
@@ -177,6 +216,7 @@ impl BrowserSidebar {
             reading_box,
             bookmarks_box,
             handler,
+            drag_payload,
         }
     }
 
@@ -274,21 +314,212 @@ impl BrowserSidebar {
     ) {
         let click = GestureClick::new();
         click.set_button(0);
-        let handler = self.handler.clone();
+        let handler_press = self.handler.clone();
         let parent = self.container.downgrade();
         let row_for_menu = row.downgrade();
-        click.connect_pressed(move |gesture, _, _, _| match gesture.current_button() {
-            1 => Self::dispatch(&handler, primary.clone()),
-            3 => {
+        click.connect_pressed(move |gesture, _, _, _| {
+            if gesture.current_button() == 3 {
                 if let (Some(group_id), Some(parent), Some(row)) =
                     (&menu_group, parent.upgrade(), row_for_menu.upgrade())
                 {
-                    Self::popup_group_menu(&parent, &row, group_id, &handler);
+                    Self::popup_group_menu(&parent, &row, group_id, &handler_press);
                 }
             }
-            _ => {}
+        });
+        let handler_release = self.handler.clone();
+        let row_for_release = row.downgrade();
+        click.connect_released(move |gesture, _, x, y| {
+            if gesture.current_button() == 1 {
+                if let Some(w) = row_for_release.upgrade() {
+                    if x >= 0.0 && y >= 0.0 && x <= w.width() as f64 && y <= w.height() as f64 {
+                        Self::dispatch(&handler_release, primary.clone());
+                    }
+                }
+            }
         });
         row.add_controller(click);
+    }
+
+    fn dnd_payload_compatible(payload: &DragPayload, target: &DragTargetKey) -> bool {
+        match (payload, target) {
+            (DragPayload::Tabs(src_pages), DragTargetKey::Tab(dst_pages)) => dst_pages
+                .borrow()
+                .first()
+                .is_some_and(|dst| !src_pages.contains(dst)),
+            (DragPayload::Group(src), DragTargetKey::Group(dst)) => src != dst,
+            (DragPayload::ReadingItem(src), DragTargetKey::ReadingItem(dst)) => src != dst,
+            (
+                DragPayload::Bookmark {
+                    id: src_id,
+                    folder: src_folder,
+                },
+                DragTargetKey::Bookmark {
+                    id: dst_id,
+                    folder: dst_folder,
+                },
+            ) => src_folder == dst_folder && src_id != dst_id,
+            _ => false,
+        }
+    }
+
+    fn clear_drop_classes(row: &GtkBox) {
+        row.remove_css_class("take-drop-before");
+        row.remove_css_class("take-drop-after");
+    }
+
+    pub(super) fn attach_row_dnd(&self, row: &GtkBox, target_key: DragTargetKey) {
+        let tag = match &target_key {
+            DragTargetKey::Tab(_) => "takeweb-dnd:tab",
+            DragTargetKey::Group(_) => "takeweb-dnd:group",
+            DragTargetKey::ReadingItem(_) => "takeweb-dnd:reading",
+            DragTargetKey::Bookmark { .. } => "takeweb-dnd:bookmark",
+        };
+
+        let source = gtk4::DragSource::new();
+        source.set_actions(gtk4::gdk::DragAction::MOVE);
+
+        let payload_prepare = Rc::clone(&self.drag_payload);
+        let key_prepare = target_key.clone();
+        source.connect_prepare(move |_, _, _| {
+            let payload = match &key_prepare {
+                DragTargetKey::Tab(pages) => DragPayload::Tabs(pages.borrow().clone()),
+                DragTargetKey::Group(id) => DragPayload::Group(id.clone()),
+                DragTargetKey::ReadingItem(id) => DragPayload::ReadingItem(*id),
+                DragTargetKey::Bookmark { id, folder } => DragPayload::Bookmark {
+                    id: *id,
+                    folder: folder.clone(),
+                },
+            };
+            *payload_prepare.borrow_mut() = Some(payload);
+            Some(gtk4::gdk::ContentProvider::for_value(&tag.to_value()))
+        });
+
+        let row_begin = row.downgrade();
+        source.connect_drag_begin(move |src, _| {
+            if let Some(r) = row_begin.upgrade() {
+                r.add_css_class("take-dragging");
+                let paintable = gtk4::WidgetPaintable::new(Some(&r));
+                src.set_icon(Some(&paintable), 0, 0);
+            }
+        });
+
+        let row_end = row.downgrade();
+        let payload_end = Rc::clone(&self.drag_payload);
+        source.connect_drag_end(move |src, _, _| {
+            src.set_icon(None::<&gtk4::gdk::Paintable>, 0, 0);
+            if let Some(r) = row_end.upgrade() {
+                r.remove_css_class("take-dragging");
+                Self::clear_drop_classes(&r);
+            }
+            *payload_end.borrow_mut() = None;
+        });
+
+        row.add_controller(source);
+
+        let drop_target = gtk4::DropTarget::new(glib::Type::STRING, gtk4::gdk::DragAction::MOVE);
+
+        let update_hover = {
+            let payload_ref = Rc::clone(&self.drag_payload);
+            let key_ref = target_key.clone();
+            let row_weak = row.downgrade();
+            move |y: f64| -> gtk4::gdk::DragAction {
+                let Some(r) = row_weak.upgrade() else {
+                    return gtk4::gdk::DragAction::empty();
+                };
+                let ok = payload_ref
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|p| Self::dnd_payload_compatible(p, &key_ref));
+                if !ok {
+                    Self::clear_drop_classes(&r);
+                    return gtk4::gdk::DragAction::empty();
+                }
+                let insert_after = y >= r.height() as f64 / 2.0;
+                if insert_after {
+                    r.remove_css_class("take-drop-before");
+                    r.add_css_class("take-drop-after");
+                } else {
+                    r.remove_css_class("take-drop-after");
+                    r.add_css_class("take-drop-before");
+                }
+                gtk4::gdk::DragAction::MOVE
+            }
+        };
+
+        let on_enter = update_hover.clone();
+        drop_target.connect_enter(move |_, _, y| on_enter(y));
+        drop_target.connect_motion(move |_, _, y| update_hover(y));
+
+        let row_leave = row.downgrade();
+        drop_target.connect_leave(move |_| {
+            if let Some(r) = row_leave.upgrade() {
+                Self::clear_drop_classes(&r);
+            }
+        });
+
+        let payload_drop = Rc::clone(&self.drag_payload);
+        let handler_drop = Rc::clone(&self.handler);
+        let row_drop = row.downgrade();
+        drop_target.connect_drop(move |_, _, _, y| {
+            let insert_after = if let Some(r) = row_drop.upgrade() {
+                Self::clear_drop_classes(&r);
+                y >= r.height() as f64 / 2.0
+            } else {
+                false
+            };
+            let Some(payload) = payload_drop.borrow_mut().take() else {
+                return false;
+            };
+            if !Self::dnd_payload_compatible(&payload, &target_key) {
+                return false;
+            }
+            let action = match (payload, &target_key) {
+                (DragPayload::Tabs(pages), DragTargetKey::Tab(dst_pages)) => dst_pages
+                    .borrow()
+                    .first()
+                    .cloned()
+                    .map(|target| SidebarAction::ReorderTabs {
+                        pages,
+                        target,
+                        insert_after,
+                    }),
+                (DragPayload::Group(source_id), DragTargetKey::Group(target_id)) => {
+                    Some(SidebarAction::ReorderGroups {
+                        source_id,
+                        target_id: target_id.clone(),
+                        insert_after,
+                    })
+                }
+                (DragPayload::ReadingItem(source_id), DragTargetKey::ReadingItem(target_id)) => {
+                    Some(SidebarAction::ReorderReadingItems {
+                        source_id,
+                        target_id: *target_id,
+                        insert_after,
+                    })
+                }
+                (
+                    DragPayload::Bookmark { id: source_id, .. },
+                    DragTargetKey::Bookmark {
+                        id: target_id,
+                        folder,
+                    },
+                ) => Some(SidebarAction::ReorderBookmarks {
+                    source_id,
+                    target_id: *target_id,
+                    folder: folder.clone(),
+                    insert_after,
+                }),
+                _ => None,
+            };
+            if let Some(act) = action {
+                Self::dispatch(&handler_drop, act);
+                true
+            } else {
+                false
+            }
+        });
+
+        row.add_controller(drop_target);
     }
 
     pub(super) fn anchor_rect(row: &GtkBox, parent: &ScrolledWindow) -> Option<Rectangle> {

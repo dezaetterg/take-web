@@ -378,6 +378,24 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                     this.toast(crate::i18n::tr("app.bookmark_deleted"));
                     this.library_changed();
                 }
+            } else if action == "reorder_favorites" {
+                let ids: Vec<i64> = val
+                    .get("ids")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_i64())
+                            .filter(|&id| id > 0)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !ids.is_empty() && ids.len() <= 500 {
+                    if let Err(err) = this.db.reorder_favorite_bookmarks(&ids) {
+                        log::warn!("failed to reorder favorite bookmarks: {err}");
+                    } else {
+                        this.library_changed();
+                    }
+                }
             } else if action == "pick_custom_wallpaper" {
                 this.open_custom_wallpaper_picker();
             } else if action == "delete_custom_wallpaper" {
