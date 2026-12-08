@@ -346,6 +346,42 @@ def make_isolated_takeweb_env(
     return env
 
 
+def make_isolated_librewolf_env(tmp_root: Path) -> Tuple[Dict[str, str], Path]:
+    env = os.environ.copy()
+    data_dir = tmp_root / "data"
+    cfg_dir = tmp_root / "config"
+    cache_dir = tmp_root / "cache"
+    profile_dir = tmp_root / "profile"
+    for d in (data_dir, cfg_dir, cache_dir, profile_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    env["XDG_DATA_HOME"] = str(data_dir)
+    env["XDG_CONFIG_HOME"] = str(cfg_dir)
+    env["XDG_CACHE_HOME"] = str(cache_dir)
+    env["MOZ_NO_REMOTE"] = "1"
+
+    (profile_dir / "user.js").write_text(
+        'user_pref("browser.startup.homepage_override.mstone", "ignore");\n'
+        'user_pref("browser.shell.checkDefaultBrowser", false);\n'
+        'user_pref("browser.sessionstore.resume_from_crash", false);\n'
+        'user_pref("datareporting.policy.firstRunURL", "");\n',
+        encoding="utf-8",
+    )
+    return env, profile_dir
+
+
+def build_librewolf_cmd(
+    librewolf_bin: str, profile_dir: Path, urls: Optional[List[str]] = None
+) -> List[str]:
+    return [
+        librewolf_bin,
+        "--no-remote",
+        "--new-instance",
+        "--profile",
+        str(profile_dir),
+    ] + (urls or [])
+
+
 @dataclasses.dataclass
 class MemoryScenarioResult:
     browser: str
@@ -375,6 +411,16 @@ def resolve_chrome_binary(explicit: Optional[str]) -> Optional[str]:
     if explicit:
         return explicit if shutil.which(explicit) or Path(explicit).exists() else None
     for candidate in ("/usr/bin/google-chrome", "google-chrome", "chromium", "chromium-browser"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    return None
+
+
+def resolve_librewolf_binary(explicit: Optional[str]) -> Optional[str]:
+    if explicit:
+        return explicit if shutil.which(explicit) or Path(explicit).exists() else None
+    for candidate in ("/usr/bin/librewolf", "/usr/local/bin/librewolf", "librewolf"):
         found = shutil.which(candidate)
         if found:
             return found
@@ -597,7 +643,11 @@ def run_single_speed_probe(
     }
 
 
-def run_speed_suite(takeweb_bin: str, chrome_bin: Optional[str]) -> List[Dict[str, Any]]:
+def run_speed_suite(
+    takeweb_bin: str,
+    chrome_bin: Optional[str],
+    librewolf_bin: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     results: List[Dict[str, Any]] = []
     with socketserver.TCPServer(("127.0.0.1", 0), BenchHandler) as srv:
         port = srv.server_address[1]
@@ -637,6 +687,33 @@ def run_speed_suite(takeweb_bin: str, chrome_bin: Optional[str]) -> List[Dict[st
                     results.extend([cold, warm])
                 finally:
                     shutil.rmtree(tmp_c, ignore_errors=True)
+
+            if librewolf_bin:
+                tmp_lb = Path(tempfile.mkdtemp(prefix="tw_spd_librewolf_boot_"))
+                env_lb, prof_lb = make_isolated_librewolf_env(tmp_lb)
+                try:
+                    cold_boot = run_single_speed_probe(
+                        "LibreWolf (Cold Boot)",
+                        build_librewolf_cmd(librewolf_bin, prof_lb),
+                        env_lb,
+                        port,
+                        "/ping",
+                    )
+                finally:
+                    shutil.rmtree(tmp_lb, ignore_errors=True)
+
+                tmp_l = Path(tempfile.mkdtemp(prefix="tw_spd_librewolf_"))
+                env_l, prof_l = make_isolated_librewolf_env(tmp_l)
+                lw_cmd = build_librewolf_cmd(librewolf_bin, prof_l)
+                try:
+                    cold = run_single_speed_probe("LibreWolf (Cold)", lw_cmd, env_l, port)
+                    boot = run_single_speed_probe("LibreWolf (Warm Boot)", lw_cmd, env_l, port, "/ping")
+                    warm = run_single_speed_probe("LibreWolf (Warm)", lw_cmd, env_l, port)
+                    cold["boot_ms"] = cold_boot["wall_ms"]
+                    warm["boot_ms"] = boot["wall_ms"]
+                    results.extend([cold, warm])
+                finally:
+                    shutil.rmtree(tmp_l, ignore_errors=True)
 
             for mode_name, strict in [("Balanced", False), ("Strict", True)]:
                 tmp_tb = Path(tempfile.mkdtemp(prefix=f"tw_spd_{mode_name.lower()}_boot_"))
@@ -705,6 +782,8 @@ def main() -> int:
     parser.add_argument("--binary", help="Path to takeweb binary (defaults to target/release/takeweb)")
     parser.add_argument("--chrome-bin", help="Path to Google Chrome / Chromium binary")
     parser.add_argument("--no-chrome", action="store_true", help="Skip Google Chrome comparison")
+    parser.add_argument("--librewolf-bin", help="Path to LibreWolf binary")
+    parser.add_argument("--no-librewolf", action="store_true", help="Skip LibreWolf comparison")
     parser.add_argument("--quick", action="store_true", help="Run fast subset of scenarios")
     parser.add_argument("--speed", action="store_true", help="Run Startup + JS/DOM/Font/Canvas speed suite")
     parser.add_argument("--sleep-test", action="store_true", help="Run idle background hibernation test")
@@ -716,6 +795,7 @@ def main() -> int:
 
     takeweb_bin = resolve_takeweb_binary(args.binary)
     chrome_bin = None if args.no_chrome else resolve_chrome_binary(args.chrome_bin)
+    librewolf_bin = None if args.no_librewolf else resolve_librewolf_binary(args.librewolf_bin)
 
     run_speed = args.speed or (not args.mem_only and not args.sleep_test and not args.cross_origin_test)
     run_sleep = args.sleep_test or (
@@ -730,6 +810,7 @@ def main() -> int:
 
     print(f"TakeWeb binary : {takeweb_bin}")
     print(f"Chrome binary  : {chrome_bin or 'not installed / skipped'}")
+    print(f"LibreWolf bin  : {librewolf_bin or 'not installed / skipped'}")
 
     fixture_srv = None
     fixture_thread = None
@@ -795,6 +876,22 @@ def main() -> int:
                         run_memory_scenario("Google Chrome", cmd, os.environ.copy(), label, wait_s, tmp_c)
                     )
 
+            if librewolf_bin:
+                librewolf_scenarios = [
+                    ("Cold Start (about:blank)", ["about:blank"], 5.0),
+                    ("1 Tab (Main Page)", [urls_10[1]], 8.0),
+                    ("10 Tabs (Loaded)", urls_10, 14.0),
+                ]
+                if not args.quick:
+                    librewolf_scenarios.insert(2, ("5 Tabs (Loaded)", urls_5, 11.0))
+                for label, sc_urls, wait_s in librewolf_scenarios:
+                    tmp_l = Path(tempfile.mkdtemp(prefix="tw_bench_librewolf_"))
+                    env_l, prof_l = make_isolated_librewolf_env(tmp_l)
+                    cmd = build_librewolf_cmd(librewolf_bin, prof_l, sc_urls)
+                    mem_results.append(
+                        run_memory_scenario("LibreWolf", cmd, env_l, label, wait_s, tmp_l)
+                    )
+
         if run_cross_origin:
             mem_results.append(run_cross_origin_cache_test(takeweb_bin))
 
@@ -804,7 +901,7 @@ def main() -> int:
 
         if run_speed:
             print("\nRunning Startup / JS / DOM / Font / Canvas / rAF speed suite...", flush=True)
-            speed_results = run_speed_suite(takeweb_bin, chrome_bin)
+            speed_results = run_speed_suite(takeweb_bin, chrome_bin, librewolf_bin)
 
     finally:
         if fixture_srv is not None:
@@ -818,6 +915,7 @@ def main() -> int:
         payload = {
             "takeweb_binary": takeweb_bin,
             "chrome_binary": chrome_bin,
+            "librewolf_binary": librewolf_bin,
             "memory": [dataclasses.asdict(r) for r in mem_results],
             "speed": speed_results,
         }
