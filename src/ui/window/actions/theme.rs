@@ -48,9 +48,11 @@ impl Inner {
     }
 
     pub(crate) fn sync_tab_bar_visibility(&self) {
-        let visible = !self.is_app_mode.get()
-            && self.toolbar_view.reveals_top_bars()
-            && !self.split_view.shows_sidebar();
+        let visible = self.prefs.tab_bar_mode.get().is_visible(
+            self.is_app_mode.get(),
+            self.toolbar_view.reveals_top_bars(),
+            self.split_view.shows_sidebar(),
+        );
         self.tab_bar.set_visible(visible);
     }
 

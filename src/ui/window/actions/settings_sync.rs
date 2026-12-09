@@ -226,6 +226,7 @@ impl Inner {
                 | "open_tabs_related"
                 | "close_window_with_last_tab"
                 | "sidebar_default_visible"
+                | "tab_bar_mode"
                 | "download_dir"
                 | "choose_download_dir"
                 | "ask_download_location"
@@ -359,6 +360,19 @@ impl Inner {
                 crate::i18n::set_language_from_code(value);
             }
             self.toast(crate::i18n::tr("settings.restart_required"));
+            return;
+        }
+
+        if key == "tab_bar_mode" {
+            if let Some(mode) = super::super::TabBarMode::from_setting(value) {
+                let _ = self.db.set_setting("tab_bar_mode", mode.as_str());
+                self.prefs.tab_bar_mode.set(mode);
+                self.sync_tab_bar_visibility();
+                self.refresh_settings_pages();
+            } else {
+                log::warn!("Rejected invalid tab_bar_mode value: {value}");
+                self.refresh_settings_pages();
+            }
             return;
         }
 

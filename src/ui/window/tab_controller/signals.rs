@@ -227,6 +227,9 @@ impl Inner {
                     }
                 }
                 if let Some(this) = weak.upgrade() {
+                    if let Some(uri) = view.uri() {
+                        this.maybe_detach_cross_origin_process_group(&tab_load, &uri);
+                    }
                     let effective = tab_load.logical_url();
                     this.engine.borrow().apply_settings_for_uri(view, &effective);
                     this.apply_expected_zoom_for_url(tab_load.id, view, &effective);

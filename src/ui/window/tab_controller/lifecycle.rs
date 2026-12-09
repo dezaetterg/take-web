@@ -10,6 +10,63 @@ use crate::ui::private_lock_dialog::{show_setup_password_dialog, show_unlock_pas
 use crate::ui::tab::BrowserTab;
 
 impl Inner {
+    pub(crate) fn should_detach_process_group_for_origin(
+        tab_origin: &str,
+        peer_origins: impl IntoIterator<Item = String>,
+    ) -> bool {
+        if tab_origin.is_empty() {
+            return false;
+        }
+        let mut saw_peer = false;
+        for peer_origin in peer_origins {
+            saw_peer = true;
+            if peer_origin.is_empty() || peer_origin == tab_origin {
+                return false;
+            }
+        }
+        saw_peer
+    }
+
+    pub(crate) fn maybe_detach_cross_origin_process_group(
+        &self,
+        tab: &BrowserTab,
+        committed_uri: &str,
+    ) {
+        let tab_origin = takeweb_privacy::ext_protocol::extract_http_origin(committed_uri);
+        if tab_origin.is_empty() {
+            return;
+        }
+        let group_id = tab.web_process_group.get();
+        let peer_origins: Vec<String> = self
+            .tabs
+            .borrow()
+            .iter()
+            .filter(|other| {
+                other.id != tab.id
+                    && other.web_process_group.get() == group_id
+                    && !other.is_discarded()
+                    && other
+                        .web_view
+                        .try_borrow()
+                        .map(|v| v.is_some())
+                        .unwrap_or(true)
+            })
+            .map(|other| {
+                let peer_uri = other
+                    .web_view
+                    .try_borrow()
+                    .ok()
+                    .and_then(|v| v.as_ref().and_then(|wv| wv.uri()).map(|u| u.to_string()))
+                    .unwrap_or_else(|| other.logical_url());
+                takeweb_privacy::ext_protocol::extract_http_origin(&peer_uri)
+            })
+            .collect();
+        if Self::should_detach_process_group_for_origin(&tab_origin, peer_origins) {
+            tab.web_process_group
+                .set(BrowserTab::next_web_process_group());
+        }
+    }
+
     pub(crate) fn has_live_process_group_peer(&self, group_id: u64, excluded_tab_id: u64) -> bool {
         let tabs = self.tabs.borrow();
         BrowserTab::any_live_peer_in_process_group(
@@ -98,24 +155,50 @@ impl Inner {
 
     /// Bounded-debounce post-navigation / post-close check that evicts orphaned
     /// cross-site `WebProcessCache` processes via WebProcess extension IPC when
-    /// process count or RSS exceeds bounds, respecting a 1.5s cooldown.
+    /// process count or RSS exceeds bounds.
     pub(crate) fn schedule_excess_webprocess_reclaim(self: &Rc<Self>) {
-        self.schedule_webprocess_reclaim_inner(false);
+        self.schedule_webprocess_reclaim_inner(false, false);
     }
 
-    fn schedule_webprocess_reclaim_inner(self: &Rc<Self>, post_close: bool) {
+    pub(crate) fn schedule_post_close_webprocess_reclaim(self: &Rc<Self>) {
+        self.post_close_reclaim_retries.set(3);
+        self.schedule_webprocess_reclaim_inner(true, false);
+    }
+
+    fn retry_post_close_reclaim_if_remaining(self: &Rc<Self>) {
+        let rem = self.post_close_reclaim_retries.get();
+        if rem > 0 {
+            self.post_close_reclaim_retries.set(rem - 1);
+            self.schedule_webprocess_reclaim_inner(true, true);
+        }
+    }
+
+    fn schedule_webprocess_reclaim_inner(self: &Rc<Self>, post_close: bool, is_retry: bool) {
         if !post_close && self.reclaim_source.borrow().is_some() {
             return;
         }
         if let Some(prev) = self.reclaim_source.borrow_mut().take() {
             prev.remove();
         }
-        let min_delay = std::time::Duration::from_millis(800);
-        let delay = if let Some(last) = self.last_webprocess_reclaim.get() {
-            let cooldown = std::time::Duration::from_millis(1500);
-            cooldown.saturating_sub(last.elapsed()).max(min_delay)
+        let delay = if is_retry {
+            std::time::Duration::from_millis(1200)
+        } else if post_close {
+            let min_delay = std::time::Duration::from_millis(400);
+            if let Some(last) = self.last_webprocess_reclaim.get() {
+                std::time::Duration::from_millis(300)
+                    .saturating_sub(last.elapsed())
+                    .max(min_delay)
+            } else {
+                min_delay
+            }
         } else {
-            min_delay
+            let min_delay = std::time::Duration::from_millis(800);
+            if let Some(last) = self.last_webprocess_reclaim.get() {
+                let cooldown = std::time::Duration::from_millis(1500);
+                cooldown.saturating_sub(last.elapsed()).max(min_delay)
+            } else {
+                min_delay
+            }
         };
         let weak = Rc::downgrade(self);
         let source_id = glib::timeout_add_local_once(delay, move || {
@@ -128,6 +211,9 @@ impl Inner {
                 || this.reclaim_inflight.get()
                 || this.has_loading_web_view()
             {
+                if post_close {
+                    this.retry_post_close_reclaim_if_remaining();
+                }
                 return;
             }
             this.reclaim_inflight.set(true);
@@ -148,6 +234,9 @@ impl Inner {
                 if super::DETACHED_TABS.with(|dt| !dt.borrow().is_empty())
                     || this.has_loading_web_view()
                 {
+                    if post_close {
+                        this.retry_post_close_reclaim_if_remaining();
+                    }
                     return;
                 }
                 let live_tabs = this.live_tab_count().min(live_tabs.max(1));
@@ -156,8 +245,9 @@ impl Inner {
                     wp_count,
                     wp_rss_mb,
                     live_tabs,
-                ) || (post_close && wp_count > live_tabs.saturating_add(1));
+                ) || (post_close && wp_count > live_tabs);
                 if should_reclaim {
+                    this.post_close_reclaim_retries.set(0);
                     this.last_webprocess_reclaim
                         .set(Some(std::time::Instant::now()));
                     let active_pages = this.collect_active_page_refs();
@@ -185,9 +275,10 @@ impl Inner {
             if terminate_process {
                 view.terminate_web_process();
             }
+            drop(view);
             crate::browser::performance::trim_process_memory();
             if let Some(this) = weak.upgrade() {
-                this.schedule_webprocess_reclaim_inner(true);
+                this.schedule_post_close_webprocess_reclaim();
             }
         });
     }
@@ -393,11 +484,11 @@ impl Inner {
                 }
                 crate::browser::performance::trim_process_memory();
                 if let Some(this) = weak.upgrade() {
-                    this.schedule_webprocess_reclaim_inner(true);
+                    this.schedule_post_close_webprocess_reclaim();
                 }
             });
         } else {
-            self.schedule_webprocess_reclaim_inner(true);
+            self.schedule_post_close_webprocess_reclaim();
         }
 
         self.engine.borrow().wipe_ephemeral_network();
@@ -860,6 +951,38 @@ mod tests {
         ));
         assert!(!Inner::is_tab_evictable(
             false, false, false, false, false, false, false, ""
+        ));
+    }
+
+    #[test]
+    fn test_should_detach_process_group_for_origin() {
+        // Different HTTP origins than all live peers -> detach into own WebProcess group.
+        assert!(Inner::should_detach_process_group_for_origin(
+            "https://other.example",
+            ["https://parent.example".to_string()]
+        ));
+
+        // Same origin as any peer -> stay in shared group so opener/popup remain safe.
+        assert!(!Inner::should_detach_process_group_for_origin(
+            "https://parent.example",
+            [
+                "https://other.example".to_string(),
+                "https://parent.example".to_string()
+            ]
+        ));
+
+        // Empty origins (mid-load / internal) or no peers -> never detach.
+        assert!(!Inner::should_detach_process_group_for_origin(
+            "",
+            ["https://parent.example".to_string()]
+        ));
+        assert!(!Inner::should_detach_process_group_for_origin(
+            "https://other.example",
+            [String::new()]
+        ));
+        assert!(!Inner::should_detach_process_group_for_origin(
+            "https://other.example",
+            std::iter::empty::<String>()
         ));
     }
 }

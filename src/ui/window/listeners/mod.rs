@@ -106,6 +106,11 @@ fn apply_initial_settings(inner: &Rc<Inner>) {
             inner.prefs.sidebar_default_visible.set(show);
             set_sidebar_visible(&inner.split_view, show);
         }
+        if let Some(v) = get_s("tab_bar_mode") {
+            if let Some(mode) = super::TabBarMode::from_setting(v) {
+                inner.prefs.tab_bar_mode.set(mode);
+            }
+        }
         inner.sync_tab_bar_visibility();
     }
     if let Some(v) = get_s("close_window_with_last_tab") {

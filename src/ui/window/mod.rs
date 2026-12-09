@@ -160,6 +160,48 @@ pub(super) struct WindowBanners {
     pub(super) pending_tls_errors: RefCell<Vec<(glib::WeakRef<webkit6::WebView>, PendingTlsError)>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TabBarMode {
+    Auto,
+    Always,
+    Never,
+}
+
+impl TabBarMode {
+    pub(crate) fn from_setting(val: &str) -> Option<Self> {
+        match val.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "always" => Some(Self::Always),
+            "never" => Some(Self::Never),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Always => "always",
+            Self::Never => "never",
+        }
+    }
+
+    pub(crate) fn is_visible(
+        self,
+        is_app_mode: bool,
+        reveals_top_bars: bool,
+        shows_sidebar: bool,
+    ) -> bool {
+        if is_app_mode || !reveals_top_bars {
+            return false;
+        }
+        match self {
+            Self::Auto => !shows_sidebar,
+            Self::Always => true,
+            Self::Never => false,
+        }
+    }
+}
+
 pub(super) struct WindowPrefs {
     pub(super) omnibox_suggestions: Cell<bool>,
     pub(super) open_tabs_related: Cell<bool>,
@@ -169,6 +211,7 @@ pub(super) struct WindowPrefs {
     pub(super) default_zoom: Cell<f64>,
     pub(super) theme_dark: Cell<bool>,
     pub(super) gtk_theme_mode: RefCell<String>,
+    pub(super) tab_bar_mode: Cell<TabBarMode>,
 }
 
 pub(crate) struct Inner {
@@ -222,6 +265,7 @@ pub(crate) struct Inner {
     pub(super) sync_chrome_pending: Cell<bool>,
     pub(super) reclaim_source: RefCell<Option<glib::SourceId>>,
     pub(super) reclaim_inflight: Cell<bool>,
+    pub(super) post_close_reclaim_retries: Cell<u8>,
     pub(super) last_webprocess_reclaim: Cell<Option<std::time::Instant>>,
     pub(super) library: LibraryCache,
     pub(super) is_app_mode: Cell<bool>,
@@ -435,6 +479,7 @@ impl BrowserWindow {
                 default_zoom: Cell::new(1.0),
                 theme_dark: Cell::new(true),
                 gtk_theme_mode: RefCell::new(gtk_theme_mode),
+                tab_bar_mode: Cell::new(TabBarMode::Auto),
             },
             suppress_omnibox_search: Cell::new(false),
             suppress_zoom_persist: Cell::new(false),
@@ -456,6 +501,7 @@ impl BrowserWindow {
             sync_chrome_pending: Cell::new(false),
             reclaim_source: RefCell::new(None),
             reclaim_inflight: Cell::new(false),
+            post_close_reclaim_retries: Cell::new(0),
             last_webprocess_reclaim: Cell::new(None),
             library: LibraryCache {
                 bookmark_urls: RefCell::new(bookmark_urls),
@@ -964,5 +1010,38 @@ mod tests {
             Some("::1")
         );
         assert_eq!(Inner::extract_tls_host("not a valid uri"), None);
+    }
+
+    #[test]
+    fn test_tab_bar_mode_parsing_and_visibility() {
+        assert_eq!(TabBarMode::from_setting("auto"), Some(TabBarMode::Auto));
+        assert_eq!(
+            TabBarMode::from_setting(" ALWAYS "),
+            Some(TabBarMode::Always)
+        );
+        assert_eq!(TabBarMode::from_setting("Never"), Some(TabBarMode::Never));
+        assert_eq!(TabBarMode::from_setting("unknown"), None);
+
+        assert_eq!(TabBarMode::Auto.as_str(), "auto");
+        assert_eq!(TabBarMode::Always.as_str(), "always");
+        assert_eq!(TabBarMode::Never.as_str(), "never");
+
+        // Auto hides when sidebar is shown and shows when sidebar is hidden.
+        assert!(!TabBarMode::Auto.is_visible(false, true, true));
+        assert!(TabBarMode::Auto.is_visible(false, true, false));
+
+        // Always keeps top tab bar visible regardless of sidebar state.
+        assert!(TabBarMode::Always.is_visible(false, true, true));
+        assert!(TabBarMode::Always.is_visible(false, true, false));
+
+        // Never always hides top tab bar.
+        assert!(!TabBarMode::Never.is_visible(false, true, true));
+        assert!(!TabBarMode::Never.is_visible(false, true, false));
+
+        // App mode and fullscreen (reveals_top_bars = false) hide top tab bar in all modes.
+        for mode in [TabBarMode::Auto, TabBarMode::Always, TabBarMode::Never] {
+            assert!(!mode.is_visible(true, true, false));
+            assert!(!mode.is_visible(false, false, false));
+        }
     }
 }

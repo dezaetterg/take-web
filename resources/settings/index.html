@@ -792,6 +792,48 @@
 
                         <div class="setting-row">
                             <div class="setting-info">
+                                <span class="setting-name">{{settings.tab_bar_mode_title}}</span>
+                                <span class="setting-desc">{{settings.tab_bar_mode_desc}}</span>
+                            </div>
+                            <div class="setting-control">
+                                <div class="custom-select" id="select-tab-bar-mode" data-setting-key="tab_bar_mode" data-value="auto">
+                                    <div class="custom-select-trigger" tabindex="0" role="button" aria-haspopup="listbox" aria-expanded="false">
+                                        <div class="select-selected-content">
+                                            <span class="selected-text">{{settings.tab_bar_mode_auto}}</span>
+                                        </div>
+                                        <svg class="dropdown-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <polyline points="6 9 12 15 18 9"></polyline>
+                                        </svg>
+                                    </div>
+                                    <div class="custom-select-menu" role="listbox">
+                                        <div class="custom-select-option" role="option" data-value="auto">
+                                            <div class="option-main">
+                                                <div class="option-text-group">
+                                                    <span class="option-name">{{settings.tab_bar_mode_auto}}</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="custom-select-option" role="option" data-value="always">
+                                            <div class="option-main">
+                                                <div class="option-text-group">
+                                                    <span class="option-name">{{settings.tab_bar_mode_always}}</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="custom-select-option" role="option" data-value="never">
+                                            <div class="option-main">
+                                                <div class="option-text-group">
+                                                    <span class="option-name">{{settings.tab_bar_mode_never}}</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
                                 <span class="setting-name">{{settings.zoom_title}}</span>
                                 <span class="setting-desc">{{settings.zoom_desc}}</span>
                             </div>

@@ -191,6 +191,7 @@ impl Inner {
                     self.header.focus_address();
                 }
                 self.normal_tab_view.close_page_finish(page, false);
+                self.schedule_post_close_webprocess_reclaim();
                 return;
             }
         }
