@@ -12,7 +12,7 @@
   --accent: #007aff;
   --accent-hover: #006be0;
   --switch-off: rgba(120, 120, 128, 0.30);
-  --switch-on: #34c759;
+  --switch-on: var(--accent);
   --slider-track: rgba(120, 120, 128, 0.22);
 }
 
@@ -28,7 +28,7 @@
   --accent: #0a84ff;
   --accent-hover: #2b96ff;
   --switch-off: rgba(120, 120, 128, 0.40);
-  --switch-on: #30d158;
+  --switch-on: var(--accent);
   --slider-track: rgba(120, 120, 128, 0.34);
 }
 
