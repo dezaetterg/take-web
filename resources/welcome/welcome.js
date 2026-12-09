@@ -1,4 +1,4 @@
-// welcome.js - TakeWeb First-Run Onboarding Controller
+// welcome.js - TakeWeb First-Run Setup Controller
 
 (function () {
     'use strict';
@@ -7,14 +7,28 @@
     let currentStep = 1;
     let isHydrating = false;
     let isApplyingPreset = false;
+    let hasHydratedOnce = false;
+    let lastAppliedPresetLevel = null;
 
-    let i18nData = null;
-    try {
-        const el = document.getElementById('takeweb-i18n-data');
-        if (el && el.textContent) {
-            i18nData = JSON.parse(el.textContent);
-        }
-    } catch (_) { }
+    function readJsonEl(id) {
+        try {
+            const el = document.getElementById(id);
+            if (el && el.textContent) {
+                return JSON.parse(el.textContent);
+            }
+        } catch (_) { }
+        return null;
+    }
+
+    const localeBundles = {
+        en: readJsonEl('takeweb-i18n-en'),
+        ru: readJsonEl('takeweb-i18n-ru')
+    };
+
+    const sysLangMeta = document.querySelector('meta[name="take-system-lang"]');
+    const systemLang = (sysLangMeta && sysLangMeta.getAttribute('content') === 'ru') ? 'ru' : 'en';
+
+    let i18nData = readJsonEl('takeweb-i18n-data') || localeBundles[document.documentElement.lang === 'ru' ? 'ru' : 'en'] || localeBundles.en;
 
     function tr(key, fallback, vars) {
         let out = fallback;
@@ -49,25 +63,21 @@
                 el.textContent = val;
             }
         });
-        updateStepCounter();
+        const pageTitle = tr('tab.welcome_title', 'Welcome');
+        document.title = `${pageTitle} — TakeWeb`;
         updateFooterButtons();
         const slider = document.getElementById('privacy-level-slider');
         if (slider) {
-            const isCustom = state.privacy_level === 'custom';
-            updatePrivacySliderUI(parseInt(slider.value, 10) || 2, isCustom);
+            updatePrivacySliderUI(parseInt(slider.value, 10) || 2, state.privacy_level === 'custom');
         }
     }
 
-    async function reloadLocale(langCode) {
-        const file = langCode === 'ru' ? 'ru.json' : (langCode === 'en' ? 'en.json' : 'current.json');
-        try {
-            const resp = await fetch(`take://locales/${file}`);
-            if (resp.ok) {
-                i18nData = await resp.json();
-                applyTranslations();
-            }
-        } catch (err) {
-            console.warn('welcome: failed to fetch locale', err);
+    function switchLocaleSync(langPref) {
+        const resolved = langPref === 'ru' ? 'ru' : (langPref === 'en' ? 'en' : systemLang);
+        if (localeBundles[resolved]) {
+            i18nData = localeBundles[resolved];
+            document.documentElement.lang = resolved;
+            applyTranslations();
         }
     }
 
@@ -92,13 +102,12 @@
         }
     }
 
-    // Mirror PRIVACY_PRESETS from resources/settings/settings.js identically
+    // Exact match to PRIVACY_PRESETS in resources/settings/settings.js
     const PRIVACY_PRESETS = {
         1: {
             id: 1,
             nameKey: 'settings.privacy_preset_basic_name',
             nameFallback: 'Basic',
-            badgeClass: 'level-1',
             descKey: 'settings.privacy_preset_basic_desc',
             descFallback: 'Minimal filtering. Maximum compatibility with all websites.',
             settings: {
@@ -119,7 +128,6 @@
             id: 2,
             nameKey: 'settings.privacy_preset_balanced_name',
             nameFallback: 'Balanced',
-            badgeClass: 'level-2',
             descKey: 'settings.privacy_preset_balanced_desc',
             descFallback: 'Optimal balance of tracker protection without breaking websites.',
             settings: {
@@ -140,7 +148,6 @@
             id: 3,
             nameKey: 'settings.privacy_preset_strict_name',
             nameFallback: 'Strict',
-            badgeClass: 'level-3',
             descKey: 'settings.privacy_preset_strict_desc',
             descFallback: 'Enhanced defense: strict font shield, en-US, WebRTC, 20 ms timer, and autoplay block.',
             settings: {
@@ -161,7 +168,6 @@
             id: 4,
             nameKey: 'settings.privacy_preset_max_name',
             nameFallback: 'Maximum',
-            badgeClass: 'level-4',
             descKey: 'settings.privacy_preset_max_desc',
             descFallback: 'Maximum anonymity: block all cookies and disable JavaScript.',
             settings: {
@@ -180,7 +186,6 @@
         }
     };
 
-    // Out-of-the-box TakeWeb defaults
     const state = {
         ui_language: 'auto',
         default_search_engine: 'duckduckgo',
@@ -224,6 +229,13 @@
     function setCheckbox(id, value) {
         const cb = document.getElementById(id);
         if (cb) cb.checked = !!value;
+    }
+
+    function updateSliderFill(level) {
+        const slider = document.getElementById('privacy-level-slider');
+        if (!slider) return;
+        const pct = ((Math.min(4, Math.max(1, level)) - 1) / 3) * 100;
+        slider.style.setProperty('--slider-pct', `${pct}%`);
     }
 
     function syncControlsFromState() {
@@ -276,20 +288,17 @@
     }
 
     function updatePrivacySliderUI(level, isCustom) {
-        const badgeText = document.getElementById('privacy-level-badge-text');
+        const titleEl = document.getElementById('privacy-level-badge-text');
         const descEl = document.getElementById('privacy-level-desc');
         const stopLabels = document.querySelectorAll('.slider-stop-label');
         const preset = PRIVACY_PRESETS[level] || PRIVACY_PRESETS[2];
 
-        if (badgeText) {
-            badgeText.className = 'privacy-level-pill';
-            if (isCustom) {
-                badgeText.classList.add('level-custom');
-                badgeText.textContent = tr('settings.privacy_level_custom_name', 'Custom');
-            } else {
-                badgeText.classList.add(preset.badgeClass);
-                badgeText.textContent = tr(preset.nameKey, preset.nameFallback);
-            }
+        updateSliderFill(level);
+
+        if (titleEl) {
+            titleEl.textContent = isCustom
+                ? tr('settings.privacy_level_custom_name', 'Custom')
+                : tr(preset.nameKey, preset.nameFallback);
         }
 
         if (descEl) {
@@ -326,12 +335,14 @@
         const slider = document.getElementById('privacy-level-slider');
         if (matchedLevel !== null) {
             state.privacy_level = String(matchedLevel);
+            lastAppliedPresetLevel = matchedLevel;
             if (slider) slider.value = matchedLevel;
             notifySettingChanged('privacy_level', String(matchedLevel));
             updatePrivacySliderUI(matchedLevel, false);
         } else {
             const closest = computeClosestPresetLevel();
             state.privacy_level = 'custom';
+            lastAppliedPresetLevel = null;
             if (slider) slider.value = closest;
             notifySettingChanged('privacy_level', 'custom');
             updatePrivacySliderUI(closest, true);
@@ -343,6 +354,7 @@
         if (!preset) return;
 
         isApplyingPreset = true;
+        lastAppliedPresetLevel = level;
         const slider = document.getElementById('privacy-level-slider');
         if (slider) slider.value = level;
 
@@ -357,27 +369,17 @@
         isApplyingPreset = false;
     }
 
-    function updateStepCounter() {
-        const counter = document.getElementById('step-counter');
-        if (counter) {
-            counter.textContent = tr('welcome.step_counter', '{current} / {total}', {
-                current: currentStep,
-                total: TOTAL_STEPS
-            });
-        }
-    }
-
     function updateFooterButtons() {
         const skipBtn = document.getElementById('btn-skip');
         const backBtn = document.getElementById('btn-back');
         const nextBtn = document.getElementById('btn-next');
 
-        if (skipBtn) skipBtn.classList.toggle('hidden', currentStep !== 1);
+        if (skipBtn) skipBtn.classList.toggle('hidden', currentStep === TOTAL_STEPS);
         if (backBtn) backBtn.classList.toggle('hidden', currentStep === 1);
         if (nextBtn) {
             nextBtn.textContent = currentStep === TOTAL_STEPS
                 ? tr('welcome.finish', 'Start Browsing')
-                : tr('welcome.next', 'Next');
+                : tr('welcome.next', 'Continue');
         }
     }
 
@@ -397,7 +399,6 @@
             dot.classList.toggle('done', s < clamped);
         });
 
-        updateStepCounter();
         updateFooterButtons();
     }
 
@@ -417,7 +418,6 @@
     }
 
     function initEvents() {
-        // Step dots
         document.querySelectorAll('.step-dot').forEach(dot => {
             dot.addEventListener('click', () => {
                 const target = parseInt(dot.dataset.step, 10);
@@ -425,7 +425,7 @@
             });
         });
 
-        // Interactive wink bounce when clicking the raccoon logo
+        // Interactive wink on logo click
         const logoBtn = document.getElementById('raccoon-logo-btn');
         if (logoBtn) {
             logoBtn.addEventListener('click', () => {
@@ -436,18 +436,22 @@
             });
         }
 
-        // Step 1
+        // Step 1: instant synchronous locale switch + persistence
         bindRadioGroup('lang-options', 'ui_language', (lang) => {
-            reloadLocale(lang);
+            switchLocaleSync(lang);
         });
         bindRadioGroup('search-options', 'default_search_engine');
 
-        // Step 2: Privacy slider
+        // Step 2: responsive privacy slider (both input and change apply preset cleanly)
         const slider = document.getElementById('privacy-level-slider');
         if (slider) {
             slider.addEventListener('input', (e) => {
                 const lvl = parseInt(e.target.value, 10) || 2;
-                updatePrivacySliderUI(lvl, false);
+                if (lvl !== lastAppliedPresetLevel) {
+                    applyPrivacyPreset(lvl);
+                } else {
+                    updatePrivacySliderUI(lvl, false);
+                }
             });
             slider.addEventListener('change', (e) => {
                 const lvl = parseInt(e.target.value, 10) || 2;
@@ -461,7 +465,7 @@
             });
         });
 
-        // Accordion toggle
+        // Expandable fine-grained privacy controls
         const accBtn = document.getElementById('privacy-accordion-btn');
         const accBody = document.getElementById('privacy-accordion-body');
         if (accBtn && accBody) {
@@ -471,7 +475,6 @@
             });
         }
 
-        // Individual privacy switches
         for (const [elId, stateKey] of PRIVACY_SWITCH_IDS) {
             const cb = document.getElementById(elId);
             if (!cb) continue;
@@ -483,13 +486,16 @@
             });
         }
 
-        // Cookie policy pills
         bindRadioGroup('cookie-policy-options', 'cookie_policy', () => {
             checkCurrentPrivacyMatch();
         });
 
-        // Step 3: Appearance & Tabs
-        bindRadioGroup('theme-options', 'theme');
+        // Step 3: appearance & tabs (with immediate optimistic theme feedback)
+        bindRadioGroup('theme-options', 'theme', (val) => {
+            if (val === 'light' || val === 'dark') {
+                document.documentElement.setAttribute('data-theme', val);
+            }
+        });
         bindRadioGroup('gtk-theme-options', 'gtk_theme_mode');
         bindRadioGroup('tab-bar-options', 'tab_bar_mode');
 
@@ -501,7 +507,7 @@
             });
         }
 
-        // Step 4: Performance & Comfort
+        // Step 4: performance & comfort
         const hwCb = document.getElementById('hardware-acceleration');
         if (hwCb) {
             hwCb.addEventListener('change', () => {
@@ -528,7 +534,7 @@
             });
         }
 
-        // Footer buttons
+        // Bottom actions
         const skipBtn = document.getElementById('btn-skip');
         const backBtn = document.getElementById('btn-back');
         const nextBtn = document.getElementById('btn-next');
@@ -553,7 +559,6 @@
             });
         }
 
-        // Keyboard navigation (respecting sliders and buttons)
         document.addEventListener('keydown', (e) => {
             const tag = document.activeElement ? document.activeElement.tagName : '';
             if (tag === 'INPUT' && document.activeElement.type === 'range') return;
@@ -572,7 +577,8 @@
     }
 
     window.updateSettingsPageData = function (payload) {
-        if (!payload || typeof payload !== 'object') return;
+        if (!payload || typeof payload !== 'object' || hasHydratedOnce) return;
+        hasHydratedOnce = true;
         isHydrating = true;
 
         if (payload.ui_language) state.ui_language = payload.ui_language;
@@ -596,12 +602,15 @@
         state.hardware_acceleration = readBool(payload, 'hardware_acceleration', state.hardware_acceleration);
         state.smooth_scrolling = readBool(payload, 'smooth_scrolling', state.smooth_scrolling);
 
+        if (state.privacy_level !== 'custom') {
+            lastAppliedPresetLevel = parseInt(state.privacy_level, 10) || 2;
+        }
+        switchLocaleSync(state.ui_language);
         syncControlsFromState();
         isHydrating = false;
     };
 
     initEvents();
     syncControlsFromState();
-    updateStepCounter();
     updateFooterButtons();
 })();

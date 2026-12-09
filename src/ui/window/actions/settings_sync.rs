@@ -386,6 +386,12 @@ impl Inner {
             } else {
                 crate::i18n::set_language_from_code(value);
             }
+            for tab in self.tabs.borrow().iter() {
+                if tab.logical_url().starts_with(WELCOME_URL) {
+                    tab.page.set_title(crate::i18n::tr("tab.welcome_title"));
+                }
+            }
+            self.sync_chrome();
             let on_welcome = self
                 .current_tab()
                 .is_some_and(|t| t.logical_url().starts_with(WELCOME_URL));
@@ -617,8 +623,14 @@ impl Inner {
             "cookie_policy" => {
                 self.engine.borrow().set_cookie_policy(value);
             }
+            "default_search_engine" => {
+                self.sync_chrome();
+            }
             "privacy_level" => {
                 log::info!("Privacy level updated: {value}");
+                if self.shield_popover.popover().is_visible() {
+                    self.refresh_shield_popover();
+                }
             }
             _ => {}
         }

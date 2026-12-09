@@ -496,8 +496,14 @@ pub fn interpolate_html(raw_html: &str) -> String {
             let key = raw_html[abs_start + 2..abs_end].trim();
             if key == "current_lang" {
                 result.push_str(crate::i18n::current_language_code());
+            } else if key == "system_lang" {
+                result.push_str(crate::i18n::detect_language(None).as_code());
             } else if key == "locales_json" {
                 result.push_str(crate::i18n::get_current_locale_json());
+            } else if key == "locales_en_json" {
+                result.push_str(crate::i18n::EN_JSON);
+            } else if key == "locales_ru_json" {
+                result.push_str(crate::i18n::RU_JSON);
             } else {
                 result.push_str(crate::i18n::tr(key));
             }
@@ -834,11 +840,15 @@ mod tests {
 
     #[test]
     fn test_interpolate_html() {
-        let template = "<html lang=\"{{current_lang}}\"><title>{{app.name}}</title><body>{{settings.header}}</body><script>{{locales_json}}</script></html>";
+        let template = "<html lang=\"{{current_lang}}\" data-sys=\"{{system_lang}}\"><title>{{app.name}}</title><body>{{settings.header}}</body><script>{{locales_json}}</script><script>{{locales_en_json}}</script><script>{{locales_ru_json}}</script></html>";
         let rendered = interpolate_html(template);
         assert!(rendered.contains("TakeWeb"));
         assert!(rendered.contains("<html lang=\""));
+        assert!(rendered.contains("data-sys=\""));
         assert!(rendered.contains("\"app\":"));
+        assert!(!rendered.contains("{{system_lang}}"));
+        assert!(!rendered.contains("{{locales_en_json}}"));
+        assert!(!rendered.contains("{{locales_ru_json}}"));
     }
 
     #[test]
