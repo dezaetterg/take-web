@@ -2,7 +2,7 @@ use gtk4::prelude::*;
 use std::rc::Rc;
 use webkit6::prelude::*;
 
-use super::super::{set_sidebar_visible, BrowserTab, Inner};
+use super::super::{set_sidebar_visible, BrowserTab, Inner, WELCOME_URL};
 
 pub(crate) fn validate_custom_search_engine_url(raw: &str) -> Result<String, &'static str> {
     let trimmed = raw.trim();
@@ -260,9 +260,36 @@ impl Inner {
                 | "delete_bergamot_model"
                 | "delete_all_bergamot_models"
                 | "set_site_privacy_exception"
+                | "onboarding_completed"
         );
         if !is_known_key {
             log::warn!("Rejected unknown setting key: {key}");
+            return;
+        }
+
+        if key == "onboarding_completed" {
+            let _ = self.db.set_setting("onboarding_completed", "true");
+            if value == "finish" || value == "skip" {
+                let target_url = self.effective_start_url();
+                let mut navigated = false;
+                if let Some(tab) = self.current_tab() {
+                    if tab.logical_url().starts_with(WELCOME_URL) {
+                        tab.load_url(&target_url, false);
+                        navigated = true;
+                    }
+                }
+                if !navigated {
+                    if let Some(welcome_tab) = self
+                        .tabs
+                        .borrow()
+                        .iter()
+                        .find(|t| t.logical_url().starts_with(WELCOME_URL))
+                        .cloned()
+                    {
+                        welcome_tab.load_url(&target_url, false);
+                    }
+                }
+            }
             return;
         }
 
@@ -359,7 +386,12 @@ impl Inner {
             } else {
                 crate::i18n::set_language_from_code(value);
             }
-            self.toast(crate::i18n::tr("settings.restart_required"));
+            let on_welcome = self
+                .current_tab()
+                .is_some_and(|t| t.logical_url().starts_with(WELCOME_URL));
+            if !on_welcome {
+                self.toast(crate::i18n::tr("settings.restart_required"));
+            }
             return;
         }
 

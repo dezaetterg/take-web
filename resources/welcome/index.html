@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="{{current_lang}}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{tab.welcome_title}} — TakeWeb</title>
+  <link rel="stylesheet" href="take://welcome/welcome.css">
+</head>
+<body>
+  <script type="application/json" id="takeweb-i18n-data">{{locales_json}}</script>
+
+  <main class="welcome-viewport" aria-label="TakeWeb Onboarding">
+    <div class="welcome-top-bar">
+      <div class="step-dots" id="step-dots" role="tablist" aria-label="Setup steps">
+        <button type="button" class="step-dot active" data-step="1" aria-label="Step 1"></button>
+        <button type="button" class="step-dot" data-step="2" aria-label="Step 2"></button>
+        <button type="button" class="step-dot" data-step="3" aria-label="Step 3"></button>
+        <button type="button" class="step-dot" data-step="4" aria-label="Step 4"></button>
+      </div>
+      <span class="step-counter" id="step-counter">1 / 4</span>
+    </div>
+
+    <!-- Step Hero Icons (centered minimalist medium visual above settings card) -->
+    <div class="hero-stage" id="hero-stage">
+      <!-- Step 1: TakeWeb Logo with Animated Winking Raccoon -->
+      <div class="hero-item active" data-hero="1">
+        <button type="button" class="hero-logo-wrap" id="raccoon-logo-btn" title="TakeWeb">
+          <img src="take://welcome/takeweb.png" alt="TakeWeb" class="hero-logo-img" draggable="false">
+          <svg class="raccoon-wink-overlay" viewBox="0 0 256 256" aria-hidden="true">
+            <g class="raccoon-open-eye">
+              <ellipse cx="168" cy="144" rx="17" ry="11.5" fill="#24163e"/>
+              <ellipse cx="167" cy="142" rx="11.5" ry="12" fill="#fcfbfd"/>
+              <ellipse cx="164" cy="142" rx="8.2" ry="10.2" fill="#0d0524"/>
+              <circle cx="160" cy="136.5" r="2.7" fill="#ffffff"/>
+            </g>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Step 2: Minimalist Blue Animated Lock -->
+      <div class="hero-item" data-hero="2">
+        <div class="hero-icon-badge" aria-hidden="true">
+          <svg class="hero-svg lock-svg" viewBox="0 0 64 64" fill="none">
+            <g class="lock-shackle-group">
+              <path class="lock-shackle" d="M22 28V20.5C22 14.701 26.477 10 32 10C37.523 10 42 14.701 42 20.5V28"
+                    stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/>
+            </g>
+            <g class="lock-body-group">
+              <rect x="16" y="27" width="32" height="24" rx="7"
+                    fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="3.4"/>
+              <circle cx="32" cy="38" r="2.7" fill="currentColor"/>
+              <path d="M32 40.5V44.5" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+            </g>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Step 3: Minimalist Blue Animated Window & Vertical Tabs -->
+      <div class="hero-item" data-hero="3">
+        <div class="hero-icon-badge" aria-hidden="true">
+          <svg class="hero-svg layout-svg" viewBox="0 0 64 64" fill="none">
+            <rect x="11" y="14" width="42" height="36" rx="7"
+                  fill="currentColor" fill-opacity="0.10" stroke="currentColor" stroke-width="3.2"/>
+            <line x1="11" y1="24" x2="53" y2="24" stroke="currentColor" stroke-width="2.8"/>
+            <g class="sidebar-slide-group">
+              <rect x="15" y="28" width="11" height="18" rx="3" fill="currentColor" fill-opacity="0.28"/>
+              <line x1="17.5" y1="32.5" x2="23.5" y2="32.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              <line x1="17.5" y1="37" x2="23.5" y2="37" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              <line x1="17.5" y1="41.5" x2="22" y2="41.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            </g>
+            <rect class="content-pane-rect" x="29" y="28" width="19" height="18" rx="3"
+                  fill="currentColor" fill-opacity="0.16"/>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Step 4: Minimalist Blue Animated Performance Gauge -->
+      <div class="hero-item" data-hero="4">
+        <div class="hero-icon-badge" aria-hidden="true">
+          <svg class="hero-svg perf-svg" viewBox="0 0 64 64" fill="none">
+            <path d="M14 43A19 19 0 1 1 50 43" stroke="currentColor" stroke-opacity="0.26"
+                  stroke-width="3.6" stroke-linecap="round"/>
+            <path class="gauge-arc" d="M14 43A19 19 0 0 1 46 20.5" stroke="currentColor"
+                  stroke-width="3.6" stroke-linecap="round"/>
+            <g class="gauge-needle">
+              <line x1="32" y1="38" x2="43" y2="25" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/>
+            </g>
+            <circle cx="32" cy="38" r="3.6" fill="currentColor"/>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Minimalist Wizard Card -->
+    <section class="wizard-card" aria-live="polite">
+      <!-- STEP 1: Welcome, Language & Search Engine -->
+      <div class="step-panel active" data-step="1">
+        <header class="step-header">
+          <h1 data-i18n="welcome.step1_title">{{welcome.step1_title}}</h1>
+          <p class="step-subtitle" data-i18n="welcome.step1_subtitle">{{welcome.step1_subtitle}}</p>
+        </header>
+
+        <div class="control-group">
+          <div class="group-label" data-i18n="welcome.language_label">{{welcome.language_label}}</div>
+          <div class="segmented-row" id="lang-options" role="radiogroup">
+            <button type="button" class="pill-choice active" data-value="auto" data-i18n="welcome.lang_auto">{{welcome.lang_auto}}</button>
+            <button type="button" class="pill-choice" data-value="ru" data-i18n="welcome.lang_ru">{{welcome.lang_ru}}</button>
+            <button type="button" class="pill-choice" data-value="en" data-i18n="welcome.lang_en">{{welcome.lang_en}}</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <div class="group-label" data-i18n="welcome.search_label">{{welcome.search_label}}</div>
+          <div class="chip-grid" id="search-options" role="radiogroup">
+            <button type="button" class="chip-choice active" data-value="duckduckgo">DuckDuckGo</button>
+            <button type="button" class="chip-choice" data-value="google">Google</button>
+            <button type="button" class="chip-choice" data-value="yandex">Yandex</button>
+            <button type="button" class="chip-choice" data-value="brave">Brave</button>
+            <button type="button" class="chip-choice" data-value="startpage">Startpage</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 2: Privacy Slider + Expandable Fine-Grained Toggles -->
+      <div class="step-panel" data-step="2">
+        <header class="step-header">
+          <h1 data-i18n="welcome.step2_title">{{welcome.step2_title}}</h1>
+          <p class="step-subtitle" data-i18n="welcome.step2_subtitle">{{welcome.step2_subtitle}}</p>
+        </header>
+
+        <div class="privacy-box">
+          <div class="privacy-top">
+            <span class="privacy-level-pill level-2" id="privacy-level-badge-text"
+                  data-i18n="settings.privacy_preset_balanced_name">{{settings.privacy_preset_balanced_name}}</span>
+          </div>
+
+          <div class="slider-wrapper">
+            <input type="range" id="privacy-level-slider" class="privacy-range" min="1" max="4" step="1" value="2"
+                   aria-label="Privacy level">
+            <div class="slider-stops">
+              <button type="button" class="slider-stop-label" data-level="1" data-i18n="settings.privacy_preset_basic_name">{{settings.privacy_preset_basic_name}}</button>
+              <button type="button" class="slider-stop-label active" data-level="2" data-i18n="settings.privacy_preset_balanced_name">{{settings.privacy_preset_balanced_name}}</button>
+              <button type="button" class="slider-stop-label" data-level="3" data-i18n="settings.privacy_preset_strict_name">{{settings.privacy_preset_strict_name}}</button>
+              <button type="button" class="slider-stop-label" data-level="4" data-i18n="settings.privacy_preset_max_name">{{settings.privacy_preset_max_name}}</button>
+            </div>
+          </div>
+
+          <p class="privacy-desc" id="privacy-level-desc"
+             data-i18n="settings.privacy_preset_balanced_desc">{{settings.privacy_preset_balanced_desc}}</p>
+        </div>
+
+        <div class="accordion-wrap">
+          <button type="button" class="accordion-trigger" id="privacy-accordion-btn" aria-expanded="false">
+            <span data-i18n="welcome.customize_privacy">{{welcome.customize_privacy}}</span>
+            <svg class="chevron-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+
+          <div class="accordion-body" id="privacy-accordion-body">
+            <div class="accordion-inner">
+              <label class="toggle-row">
+                <div class="toggle-copy">
+                  <span class="toggle-title" data-i18n="welcome.shield_adblock">{{welcome.shield_adblock}}</span>
+                  <span class="toggle-desc" data-i18n="welcome.shield_adblock_desc">{{welcome.shield_adblock_desc}}</span>
+                </div>
+                <input type="checkbox" class="toggle-switch" id="shield-adblock" checked>
+              </label>
+
+              <label class="toggle-row">
+                <div class="toggle-copy">
+                  <span class="toggle-title" data-i18n="welcome.shield_https_only">{{welcome.shield_https_only}}</span>
+                  <span class="toggle-desc" data-i18n="welcome.shield_https_only_desc">{{welcome.shield_https_only_desc}}</span>
+                </div>
+                <input type="checkbox" class="toggle-switch" id="shield-https-only" checked>
+              </label>
+
+              <label class="toggle-row">
+                <div class="toggle-copy">
+                  <span class="toggle-title" data-i18n="welcome.shield_fingerprint">{{welcome.shield_fingerprint}}</span>
+                  <span class="toggle-desc" data-i18n="welcome.shield_fingerprint_desc">{{welcome.shield_fingerprint_desc}}</span>
+                </div>
+                <input type="checkbox" class="toggle-switch" id="shield-fingerprint" checked>
+              </label>
+
+              <label class="toggle-row">
+                <div class="toggle-copy">
+                  <span class="toggle-title" data-i18n="welcome.shield_strict_fingerprint">{{welcome.shield_strict_fingerprint}}</span>
+                  <span class="toggle-desc" data-i18n="welcome.shield_strict_fingerprint_desc">{{welcome.shield_strict_fingerprint_desc}}</span>
+                </div>
+                <input type="checkbox" class="toggle-switch" id="shield-strict-fingerprint">
+              </label>
+
+              <label class="toggle-row">
+                <div class="toggle-copy">
+                  <span class="toggle-title" data-i18n="welcome.webrtc_protection">{{welcome.webrtc_protection}}</span>
+                  <span class="toggle-desc" data-i18n="welcome.webrtc_protection_desc">{{welcome.webrtc_protection_desc}}</span>
+                </div>
+                <input type="checkbox" class="toggle-switch" id="webrtc-protection">
+              </label>
+
+              <label class="toggle-row">
+                <div class="toggle-copy">
+                  <span class="toggle-title" data-i18n="welcome.shield_itp">{{welcome.shield_itp}}</span>
+                  <span class="toggle-desc" data-i18n="welcome.shield_itp_desc">{{welcome.shield_itp_desc}}</span>
+                </div>
+                <input type="checkbox" class="toggle-switch" id="shield-itp" checked>
+              </label>
+
+              <div class="cookie-row">
+                <span class="toggle-title" data-i18n="welcome.cookie_policy_label">{{welcome.cookie_policy_label}}</span>
+                <div class="segmented-row compact" id="cookie-policy-options" role="radiogroup">
+                  <button type="button" class="pill-choice" data-value="always" data-i18n="welcome.cookie_always">{{welcome.cookie_always}}</button>
+                  <button type="button" class="pill-choice active" data-value="no_third_party" data-i18n="welcome.cookie_no_third_party">{{welcome.cookie_no_third_party}}</button>
+                  <button type="button" class="pill-choice" data-value="never" data-i18n="welcome.cookie_never">{{welcome.cookie_never}}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 3: Appearance & Tabs -->
+      <div class="step-panel" data-step="3">
+        <header class="step-header">
+          <h1 data-i18n="welcome.step3_title">{{welcome.step3_title}}</h1>
+          <p class="step-subtitle" data-i18n="welcome.step3_subtitle">{{welcome.step3_subtitle}}</p>
+        </header>
+
+        <div class="control-group">
+          <div class="group-label" data-i18n="welcome.theme_label">{{welcome.theme_label}}</div>
+          <div class="card-grid cols-3" id="theme-options" role="radiogroup">
+            <button type="button" class="visual-card active" data-value="system">
+              <span class="swatch swatch-system" aria-hidden="true"></span>
+              <span class="card-label" data-i18n="welcome.theme_system">{{welcome.theme_system}}</span>
+            </button>
+            <button type="button" class="visual-card" data-value="light">
+              <span class="swatch swatch-light" aria-hidden="true"></span>
+              <span class="card-label" data-i18n="welcome.theme_light">{{welcome.theme_light}}</span>
+            </button>
+            <button type="button" class="visual-card" data-value="dark">
+              <span class="swatch swatch-dark" aria-hidden="true"></span>
+              <span class="card-label" data-i18n="welcome.theme_dark">{{welcome.theme_dark}}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <div class="group-label" data-i18n="welcome.gtk_theme_label">{{welcome.gtk_theme_label}}</div>
+          <div class="segmented-row" id="gtk-theme-options" role="radiogroup">
+            <button type="button" class="pill-choice active" data-value="takeweb" data-i18n="welcome.gtk_theme_takeweb">{{welcome.gtk_theme_takeweb}}</button>
+            <button type="button" class="pill-choice" data-value="system" data-i18n="welcome.gtk_theme_system">{{welcome.gtk_theme_system}}</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <div class="group-label" data-i18n="welcome.tab_bar_label">{{welcome.tab_bar_label}}</div>
+          <div class="card-grid cols-3" id="tab-bar-options" role="radiogroup">
+            <button type="button" class="visual-card active" data-value="auto">
+              <svg class="mini-layout" viewBox="0 0 56 38" fill="none" aria-hidden="true">
+                <rect x="2" y="2" width="52" height="34" rx="4" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.5"/>
+                <rect x="5" y="10" width="12" height="23" rx="2" fill="currentColor" fill-opacity="0.32"/>
+                <line x1="5" y1="6.5" x2="51" y2="6.5" stroke="currentColor" stroke-opacity="0.22" stroke-dasharray="2.5 2.5" stroke-width="1.8"/>
+              </svg>
+              <span class="card-label" data-i18n="welcome.tab_bar_auto">{{welcome.tab_bar_auto}}</span>
+            </button>
+            <button type="button" class="visual-card" data-value="always">
+              <svg class="mini-layout" viewBox="0 0 56 38" fill="none" aria-hidden="true">
+                <rect x="2" y="2" width="52" height="34" rx="4" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.5"/>
+                <rect x="5" y="5" width="46" height="4" rx="1.5" fill="currentColor" fill-opacity="0.42"/>
+                <rect x="5" y="11" width="12" height="22" rx="2" fill="currentColor" fill-opacity="0.24"/>
+              </svg>
+              <span class="card-label" data-i18n="welcome.tab_bar_always">{{welcome.tab_bar_always}}</span>
+            </button>
+            <button type="button" class="visual-card" data-value="never">
+              <svg class="mini-layout" viewBox="0 0 56 38" fill="none" aria-hidden="true">
+                <rect x="2" y="2" width="52" height="34" rx="4" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.5"/>
+                <rect x="5" y="6" width="13" height="27" rx="2" fill="currentColor" fill-opacity="0.42"/>
+              </svg>
+              <span class="card-label" data-i18n="welcome.tab_bar_never">{{welcome.tab_bar_never}}</span>
+            </button>
+          </div>
+        </div>
+
+        <label class="toggle-row single-card-row">
+          <div class="toggle-copy">
+            <span class="toggle-title" data-i18n="welcome.sidebar_default_label">{{welcome.sidebar_default_label}}</span>
+            <span class="toggle-desc" data-i18n="welcome.sidebar_default_desc">{{welcome.sidebar_default_desc}}</span>
+          </div>
+          <input type="checkbox" class="toggle-switch" id="sidebar-default-visible" checked>
+        </label>
+      </div>
+
+      <!-- STEP 4: Performance & Comfort -->
+      <div class="step-panel" data-step="4">
+        <header class="step-header">
+          <h1 data-i18n="welcome.step4_title">{{welcome.step4_title}}</h1>
+          <p class="step-subtitle" data-i18n="welcome.step4_subtitle">{{welcome.step4_subtitle}}</p>
+        </header>
+
+        <div class="switches-list">
+          <label class="toggle-row">
+            <div class="toggle-copy">
+              <span class="toggle-title" data-i18n="welcome.hardware_accel">{{welcome.hardware_accel}}</span>
+              <span class="toggle-desc" data-i18n="welcome.hardware_accel_desc">{{welcome.hardware_accel_desc}}</span>
+            </div>
+            <input type="checkbox" class="toggle-switch" id="hardware-acceleration" checked>
+          </label>
+
+          <label class="toggle-row">
+            <div class="toggle-copy">
+              <span class="toggle-title" data-i18n="welcome.smooth_scrolling">{{welcome.smooth_scrolling}}</span>
+              <span class="toggle-desc" data-i18n="welcome.smooth_scrolling_desc">{{welcome.smooth_scrolling_desc}}</span>
+            </div>
+            <input type="checkbox" class="toggle-switch" id="smooth-scrolling" checked>
+          </label>
+
+          <label class="toggle-row">
+            <div class="toggle-copy">
+              <span class="toggle-title" data-i18n="welcome.block_autoplay">{{welcome.block_autoplay}}</span>
+              <span class="toggle-desc" data-i18n="welcome.block_autoplay_desc">{{welcome.block_autoplay_desc}}</span>
+            </div>
+            <input type="checkbox" class="toggle-switch" id="block-autoplay">
+          </label>
+        </div>
+
+        <div class="info-note">
+          <svg class="info-note-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M10 9V14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <circle cx="10" cy="6.2" r="1.1" fill="currentColor"/>
+          </svg>
+          <span data-i18n="welcome.smart_memory_note">{{welcome.smart_memory_note}}</span>
+        </div>
+      </div>
+
+      <!-- Footer Navigation -->
+      <footer class="wizard-footer">
+        <button type="button" class="btn-ghost" id="btn-skip" data-i18n="welcome.skip">{{welcome.skip}}</button>
+        <button type="button" class="btn-ghost hidden" id="btn-back" data-i18n="welcome.back">{{welcome.back}}</button>
+        <button type="button" class="btn-primary" id="btn-next" data-i18n="welcome.next">{{welcome.next}}</button>
+      </footer>
+    </section>
+  </main>
+
+  <script src="take://welcome/welcome.js"></script>
+</body>
+</html>

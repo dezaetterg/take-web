@@ -9,7 +9,7 @@ impl BrowserEngine {
             ucm.remove_all_scripts();
         }
 
-        // Privilege separation: __TAKE_IPC_TOKEN__ is injected ONLY into take://settings
+        // Privilege separation: __TAKE_IPC_TOKEN__ is injected ONLY into take://settings and take://welcome
         let ipc_token_script_src = format!(
             "Object.defineProperty(window, '__TAKE_IPC_TOKEN__', {{ value: '{}', writable: false, configurable: false }});",
             self.ipc_token
@@ -18,7 +18,12 @@ impl BrowserEngine {
             &ipc_token_script_src,
             UserContentInjectedFrames::TopFrame,
             UserScriptInjectionTime::Start,
-            &["take://settings/*", "take://settings"],
+            &[
+                "take://settings/*",
+                "take://settings",
+                "take://welcome/*",
+                "take://welcome",
+            ],
             &[],
         );
         for ucm in self.all_ucms() {
@@ -41,7 +46,7 @@ impl BrowserEngine {
             ucm.add_script(&action_token_script);
         }
 
-        // Isolated-world bridge for internal pages (`take://settings` and `take://start`),
+        // Isolated-world bridge for internal pages (`take://settings`, `take://welcome`, and `take://start`),
         // keeping `settingsChange` and `takeAction` messageHandlers hidden from web pages.
         let internal_ipc_bridge_src = r#"(function() {
             window.addEventListener('__take_internal_ipc', function(e) {
@@ -63,6 +68,8 @@ impl BrowserEngine {
             &[
                 "take://settings/*",
                 "take://settings",
+                "take://welcome/*",
+                "take://welcome",
                 "take://start/*",
                 "take://start",
             ],

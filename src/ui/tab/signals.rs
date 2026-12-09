@@ -113,6 +113,7 @@ impl BrowserTab {
                 let is_blank = view.uri().as_deref() == Some("about:blank");
                 let loading = if Self::is_start_page(view)
                     || Self::is_settings_page(view)
+                    || Self::is_welcome_page(view)
                     || Self::is_trackers_page(view)
                     || is_blank
                 {

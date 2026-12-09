@@ -4,7 +4,7 @@ use libadwaita as adw;
 use webkit6::prelude::*;
 use webkit6::WebView;
 
-use super::{BrowserTab, PRIVACY_URL, SETTINGS_URL, START_URL, TRACKERS_URL};
+use super::{BrowserTab, PRIVACY_URL, SETTINGS_URL, START_URL, TRACKERS_URL, WELCOME_URL};
 use crate::browser::BrowserEngine;
 
 impl BrowserTab {
@@ -13,6 +13,7 @@ impl BrowserTab {
         match logical.as_str() {
             START_URL => crate::i18n::tr("tab.startpage_title").to_string(),
             SETTINGS_URL => crate::i18n::tr("tab.settings_title").to_string(),
+            WELCOME_URL => crate::i18n::tr("tab.welcome_title").to_string(),
             TRACKERS_URL | PRIVACY_URL => crate::i18n::tr("tab.trackers_title").to_string(),
             "about:blank" => crate::i18n::tr("tab.new_tab_title").to_string(),
             _ => {
@@ -37,6 +38,12 @@ impl BrowserTab {
     pub(super) fn is_settings_page(view: &WebView) -> bool {
         view.uri()
             .map(|uri| BrowserEngine::logical_url(&uri) == SETTINGS_URL)
+            .unwrap_or(false)
+    }
+
+    pub(super) fn is_welcome_page(view: &WebView) -> bool {
+        view.uri()
+            .map(|uri| BrowserEngine::logical_url(&uri) == WELCOME_URL)
             .unwrap_or(false)
     }
 
@@ -68,6 +75,10 @@ impl BrowserTab {
             page.set_title(crate::i18n::tr("tab.settings_title"));
             return;
         }
+        if Self::is_welcome_page(view) {
+            page.set_title(crate::i18n::tr("tab.welcome_title"));
+            return;
+        }
         if Self::is_trackers_page(view) {
             page.set_title(crate::i18n::tr("tab.trackers_title"));
             return;
@@ -85,7 +96,7 @@ impl BrowserTab {
     pub fn internal_icon_name_for_url(url: &str) -> Option<&'static str> {
         let logical = BrowserEngine::logical_url(url);
         match logical.as_str() {
-            START_URL => Some("go-home-symbolic"),
+            START_URL | WELCOME_URL => Some("go-home-symbolic"),
             SETTINGS_URL => Some("preferences-system-symbolic"),
             TRACKERS_URL | PRIVACY_URL => Some("security-high-symbolic"),
             _ if BrowserEngine::is_internal_uri(url) => Some("web-browser-symbolic"),
@@ -121,7 +132,10 @@ impl BrowserTab {
 
     pub(super) fn sync_audio_indicator(page: &adw::TabPage, view: &WebView) {
         // Internal take:// pages never produce sound
-        if Self::is_start_page(view) || Self::is_settings_page(view) || Self::is_trackers_page(view)
+        if Self::is_start_page(view)
+            || Self::is_settings_page(view)
+            || Self::is_welcome_page(view)
+            || Self::is_trackers_page(view)
         {
             page.set_indicator_icon(None::<&ThemedIcon>);
             page.set_indicator_activatable(false);

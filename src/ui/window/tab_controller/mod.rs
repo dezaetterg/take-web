@@ -6,7 +6,7 @@ use gtk4::{EventControllerScroll, EventControllerScrollFlags, PopoverMenu};
 use libadwaita as adw;
 use webkit6::prelude::*;
 
-use super::{tab_menu, BrowserWindow, Inner, START_URL};
+use super::{tab_menu, BrowserWindow, Inner, START_URL, WELCOME_URL};
 use crate::ui::sidebar::{GroupEntry, TabEntry};
 use crate::ui::tab::BrowserTab;
 use crate::ui::window::session::{ClosedTab, MAX_CLOSED_TABS};
@@ -144,6 +144,14 @@ impl Inner {
             .unwrap_or(false)
             || (0..self.private_tab_view.n_pages())
                 .any(|i| self.private_tab_view.nth_page(i) == *page);
+
+        if !is_private && !switching {
+            if let Some(tab) = self.tab_for_page(page) {
+                if tab.logical_url() == WELCOME_URL {
+                    let _ = self.db.set_setting("onboarding_completed", "true");
+                }
+            }
+        }
 
         if is_private
             && !switching

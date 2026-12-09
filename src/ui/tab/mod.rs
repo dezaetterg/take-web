@@ -17,6 +17,7 @@ use crate::browser::BrowserEngine;
 static TAB_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 pub(super) const START_URL: &str = "take://start";
+pub(super) const WELCOME_URL: &str = "take://welcome";
 pub(super) const SETTINGS_URL: &str = "take://settings";
 pub(super) const TRACKERS_URL: &str = "take://trackers";
 pub(super) const PRIVACY_URL: &str = "take://privacy";
@@ -434,6 +435,12 @@ impl BrowserTab {
                     self.page.set_title(crate::i18n::tr("tab.settings_title"));
                     self.page
                         .set_icon(Some(&ThemedIcon::new("preferences-system-symbolic")));
+                    self.page.set_loading(false);
+                }
+                WELCOME_URL => {
+                    self.page.set_title(crate::i18n::tr("tab.welcome_title"));
+                    self.page
+                        .set_icon(Some(&ThemedIcon::new("go-home-symbolic")));
                     self.page.set_loading(false);
                 }
                 TRACKERS_URL | PRIVACY_URL => {

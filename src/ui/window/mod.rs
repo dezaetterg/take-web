@@ -43,6 +43,7 @@ use crate::privacy::PrivateSessionGuard;
 use crate::storage::{AsyncDb, BrowserDatabase};
 
 pub(super) const START_URL: &str = "take://start";
+pub(super) const WELCOME_URL: &str = "take://welcome";
 pub(super) const TRACKERS_URL: &str = "take://trackers";
 pub(super) const PRIVACY_URL: &str = "take://privacy";
 pub(super) const SETTINGS_URL: &str = "take://settings";
@@ -905,7 +906,8 @@ impl Inner {
 
     pub(super) fn refresh_settings_pages(&self) {
         for tab in self.tabs.borrow().iter() {
-            if tab.logical_url().starts_with(SETTINGS_URL) {
+            let logical = tab.logical_url();
+            if logical.starts_with(SETTINGS_URL) || logical.starts_with(WELCOME_URL) {
                 if let Some(view) = tab.view() {
                     self.push_settings_page_data(&view);
                 }
@@ -913,7 +915,8 @@ impl Inner {
         }
         if let Some(ref view) = *self.split.web_view.borrow() {
             let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
-            if crate::browser::BrowserEngine::logical_url(&uri).starts_with(SETTINGS_URL) {
+            let logical = crate::browser::BrowserEngine::logical_url(&uri);
+            if logical.starts_with(SETTINGS_URL) || logical.starts_with(WELCOME_URL) {
                 self.push_settings_page_data(view);
             }
         }

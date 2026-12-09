@@ -3,7 +3,7 @@ use gtk4::{Box as GtkBox, Button, Entry, Orientation};
 use std::rc::Rc;
 use webkit6::prelude::*;
 
-use super::super::{Inner, PRIVACY_URL, SETTINGS_URL, START_URL, TRACKERS_URL};
+use super::super::{Inner, PRIVACY_URL, SETTINGS_URL, START_URL, TRACKERS_URL, WELCOME_URL};
 use crate::ui::tab::BrowserTab;
 
 impl Inner {
@@ -416,7 +416,10 @@ impl Inner {
                             this.push_start_page_data(view);
                         } else if logical == TRACKERS_URL || logical == PRIVACY_URL {
                             this.push_trackers_page_data(view);
-                        } else if logical == SETTINGS_URL || logical.starts_with("take://settings")
+                        } else if logical == SETTINGS_URL
+                            || logical.starts_with("take://settings")
+                            || logical == WELCOME_URL
+                            || logical.starts_with("take://welcome")
                         {
                             this.push_settings_page_data(view);
                         } else if !raw_uri.starts_with("take:") && !raw_uri.starts_with("about:") {

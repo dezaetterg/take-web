@@ -5,7 +5,7 @@ use gtk4::prelude::*;
 use gtk4::{Entry, EventControllerFocus, EventControllerKey};
 use webkit6::prelude::*;
 
-use super::{Inner, PRIVACY_URL, SETTINGS_URL, START_URL, TRACKERS_URL};
+use super::{Inner, PRIVACY_URL, SETTINGS_URL, START_URL, TRACKERS_URL, WELCOME_URL};
 use crate::browser::favicon::FaviconManager;
 use crate::browser::BrowserEngine;
 use crate::ui::tab::BrowserTab;
@@ -276,6 +276,8 @@ impl Inner {
             format!("{} — TakeWeb", crate::i18n::tr("tab.trackers_title"))
         } else if url == SETTINGS_URL || url.starts_with("take://settings") {
             format!("{} — TakeWeb", crate::i18n::tr("tab.settings_title"))
+        } else if url == WELCOME_URL || url.starts_with("take://welcome") {
+            format!("{} — TakeWeb", crate::i18n::tr("tab.welcome_title"))
         } else {
             match maybe_view
                 .as_ref()

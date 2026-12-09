@@ -7,6 +7,7 @@ use libadwaita as adw;
 
 use super::{
     listeners, BrowserHeaderBar, DownloadsPopover, Inner, LIVE_WINDOWS, MPRIS_ACTIVE_WINDOW,
+    WELCOME_URL,
 };
 use crate::browser::session_manager::SessionManager;
 use crate::browser::{BrowserEngine, DownloadManager};
@@ -242,6 +243,27 @@ pub(super) fn wire_runtime_hooks(inner: &Rc<Inner>, tab_bar: &adw::TabBar, app: 
     listeners::setup_window_listeners(inner, tab_bar, app);
 }
 
+/// Returns true only on a genuine first-run desktop launch (no CLI URL, private/app/test flags,
+/// or explicit blank/restore startup preference, and `onboarding_completed != "true"`).
+pub(crate) fn should_show_onboarding(
+    has_explicit_target: bool,
+    start_private: bool,
+    is_test_suite: bool,
+    is_app_mode: bool,
+    startup_action: &str,
+    onboarding_completed: Option<&str>,
+    skip_env: bool,
+) -> bool {
+    !has_explicit_target
+        && !start_private
+        && !is_test_suite
+        && !is_app_mode
+        && !skip_env
+        && startup_action != "blank"
+        && startup_action != "restore"
+        && onboarding_completed != Some("true")
+}
+
 pub(super) fn open_initial_tabs_and_timers(
     inner: &Rc<Inner>,
     start_urls: &[String],
@@ -274,10 +296,22 @@ pub(super) fn open_initial_tabs_and_timers(
             };
             inner.enter_private_browsing_with_urls(private_urls);
         } else {
-            let initial_url = match (target.as_deref(), is_test_suite) {
-                (Some(url), _) => inner.engine.borrow().resolve_url_for(url),
-                (None, true) => "take://test-suite".to_string(),
-                (None, false) => match startup_action.as_str() {
+            let onboarding_completed = inner.db.get_setting("onboarding_completed").unwrap_or(None);
+            let skip_env = std::env::var_os("TAKEWEB_SKIP_ONBOARDING").is_some();
+            let show_onboarding = should_show_onboarding(
+                target.is_some(),
+                start_private,
+                is_test_suite,
+                inner.is_app_mode.get(),
+                &startup_action,
+                onboarding_completed.as_deref(),
+                skip_env,
+            );
+            let initial_url = match (target.as_deref(), is_test_suite, show_onboarding) {
+                (Some(url), _, _) => inner.engine.borrow().resolve_url_for(url),
+                (None, true, _) => "take://test-suite".to_string(),
+                (None, false, true) => WELCOME_URL.to_string(),
+                (None, false, false) => match startup_action.as_str() {
                     "blank" => "about:blank".to_string(),
                     _ => inner.effective_start_url(),
                 },
@@ -370,5 +404,92 @@ pub(super) fn open_initial_tabs_and_timers(
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_show_onboarding;
+
+    #[test]
+    fn onboarding_shows_only_on_clean_first_run() {
+        assert!(should_show_onboarding(
+            false,
+            false,
+            false,
+            false,
+            "startpage",
+            None,
+            false
+        ));
+        assert!(should_show_onboarding(
+            false,
+            false,
+            false,
+            false,
+            "startpage",
+            Some("false"),
+            false
+        ));
+        assert!(!should_show_onboarding(
+            false,
+            false,
+            false,
+            false,
+            "startpage",
+            Some("true"),
+            false
+        ));
+        assert!(!should_show_onboarding(
+            true,
+            false,
+            false,
+            false,
+            "startpage",
+            None,
+            false
+        ));
+        assert!(!should_show_onboarding(
+            false,
+            true,
+            false,
+            false,
+            "startpage",
+            None,
+            false
+        ));
+        assert!(!should_show_onboarding(
+            false,
+            false,
+            true,
+            false,
+            "startpage",
+            None,
+            false
+        ));
+        assert!(!should_show_onboarding(
+            false,
+            false,
+            false,
+            true,
+            "startpage",
+            None,
+            false
+        ));
+        assert!(!should_show_onboarding(
+            false, false, false, false, "blank", None, false
+        ));
+        assert!(!should_show_onboarding(
+            false, false, false, false, "restore", None, false
+        ));
+        assert!(!should_show_onboarding(
+            false,
+            false,
+            false,
+            false,
+            "startpage",
+            None,
+            true
+        ));
     }
 }

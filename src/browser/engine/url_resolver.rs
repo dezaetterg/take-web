@@ -23,6 +23,7 @@ pub fn resolve_url_with_options(input: &str, engine: &str, https_only: bool) -> 
         return match target {
             "" | "blank" => "about:blank".to_string(),
             "start" | "home" | "newtab" => "take://start".to_string(),
+            "welcome" => "take://welcome".to_string(),
             "settings" | "config" | "preferences" => "take://settings".to_string(),
             "trackers" | "privacy" => "take://trackers".to_string(),
             "test-suite" => "take://test-suite".to_string(),

@@ -92,6 +92,13 @@ fn lookup_with_test_mode(host: &str, path: &str, test_mode: bool) -> Option<Asse
         ("trackers" | "privacy", "trackers.css") => asset!(CSS, "trackers/trackers.css"),
         ("trackers" | "privacy", "trackers.js") => asset!(JS, "trackers/trackers.js"),
 
+        ("welcome", "" | "index.html") => asset!(HTML, "welcome/index.html"),
+        ("welcome", "welcome.css") => asset!(CSS, "welcome/welcome.css"),
+        ("welcome", "welcome.js") => asset!(JS, "welcome/welcome.js"),
+        ("welcome", "takeweb.png" | "raccoon.png" | "raccoon.webp") => {
+            asset!(PNG, "icons/takeweb_256.png")
+        }
+
         ("locales", "" | "current.json" | "current") => Some(Asset {
             mime: JSON,
             body: crate::i18n::get_current_locale_json().as_bytes(),
@@ -812,6 +819,8 @@ mod tests {
     fn lookup_resolves_known_pages_and_rejects_traversal() {
         assert!(lookup("start", "/").is_some());
         assert!(lookup("start", "/startpage.css").is_some());
+        assert!(lookup("welcome", "/").is_some());
+        assert!(lookup("welcome", "/welcome.js").is_some());
         assert!(lookup("privacy", "/trackers.js").is_some());
         assert!(lookup("locales", "/current.json").is_some());
         assert!(lookup("locales", "/en.json").is_some());

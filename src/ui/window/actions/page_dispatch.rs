@@ -108,6 +108,9 @@ impl Inner {
         if uri == "take://settings"
             || uri.starts_with("take://settings/")
             || uri.starts_with("take://settings?")
+            || uri == "take://welcome"
+            || uri.starts_with("take://welcome/")
+            || uri.starts_with("take://welcome?")
         {
             let token_js = format!(
                 "if (!window.__TAKE_IPC_TOKEN__) Object.defineProperty(window, '__TAKE_IPC_TOKEN__', {{ value: '{}', writable: false, configurable: false }});",
