@@ -75,6 +75,32 @@ impl DownloadManager {
         if normalized == Path::new("/") {
             return true;
         }
+        let is_allowed_run_subdir = {
+            let mut comps = normalized.components();
+            matches!(
+                (comps.next(), comps.next(), comps.next()),
+                (
+                    Some(Component::RootDir),
+                    Some(Component::Normal(c1)),
+                    Some(Component::Normal(c2))
+                ) if c1 == "run"
+                    && ((c2 == "media" && comps.next().is_some())
+                        || (c2 == "user"
+                            && matches!(
+                                comps.next(),
+                                Some(Component::Normal(uid))
+                                    if !uid.is_empty()
+                                        && uid
+                                            .to_str()
+                                            .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit()))
+                            )
+                            && matches!(comps.next(), Some(Component::Normal(doc)) if doc == "doc")
+                            && comps.next().is_some()))
+            )
+        };
+        if is_allowed_run_subdir {
+            return false;
+        }
         let dangerous_prefixes = [
             "/bin", "/sbin", "/usr", "/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/lib",
             "/lib64", "/run", "/var/run",
@@ -684,5 +710,44 @@ mod tests {
         assert!(!DownloadManager::is_safe_download_dir(&link.join("sub")));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_is_dangerous_system_dir_allows_flatpak_portal_and_media() {
+        assert!(!DownloadManager::is_dangerous_system_dir(Path::new(
+            "/run/user/1000/doc/a1b2c3d4/Downloads"
+        )));
+        assert!(!DownloadManager::is_dangerous_system_dir(Path::new(
+            "/run/user/1000/doc/a1b2c3d4"
+        )));
+        assert!(!DownloadManager::is_dangerous_system_dir(Path::new(
+            "/run/media/kim/USB/Downloads"
+        )));
+
+        assert!(DownloadManager::is_dangerous_system_dir(Path::new("/run")));
+        assert!(DownloadManager::is_dangerous_system_dir(Path::new(
+            "/run/systemd"
+        )));
+        assert!(DownloadManager::is_dangerous_system_dir(Path::new(
+            "/run/media"
+        )));
+        assert!(DownloadManager::is_dangerous_system_dir(Path::new(
+            "/run/user/1000"
+        )));
+        assert!(DownloadManager::is_dangerous_system_dir(Path::new(
+            "/run/user/1000/bus"
+        )));
+        assert!(DownloadManager::is_dangerous_system_dir(Path::new(
+            "/run/user/1000/doc"
+        )));
+        assert!(DownloadManager::is_dangerous_system_dir(Path::new(
+            "/run/user/1000/doc/../../bus"
+        )));
+        assert!(DownloadManager::is_dangerous_system_dir(Path::new(
+            "/run/user/notauid/doc/a1b2c3d4"
+        )));
+        assert!(DownloadManager::is_dangerous_system_dir(Path::new(
+            "/var/run"
+        )));
     }
 }
