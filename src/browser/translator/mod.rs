@@ -264,11 +264,17 @@ pub fn resolve_translation_plan(source_lang: &str, target_lang: &str) -> Option<
     })
 }
 
-pub fn list_installed_models() -> Vec<InstalledModelInfo> {
+pub fn installed_models_summary() -> (Vec<InstalledModelInfo>, u64) {
     let mut installed = Vec::new();
+    let mut total = if is_wasm_runtime_ready() {
+        WASM_RUNTIME_ASSETS.iter().map(|a| a.size).sum::<u64>()
+    } else {
+        0
+    };
     for spec in MODEL_CATALOG {
         if is_model_pair_ready(spec.pair) {
             let bytes = spec.total_bytes();
+            total += bytes;
             installed.push(InstalledModelInfo {
                 pair: spec.pair.to_string(),
                 source_lang: spec.source_lang.to_string(),
@@ -279,20 +285,15 @@ pub fn list_installed_models() -> Vec<InstalledModelInfo> {
             });
         }
     }
-    installed
+    (installed, total)
+}
+
+pub fn list_installed_models() -> Vec<InstalledModelInfo> {
+    installed_models_summary().0
 }
 
 pub fn total_installed_bytes() -> u64 {
-    let mut total = 0u64;
-    if is_wasm_runtime_ready() {
-        total += WASM_RUNTIME_ASSETS.iter().map(|a| a.size).sum::<u64>();
-    }
-    for spec in MODEL_CATALOG {
-        if is_model_pair_ready(spec.pair) {
-            total += spec.total_bytes();
-        }
-    }
-    total
+    installed_models_summary().1
 }
 
 pub fn delete_model_pair(pair: &str) -> Result<u64, String> {

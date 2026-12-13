@@ -59,13 +59,13 @@ pub(crate) struct AdblockStatusSnapshot {
     pub(crate) updating: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BergamotModelItem {
     pub(crate) pair: String,
     pub(crate) size_formatted: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SiteExceptionItem {
     pub(crate) domain: String,
     pub(crate) disable_adblock: bool,
@@ -122,16 +122,16 @@ impl SettingsSnapshot {
             })
             .collect();
 
-        let bergamot_models = crate::browser::translator::list_installed_models()
+        let (installed_models, total_bytes) =
+            crate::browser::translator::installed_models_summary();
+        let bergamot_models = installed_models
             .into_iter()
             .map(|m| BergamotModelItem {
                 pair: m.pair,
-                size_formatted: crate::browser::translator::format_bytes(m.size_bytes),
+                size_formatted: m.formatted_size,
             })
             .collect();
-        let bergamot_total_size = crate::browser::translator::format_bytes(
-            crate::browser::translator::total_installed_bytes(),
-        );
+        let bergamot_total_size = crate::browser::translator::format_bytes(total_bytes);
 
         let update_available = inner.latest_update.borrow().as_ref().and_then(|info| {
             if info.is_newer {

@@ -383,7 +383,6 @@
   "settings": {
     "title": "Настройки - TakeWeb",
     "header": "Настройки",
-    "search_placeholder": "Поиск в настройках...",
     "nav_general": "Общие",
     "nav_privacy": "Приватность",
     "nav_appearance": "Вид",
@@ -565,7 +564,6 @@
     "toast_trackers_cleared": "Статистика заблокированных трекеров сброшена",
     "confirm_clear_permissions": "Сбросить все сохраненные разрешения для сайтов?",
     "toast_permissions_cleared": "Разрешения сайтов успешно сброшены",
-    "prompt_download_dir": "Укажите путь для сохранения загрузок:",
     "toast_download_dir": "Папка загрузок: {path}",
     "toast_download_dir_invalid": "Недопустимая или системная папка загрузок",
     "toast_bergamot_all_deleted": "Локальные модели перевода Bergamot удалены",
@@ -596,12 +594,9 @@
     "fine_tune_title": "Тонкая настройка защиты",
     "fine_tune_desc": "Отдельные щиты, политика cookie, WebRTC и выполнение JavaScript",
     "invalid_url_toast": "Некорректный URL: {reason}",
-    "search_empty_title": "Ничего не найдено",
-    "search_empty_desc": "Попробуйте другой поисковый запрос",
     "confirm_delete_all_models": "Удалить все скачанные языковые пакеты Bergamot?",
     "about_rerun_welcome_btn": "Мастер настройки",
-    "site_exception_added_toast": "Добавлено исключение для {domain}",
-    "site_exceptions_count": "Настроено: {count}"
+    "site_exception_added_toast": "Добавлено исключение для {domain}"
   },
   "startpage": {
     "search_placeholder": "Введите запрос или адрес",

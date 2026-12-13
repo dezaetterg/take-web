@@ -246,22 +246,7 @@
 @define-color take_reader_active_fg #0a84ff;
 
 /* Native settings window */
-@define-color take_settings_bg #0e1014;
-@define-color take_settings_sidebar_bg #12151b;
-@define-color take_settings_row_bg #171a20;
-@define-color take_settings_row_hover #1d212a;
-@define-color take_settings_row_border rgba(255, 255, 255, 0.08);
-@define-color take_settings_row_nested_bg #13161c;
-@define-color take_settings_seg_bg rgba(255, 255, 255, 0.05);
-@define-color take_settings_seg_active_bg rgba(10, 132, 255, 0.16);
-@define-color take_settings_seg_active_border rgba(10, 132, 255, 0.42);
-@define-color take_settings_seg_active_fg #ffffff;
-@define-color take_settings_top_highlight rgba(255, 255, 255, 0.09);
 @define-color take_settings_indigo #7d7aff;
-@define-color take_settings_indigo_soft rgba(125, 122, 255, 0.18);
-@define-color take_settings_indigo_border rgba(125, 122, 255, 0.42);
 @define-color take_settings_switch_bg rgba(255, 255, 255, 0.16);
-@define-color take_settings_tick rgba(255, 255, 255, 0.24);
-@define-color take_settings_tick_major rgba(255, 255, 255, 0.48);
 @define-color take_settings_banner_bg rgba(10, 132, 255, 0.12);
 @define-color take_settings_banner_border rgba(10, 132, 255, 0.30);

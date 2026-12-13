@@ -11,7 +11,7 @@ use super::state::SettingsSnapshot;
 use super::SectionBuildContext;
 use crate::i18n::tr;
 
-const TAKEWEB_LOGO_PNG: &[u8] = include_bytes!("../../../resources/icons/takeweb.png");
+const TAKEWEB_LOGO_PNG: &[u8] = include_bytes!("../../../resources/icons/takeweb_256.png");
 
 pub(super) fn build_group(
     ctx: &mut SectionBuildContext<'_>,

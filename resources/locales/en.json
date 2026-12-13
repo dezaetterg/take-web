@@ -383,7 +383,6 @@
   "settings": {
     "title": "Settings - TakeWeb",
     "header": "Settings",
-    "search_placeholder": "Search settings...",
     "nav_general": "General",
     "nav_privacy": "Privacy",
     "nav_appearance": "Appearance",
@@ -565,7 +564,6 @@
     "toast_trackers_cleared": "Blocked tracker statistics reset",
     "confirm_clear_permissions": "Reset all saved site permissions?",
     "toast_permissions_cleared": "Site permissions reset",
-    "prompt_download_dir": "Enter the folder path for saving downloads:",
     "toast_download_dir": "Downloads folder: {path}",
     "toast_download_dir_invalid": "Invalid or restricted downloads folder",
     "toast_bergamot_all_deleted": "Local Bergamot translation models deleted",
@@ -596,12 +594,9 @@
     "fine_tune_title": "Fine-tune protection",
     "fine_tune_desc": "Adjust individual shields, cookie policy, WebRTC, and JavaScript",
     "invalid_url_toast": "Invalid URL: {reason}",
-    "search_empty_title": "No matching settings",
-    "search_empty_desc": "Try another keyword",
     "confirm_delete_all_models": "Delete all downloaded Bergamot offline translation packs?",
     "about_rerun_welcome_btn": "Setup Wizard",
-    "site_exception_added_toast": "Added exception for {domain}",
-    "site_exceptions_count": "Configured: {count}"
+    "site_exception_added_toast": "Added exception for {domain}"
   },
   "startpage": {
     "search_placeholder": "Search or enter address",

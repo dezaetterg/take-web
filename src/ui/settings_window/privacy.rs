@@ -539,6 +539,8 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
     let inner_w_exc = Rc::downgrade(ctx.inner);
     let exc_rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::new(RefCell::new(Vec::new()));
     let exc_rows_h = Rc::clone(&exc_rows);
+    let last_exceptions: Rc<RefCell<Option<Vec<SiteExceptionItem>>>> = Rc::new(RefCell::new(None));
+    let last_exceptions_h = Rc::clone(&last_exceptions);
     ctx.hydrators.push(Box::new(move |snap: &SettingsSnapshot| {
         is_hydrating.set(true);
 
@@ -597,12 +599,15 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
         } else {
             exceptions_count_label.set_text(&snap.site_exceptions.len().to_string());
         }
-        rebuild_site_exceptions(
-            &exc_items_group,
-            &exc_rows_h,
-            &snap.site_exceptions,
-            &inner_w_exc,
-        );
+        if last_exceptions_h.borrow().as_deref() != Some(snap.site_exceptions.as_slice()) {
+            rebuild_site_exceptions(
+                &exc_items_group,
+                &exc_rows_h,
+                &snap.site_exceptions,
+                &inner_w_exc,
+            );
+            *last_exceptions_h.borrow_mut() = Some(snap.site_exceptions.clone());
+        }
 
         is_hydrating.set(false);
     }));

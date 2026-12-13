@@ -121,6 +121,9 @@ pub(super) fn build_group(ctx: &mut SectionBuildContext<'_>) -> adw::Preferences
     let model_rows: Rc<std::cell::RefCell<Vec<adw::ActionRow>>> =
         Rc::new(std::cell::RefCell::new(Vec::new()));
     let model_rows_h = Rc::clone(&model_rows);
+    let last_models: Rc<std::cell::RefCell<Option<Vec<BergamotModelItem>>>> =
+        Rc::new(std::cell::RefCell::new(None));
+    let last_models_h = Rc::clone(&last_models);
     ctx.hydrators.push(Box::new(move |snap: &SettingsSnapshot| {
         is_hydrating.set(true);
 
@@ -136,13 +139,16 @@ pub(super) fn build_group(ctx: &mut SectionBuildContext<'_>) -> adw::Preferences
         bergamot_summary_row.set_subtitle(&summary_text);
         delete_all_btn.set_sensitive(!snap.bergamot_models.is_empty());
 
-        rebuild_bergamot_models(
-            &models_group,
-            &model_rows_h,
-            &snap.bergamot_models,
-            &inner_w_models,
-            &win_w_models,
-        );
+        if last_models_h.borrow().as_deref() != Some(snap.bergamot_models.as_slice()) {
+            rebuild_bergamot_models(
+                &models_group,
+                &model_rows_h,
+                &snap.bergamot_models,
+                &inner_w_models,
+                &win_w_models,
+            );
+            *last_models_h.borrow_mut() = Some(snap.bergamot_models.clone());
+        }
 
         is_hydrating.set(false);
     }));
