@@ -11,6 +11,7 @@ use crate::ui::sidebar::{ActionHandler, SidebarAction};
 
 mod library;
 mod page_dispatch;
+pub(crate) mod privacy_presets;
 mod privacy_stats;
 mod pwa;
 mod reader_media;

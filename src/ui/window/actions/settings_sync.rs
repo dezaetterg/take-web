@@ -3,6 +3,33 @@ use std::rc::Rc;
 use webkit6::prelude::*;
 
 use super::super::{set_sidebar_visible, BrowserTab, Inner, WELCOME_URL};
+use super::privacy_presets::PrivacyPresetLevel;
+
+/// Setting keys that the first-run `take://welcome` page is allowed to mutate.
+#[allow(dead_code)]
+pub(crate) const WELCOME_ALLOWED_WEB_KEYS: &[&str] = &[
+    "ui_language",
+    "default_search_engine",
+    "privacy_level",
+    "shield_adblock",
+    "shield_https_only",
+    "shield_fingerprint",
+    "shield_strict_fingerprint",
+    "shield_letterboxing",
+    "shield_standardize_language",
+    "shield_itp",
+    "cookie_policy",
+    "block_autoplay",
+    "webrtc_protection",
+    "enable_javascript",
+    "theme",
+    "gtk_theme_mode",
+    "tab_bar_mode",
+    "sidebar_default_visible",
+    "hardware_acceleration",
+    "smooth_scrolling",
+    "onboarding_completed",
+];
 
 pub(crate) fn validate_custom_search_engine_url(raw: &str) -> Result<String, &'static str> {
     let trimmed = raw.trim();
@@ -206,10 +233,64 @@ impl Inner {
     }
 
     pub(crate) fn on_setting_changed(self: &Rc<Self>, key: &str, value: &str) {
+        let _ = self.apply_setting(key, value);
+    }
+
+    pub(crate) fn set_site_privacy_exception_direct(
+        self: &Rc<Self>,
+        domain: &str,
+        disable_adblock: bool,
+        disable_fingerprint: bool,
+    ) -> Result<(), String> {
+        self.db
+            .set_site_privacy_exception(domain, disable_adblock, disable_fingerprint)
+            .map_err(|e| {
+                log::warn!("Failed to update site privacy exception: {e}");
+                e.to_string()
+            })?;
+        self.sync_site_exceptions_to_engine(None::<fn()>);
+        self.refresh_settings_pages();
+        self.sync_chrome();
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn apply_privacy_preset(self: &Rc<Self>, level: PrivacyPresetLevel) {
+        let state = level.state();
+        for (k, v) in state.to_kv_pairs() {
+            let _ = self.db.set_setting(k, &v);
+        }
+        let _ = self.db.set_setting("privacy_level", level.as_str());
+
+        {
+            let eng = self.engine.borrow();
+            eng.set_adblock_enabled(state.shield_adblock);
+            eng.set_https_only(state.shield_https_only);
+            eng.set_anti_fingerprint(state.shield_fingerprint);
+            eng.set_strict_fingerprint(state.shield_strict_fingerprint);
+            eng.set_standardize_language(state.shield_standardize_language);
+            eng.set_itp_enabled(state.shield_itp);
+            eng.set_cookie_policy(&state.cookie_policy);
+            eng.set_block_autoplay(state.block_autoplay);
+            eng.set_webrtc_protection(state.webrtc_protection);
+            eng.set_javascript_enabled(state.enable_javascript);
+        }
+        self.prefs
+            .letterboxing_enabled
+            .set(state.shield_letterboxing);
+        self.reapply_tab_settings();
+        if self.shield_popover.popover().is_visible() {
+            self.refresh_shield_popover();
+        }
+        self.refresh_settings_pages();
+        log::info!("Privacy preset applied: {}", level.as_str());
+    }
+
+    pub(crate) fn apply_setting(self: &Rc<Self>, key: &str, value: &str) -> Result<(), String> {
         if key == "download_dir" {
-            log::debug!("Setting updated from WebKit: download_dir");
+            log::debug!("Setting updated: download_dir");
         } else {
-            log::debug!("Setting updated from WebKit: {key} = {value}");
+            log::debug!("Setting updated: {key} = {value}");
         }
 
         let is_known_key = matches!(
@@ -264,7 +345,7 @@ impl Inner {
         );
         if !is_known_key {
             log::warn!("Rejected unknown setting key: {key}");
-            return;
+            return Err(format!("unknown setting key: {key}"));
         }
 
         if key == "onboarding_completed" {
@@ -299,12 +380,12 @@ impl Inner {
                     }
                 }
             }
-            return;
+            return Ok(());
         }
 
         if key == "choose_download_dir" {
             self.open_download_dir_picker();
-            return;
+            return Ok(());
         }
 
         if key == "download_dir" {
@@ -312,80 +393,79 @@ impl Inner {
             if !crate::browser::DownloadManager::is_safe_download_dir(&path) {
                 log::warn!("Rejected invalid or dangerous download directory: {value}");
                 self.refresh_settings_pages();
-                self.toast(crate::i18n::tr("settings.toast_download_dir_invalid"));
-                return;
+                let msg = crate::i18n::tr("settings.toast_download_dir_invalid");
+                self.toast(msg);
+                return Err(msg.to_string());
             }
             if !self.download_manager.set_download_dir(Some(path)) {
                 self.refresh_settings_pages();
-                self.toast(crate::i18n::tr("settings.toast_download_dir_invalid"));
-                return;
+                let msg = crate::i18n::tr("settings.toast_download_dir_invalid");
+                self.toast(msg);
+                return Err(msg.to_string());
             }
             let _ = self.db.set_setting(key, value.trim());
             self.refresh_settings_pages();
-            return;
+            return Ok(());
         }
 
         if key == "custom_search_engine_url" {
-            match validate_custom_search_engine_url(value) {
+            return match validate_custom_search_engine_url(value) {
                 Ok(clean) => {
                     let _ = self.db.set_setting(key, &clean);
+                    Ok(())
                 }
                 Err(reason) => {
                     log::warn!("Rejected invalid custom_search_engine_url: {reason}");
                     self.refresh_settings_pages();
+                    Err(reason.to_string())
                 }
-            }
-            return;
+            };
         }
 
         if key == "custom_start_page_url" {
-            match validate_custom_start_page_url(value) {
+            return match validate_custom_start_page_url(value) {
                 Ok(clean) => {
                     let _ = self.db.set_setting(key, &clean);
+                    Ok(())
                 }
                 Err(reason) => {
                     log::warn!("Rejected invalid custom_start_page_url: {reason}");
                     self.refresh_settings_pages();
+                    Err(reason.to_string())
                 }
-            }
-            return;
+            };
         }
 
         if key == "set_site_privacy_exception" {
-            if let Ok(obj) = serde_json::from_str::<serde_json::Value>(value) {
-                if let Some(domain) = obj.get("domain").and_then(|d| d.as_str()) {
-                    let disable_adblock = obj
-                        .get("disable_adblock")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    let disable_fingerprint = obj
-                        .get("disable_fingerprint")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    if let Err(e) = self.db.set_site_privacy_exception(
-                        domain,
-                        disable_adblock,
-                        disable_fingerprint,
-                    ) {
-                        log::warn!("Failed to update site privacy exception: {e}");
-                    } else {
-                        self.sync_site_exceptions_to_engine(None::<fn()>);
-                        self.refresh_settings_pages();
-                        self.sync_chrome();
-                    }
-                }
-            }
-            return;
+            let obj: serde_json::Value =
+                serde_json::from_str(value).map_err(|e| format!("invalid exception JSON: {e}"))?;
+            let domain = obj
+                .get("domain")
+                .and_then(|d| d.as_str())
+                .ok_or_else(|| "missing domain".to_string())?;
+            let disable_adblock = obj
+                .get("disable_adblock")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let disable_fingerprint = obj
+                .get("disable_fingerprint")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            return self.set_site_privacy_exception_direct(
+                domain,
+                disable_adblock,
+                disable_fingerprint,
+            );
         }
 
         if key == "check_updates" {
             self.check_for_updates(true);
-            return;
+            return Ok(());
         }
 
         if key == "update_adblock_lists" {
             self.trigger_adblock_list_update(true);
-            return;
+            return Ok(());
         }
 
         if key == "ui_language" {
@@ -407,20 +487,21 @@ impl Inner {
             if !on_welcome {
                 self.toast(crate::i18n::tr("settings.restart_required"));
             }
-            return;
+            return Ok(());
         }
 
         if key == "tab_bar_mode" {
-            if let Some(mode) = super::super::TabBarMode::from_setting(value) {
+            return if let Some(mode) = super::super::TabBarMode::from_setting(value) {
                 let _ = self.db.set_setting("tab_bar_mode", mode.as_str());
                 self.prefs.tab_bar_mode.set(mode);
                 self.sync_tab_bar_visibility();
                 self.refresh_settings_pages();
+                Ok(())
             } else {
                 log::warn!("Rejected invalid tab_bar_mode value: {value}");
                 self.refresh_settings_pages();
-            }
-            return;
+                Err(format!("invalid tab_bar_mode: {value}"))
+            };
         }
 
         if key == "graphics_backend" {
@@ -430,7 +511,7 @@ impl Inner {
                 "auto" => "auto",
                 _ => {
                     log::warn!("Rejected invalid graphics_backend value: {value}");
-                    return;
+                    return Err(format!("invalid graphics_backend: {value}"));
                 }
             };
             let _ = self.db.set_setting("graphics_backend", normalized);
@@ -438,64 +519,80 @@ impl Inner {
             self.toast(crate::i18n::tr(
                 "settings.graphics_backend_restart_required",
             ));
-            return;
+            return Ok(());
         }
 
         if key == "delete_bergamot_model" {
-            if let Err(e) = crate::browser::translator::delete_model_pair(value) {
-                log::error!("Failed to delete Bergamot model {value}: {e}");
-            } else {
-                log::info!("Deleted Bergamot model {value} via settings");
-                self.evict_translator_host_models();
-                self.translator.popover.update_model_status_ui();
-                self.refresh_settings_pages();
-                self.toast(crate::i18n::tr("translate_model_deleted_toast"));
-            }
-            return;
+            return match crate::browser::translator::delete_model_pair(value) {
+                Ok(_) => {
+                    log::info!("Deleted Bergamot model {value} via settings");
+                    self.evict_translator_host_models();
+                    self.translator.popover.update_model_status_ui();
+                    self.refresh_settings_pages();
+                    self.toast(crate::i18n::tr("translate_model_deleted_toast"));
+                    Ok(())
+                }
+                Err(e) => {
+                    log::error!("Failed to delete Bergamot model {value}: {e}");
+                    Err(e)
+                }
+            };
         }
 
         if key == "delete_all_bergamot_models" {
-            if let Err(e) = crate::browser::translator::delete_all_models() {
-                log::error!("Failed to delete all Bergamot models: {e}");
-            } else {
-                log::info!("Deleted all Bergamot models via settings");
-                self.evict_translator_host_models();
-                self.translator.popover.update_model_status_ui();
-                self.refresh_settings_pages();
-                self.toast(crate::i18n::tr("translate_model_deleted_toast"));
-            }
-            return;
+            return match crate::browser::translator::delete_all_models() {
+                Ok(_) => {
+                    log::info!("Deleted all Bergamot models via settings");
+                    self.evict_translator_host_models();
+                    self.translator.popover.update_model_status_ui();
+                    self.refresh_settings_pages();
+                    self.toast(crate::i18n::tr("translate_model_deleted_toast"));
+                    Ok(())
+                }
+                Err(e) => {
+                    log::error!("Failed to delete all Bergamot models: {e}");
+                    Err(e)
+                }
+            };
         }
 
         if key == "clear_history" {
-            if let Err(e) = self.db.clear_history() {
-                log::error!("Failed to clear history: {e}");
-            } else {
-                log::info!("History cleared successfully via settings");
-                self.refresh_library();
-            }
-            return;
+            return match self.db.clear_history() {
+                Ok(()) => {
+                    log::info!("History cleared successfully via settings");
+                    self.refresh_library();
+                    Ok(())
+                }
+                Err(e) => {
+                    log::error!("Failed to clear history: {e}");
+                    Err(e.to_string())
+                }
+            };
         }
 
         if key == "clear_tracker_stats" {
             self.clear_tracker_stats();
             log::info!("Tracker stats cleared successfully via settings");
-            return;
+            return Ok(());
         }
 
         if key == "clear_site_permissions" {
-            if let Err(e) = self.db.clear_site_permissions() {
-                log::error!("Failed to clear site permissions: {e}");
-            } else {
-                log::info!("Site permissions cleared successfully via settings");
-            }
-            return;
+            return match self.db.clear_site_permissions() {
+                Ok(()) => {
+                    log::info!("Site permissions cleared successfully via settings");
+                    Ok(())
+                }
+                Err(e) => {
+                    log::error!("Failed to clear site permissions: {e}");
+                    Err(e.to_string())
+                }
+            };
         }
 
         if key == "clear_cache" {
             self.engine.borrow().network_manager().clear_cache();
             log::info!("Browser cache cleared successfully via settings");
-            return;
+            return Ok(());
         }
 
         let _ = self.db.set_setting(key, value);
@@ -643,6 +740,7 @@ impl Inner {
             }
             _ => {}
         }
+        Ok(())
     }
 
     pub(crate) fn open_download_dir_picker(self: &Rc<Self>) {
@@ -741,5 +839,30 @@ mod tests {
         assert!(validate_custom_start_page_url("https://example.org/foo bar").is_err());
         let oversized = format!("https://example.org/{}", "a".repeat(2040));
         assert!(validate_custom_start_page_url(&oversized).is_err());
+    }
+
+    #[test]
+    fn welcome_allowlist_excludes_destructive_and_system_keys() {
+        for forbidden in [
+            "clear_history",
+            "clear_cache",
+            "clear_tracker_stats",
+            "clear_site_permissions",
+            "download_dir",
+            "choose_download_dir",
+            "delete_bergamot_model",
+            "delete_all_bergamot_models",
+            "set_site_privacy_exception",
+            "graphics_backend",
+            "custom_search_engine_url",
+            "custom_start_page_url",
+            "update_adblock_lists",
+            "check_updates",
+        ] {
+            assert!(
+                !WELCOME_ALLOWED_WEB_KEYS.contains(&forbidden),
+                "{forbidden} must not be in WELCOME_ALLOWED_WEB_KEYS"
+            );
+        }
     }
 }
