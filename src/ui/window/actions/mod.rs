@@ -4,7 +4,7 @@ use libadwaita as adw;
 use std::rc::Rc;
 use webkit6::prelude::*;
 
-use super::{set_sidebar_visible, BrowserWindow, Inner, SETTINGS_URL, TRACKERS_URL};
+use super::{set_sidebar_visible, BrowserWindow, Inner, TRACKERS_URL};
 use crate::browser::session_manager::SessionManager;
 use crate::ui::app_menu::AppMenuAction;
 use crate::ui::sidebar::{ActionHandler, SidebarAction};
@@ -132,7 +132,9 @@ impl Inner {
                 self.open_tab(TRACKERS_URL, None, true);
             }
             AppMenuAction::OpenAbout => {
-                self.open_tab(&format!("{SETTINGS_URL}#about"), None, true);
+                self.open_settings_section(Some(
+                    crate::ui::settings_window::state::SettingsSection::About,
+                ));
             }
         }
     }

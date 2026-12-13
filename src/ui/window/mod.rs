@@ -274,6 +274,8 @@ pub(crate) struct Inner {
     pub(super) is_reader_active: Cell<bool>,
     pub(super) mpris_controller: RefCell<Option<Arc<crate::browser::mpris::MprisController>>>,
     pub(super) latest_update: RefCell<Option<crate::browser::updater::ReleaseUpdateInfo>>,
+    pub(crate) settings_window: RefCell<Option<Rc<crate::ui::settings_window::SettingsWindow>>>,
+    pub(crate) last_settings_section: Cell<crate::ui::settings_window::SettingsSection>,
 }
 
 pub struct BrowserWindow {
@@ -523,6 +525,8 @@ impl BrowserWindow {
             is_reader_active: Cell::new(false),
             mpris_controller: RefCell::new(None),
             latest_update: RefCell::new(None),
+            settings_window: RefCell::new(None),
+            last_settings_section: Cell::new(crate::ui::settings_window::SettingsSection::General),
         });
 
         bootstrap::wire_runtime_hooks(&inner, &tab_bar_for_listeners, app);
@@ -905,6 +909,9 @@ impl Inner {
     }
 
     pub(super) fn refresh_settings_pages(&self) {
+        if let Some(ref sw) = *self.settings_window.borrow() {
+            sw.refresh_from_inner(self);
+        }
         for tab in self.tabs.borrow().iter() {
             let logical = tab.logical_url();
             if logical.starts_with(SETTINGS_URL) || logical.starts_with(WELCOME_URL) {

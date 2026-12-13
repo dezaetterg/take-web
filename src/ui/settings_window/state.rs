@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 
 use crate::ui::window::actions::privacy_presets::PrivacyState;
@@ -23,6 +21,7 @@ impl SettingsSection {
         Self::About,
     ];
 
+    #[allow(dead_code)]
     pub(crate) fn id(self) -> &'static str {
         match self {
             Self::General => "general",
@@ -33,6 +32,7 @@ impl SettingsSection {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn from_str_id(id: &str) -> Option<Self> {
         match id.trim().to_ascii_lowercase().as_str() {
             "general" => Some(Self::General),
@@ -79,6 +79,7 @@ impl SettingsSection {
 pub(crate) struct AdblockStatusSnapshot {
     pub(crate) rule_count: usize,
     pub(crate) active_lists: Vec<String>,
+    #[allow(dead_code)]
     pub(crate) last_updated_unix: u64,
     pub(crate) updating: bool,
 }

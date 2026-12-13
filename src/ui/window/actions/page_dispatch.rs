@@ -1,9 +1,10 @@
 use std::rc::Rc;
 use webkit6::prelude::*;
 
-use super::super::{Inner, SETTINGS_URL};
+use super::super::Inner;
 use crate::storage::page_data;
 use crate::storage::BrowserDatabase;
+use crate::ui::settings_window::{state::SettingsSection, SettingsWindow};
 
 impl Inner {
     pub(crate) fn create_filtered_file_dialog(
@@ -25,15 +26,31 @@ impl Inner {
         dialog
     }
 
-    pub(crate) fn open_settings_page(self: &Rc<Self>) {
-        for tab in self.tabs.borrow().iter() {
-            let logical = tab.logical_url();
-            if logical == SETTINGS_URL {
-                self.tab_view().set_selected_page(&tab.page);
-                return;
+    pub(crate) fn open_settings_section(self: &Rc<Self>, section: Option<SettingsSection>) {
+        if let Some(sw) = self.settings_window.borrow().as_ref().cloned() {
+            if let Some(sec) = section {
+                sw.select_section(sec);
+                self.last_settings_section.set(sec);
             }
+            sw.refresh_from_inner(self);
+            sw.present();
+            return;
         }
-        self.open_tab(SETTINGS_URL, None, true);
+
+        let target = section.unwrap_or_else(|| self.last_settings_section.get());
+        self.last_settings_section.set(target);
+        let weak = Rc::downgrade(self);
+        let sw = SettingsWindow::new(self, target, move || {
+            if let Some(this) = weak.upgrade() {
+                this.settings_window.borrow_mut().take();
+            }
+        });
+        *self.settings_window.borrow_mut() = Some(sw.clone());
+        sw.present();
+    }
+
+    pub(crate) fn open_settings_page(self: &Rc<Self>) {
+        self.open_settings_section(None);
     }
 
     pub(crate) fn dispatch_payload(

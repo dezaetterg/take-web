@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 pub(crate) mod about;
 pub(crate) mod appearance;
 pub(crate) mod controls;
@@ -22,7 +20,8 @@ use libadwaita::prelude::*;
 
 use crate::ui::window::Inner;
 use search::SearchIndex;
-use state::{SettingsSection, SettingsSnapshot};
+pub(crate) use state::SettingsSection;
+use state::SettingsSnapshot;
 
 type SectionHydrateFn = Box<dyn Fn(&SettingsSnapshot)>;
 
@@ -232,8 +231,8 @@ impl SettingsWindow {
                     win.search_entry.set_text("");
                 }
                 win.apply_search_filter();
-                if let Some(_inner_rc) = weak_inner.upgrade() {
-                    // Stage 4 persists last_settings_section here.
+                if let Some(inner_rc) = weak_inner.upgrade() {
+                    inner_rc.last_settings_section.set(sec);
                 }
             }
         });
@@ -327,6 +326,7 @@ impl SettingsWindow {
         &self.window
     }
 
+    #[allow(dead_code)]
     pub(crate) fn active_section(&self) -> SettingsSection {
         self.active_section.get()
     }

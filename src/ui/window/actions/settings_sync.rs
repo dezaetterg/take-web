@@ -81,6 +81,14 @@ impl Inner {
             .collect()
     }
 
+    fn toast_settings_or_window(&self, message: &str) {
+        if let Some(ref sw) = *self.settings_window.borrow() {
+            sw.show_toast(message);
+        } else {
+            self.toast(message);
+        }
+    }
+
     pub(crate) fn trigger_adblock_list_update(self: &Rc<Self>, manual: bool) {
         let enabled = self.collect_enabled_filter_lists();
         if enabled.is_empty() {
@@ -112,7 +120,7 @@ impl Inner {
                                     inner.engine.borrow().set_adblock_updating(false);
                                     inner.refresh_settings_pages();
                                     if manual {
-                                        inner.toast(crate::i18n::tr(
+                                        inner.toast_settings_or_window(crate::i18n::tr(
                                             "settings.filter_lists_updated_toast",
                                         ));
                                     }
@@ -124,7 +132,7 @@ impl Inner {
                         this.refresh_settings_pages();
                         if manual {
                             log::warn!("adblock_updater: manual update failed: {err}");
-                            this.toast(crate::i18n::tr(
+                            this.toast_settings_or_window(crate::i18n::tr(
                                 "settings.filter_lists_update_failed_toast",
                             ));
                         } else {
@@ -751,8 +759,15 @@ impl Inner {
             dialog.set_initial_folder(Some(&gio::File::for_path(&initial)));
         }
 
+        let parent_win: gtk4::Window = self
+            .settings_window
+            .borrow()
+            .as_ref()
+            .map(|sw| sw.gtk_window().clone().upcast())
+            .unwrap_or_else(|| self.window.clone().upcast());
+
         let weak = Rc::downgrade(self);
-        dialog.select_folder(Some(&self.window), None::<&gio::Cancellable>, move |res| {
+        dialog.select_folder(Some(&parent_win), None::<&gio::Cancellable>, move |res| {
             let Ok(file) = res else {
                 return;
             };
@@ -760,7 +775,9 @@ impl Inner {
                 return;
             };
             let Some(path) = file.path() else {
-                this.toast(crate::i18n::tr("settings.toast_download_dir_invalid"));
+                this.toast_settings_or_window(crate::i18n::tr(
+                    "settings.toast_download_dir_invalid",
+                ));
                 return;
             };
             if !crate::browser::DownloadManager::is_safe_download_dir(&path)
@@ -770,14 +787,16 @@ impl Inner {
                     "Rejected invalid or dangerous download directory from picker: {}",
                     path.display()
                 );
-                this.toast(crate::i18n::tr("settings.toast_download_dir_invalid"));
+                this.toast_settings_or_window(crate::i18n::tr(
+                    "settings.toast_download_dir_invalid",
+                ));
                 return;
             }
             let path_str = path.to_string_lossy().to_string();
             let _ = this.db.set_setting("download_dir", &path_str);
             this.refresh_settings_pages();
             let msg = crate::i18n::tr("settings.toast_download_dir").replace("{path}", &path_str);
-            this.toast(&msg);
+            this.toast_settings_or_window(&msg);
         });
     }
 }
