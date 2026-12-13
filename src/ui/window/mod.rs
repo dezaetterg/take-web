@@ -1,4 +1,4 @@
-mod actions;
+pub(crate) mod actions;
 mod bootstrap;
 mod layout;
 mod listeners;

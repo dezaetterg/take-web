@@ -10,6 +10,7 @@ pub mod omnibox_popup;
 pub mod permission_bar;
 pub mod private_lock_dialog;
 pub mod search_engine_popover;
+pub mod settings_window;
 pub mod shield_popover;
 pub mod sidebar;
 pub(crate) mod styles;

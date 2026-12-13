@@ -9,6 +9,7 @@ const SHELL_CSS: &str = include_str!("../../resources/css/shell.css");
 const SIDEBAR_CSS: &str = include_str!("../../resources/css/sidebar.css");
 const POPOVERS_CSS: &str = include_str!("../../resources/css/popovers.css");
 const OVERLAYS_CSS: &str = include_str!("../../resources/css/overlays.css");
+const SETTINGS_WINDOW_CSS: &str = include_str!("../../resources/css/settings_window.css");
 
 struct ActiveStyleState {
     provider: CssProvider,
@@ -35,7 +36,8 @@ pub(crate) fn build_stylesheet(is_dark: bool) -> String {
         + SIDEBAR_CSS.len()
         + POPOVERS_CSS.len()
         + OVERLAYS_CSS.len()
-        + 16;
+        + SETTINGS_WINDOW_CSS.len()
+        + 20;
     let mut combined = String::with_capacity(total_len);
     combined.push_str(palette);
     combined.push('\n');
@@ -46,6 +48,8 @@ pub(crate) fn build_stylesheet(is_dark: bool) -> String {
     combined.push_str(POPOVERS_CSS);
     combined.push('\n');
     combined.push_str(OVERLAYS_CSS);
+    combined.push('\n');
+    combined.push_str(SETTINGS_WINDOW_CSS);
     combined
 }
 
@@ -158,7 +162,14 @@ mod tests {
     fn all_referenced_take_tokens_exist_in_palettes() {
         let dark = extract_defined_tokens(PALETTE_DARK);
         let light = extract_defined_tokens(PALETTE_LIGHT);
-        let component_css = [SHELL_CSS, SIDEBAR_CSS, POPOVERS_CSS, OVERLAYS_CSS].join("\n");
+        let component_css = [
+            SHELL_CSS,
+            SIDEBAR_CSS,
+            POPOVERS_CSS,
+            OVERLAYS_CSS,
+            SETTINGS_WINDOW_CSS,
+        ]
+        .join("\n");
         let referenced = extract_referenced_take_tokens(&component_css);
         assert!(
             !referenced.is_empty(),
@@ -182,7 +193,14 @@ mod tests {
 
     #[test]
     fn light_mode_overrides_minimized() {
-        let component_css = [SHELL_CSS, SIDEBAR_CSS, POPOVERS_CSS, OVERLAYS_CSS].join("\n");
+        let component_css = [
+            SHELL_CSS,
+            SIDEBAR_CSS,
+            POPOVERS_CSS,
+            OVERLAYS_CSS,
+            SETTINGS_WINDOW_CSS,
+        ]
+        .join("\n");
         let count = component_css.matches(".light-mode").count();
         assert!(
             count < 30,
