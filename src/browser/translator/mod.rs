@@ -288,10 +288,6 @@ pub fn installed_models_summary() -> (Vec<InstalledModelInfo>, u64) {
     (installed, total)
 }
 
-pub fn list_installed_models() -> Vec<InstalledModelInfo> {
-    installed_models_summary().0
-}
-
 pub fn total_installed_bytes() -> u64 {
     installed_models_summary().1
 }

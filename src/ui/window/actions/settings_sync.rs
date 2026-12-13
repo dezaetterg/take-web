@@ -10,6 +10,7 @@ pub(crate) const WELCOME_ALLOWED_WEB_KEYS: &[&str] = &[
     "ui_language",
     "default_search_engine",
     "privacy_level",
+    "privacy_preset",
     "shield_adblock",
     "shield_https_only",
     "shield_fingerprint",
@@ -29,6 +30,35 @@ pub(crate) const WELCOME_ALLOWED_WEB_KEYS: &[&str] = &[
     "smooth_scrolling",
     "onboarding_completed",
 ];
+
+pub(crate) fn validate_enum_setting(key: &str, value: &str) -> Result<(), &'static str> {
+    let allowed: Option<&[&str]> = match key {
+        "ui_language" => Some(&["auto", "en", "ru"]),
+        "theme" => Some(&["system", "light", "dark"]),
+        "gtk_theme_mode" => Some(&["takeweb", "system"]),
+        "cookie_policy" => Some(&["always", "no_third_party", "never"]),
+        "startup_action" => Some(&["startpage", "restore", "blank"]),
+        "privacy_level" => Some(&["1", "2", "3", "4", "custom"]),
+        "default_search_engine" => Some(&[
+            "duckduckgo",
+            "google",
+            "yandex",
+            "brave",
+            "startpage",
+            "bing",
+            "ecosia",
+            "qwant",
+            "custom",
+        ]),
+        _ => None,
+    };
+    if let Some(valid) = allowed {
+        if !valid.contains(&value) {
+            return Err("invalid enum setting value");
+        }
+    }
+    Ok(())
+}
 
 pub(crate) fn validate_custom_search_engine_url(raw: &str) -> Result<String, &'static str> {
     let trimmed = raw.trim();
@@ -346,6 +376,7 @@ impl Inner {
                 | "startup_action"
                 | "custom_start_page_url"
                 | "privacy_level"
+                | "privacy_preset"
                 | "ui_language"
                 | "graphics_backend"
                 | "delete_bergamot_model"
@@ -356,6 +387,18 @@ impl Inner {
         if !is_known_key {
             log::warn!("Rejected unknown setting key: {key}");
             return Err(format!("unknown setting key: {key}"));
+        }
+
+        if let Err(reason) = validate_enum_setting(key, value) {
+            log::warn!("Rejected invalid setting value for {key}: {value}");
+            return Err(format!("{reason}: {key}"));
+        }
+
+        if key == "privacy_preset" {
+            let level = PrivacyPresetLevel::from_str_setting(value)
+                .ok_or_else(|| format!("invalid privacy_preset: {value}"))?;
+            self.apply_privacy_preset(level);
+            return Ok(());
         }
 
         if key == "onboarding_completed" {
@@ -878,5 +921,19 @@ mod tests {
                 "{forbidden} must not be in WELCOME_ALLOWED_WEB_KEYS"
             );
         }
+    }
+
+    #[test]
+    fn validate_enum_setting_enforces_known_variants() {
+        assert!(validate_enum_setting("ui_language", "ru").is_ok());
+        assert!(validate_enum_setting("ui_language", "klingon").is_err());
+        assert!(validate_enum_setting("theme", "dark").is_ok());
+        assert!(validate_enum_setting("theme", "neon").is_err());
+        assert!(validate_enum_setting("cookie_policy", "no_third_party").is_ok());
+        assert!(validate_enum_setting("cookie_policy", "anything").is_err());
+        assert!(validate_enum_setting("privacy_level", "custom").is_ok());
+        assert!(validate_enum_setting("privacy_level", "99").is_err());
+        assert!(validate_enum_setting("default_search_engine", "duckduckgo").is_ok());
+        assert!(validate_enum_setting("default_search_engine", "evil").is_err());
     }
 }

@@ -132,62 +132,11 @@ impl Inner {
             );
             view.evaluate_javascript(&token_js, None, None, None::<&gio::Cancellable>, |_| {});
         }
-        let update_info = self.latest_update.borrow().clone();
-        let (rule_count, active_lists, updating, ext_loaded) = {
-            let eng = self.engine.borrow();
-            (
-                eng.adblock_rule_count(),
-                eng.enabled_filter_lists()
-                    .into_iter()
-                    .map(|id| id.as_str().to_string())
-                    .collect::<Vec<_>>(),
-                eng.is_adblock_updating(),
-                eng.is_web_extension_loaded(),
-            )
-        };
-        let list_state = takeweb_privacy::filter_lists::read_lists_state(
-            &crate::browser::adblock_updater::adblock_cache_root(),
+        self.push_page_data(
+            view,
+            "updateSettingsPageData",
+            page_data::welcome_page_payload,
         );
-        let enrich = move |payload: &mut serde_json::Value| {
-            if let Some(map) = payload.as_object_mut() {
-                map.insert(
-                    "adblock_status".to_string(),
-                    serde_json::json!({
-                        "rule_count": rule_count,
-                        "active_lists": active_lists,
-                        "last_updated_unix": list_state.last_updated_unix,
-                        "updating": updating,
-                        "web_extension_loaded": ext_loaded,
-                    }),
-                );
-                if let Some(ref info) = update_info {
-                    map.insert(
-                        "update_available".to_string(),
-                        serde_json::Value::Bool(info.is_newer),
-                    );
-                    map.insert(
-                        "latest_version".to_string(),
-                        serde_json::Value::String(info.tag_name.clone()),
-                    );
-                    map.insert(
-                        "release_url".to_string(),
-                        serde_json::Value::String(info.release_url.clone()),
-                    );
-                }
-            }
-        };
-        if self.async_db.is_enabled() {
-            let view = view.clone();
-            self.async_db
-                .query(page_data::settings_page_payload, move |mut payload| {
-                    enrich(&mut payload);
-                    Self::dispatch_payload(&view, "updateSettingsPageData", payload);
-                });
-        } else {
-            let mut payload = page_data::settings_page_payload(&self.db);
-            enrich(&mut payload);
-            Self::dispatch_payload(view, "updateSettingsPageData", payload);
-        }
     }
 
     pub(crate) fn record_history_visit(&self, title: &str, url: &str) {

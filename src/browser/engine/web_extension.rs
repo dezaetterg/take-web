@@ -279,10 +279,6 @@ impl BrowserEngine {
         false
     }
 
-    pub fn is_web_extension_loaded(&self) -> bool {
-        self.web_extension_loaded
-    }
-
     pub fn adblock_rule_count(&self) -> usize {
         self.adblock_rule_count.get()
     }

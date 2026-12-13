@@ -21,7 +21,6 @@ impl PrivacyPresetLevel {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn from_str_setting(val: &str) -> Option<Self> {
         match val.trim() {
             "1" => Some(Self::Basic),

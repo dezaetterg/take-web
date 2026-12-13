@@ -126,54 +126,9 @@ pub fn trackers_page_payload(db: &BrowserDatabase) -> Value {
     })
 }
 
-pub fn settings_page_payload(db: &BrowserDatabase) -> Value {
+pub fn welcome_page_payload(db: &BrowserDatabase) -> Value {
     let settings = db.get_all_settings().unwrap_or_default();
-    let mut val = json!(settings);
-    if let Some(map) = val.as_object_mut() {
-        let installed = crate::browser::translator::list_installed_models();
-        let models_json: Vec<Value> = installed
-            .into_iter()
-            .map(|m| {
-                json!({
-                    "pair": m.pair,
-                    "source_lang": m.source_lang,
-                    "target_lang": m.target_lang,
-                    "size_bytes": m.size_bytes,
-                    "size_formatted": crate::browser::translator::format_bytes(m.size_bytes),
-                })
-            })
-            .collect();
-        map.insert("bergamot_models".to_string(), Value::Array(models_json));
-        map.insert(
-            "bergamot_total_size".to_string(),
-            Value::String(crate::browser::translator::format_bytes(
-                crate::browser::translator::total_installed_bytes(),
-            )),
-        );
-        let exceptions_json: Vec<Value> = db
-            .get_all_site_privacy_exceptions()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|e| {
-                json!({
-                    "domain": e.domain,
-                    "disable_adblock": e.disable_adblock,
-                    "disable_fingerprint": e.disable_fingerprint,
-                })
-            })
-            .collect();
-        map.insert(
-            "site_privacy_exceptions".to_string(),
-            Value::Array(exceptions_json),
-        );
-        if !map.contains_key("graphics_backend") {
-            map.insert(
-                "graphics_backend".to_string(),
-                Value::String("auto".to_string()),
-            );
-        }
-    }
-    val
+    json!(settings)
 }
 
 #[cfg(test)]
@@ -201,11 +156,8 @@ mod tests {
         assert_eq!(trackers["fingerprint_stats"]["canvas"], 5);
         assert_eq!(trackers["fingerprint_stats"]["webgl"], 2);
 
-        let settings_default = settings_page_payload(&db);
-        assert_eq!(settings_default["graphics_backend"], "auto");
-
-        db.set_setting("graphics_backend", "wayland").unwrap();
-        let settings_wayland = settings_page_payload(&db);
-        assert_eq!(settings_wayland["graphics_backend"], "wayland");
+        db.set_setting("theme", "dark").unwrap();
+        let welcome = welcome_page_payload(&db);
+        assert_eq!(welcome["theme"], "dark");
     }
 }

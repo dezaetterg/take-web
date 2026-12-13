@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use subtle::ConstantTimeEq;
 use webkit6::{UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime};
 
 use super::{BrowserEngine, IPC_WORLD};
@@ -458,12 +459,15 @@ impl BrowserEngine {
             ucm.connect_script_message_received(Some("settingsChange"), move |_, val| {
                 let raw = val.to_str();
                 let json_str = raw.as_str();
-                if json_str.len() > 131_072 {
+                if json_str.len() > 4_096 {
                     return;
                 }
                 if let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) {
                     let msg_token = obj.get("token").and_then(|t| t.as_str()).unwrap_or("");
-                    if msg_token.is_empty() || msg_token != token_clone.as_str() {
+                    let token_matches = !msg_token.is_empty()
+                        && msg_token.len() == token_clone.len()
+                        && bool::from(msg_token.as_bytes().ct_eq(token_clone.as_bytes()));
+                    if !token_matches {
                         log::warn!("Blocked unauthorized settingsChange IPC message (invalid or missing session token)");
                         return;
                     }

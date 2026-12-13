@@ -28,7 +28,7 @@
     const sysLangMeta = document.querySelector('meta[name="take-system-lang"]');
     const systemLang = (sysLangMeta && sysLangMeta.getAttribute('content') === 'ru') ? 'ru' : 'en';
 
-    let i18nData = readJsonEl('takeweb-i18n-data') || localeBundles[document.documentElement.lang === 'ru' ? 'ru' : 'en'] || localeBundles.en;
+    let i18nData = localeBundles[document.documentElement.lang === 'ru' ? 'ru' : 'en'] || localeBundles.en;
 
     function tr(key, fallback, vars) {
         let out = fallback;
@@ -363,10 +363,9 @@
 
         for (const [key, val] of Object.entries(preset.settings)) {
             state[key] = val;
-            notifySettingChanged(key, typeof val === 'boolean' ? (val ? 'true' : 'false') : val);
         }
         state.privacy_level = String(level);
-        notifySettingChanged('privacy_level', String(level));
+        notifySettingChanged('privacy_preset', String(level));
 
         syncControlsFromState();
         isApplyingPreset = false;

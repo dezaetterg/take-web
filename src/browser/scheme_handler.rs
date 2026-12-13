@@ -497,11 +497,11 @@ pub fn interpolate_html(raw_html: &str) -> String {
             } else if key == "system_lang" {
                 result.push_str(crate::i18n::detect_language(None).as_code());
             } else if key == "locales_json" {
-                result.push_str(crate::i18n::get_current_locale_json());
+                result.push_str(&crate::i18n::get_current_locale_json().replace("</", "<\\/"));
             } else if key == "locales_en_json" {
-                result.push_str(crate::i18n::EN_JSON);
+                result.push_str(&crate::i18n::EN_JSON.replace("</", "<\\/"));
             } else if key == "locales_ru_json" {
-                result.push_str(crate::i18n::RU_JSON);
+                result.push_str(&crate::i18n::RU_JSON.replace("</", "<\\/"));
             } else {
                 result.push_str(crate::i18n::tr(key));
             }
@@ -852,6 +852,7 @@ mod tests {
         assert!(!rendered.contains("{{system_lang}}"));
         assert!(!rendered.contains("{{locales_en_json}}"));
         assert!(!rendered.contains("{{locales_ru_json}}"));
+        assert!(!rendered.contains("</script><script></script>"));
     }
 
     #[test]
