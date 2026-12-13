@@ -19,17 +19,33 @@ pub fn resolve_url_with_options(input: &str, engine: &str, https_only: bool) -> 
 
     // Handle all about: URIs and their GIO canonicalizations (about:///blank, about://blank, about:blank, etc.)
     if let Some(rest) = trimmed.strip_prefix("about:") {
-        let target = rest.trim_start_matches('/').trim_end_matches('/');
+        let (path_part, fragment) = match rest.split_once('#') {
+            Some((p, f)) => (p, Some(f)),
+            None => (rest, None),
+        };
+        let target = path_part.trim_start_matches('/').trim_end_matches('/');
         return match target {
             "" | "blank" => "about:blank".to_string(),
             "start" | "home" | "newtab" => "take://start".to_string(),
             "welcome" => "take://welcome".to_string(),
-            "settings" | "config" | "preferences" => "take://settings".to_string(),
+            "settings" | "config" | "preferences" => match fragment.filter(|f| !f.is_empty()) {
+                Some(f) => format!("take://settings#{f}"),
+                None => "take://settings".to_string(),
+            },
             "trackers" | "privacy" => "take://trackers".to_string(),
             "test-suite" => "take://test-suite".to_string(),
             "translator" => "take://translator".to_string(),
             other => format!("about:{other}"),
         };
+    }
+
+    let trimmed_lower = trimmed.to_ascii_lowercase();
+    if trimmed_lower == "take://settings"
+        || trimmed_lower.starts_with("take://settings/")
+        || trimmed_lower.starts_with("take://settings#")
+        || trimmed_lower.starts_with("take://settings?")
+    {
+        return trimmed.to_string();
     }
 
     if trimmed.starts_with("take://") && scheme_handler::canonical_load_url(trimmed).is_some() {

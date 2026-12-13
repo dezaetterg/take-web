@@ -7,7 +7,11 @@ use super::super::{Inner, PRIVACY_URL, SETTINGS_URL, START_URL, TRACKERS_URL, WE
 use crate::ui::tab::BrowserTab;
 
 impl Inner {
-    pub(crate) fn navigate_split_view(&self, view: &webkit6::WebView, url: &str) {
+    pub(crate) fn navigate_split_view(self: &Rc<Self>, view: &webkit6::WebView, url: &str) {
+        if let Some(section) = crate::ui::settings_window::state::parse_settings_target(url) {
+            self.open_settings_section(section);
+            return;
+        }
         let effective_url = {
             let engine = self.engine.borrow();
             engine.apply_settings_for_uri(view, url);

@@ -6,7 +6,6 @@ use super::super::{set_sidebar_visible, BrowserTab, Inner, WELCOME_URL};
 use super::privacy_presets::PrivacyPresetLevel;
 
 /// Setting keys that the first-run `take://welcome` page is allowed to mutate.
-#[allow(dead_code)]
 pub(crate) const WELCOME_ALLOWED_WEB_KEYS: &[&str] = &[
     "ui_language",
     "default_search_engine",
@@ -241,6 +240,10 @@ impl Inner {
     }
 
     pub(crate) fn on_setting_changed(self: &Rc<Self>, key: &str, value: &str) {
+        if !WELCOME_ALLOWED_WEB_KEYS.contains(&key) {
+            log::warn!("Blocked web settingsChange IPC for restricted key: {key}");
+            return;
+        }
         let _ = self.apply_setting(key, value);
     }
 

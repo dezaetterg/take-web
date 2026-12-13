@@ -405,7 +405,7 @@ impl Inner {
         engine
     }
 
-    pub(super) fn navigate_from_entry(&self, entry: &Entry) {
+    pub(super) fn navigate_from_entry(self: &Rc<Self>, entry: &Entry) {
         self.omnibox_popup.close();
         let engine = if let Some(one_off) = self.one_off_search_engine.borrow_mut().take() {
             self.header
@@ -422,6 +422,11 @@ impl Inner {
                 engine_ref.is_https_only(),
             )
         };
+        if let Some(section) = crate::ui::settings_window::state::parse_settings_target(&target) {
+            self.sync_chrome();
+            self.open_settings_section(section);
+            return;
+        }
         if self.split.active.get() && self.split.focused.get() {
             if let Some(ref view) = *self.split.web_view.borrow() {
                 self.navigate_split_view(view, &target);
@@ -464,6 +469,11 @@ impl Inner {
     }
 
     pub(super) fn open_in_current_tab(self: &Rc<Self>, url: &str) {
+        if let Some(section) = crate::ui::settings_window::state::parse_settings_target(url) {
+            self.sync_chrome();
+            self.open_settings_section(section);
+            return;
+        }
         if self.split.active.get() && self.split.focused.get() {
             if let Some(ref view) = *self.split.web_view.borrow() {
                 self.navigate_split_view(view, url);

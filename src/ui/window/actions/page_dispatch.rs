@@ -122,10 +122,7 @@ impl Inner {
 
     pub(crate) fn push_settings_page_data(&self, view: &webkit6::WebView) {
         let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
-        if uri == "take://settings"
-            || uri.starts_with("take://settings/")
-            || uri.starts_with("take://settings?")
-            || uri == "take://welcome"
+        if uri == "take://welcome"
             || uri.starts_with("take://welcome/")
             || uri.starts_with("take://welcome?")
         {

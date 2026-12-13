@@ -21,7 +21,6 @@ impl SettingsSection {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn from_str_id(id: &str) -> Option<Self> {
         match id.trim().to_ascii_lowercase().as_str() {
             "general" => Some(Self::General),
@@ -32,6 +31,25 @@ impl SettingsSection {
             _ => None,
         }
     }
+}
+
+/// Parses `take://settings` URLs (including `#privacy`, `/#about`, etc.) into a settings window target.
+/// Returns `None` for non-settings URLs, `Some(None)` when no specific section is requested,
+/// or `Some(Some(section))` when a known fragment is present.
+pub(crate) fn parse_settings_target(url: &str) -> Option<Option<SettingsSection>> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let is_settings = lower == "take://settings"
+        || lower.starts_with("take://settings/")
+        || lower.starts_with("take://settings#")
+        || lower.starts_with("take://settings?");
+    if !is_settings {
+        return None;
+    }
+    let section = trimmed
+        .split_once('#')
+        .and_then(|(_, frag)| SettingsSection::from_str_id(frag));
+    Some(section)
 }
 
 #[derive(Debug, Clone)]
@@ -166,5 +184,34 @@ impl SettingsSnapshot {
 
     pub(crate) fn privacy_state(&self) -> PrivacyState {
         PrivacyState::from_settings_map(&self.settings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_settings_target_extracts_sections_and_rejects_other_urls() {
+        assert_eq!(parse_settings_target("take://settings"), Some(None));
+        assert_eq!(parse_settings_target("take://settings/"), Some(None));
+        assert_eq!(
+            parse_settings_target("take://settings#privacy"),
+            Some(Some(SettingsSection::Privacy))
+        );
+        assert_eq!(
+            parse_settings_target("take://settings/#about"),
+            Some(Some(SettingsSection::About))
+        );
+        assert_eq!(
+            parse_settings_target("take://settings#appearance"),
+            Some(Some(SettingsSection::Appearance))
+        );
+        assert_eq!(
+            parse_settings_target("take://settings#downloads"),
+            Some(Some(SettingsSection::General))
+        );
+        assert_eq!(parse_settings_target("take://start"), None);
+        assert_eq!(parse_settings_target("https://example.com/#about"), None);
     }
 }
