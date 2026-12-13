@@ -231,11 +231,14 @@
         if (cb) cb.checked = !!value;
     }
 
-    function updateSliderFill(level) {
+    function updateSliderFill(level, isCustom) {
         const slider = document.getElementById('privacy-level-slider');
         if (!slider) return;
-        const pct = ((Math.min(4, Math.max(1, level)) - 1) / 3) * 100;
-        slider.style.setProperty('--slider-pct', `${pct}%`);
+        const area = slider.closest('.slider-control-area') || slider;
+        const lvl = Math.min(4, Math.max(1, level || 2));
+        const pct = ((lvl - 1) / 3) * 100;
+        area.style.setProperty('--slider-pct', `${pct}%`);
+        area.dataset.level = isCustom ? 'custom' : String(lvl);
     }
 
     function syncControlsFromState() {
@@ -293,7 +296,7 @@
         const stopLabels = document.querySelectorAll('.slider-stop-label');
         const preset = PRIVACY_PRESETS[level] || PRIVACY_PRESETS[2];
 
-        updateSliderFill(level);
+        updateSliderFill(level, isCustom);
 
         if (titleEl) {
             titleEl.textContent = isCustom

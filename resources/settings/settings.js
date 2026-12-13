@@ -493,6 +493,14 @@
     };
 
     function updatePrivacySliderUI(level, isCustom = false) {
+        const sliderEl = document.getElementById('privacy-level-slider');
+        const control = sliderEl ? sliderEl.closest('.privacy-slider-control') : null;
+        if (control) {
+            const lvl = Math.min(4, Math.max(1, level || 2));
+            control.style.setProperty('--slider-pct', `${((lvl - 1) / 3) * 100}%`);
+            control.dataset.level = isCustom ? 'custom' : String(lvl);
+        }
+
         const badgeText = document.getElementById('privacy-level-badge-text');
         const descEl = document.getElementById('privacy-level-desc');
         const stopLabels = document.querySelectorAll('.slider-stop-label');
