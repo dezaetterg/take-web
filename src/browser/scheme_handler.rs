@@ -132,6 +132,14 @@ fn parse(uri: &str) -> Option<(String, String)> {
     Some((url.host_str()?.to_ascii_lowercase(), url.path().to_string()))
 }
 
+fn default_internal_cache_control() -> &'static str {
+    // All `take://` assets are embedded in-memory (`include_bytes!`).
+    // Using `max-age` alongside `Cross-Origin-Resource-Policy: same-origin`
+    // on a `register_uri_scheme_as_local` custom scheme causes WebKit's
+    // MemoryCache to reject cached CSS/JS subresources on repeat loads.
+    "no-store"
+}
+
 fn respond(
     request: &URISchemeRequest,
     status: u32,
@@ -151,13 +159,7 @@ fn respond(
     headers.append("X-Content-Type-Options", "nosniff");
     headers.append("Referrer-Policy", "no-referrer");
     headers.append("Cross-Origin-Resource-Policy", "same-origin");
-    // Cache static embedded assets (CSS, JS, PNG) to make opening new tabs instant,
-    // while ensuring HTML pages revalidate with no-cache so dynamic state is fresh.
-    if mime == PNG || mime == WEBP || mime == CSS || mime == JS {
-        headers.append("Cache-Control", "public, max-age=86400");
-    } else {
-        headers.append("Cache-Control", "no-cache");
-    }
+    headers.append("Cache-Control", default_internal_cache_control());
     response.set_http_headers(headers);
 
     request.finish_with_response(&response);
@@ -195,13 +197,10 @@ fn respond_owned_with_cache(
     headers.append("X-Content-Type-Options", "nosniff");
     headers.append("Referrer-Policy", "no-referrer");
     headers.append("Cross-Origin-Resource-Policy", "same-origin");
-    if let Some(cc) = cache_control {
-        headers.append("Cache-Control", cc);
-    } else if mime == PNG || mime == WEBP || mime == CSS || mime == JS {
-        headers.append("Cache-Control", "public, max-age=86400");
-    } else {
-        headers.append("Cache-Control", "no-cache");
-    }
+    headers.append(
+        "Cache-Control",
+        cache_control.unwrap_or_else(|| default_internal_cache_control()),
+    );
     response.set_http_headers(headers);
 
     request.finish_with_response(&response);
@@ -965,5 +964,10 @@ mod tests {
             None,
             None
         ));
+    }
+
+    #[test]
+    fn internal_assets_use_no_store_cache_control() {
+        assert_eq!(default_internal_cache_control(), "no-store");
     }
 }

@@ -271,10 +271,19 @@ impl Inner {
             let _ = self.db.set_setting("onboarding_completed", "true");
             if value == "finish" || value == "skip" {
                 let target_url = self.effective_start_url();
+                let navigate_tab = |tab: &Rc<BrowserTab>| {
+                    if let Some(view) = tab.view() {
+                        self.engine
+                            .borrow()
+                            .apply_settings_for_uri(&view, &target_url);
+                    }
+                    self.sync_letterboxing_for_tab(tab, Some(&target_url));
+                    tab.load_url(&target_url, false);
+                };
                 let mut navigated = false;
                 if let Some(tab) = self.current_tab() {
                     if tab.logical_url().starts_with(WELCOME_URL) {
-                        tab.load_url(&target_url, false);
+                        navigate_tab(&tab);
                         navigated = true;
                     }
                 }
@@ -286,7 +295,7 @@ impl Inner {
                         .find(|t| t.logical_url().starts_with(WELCOME_URL))
                         .cloned()
                     {
-                        welcome_tab.load_url(&target_url, false);
+                        navigate_tab(&welcome_tab);
                     }
                 }
             }
