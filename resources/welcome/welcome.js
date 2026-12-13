@@ -102,7 +102,7 @@
         }
     }
 
-    // Exact match to PRIVACY_PRESETS in resources/settings/settings.js
+    // Exact match to PRIVACY_PRESETS in src/ui/window/actions/privacy_presets.rs
     const PRIVACY_PRESETS = {
         1: {
             id: 1,

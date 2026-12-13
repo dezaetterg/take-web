@@ -46,7 +46,6 @@ pub(super) const START_URL: &str = "take://start";
 pub(super) const WELCOME_URL: &str = "take://welcome";
 pub(super) const TRACKERS_URL: &str = "take://trackers";
 pub(super) const PRIVACY_URL: &str = "take://privacy";
-pub(super) const SETTINGS_URL: &str = "take://settings";
 
 /// Grabs the first paragraph long enough to be article text for the reading list card.
 pub(super) const PREVIEW_SCRIPT: &str = r#"
@@ -914,7 +913,7 @@ impl Inner {
         }
         for tab in self.tabs.borrow().iter() {
             let logical = tab.logical_url();
-            if logical.starts_with(SETTINGS_URL) || logical.starts_with(WELCOME_URL) {
+            if logical.starts_with(WELCOME_URL) {
                 if let Some(view) = tab.view() {
                     self.push_settings_page_data(&view);
                 }
@@ -923,7 +922,7 @@ impl Inner {
         if let Some(ref view) = *self.split.web_view.borrow() {
             let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
             let logical = crate::browser::BrowserEngine::logical_url(&uri);
-            if logical.starts_with(SETTINGS_URL) || logical.starts_with(WELCOME_URL) {
+            if logical.starts_with(WELCOME_URL) {
                 self.push_settings_page_data(view);
             }
         }

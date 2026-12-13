@@ -476,11 +476,11 @@ mod tests {
     }
 
     #[test]
-    fn test_settings_html_has_no_cyrillic() {
-        let html = include_str!("../resources/settings/index.html");
+    fn test_welcome_html_has_no_cyrillic() {
+        let html = include_str!("../resources/welcome/index.html");
         assert!(
             !contains_cyrillic(html),
-            "resources/settings/index.html must not contain hardcoded Cyrillic"
+            "resources/welcome/index.html must not contain hardcoded Cyrillic"
         );
     }
 }

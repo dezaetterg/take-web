@@ -5,9 +5,7 @@ use gtk4::prelude::*;
 use webkit6::prelude::*;
 use webkit6::{ContextMenuAction, ContextMenuItem, LoadEvent, WebProcessTerminationReason};
 
-use super::super::{
-    if_selected, Inner, PRIVACY_URL, SETTINGS_URL, START_URL, TRACKERS_URL, WELCOME_URL,
-};
+use super::super::{if_selected, Inner, PRIVACY_URL, START_URL, TRACKERS_URL, WELCOME_URL};
 use crate::browser::favicon::FaviconManager;
 use crate::browser::BrowserEngine;
 use crate::privacy::url_cleaner::UrlCleaner;
@@ -292,11 +290,7 @@ impl Inner {
                         this.push_start_page_data(view);
                     } else if logical == TRACKERS_URL || logical == PRIVACY_URL {
                         this.push_trackers_page_data(view);
-                    } else if logical == SETTINGS_URL
-                        || logical.starts_with("take://settings")
-                        || logical == WELCOME_URL
-                        || logical.starts_with("take://welcome")
-                    {
+                    } else if logical == WELCOME_URL || logical.starts_with("take://welcome") {
                         this.push_settings_page_data(view);
                     } else if (raw_logical.starts_with("http://")
                         || raw_logical.starts_with("https://"))

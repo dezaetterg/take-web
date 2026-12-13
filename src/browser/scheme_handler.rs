@@ -1,6 +1,6 @@
 //! Native `take://` URI scheme.
 //!
-//! Internal pages (start page, settings, privacy report, test suite) used to be
+//! Internal pages (start page, welcome, privacy report, test suite) used to be
 //! loaded through `file://`, which forced `allow_universal_access_from_file_urls`
 //! to be enabled globally – any local HTML file could then read arbitrary files.
 //! Serving them from memory through a registered scheme removes that need
@@ -79,13 +79,6 @@ fn lookup_with_test_mode(host: &str, path: &str, test_mode: bool) -> Option<Asse
         }
         ("start", "purple_hills.png" | "purple_hills.webp") => {
             asset!(WEBP, "startpage/purple_hills.webp")
-        }
-
-        ("settings", "" | "index.html") => asset!(HTML, "settings/index.html"),
-        ("settings", "settings.css") => asset!(CSS, "settings/settings.css"),
-        ("settings", "settings.js") => asset!(JS, "settings/settings.js"),
-        ("settings", "takeweb.png" | "raccoon.png" | "raccoon.webp") => {
-            asset!(PNG, "icons/takeweb_256.png")
         }
 
         ("trackers" | "privacy", "" | "index.html") => asset!(HTML, "trackers/index.html"),
@@ -816,7 +809,7 @@ pub fn canonical_load_url(logical: &str) -> Option<String> {
     })
 }
 
-/// `take://settings/#about` → `take://settings`. Returns `None` for non-internal URIs.
+/// `take://welcome/#step2` → `take://welcome`. Returns `None` for non-internal URIs.
 pub fn logical_from_uri(uri: &str) -> Option<String> {
     let (host, _) = parse(uri)?;
     Some(format!("{SCHEME}://{host}"))
@@ -838,6 +831,7 @@ mod tests {
         assert!(lookup("locales", "/ru.json").is_some());
         assert!(lookup("start", "/../settings/settings.js").is_none());
         assert!(lookup("start", "/settings.js").is_none());
+        assert!(lookup("settings", "/").is_none());
         assert!(lookup("evil", "/").is_none());
         assert!(lookup_with_test_mode("test-suite", "/", false).is_none());
         assert!(lookup_with_test_mode("test-suite", "/", true).is_some());
@@ -871,13 +865,14 @@ mod tests {
             Some("take://trackers/")
         );
         assert_eq!(
-            canonical_load_url("take://settings#about").as_deref(),
-            Some("take://settings/#about")
+            canonical_load_url("take://welcome#step2").as_deref(),
+            Some("take://welcome/#step2")
         );
+        assert_eq!(canonical_load_url("take://settings"), None);
         assert_eq!(canonical_load_url("take://nope"), None);
         assert_eq!(
-            logical_from_uri("take://settings/#about").as_deref(),
-            Some("take://settings")
+            logical_from_uri("take://welcome/#step2").as_deref(),
+            Some("take://welcome")
         );
         assert_eq!(logical_from_uri("https://example.com/"), None);
     }
