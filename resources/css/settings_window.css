@@ -1,320 +1,137 @@
-/* Native settings window */
+/* Compact Libadwaita settings dialog */
 
-.take-settings-window {
+.take-settings-dialog {
     font-family: "Inter", sans-serif;
-    background-color: @take_settings_bg;
-    color: @take_text_primary;
 }
 
-.take-settings-window .take-tabular {
+.take-settings-dialog .take-tabular {
     font-feature-settings: "tnum" 1;
 }
 
-.take-settings-window .take-settings-sidebar-pane {
-    background-color: @take_settings_sidebar_bg;
-    border-right: 1px solid @take_settings_row_border;
-}
-
-.take-settings-window .take-settings-sidebar-pane headerbar {
-    background: transparent;
-    box-shadow: none;
-    border-bottom: none;
-}
-
-.take-settings-window .take-settings-content-pane {
-    background-color: @take_settings_bg;
-}
-
-.take-settings-window .take-settings-content-pane headerbar {
-    background-color: @take_settings_bg;
-    box-shadow: none;
-    border-bottom: 1px solid @take_settings_row_border;
-}
-
-.take-settings-window .take-settings-search {
-    margin: 4px 10px 8px 10px;
-    border-radius: 10px;
-    background-color: @take_settings_row_bg;
-    border: 1px solid @take_settings_row_border;
-    box-shadow: none;
-    min-height: 34px;
-}
-
-.take-settings-window .take-settings-search:focus-within {
-    border-color: @take_accent;
-    box-shadow: 0 0 0 2px @take_accent_focus_ring;
-}
-
-.take-settings-nav {
-    background: transparent;
-    padding: 4px 0 12px 0;
-}
-
-.take-settings-nav > row {
-    border-radius: 10px;
-    padding: 8px 12px;
-    margin: 2px 10px;
-    border: 1px solid transparent;
-    color: @take_text_secondary;
-    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
-}
-
-.take-settings-nav > row:hover:not(:selected) {
-    background-color: @take_surface_hover;
-    color: @take_text_primary;
-}
-
-.take-settings-nav > row:selected {
-    background-color: @take_settings_seg_active_bg;
-    border: 1px solid @take_settings_seg_active_border;
-    color: @take_settings_seg_active_fg;
-    font-weight: 600;
-}
-
-/* Separated soft rounded rows with no horizontal divider lines */
-.take-settings-window list.boxed-list {
-    background: transparent;
-    box-shadow: none;
-    border: none;
-}
-
-.take-settings-window list.boxed-list > row {
-    background-color: @take_settings_row_bg;
-    border: 1px solid @take_settings_row_border;
-    border-radius: 12px;
-    margin-bottom: 6px;
-    box-shadow: inset 0 1px 0 @take_settings_top_highlight;
-    transition: background-color 140ms ease, border-color 140ms ease;
-}
-
-.take-settings-window list.boxed-list > row:last-child {
-    margin-bottom: 0;
-}
-
-.take-settings-window list.boxed-list > row.activatable:hover {
-    background-color: @take_settings_row_hover;
-}
-
-.take-settings-window list.boxed-list > row.error {
-    border-color: @take_danger;
-    box-shadow: 0 0 0 2px @take_clear_history_border;
-}
-
-.take-settings-window row.expander {
-    padding-bottom: 4px;
-}
-
-.take-settings-window row.expander list.nested {
-    background: transparent;
-    padding: 4px 6px 8px 6px;
-}
-
-.take-settings-window row.expander list.nested > row {
-    background-color: @take_settings_row_nested_bg;
-    border: 1px solid @take_settings_row_border;
-    border-radius: 10px;
-    margin: 0 4px 6px 4px;
-    box-shadow: none;
-}
-
-.take-settings-window row.expander list.nested > row:last-child {
-    margin-bottom: 0;
-}
-
-/* Blue switches */
-.take-settings-window switch {
+.take-settings-dialog switch {
     background-color: @take_settings_switch_bg;
-    border: 1px solid transparent;
-    min-width: 44px;
-    min-height: 24px;
     border-radius: 999px;
 }
 
-.take-settings-window switch:checked {
+.take-settings-dialog switch:checked {
     background-color: @take_accent;
-    box-shadow: inset 0 1px 0 @take_settings_top_highlight;
 }
 
-.take-settings-window switch > slider {
+.take-settings-dialog switch > slider {
     background-color: @take_text_on_accent;
     border-radius: 999px;
-    min-width: 20px;
-    min-height: 20px;
-    margin: 1px;
 }
 
-/* Segmented control */
-.take-settings-window .take-segmented {
-    background-color: @take_settings_seg_bg;
-    border: 1px solid @take_settings_row_border;
-    border-radius: 10px;
-    padding: 3px;
+.take-settings-dialog checkbutton radio {
+    border-color: @take_border_strong;
 }
 
-.take-settings-window .take-segmented > button {
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    padding: 5px 11px;
-    min-height: 26px;
-    font-size: 12.5px;
-    font-weight: 500;
-    color: @take_text_secondary;
-    box-shadow: none;
-    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+.take-settings-dialog checkbutton:checked radio {
+    background-color: @take_accent;
+    border-color: @take_accent;
+    color: @take_text_on_accent;
 }
 
-.take-settings-window .take-segmented > button:hover:not(:checked) {
-    background-color: @take_surface_hover;
-    color: @take_text_primary;
+.take-settings-dialog list.boxed-list > row.error {
+    outline: 1.5px solid @take_danger;
 }
 
-.take-settings-window .take-segmented > button:checked {
-    background-color: @take_settings_seg_active_bg;
-    border: 1px solid @take_settings_seg_active_border;
-    color: @take_settings_seg_active_fg;
-    font-weight: 600;
-    box-shadow: inset 0 1px 0 @take_settings_top_highlight;
+.take-settings-dialog .take-privacy-hero {
+    padding: 12px 14px 10px 14px;
 }
 
-/* Section headers visible during global search */
-.take-settings-search-header {
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.4px;
-    color: @take_accent_bright;
-    margin: 10px 4px 2px 4px;
-}
-
-.take-settings-hint {
-    font-size: 12.5px;
-    color: @take_text_secondary;
-    padding: 6px 10px;
-    border-radius: 10px;
-    background-color: @take_settings_banner_bg;
-    border: 1px solid @take_settings_banner_border;
-}
-
-/* Privacy level hero card */
-.take-privacy-hero {
-    background-color: @take_settings_row_bg;
-    border: 1px solid @take_settings_row_border;
-    border-radius: 14px;
-    padding: 16px 18px 14px 18px;
-    box-shadow: inset 0 1px 0 @take_settings_top_highlight;
-}
-
-.take-privacy-pill {
+.take-settings-dialog .take-privacy-pill {
     border-radius: 999px;
-    padding: 3px 10px;
-    font-size: 12px;
+    padding: 2px 9px;
+    font-size: 11.5px;
     font-weight: 600;
     background-color: @take_settings_seg_active_bg;
     border: 1px solid @take_settings_seg_active_border;
     color: @take_settings_seg_active_fg;
 }
 
-.take-privacy-hero.privacy-high .take-privacy-pill {
+.take-settings-dialog .take-privacy-hero.privacy-high .take-privacy-pill {
     background-color: @take_settings_indigo_soft;
     border-color: @take_settings_indigo_border;
     color: @take_settings_indigo;
 }
 
-.take-privacy-hero.privacy-custom .take-privacy-pill {
+.take-settings-dialog .take-privacy-hero.privacy-custom .take-privacy-pill {
     background-color: @take_surface_pill;
     border-color: @take_settings_row_border;
     color: @take_text_primary;
 }
 
-.take-privacy-scale trough {
-    min-height: 6px;
+.take-settings-dialog .take-privacy-scale trough {
+    min-height: 5px;
     border-radius: 999px;
     background-color: @take_settings_switch_bg;
 }
 
-.take-privacy-scale highlight {
-    min-height: 6px;
+.take-settings-dialog .take-privacy-scale highlight {
+    min-height: 5px;
     border-radius: 999px;
     background-color: @take_accent;
 }
 
-.take-privacy-hero.privacy-high .take-privacy-scale highlight {
+.take-settings-dialog .take-privacy-hero.privacy-high .take-privacy-scale highlight {
     background-color: @take_settings_indigo;
 }
 
-.take-privacy-scale slider {
-    min-width: 18px;
-    min-height: 18px;
+.take-settings-dialog .take-privacy-scale slider {
+    min-width: 16px;
+    min-height: 16px;
     border-radius: 999px;
     background-color: @take_text_on_accent;
     border: 2px solid @take_accent;
-    box-shadow: 0 2px 6px @take_shadow_subtle;
+    box-shadow: 0 1px 4px @take_shadow_subtle;
 }
 
-.take-privacy-hero.privacy-high .take-privacy-scale slider {
+.take-settings-dialog .take-privacy-hero.privacy-high .take-privacy-scale slider {
     border-color: @take_settings_indigo;
 }
 
-.take-privacy-stop {
+.take-settings-dialog .take-privacy-stop {
     background: transparent;
     border: none;
     box-shadow: none;
-    padding: 4px 6px;
-    font-size: 12px;
+    padding: 2px 4px;
+    font-size: 11.5px;
     font-weight: 500;
     color: @take_text_dim;
-    border-radius: 8px;
+    border-radius: 6px;
 }
 
-.take-privacy-stop:hover {
+.take-settings-dialog .take-privacy-stop:hover {
     color: @take_text_primary;
     background-color: @take_surface_hover;
 }
 
-.take-privacy-stop.active-stop {
+.take-settings-dialog .take-privacy-stop.active-stop {
     color: @take_accent_bright;
     font-weight: 700;
 }
 
-.take-privacy-hero.privacy-high .take-privacy-stop.active-stop {
+.take-settings-dialog .take-privacy-hero.privacy-high .take-privacy-stop.active-stop {
     color: @take_settings_indigo;
 }
 
-/* About cards */
-.take-about-hero {
-    background-color: @take_settings_row_bg;
-    border: 1px solid @take_settings_row_border;
-    border-radius: 14px;
-    padding: 20px;
-    box-shadow: inset 0 1px 0 @take_settings_top_highlight;
+.take-settings-dialog .take-about-hero {
+    padding: 16px 14px;
 }
 
-.take-update-banner {
+.take-settings-dialog .take-update-banner {
     background-color: @take_settings_banner_bg;
     border: 1px solid @take_settings_banner_border;
-    border-radius: 12px;
-    padding: 12px 14px;
+    border-radius: 10px;
+    padding: 10px 12px;
 }
 
-.take-settings-window button.suggested-action {
+.take-settings-dialog button.suggested-action {
     background-color: @take_accent;
     color: @take_text_on_accent;
-    border-radius: 9px;
-    box-shadow: inset 0 1px 0 @take_settings_top_highlight;
 }
 
-.take-settings-window button.suggested-action:hover {
+.take-settings-dialog button.suggested-action:hover {
     background-color: @take_accent_hover;
-}
-
-.take-settings-window button.destructive-action {
-    background-color: @take_clear_history_bg;
-    border: 1px solid @take_clear_history_border;
-    color: @take_danger_soft_text;
-    border-radius: 9px;
-}
-
-.take-settings-window button.destructive-action:hover {
-    background-color: @take_clear_history_hover_bg;
-    border-color: @take_clear_history_hover_border;
 }

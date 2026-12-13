@@ -2,12 +2,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{Align, Box as GtkBox, Button, DrawingArea, Label, Orientation, Scale, ToggleButton};
+use gtk4::{Align, Box as GtkBox, Button, DrawingArea, Image, Label, Orientation, Scale};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
 use crate::ui::styles::is_active_theme_dark;
 use crate::ui::window::actions::privacy_presets::{PrivacyPresetLevel, PrivacyState};
+
+type LevelSelectedSlot = Rc<RefCell<Option<Rc<dyn Fn(PrivacyPresetLevel)>>>>;
 
 pub(crate) fn make_group(title: &str) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
@@ -17,11 +19,37 @@ pub(crate) fn make_group(title: &str) -> adw::PreferencesGroup {
     group
 }
 
-type ValueChangedSlot = Rc<RefCell<Option<Rc<dyn Fn(&str)>>>>;
-type LevelSelectedSlot = Rc<RefCell<Option<Rc<dyn Fn(PrivacyPresetLevel)>>>>;
+pub(crate) fn make_nav_row(title: &str, subtitle: &str) -> (adw::ActionRow, Label) {
+    let row = adw::ActionRow::new();
+    row.set_title(title);
+    if !subtitle.is_empty() {
+        row.set_subtitle(subtitle);
+    }
+    row.set_activatable(true);
+
+    let value_label = Label::new(None);
+    value_label.add_css_class("dim-label");
+    value_label.add_css_class("take-tabular");
+    value_label.set_valign(Align::Center);
+
+    let chevron = Image::from_icon_name("go-next-symbolic");
+    chevron.add_css_class("dim-label");
+
+    row.add_suffix(&value_label);
+    row.add_suffix(&chevron);
+    (row, value_label)
+}
+
+pub(crate) fn make_subpage(title: &str, page: &adw::PreferencesPage) -> adw::NavigationPage {
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(page));
+    adw::NavigationPage::new(&toolbar, title)
+}
 
 pub(crate) fn confirm_destructive(
-    parent: &adw::Window,
+    parent: &impl IsA<gtk4::Widget>,
     heading: &str,
     body: &str,
     confirm_label: &str,
@@ -48,88 +76,6 @@ pub(crate) fn confirm_destructive(
     dialog.present(Some(parent));
 }
 
-pub(crate) struct SegmentedControl {
-    container: GtkBox,
-    buttons: Vec<(String, ToggleButton)>,
-    suppress: Rc<Cell<bool>>,
-    on_changed: ValueChangedSlot,
-}
-
-impl SegmentedControl {
-    pub(crate) fn new(options: &[(&str, &str)]) -> Self {
-        let container = GtkBox::new(Orientation::Horizontal, 2);
-        container.add_css_class("take-segmented");
-        container.set_valign(Align::Center);
-
-        let suppress = Rc::new(Cell::new(false));
-        let on_changed: ValueChangedSlot = Rc::new(RefCell::new(None));
-        let mut buttons: Vec<(String, ToggleButton)> = Vec::with_capacity(options.len());
-        let mut group_head: Option<ToggleButton> = None;
-
-        for (value, label) in options {
-            let btn = ToggleButton::with_label(label);
-            btn.set_can_shrink(false);
-            if let Some(ref head) = group_head {
-                btn.set_group(Some(head));
-            } else {
-                btn.set_active(true);
-                group_head = Some(btn.clone());
-            }
-            let val_owned = (*value).to_string();
-            let suppress_c = Rc::clone(&suppress);
-            let cb_c = Rc::clone(&on_changed);
-            btn.connect_toggled(move |b| {
-                if suppress_c.get() || !b.is_active() {
-                    return;
-                }
-                if let Some(ref cb) = *cb_c.borrow() {
-                    cb(&val_owned);
-                }
-            });
-            container.append(&btn);
-            buttons.push(((*value).to_string(), btn));
-        }
-
-        Self {
-            container,
-            buttons,
-            suppress,
-            on_changed,
-        }
-    }
-
-    pub(crate) fn widget(&self) -> &GtkBox {
-        &self.container
-    }
-
-    pub(crate) fn set_active_value(&self, value: &str) {
-        self.suppress.set(true);
-        for (item_val, btn) in &self.buttons {
-            if item_val == value {
-                btn.set_active(true);
-                break;
-            }
-        }
-        self.suppress.set(false);
-    }
-
-    pub(crate) fn active_value(&self) -> String {
-        for (item_val, btn) in &self.buttons {
-            if btn.is_active() {
-                return item_val.clone();
-            }
-        }
-        self.buttons
-            .first()
-            .map(|(v, _)| v.clone())
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn connect_changed(&self, handler: impl Fn(&str) + 'static) {
-        *self.on_changed.borrow_mut() = Some(Rc::new(handler));
-    }
-}
-
 pub(crate) struct PrivacyLevelControl {
     container: GtkBox,
     badge_label: Label,
@@ -144,10 +90,10 @@ pub(crate) struct PrivacyLevelControl {
 
 impl PrivacyLevelControl {
     pub(crate) fn new() -> Self {
-        let container = GtkBox::new(Orientation::Vertical, 10);
+        let container = GtkBox::new(Orientation::Vertical, 6);
         container.add_css_class("take-privacy-hero");
 
-        let header = GtkBox::new(Orientation::Horizontal, 10);
+        let header = GtkBox::new(Orientation::Horizontal, 8);
         let title = Label::new(Some(crate::i18n::tr("settings.protection_level_title")));
         title.set_xalign(0.0);
         title.set_hexpand(true);
@@ -175,32 +121,32 @@ impl PrivacyLevelControl {
         scale.add_css_class("take-privacy-scale");
 
         let ruler = DrawingArea::new();
-        ruler.set_content_height(12);
+        ruler.set_content_height(10);
         ruler.set_draw_func(|_, cr, width, height| {
             let dark = is_active_theme_dark();
-            let pad = 10.0_f64;
+            let pad = 9.0_f64;
             let usable = (width as f64 - pad * 2.0).max(1.0);
             let total_ticks = 18;
             for i in 0..=total_ticks {
                 let x = pad + (usable * (i as f64) / (total_ticks as f64));
                 let is_major = i % 6 == 0;
                 let tick_h = if is_major {
-                    (height as f64 - 2.0).max(6.0)
+                    (height as f64 - 2.0).max(5.0)
                 } else {
-                    (height as f64 * 0.45).max(3.5)
+                    (height as f64 * 0.45).max(3.0)
                 };
                 if is_major {
                     if dark {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.46);
+                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.44);
                     } else {
-                        cr.set_source_rgba(0.06, 0.09, 0.16, 0.40);
+                        cr.set_source_rgba(0.06, 0.09, 0.16, 0.38);
                     }
-                    cr.set_line_width(1.5);
+                    cr.set_line_width(1.4);
                 } else {
                     if dark {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.20);
+                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.18);
                     } else {
-                        cr.set_source_rgba(0.06, 0.09, 0.16, 0.18);
+                        cr.set_source_rgba(0.06, 0.09, 0.16, 0.16);
                     }
                     cr.set_line_width(1.0);
                 }
@@ -287,9 +233,7 @@ impl PrivacyLevelControl {
         let matched = privacy_state.matched_preset();
         let (slider_level, is_custom) = match (matched, saved_level) {
             (Some(lvl), _) => (lvl, false),
-            (None, Some("custom")) | (None, None) | (None, Some(_)) => {
-                (privacy_state.closest_slider_level(), true)
-            }
+            (None, _) => (privacy_state.closest_slider_level(), true),
         };
 
         self.suppress.set(true);

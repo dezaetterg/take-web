@@ -1,49 +1,38 @@
-use std::cell::Cell;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 
 use gtk4::prelude::*;
-use gtk4::{Align, Box as GtkBox, Button, CheckButton, Label, ListBox, Orientation, SelectionMode};
+use gtk4::{Align, Box as GtkBox, Button, CheckButton, Orientation, StringList};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-use super::controls::{confirm_destructive, make_group, PrivacyLevelControl, SegmentedControl};
-use super::state::{SettingsSection, SettingsSnapshot, SiteExceptionItem};
+use super::controls::{
+    confirm_destructive, make_group, make_nav_row, make_subpage, PrivacyLevelControl,
+};
+use super::state::{SettingsSnapshot, SiteExceptionItem};
 use super::SectionBuildContext;
 use crate::i18n::tr;
 use crate::ui::window::actions::privacy_presets::PrivacyState;
+use crate::ui::window::Inner;
 
-pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
-    let sec = SettingsSection::Privacy;
+const COOKIE_VALUES: [&str; 3] = ["no_third_party", "always", "never"];
+
+pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::new();
+    page.set_name(Some("privacy"));
+    page.set_title(tr("settings.nav_privacy"));
+    page.set_icon_name(Some("security-high-symbolic"));
+
     let is_hydrating = Rc::new(Cell::new(false));
 
-    // Protection level hero + fine-tune expander
-    let hero_wrap = GtkBox::new(Orientation::Vertical, 8);
-    let hero_heading = Label::new(Some(tr("settings.privacy_card_title")));
-    hero_heading.set_xalign(0.0);
-    hero_heading.add_css_class("heading");
-    hero_wrap.append(&hero_heading);
-
+    // Take Shield & privacy level group
+    let shield_group = make_group(tr("settings.privacy_card_title"));
+    let hero_row = adw::PreferencesRow::new();
+    hero_row.set_activatable(false);
     let hero = Rc::new(PrivacyLevelControl::new());
-    hero_wrap.append(hero.widget());
-    sec_box.append(&hero_wrap);
+    hero_row.set_child(Some(hero.widget()));
+    shield_group.add(&hero_row);
 
-    ctx.search.register_row(
-        sec,
-        &hero_wrap,
-        hero.widget(),
-        &[
-            tr("settings.privacy_card_title"),
-            tr("settings.protection_level_title"),
-            tr("settings.protection_level_desc"),
-            tr("settings.privacy_preset_basic_name"),
-            tr("settings.privacy_preset_balanced_name"),
-            tr("settings.privacy_preset_strict_name"),
-            tr("settings.privacy_preset_max_name"),
-        ],
-        None,
-    );
-
-    let fine_tune_group = make_group("");
     let fine_tune_expander = adw::ExpanderRow::new();
     fine_tune_expander.set_title(tr("settings.fine_tune_title"));
     fine_tune_expander.set_subtitle(tr("settings.fine_tune_desc"));
@@ -65,15 +54,14 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
     );
     let sw_itp = make_switch("settings.itp_title", "settings.itp_desc");
 
-    let cookie_row = adw::ActionRow::new();
+    let cookie_row = adw::ComboRow::new();
     cookie_row.set_title(tr("settings.cookie_policy_title"));
     cookie_row.set_subtitle(tr("settings.cookie_policy_desc"));
-    let cookie_seg = Rc::new(SegmentedControl::new(&[
-        ("no_third_party", tr("welcome.cookie_no_third_party")),
-        ("always", tr("welcome.cookie_always")),
-        ("never", tr("welcome.cookie_never")),
-    ]));
-    cookie_row.add_suffix(cookie_seg.widget());
+    cookie_row.set_model(Some(&StringList::new(&[
+        tr("welcome.cookie_no_third_party"),
+        tr("welcome.cookie_always"),
+        tr("welcome.cookie_never"),
+    ])));
 
     let sw_autoplay = make_switch(
         "settings.block_autoplay_title",
@@ -100,37 +88,25 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
     ] {
         fine_tune_expander.add_row(row);
     }
-    fine_tune_group.add(&fine_tune_expander);
-    sec_box.append(&fine_tune_group);
+    shield_group.add(&fine_tune_expander);
+    page.add(&shield_group);
 
-    ctx.search.register_row(
-        sec,
-        &fine_tune_group,
-        &fine_tune_expander,
-        &[
-            tr("settings.fine_tune_title"),
-            tr("settings.fine_tune_desc"),
-            tr("settings.adblock_title"),
-            tr("settings.https_only_title"),
-            tr("settings.anti_fingerprint_title"),
-            tr("settings.strict_fingerprint_title"),
-            tr("settings.letterboxing_title"),
-            tr("settings.standardize_language_title"),
-            tr("settings.itp_title"),
-            tr("settings.cookie_policy_title"),
-            tr("settings.block_autoplay_title"),
-            tr("settings.webrtc_protection_title"),
-            tr("settings.javascript_title"),
-            "webrtc",
-            "cookie",
-            "javascript",
-            "adblock",
-            "fingerprint",
-        ],
-        None,
+    // Filter lists & exceptions drill-down group
+    let nav_group = make_group("");
+    let (filters_nav_row, filters_count_label) = make_nav_row(
+        tr("settings.filter_lists_title"),
+        tr("settings.filter_lists_desc"),
     );
+    let (exceptions_nav_row, exceptions_count_label) = make_nav_row(
+        tr("settings.site_exceptions_title"),
+        tr("settings.site_exceptions_desc"),
+    );
+    nav_group.add(&filters_nav_row);
+    nav_group.add(&exceptions_nav_row);
+    page.add(&nav_group);
 
-    // AdBlock filter lists group
+    // Subpage 1: AdBlock filter lists
+    let filters_pref = adw::PreferencesPage::new();
     let filters_group = make_group(tr("settings.filter_lists_title"));
     let filter_status_row = adw::ActionRow::new();
     filter_status_row.set_title(tr("settings.filter_lists_title"));
@@ -179,8 +155,6 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
     for (id, key, title_k, desc_k) in list_specs {
         let row = make_switch(title_k, desc_k);
         filters_group.add(&row);
-        ctx.search
-            .register_row(sec, &filters_group, &row, &[tr(title_k), tr(desc_k)], None);
         list_switches.push((id, key, row));
     }
 
@@ -189,58 +163,22 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         "settings.filter_lists_auto_update_desc",
     );
     filters_group.add(&sw_auto_update);
-    ctx.search.register_row(
-        sec,
-        &filters_group,
-        &filter_status_row,
-        &[
-            tr("settings.filter_lists_title"),
-            tr("settings.filter_lists_desc"),
-            tr("settings.filter_lists_update_btn"),
-        ],
-        None,
-    );
-    ctx.search.register_row(
-        sec,
-        &filters_group,
-        &sw_auto_update,
-        &[
-            tr("settings.filter_lists_auto_update_title"),
-            tr("settings.filter_lists_auto_update_desc"),
-        ],
-        None,
-    );
-    sec_box.append(&filters_group);
+    filters_pref.add(&filters_group);
+    let filters_subpage = make_subpage(tr("settings.filter_lists_title"), &filters_pref);
 
-    // Site privacy exceptions group
-    let exc_group = make_group(tr("settings.site_exceptions_title"));
+    // Subpage 2: Site exceptions
+    let exc_pref = adw::PreferencesPage::new();
+    let exc_add_group = make_group(tr("settings.site_exceptions_title"));
     let exc_entry_row = adw::EntryRow::new();
     exc_entry_row.set_title(tr("settings.site_exceptions_add_title"));
     exc_entry_row.set_tooltip_text(Some(tr("settings.site_exceptions_desc")));
     exc_entry_row.set_show_apply_button(true);
-    exc_group.add(&exc_entry_row);
+    exc_add_group.add(&exc_entry_row);
+    exc_pref.add(&exc_add_group);
 
-    let exc_list_box = ListBox::new();
-    exc_list_box.set_selection_mode(SelectionMode::None);
-    exc_list_box.add_css_class("boxed-list");
-    exc_list_box.set_margin_top(6);
-
-    let exc_wrap = GtkBox::new(Orientation::Vertical, 4);
-    exc_wrap.append(&exc_group);
-    exc_wrap.append(&exc_list_box);
-    sec_box.append(&exc_wrap);
-
-    ctx.search.register_row(
-        sec,
-        &exc_wrap,
-        &exc_entry_row,
-        &[
-            tr("settings.site_exceptions_title"),
-            tr("settings.site_exceptions_add_title"),
-            tr("settings.site_exceptions_desc"),
-        ],
-        None,
-    );
+    let exc_items_group = make_group("");
+    exc_pref.add(&exc_items_group);
+    let exc_subpage = make_subpage(tr("settings.site_exceptions_title"), &exc_pref);
 
     // Clear browsing data group
     let clear_group = make_group(tr("settings.clear_data_title"));
@@ -268,62 +206,42 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         "settings.clear_permissions_btn",
         false,
     );
-
-    for (row, title_k, desc_k, btn_k) in [
-        (
-            &clear_history_row,
-            "settings.clear_history_title",
-            "settings.clear_history_desc",
-            "settings.clear_history_btn",
-        ),
-        (
-            &clear_cache_row,
-            "settings.clear_cache_title",
-            "settings.clear_cache_desc",
-            "settings.clear_cache_btn",
-        ),
-        (
-            &clear_stats_row,
-            "settings.clear_stats_title",
-            "settings.clear_stats_desc",
-            "settings.clear_stats_btn",
-        ),
-        (
-            &clear_perms_row,
-            "settings.clear_permissions_title",
-            "settings.clear_permissions_desc",
-            "settings.clear_permissions_btn",
-        ),
+    for row in [
+        &clear_history_row,
+        &clear_cache_row,
+        &clear_stats_row,
+        &clear_perms_row,
     ] {
         clear_group.add(row);
-        ctx.search.register_row(
-            sec,
-            &clear_group,
-            row,
-            &[tr(title_k), tr(desc_k), tr(btn_k)],
-            None,
-        );
     }
-    sec_box.append(&clear_group);
+    page.add(&clear_group);
 
-    // Sync privacy preset pill/slider whenever any fine-tune control changes manually.
+    // Navigation wiring
     {
-        let sw_adblock = sw_adblock.clone();
-        let sw_https = sw_https.clone();
-        let sw_fp = sw_fp.clone();
-        let sw_strict_fp = sw_strict_fp.clone();
-        let sw_letterbox = sw_letterbox.clone();
-        let sw_std_lang = sw_std_lang.clone();
-        let sw_itp = sw_itp.clone();
-        let sw_autoplay = sw_autoplay.clone();
-        let sw_webrtc = sw_webrtc.clone();
-        let sw_js = sw_js.clone();
-        let cookie_seg_r = Rc::clone(&cookie_seg);
+        let win_w = ctx.win_weak.clone();
+        let sub_c = filters_subpage.clone();
+        filters_nav_row.connect_activated(move |_| {
+            if let Some(win) = win_w.upgrade() {
+                win.push_subpage(&sub_c);
+            }
+        });
+    }
+    {
+        let win_w = ctx.win_weak.clone();
+        let sub_c = exc_subpage.clone();
+        exceptions_nav_row.connect_activated(move |_| {
+            if let Some(win) = win_w.upgrade() {
+                win.push_subpage(&sub_c);
+            }
+        });
+    }
+
+    // Fine-tune manual edits -> recompute PrivacyState and sync hero slider
+    {
         let inner_w = Rc::downgrade(ctx.inner);
         let hyd = Rc::clone(&is_hydrating);
-        let hero_c = Rc::clone(&hero);
 
-        let sync_after_manual_change = {
+        let sync_after_manual = {
             let sw_adblock = sw_adblock.clone();
             let sw_https = sw_https.clone();
             let sw_fp = sw_fp.clone();
@@ -334,10 +252,15 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
             let sw_autoplay = sw_autoplay.clone();
             let sw_webrtc = sw_webrtc.clone();
             let sw_js = sw_js.clone();
-            let cookie_seg_r = Rc::clone(&cookie_seg_r);
+            let cookie_row_r = cookie_row.clone();
             let inner_w = inner_w.clone();
-            let hero_c = hero_c.clone();
+            let hero_c = Rc::clone(&hero);
             Rc::new(move || {
+                let cookie_val = COOKIE_VALUES
+                    .get(cookie_row_r.selected() as usize)
+                    .copied()
+                    .unwrap_or("no_third_party")
+                    .to_string();
                 let state = PrivacyState {
                     shield_adblock: sw_adblock.is_active(),
                     shield_https_only: sw_https.is_active(),
@@ -346,7 +269,7 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
                     shield_letterboxing: sw_letterbox.is_active(),
                     shield_standardize_language: sw_std_lang.is_active(),
                     shield_itp: sw_itp.is_active(),
-                    cookie_policy: cookie_seg_r.active_value(),
+                    cookie_policy: cookie_val,
                     block_autoplay: sw_autoplay.is_active(),
                     webrtc_protection: sw_webrtc.is_active(),
                     enable_javascript: sw_js.is_active(),
@@ -363,16 +286,18 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         };
 
         let cookie_inner_w = Rc::downgrade(ctx.inner);
-        let cookie_sync = Rc::clone(&sync_after_manual_change);
         let cookie_hyd = Rc::clone(&hyd);
-        cookie_seg.connect_changed(move |val| {
+        let cookie_sync = Rc::clone(&sync_after_manual);
+        cookie_row.connect_selected_notify(move |row| {
             if cookie_hyd.get() {
                 return;
             }
-            if let Some(inner) = cookie_inner_w.upgrade() {
-                let _ = inner.apply_setting("cookie_policy", val);
+            if let Some(val) = COOKIE_VALUES.get(row.selected() as usize) {
+                if let Some(inner) = cookie_inner_w.upgrade() {
+                    let _ = inner.apply_setting("cookie_policy", val);
+                }
+                cookie_sync();
             }
-            cookie_sync();
         });
 
         for (key, row) in [
@@ -389,7 +314,7 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         ] {
             let hyd_c = Rc::clone(&hyd);
             let inner_w = Rc::downgrade(ctx.inner);
-            let sync_c = Rc::clone(&sync_after_manual_change);
+            let sync_c = Rc::clone(&sync_after_manual);
             row.connect_active_notify(move |r| {
                 if hyd_c.get() {
                     return;
@@ -402,7 +327,7 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         }
     }
 
-    // Privacy slider selection -> apply entire preset bundle atomically.
+    // Privacy slider selection -> apply preset atomically
     {
         let inner_w = Rc::downgrade(ctx.inner);
         let win_w = ctx.win_weak.clone();
@@ -415,7 +340,7 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         let sw_lb = sw_letterbox.clone();
         let sw_sl = sw_std_lang.clone();
         let sw_i = sw_itp.clone();
-        let cookie_seg_c = Rc::clone(&cookie_seg);
+        let cookie_row_c = cookie_row.clone();
         let sw_au = sw_autoplay.clone();
         let sw_wr = sw_webrtc.clone();
         let sw_j = sw_js.clone();
@@ -432,7 +357,11 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
             sw_lb.set_active(st.shield_letterboxing);
             sw_sl.set_active(st.shield_standardize_language);
             sw_i.set_active(st.shield_itp);
-            cookie_seg_c.set_active_value(&st.cookie_policy);
+            let cookie_idx = COOKIE_VALUES
+                .iter()
+                .position(|&v| v == st.cookie_policy)
+                .unwrap_or(0) as u32;
+            cookie_row_c.set_selected(cookie_idx);
             sw_au.set_active(st.block_autoplay);
             sw_wr.set_active(st.webrtc_protection);
             sw_j.set_active(st.enable_javascript);
@@ -450,7 +379,7 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         });
     }
 
-    // AdBlock filter list controls
+    // Filter list controls
     {
         let inner_w = Rc::downgrade(ctx.inner);
         update_lists_btn.connect_clicked(move |btn| {
@@ -524,7 +453,7 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         });
     }
 
-    // Clear data actions
+    // Clear data handlers
     {
         let inner_w = Rc::downgrade(ctx.inner);
         let win_w = ctx.win_weak.clone();
@@ -535,7 +464,7 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
             let inner_w2 = inner_w.clone();
             let win_w2 = Rc::downgrade(&win);
             confirm_destructive(
-                win.gtk_window(),
+                win.dialog(),
                 tr("settings.clear_history_title"),
                 tr("settings.confirm_clear_history"),
                 tr("settings.clear_history_btn"),
@@ -587,7 +516,7 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
             let inner_w2 = inner_w.clone();
             let win_w2 = Rc::downgrade(&win);
             confirm_destructive(
-                win.gtk_window(),
+                win.dialog(),
                 tr("settings.clear_permissions_title"),
                 tr("settings.confirm_clear_permissions"),
                 tr("settings.clear_permissions_btn"),
@@ -603,8 +532,9 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         });
     }
 
-    // Hydrator
     let inner_w_exc = Rc::downgrade(ctx.inner);
+    let exc_rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::new(RefCell::new(Vec::new()));
+    let exc_rows_h = Rc::clone(&exc_rows);
     ctx.hydrators.push(Box::new(move |snap: &SettingsSnapshot| {
         is_hydrating.set(true);
 
@@ -616,13 +546,24 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         sw_letterbox.set_active(p.shield_letterboxing);
         sw_std_lang.set_active(p.shield_standardize_language);
         sw_itp.set_active(p.shield_itp);
-        cookie_seg.set_active_value(&p.cookie_policy);
+        let cookie_idx = COOKIE_VALUES
+            .iter()
+            .position(|&v| v == p.cookie_policy)
+            .unwrap_or(0) as u32;
+        cookie_row.set_selected(cookie_idx);
         sw_autoplay.set_active(p.block_autoplay);
         sw_webrtc.set_active(p.webrtc_protection);
         sw_js.set_active(p.enable_javascript);
         hero.sync(&p, snap.settings.get("privacy_level").map(String::as_str));
 
-        // Filter lists status + toggles
+        if snap.adblock.updating {
+            filters_count_label.set_text(tr("settings.filter_lists_updating_btn"));
+        } else if snap.adblock.rule_count > 0 {
+            filters_count_label.set_text(&snap.adblock.rule_count.to_string());
+        } else {
+            filters_count_label.set_text("");
+        }
+
         if snap.adblock.rule_count > 0 {
             let rules_msg = tr("settings.filter_lists_status_rules")
                 .replace("{count}", &snap.adblock.rule_count.to_string());
@@ -647,10 +588,22 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         }
         sw_auto_update.set_active(snap.bool_or("adblock_auto_update", true));
 
-        rebuild_site_exceptions(&exc_list_box, &snap.site_exceptions, &inner_w_exc);
+        if snap.site_exceptions.is_empty() {
+            exceptions_count_label.set_text("0");
+        } else {
+            exceptions_count_label.set_text(&snap.site_exceptions.len().to_string());
+        }
+        rebuild_site_exceptions(
+            &exc_items_group,
+            &exc_rows_h,
+            &snap.site_exceptions,
+            &inner_w_exc,
+        );
 
         is_hydrating.set(false);
     }));
+
+    page
 }
 
 fn make_switch(title_key: &str, desc_key: &str) -> adw::SwitchRow {
@@ -679,18 +632,20 @@ fn make_action_button_row(
 }
 
 fn rebuild_site_exceptions(
-    list_box: &ListBox,
+    group: &adw::PreferencesGroup,
+    prev_rows: &RefCell<Vec<adw::ActionRow>>,
     exceptions: &[SiteExceptionItem],
-    inner_w: &std::rc::Weak<crate::ui::window::Inner>,
+    inner_w: &Weak<Inner>,
 ) {
-    while let Some(child) = list_box.first_child() {
-        list_box.remove(&child);
+    for old in prev_rows.borrow_mut().drain(..) {
+        group.remove(&old);
     }
 
     if exceptions.is_empty() {
         let empty_row = adw::ActionRow::new();
         empty_row.set_subtitle(tr("settings.site_exceptions_empty"));
-        list_box.append(&empty_row);
+        group.add(&empty_row);
+        prev_rows.borrow_mut().push(empty_row);
         return;
     }
 
@@ -698,13 +653,15 @@ fn rebuild_site_exceptions(
         let row = adw::ActionRow::new();
         row.set_title(&item.domain);
 
-        let ctrl_box = GtkBox::new(Orientation::Horizontal, 10);
+        let ctrl_box = GtkBox::new(Orientation::Horizontal, 8);
         ctrl_box.set_valign(Align::Center);
 
-        let ad_cb = CheckButton::with_label(tr("settings.site_exceptions_adblock_label"));
+        let ad_cb = CheckButton::with_label("AdBlock");
+        ad_cb.set_tooltip_text(Some(tr("settings.site_exceptions_adblock_label")));
         ad_cb.set_active(item.disable_adblock);
 
-        let fp_cb = CheckButton::with_label(tr("settings.site_exceptions_fp_label"));
+        let fp_cb = CheckButton::with_label("Fingerprint");
+        fp_cb.set_tooltip_text(Some(tr("settings.site_exceptions_fp_label")));
         fp_cb.set_active(item.disable_fingerprint);
 
         let remove_btn = Button::from_icon_name("user-trash-symbolic");
@@ -753,6 +710,7 @@ fn rebuild_site_exceptions(
         ctrl_box.append(&fp_cb);
         ctrl_box.append(&remove_btn);
         row.add_suffix(&ctrl_box);
-        list_box.append(&row);
+        group.add(&row);
+        prev_rows.borrow_mut().push(row);
     }
 }

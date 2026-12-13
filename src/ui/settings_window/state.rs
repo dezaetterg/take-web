@@ -8,26 +8,15 @@ pub(crate) enum SettingsSection {
     General,
     Privacy,
     Appearance,
-    Downloads,
     About,
 }
 
 impl SettingsSection {
-    pub(crate) const ALL: [Self; 5] = [
-        Self::General,
-        Self::Privacy,
-        Self::Appearance,
-        Self::Downloads,
-        Self::About,
-    ];
-
-    #[allow(dead_code)]
     pub(crate) fn id(self) -> &'static str {
         match self {
             Self::General => "general",
             Self::Privacy => "privacy",
             Self::Appearance => "appearance",
-            Self::Downloads => "downloads",
             Self::About => "about",
         }
     }
@@ -38,39 +27,9 @@ impl SettingsSection {
             "general" => Some(Self::General),
             "privacy" => Some(Self::Privacy),
             "appearance" => Some(Self::Appearance),
-            "downloads" => Some(Self::Downloads),
             "about" => Some(Self::About),
+            "downloads" => Some(Self::General),
             _ => None,
-        }
-    }
-
-    pub(crate) fn nav_title(self) -> &'static str {
-        match self {
-            Self::General => crate::i18n::tr("settings.nav_general"),
-            Self::Privacy => crate::i18n::tr("settings.nav_privacy"),
-            Self::Appearance => crate::i18n::tr("settings.nav_appearance"),
-            Self::Downloads => crate::i18n::tr("settings.nav_downloads"),
-            Self::About => crate::i18n::tr("settings.nav_about"),
-        }
-    }
-
-    pub(crate) fn page_title(self) -> &'static str {
-        match self {
-            Self::General => crate::i18n::tr("settings.section_general"),
-            Self::Privacy => crate::i18n::tr("settings.section_privacy"),
-            Self::Appearance => crate::i18n::tr("settings.section_appearance"),
-            Self::Downloads => crate::i18n::tr("settings.section_downloads"),
-            Self::About => crate::i18n::tr("settings.section_about"),
-        }
-    }
-
-    pub(crate) fn icon_name(self) -> &'static str {
-        match self {
-            Self::General => "preferences-system-symbolic",
-            Self::Privacy => "security-high-symbolic",
-            Self::Appearance => "applications-graphics-symbolic",
-            Self::Downloads => "folder-download-symbolic",
-            Self::About => "help-about-symbolic",
         }
     }
 }
@@ -79,8 +38,6 @@ impl SettingsSection {
 pub(crate) struct AdblockStatusSnapshot {
     pub(crate) rule_count: usize,
     pub(crate) active_lists: Vec<String>,
-    #[allow(dead_code)]
-    pub(crate) last_updated_unix: u64,
     pub(crate) updating: bool,
 }
 
@@ -134,9 +91,6 @@ impl SettingsSnapshot {
                 eng.is_adblock_updating(),
             )
         };
-        let list_state = takeweb_privacy::filter_lists::read_lists_state(
-            &crate::browser::adblock_updater::adblock_cache_root(),
-        );
 
         let site_exceptions = inner
             .db
@@ -178,7 +132,6 @@ impl SettingsSnapshot {
             adblock: AdblockStatusSnapshot {
                 rule_count,
                 active_lists,
-                last_updated_unix: list_state.last_updated_unix,
                 updating,
             },
             site_exceptions,

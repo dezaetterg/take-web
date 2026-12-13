@@ -2,13 +2,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Label, StringList};
+use gtk4::{CheckButton, StringList};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-use super::controls::{make_group, SegmentedControl};
-use super::search::VisibilityGuard;
-use super::state::{SettingsSection, SettingsSnapshot};
+use super::about;
+use super::controls::make_group;
+use super::downloads;
+use super::state::SettingsSnapshot;
 use super::SectionBuildContext;
 use crate::i18n::tr;
 
@@ -24,54 +25,39 @@ const ENGINE_VALUES: [&str; 9] = [
     "qwant",
     "custom",
 ];
+const STARTUP_VALUES: [(&str, &str); 3] = [
+    ("startpage", "settings.startup_new_tab"),
+    ("restore", "settings.startup_restore"),
+    ("blank", "settings.startup_blank"),
+];
 
-pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
-    let sec = SettingsSection::General;
+pub(super) fn build_page(
+    ctx: &mut SectionBuildContext<'_>,
+) -> (adw::PreferencesPage, adw::NavigationPage) {
+    let page = adw::PreferencesPage::new();
+    page.set_name(Some("general"));
+    page.set_title(tr("settings.nav_general"));
+    page.set_icon_name(Some("preferences-system-symbolic"));
+
     let is_hydrating = Rc::new(Cell::new(false));
-    let is_custom_engine = Rc::new(Cell::new(false));
 
-    // Language group
-    let lang_group = make_group(tr("settings.language_title"));
+    // Language & search group
+    let main_group = make_group("");
+
     let lang_row = adw::ComboRow::new();
     lang_row.set_title(tr("settings.language_title"));
     lang_row.set_subtitle(tr("settings.language_desc"));
-    let lang_model = StringList::new(&[
+    lang_row.set_model(Some(&StringList::new(&[
         tr("settings.language_auto"),
         tr("settings.language_en"),
         tr("settings.language_ru"),
-    ]);
-    lang_row.set_model(Some(&lang_model));
-    lang_group.add(&lang_row);
+    ])));
+    main_group.add(&lang_row);
 
-    let restart_hint = Label::new(Some(tr("settings.language_restart_hint")));
-    restart_hint.set_xalign(0.0);
-    restart_hint.set_wrap(true);
-    restart_hint.set_margin_top(8);
-    restart_hint.add_css_class("take-settings-hint");
-    restart_hint.set_visible(false);
-
-    sec_box.append(&lang_group);
-    sec_box.append(&restart_hint);
-    ctx.search.register_row(
-        sec,
-        &lang_group,
-        &lang_row,
-        &[
-            tr("settings.language_title"),
-            tr("settings.language_desc"),
-            tr("settings.language_auto"),
-            tr("settings.language_en"),
-            tr("settings.language_ru"),
-        ],
-        None,
-    );
-
-    // Search & omnibox group
-    let search_group = make_group(tr("settings.search_engine_title"));
     let engine_row = adw::ComboRow::new();
     engine_row.set_title(tr("settings.search_engine_title"));
     engine_row.set_subtitle(tr("settings.search_engine_desc"));
-    let engine_model = StringList::new(&[
+    engine_row.set_model(Some(&StringList::new(&[
         "DuckDuckGo",
         "Google",
         tr("settings.search_engine_yandex"),
@@ -81,74 +67,42 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         "Ecosia",
         "Qwant",
         tr("settings.search_engine_custom"),
-    ]);
-    engine_row.set_model(Some(&engine_model));
-    search_group.add(&engine_row);
+    ])));
+    main_group.add(&engine_row);
 
     let custom_search_row = adw::EntryRow::new();
     custom_search_row.set_title(tr("settings.custom_search_url_title"));
     custom_search_row.set_tooltip_text(Some(tr("settings.custom_search_url_desc")));
     custom_search_row.set_show_apply_button(true);
     custom_search_row.set_visible(false);
-    search_group.add(&custom_search_row);
+    main_group.add(&custom_search_row);
 
     let omnibox_row = adw::SwitchRow::new();
     omnibox_row.set_title(tr("settings.omnibox_suggestions_title"));
     omnibox_row.set_subtitle(tr("settings.omnibox_suggestions_desc"));
-    search_group.add(&omnibox_row);
+    main_group.add(&omnibox_row);
+    page.add(&main_group);
 
-    sec_box.append(&search_group);
-    ctx.search.register_row(
-        sec,
-        &search_group,
-        &engine_row,
-        &[
-            tr("settings.search_engine_title"),
-            tr("settings.search_engine_desc"),
-            "DuckDuckGo",
-            "Google",
-            tr("settings.search_engine_yandex"),
-            "Brave",
-            "Startpage",
-            tr("settings.search_engine_custom"),
-        ],
-        None,
-    );
-    let custom_engine_c = Rc::clone(&is_custom_engine);
-    let custom_guard: VisibilityGuard = Rc::new(move || custom_engine_c.get());
-    ctx.search.register_row(
-        sec,
-        &search_group,
-        &custom_search_row,
-        &[
-            tr("settings.custom_search_url_title"),
-            tr("settings.custom_search_url_desc"),
-        ],
-        Some(custom_guard),
-    );
-    ctx.search.register_row(
-        sec,
-        &search_group,
-        &omnibox_row,
-        &[
-            tr("settings.omnibox_suggestions_title"),
-            tr("settings.omnibox_suggestions_desc"),
-        ],
-        None,
-    );
-
-    // Startup & tabs group
+    // Startup radio group (native Libadwaita radio rows)
     let startup_group = make_group(tr("settings.startup_card_title"));
-    let startup_row = adw::ActionRow::new();
-    startup_row.set_title(tr("settings.startup_title"));
-    startup_row.set_subtitle(tr("settings.startup_desc"));
-    let startup_seg = Rc::new(SegmentedControl::new(&[
-        ("startpage", tr("settings.startup_new_tab")),
-        ("restore", tr("settings.startup_restore")),
-        ("blank", tr("settings.startup_blank")),
-    ]));
-    startup_row.add_suffix(startup_seg.widget());
-    startup_group.add(&startup_row);
+    let mut startup_radios: Vec<(&'static str, CheckButton)> = Vec::with_capacity(3);
+    let mut group_head: Option<CheckButton> = None;
+    for (val, label_key) in STARTUP_VALUES {
+        let row = adw::ActionRow::new();
+        row.set_title(tr(label_key));
+        row.set_activatable(true);
+        let radio = CheckButton::new();
+        if let Some(ref head) = group_head {
+            radio.set_group(Some(head));
+        } else {
+            radio.set_active(true);
+            group_head = Some(radio.clone());
+        }
+        row.add_prefix(&radio);
+        row.set_activatable_widget(Some(&radio));
+        startup_group.add(&row);
+        startup_radios.push((val, radio));
+    }
 
     let custom_start_row = adw::EntryRow::new();
     custom_start_row.set_title(tr("settings.custom_start_page_title"));
@@ -165,57 +119,26 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
     close_last_row.set_title(tr("settings.close_last_tab_title"));
     close_last_row.set_subtitle(tr("settings.close_last_tab_desc"));
     startup_group.add(&close_last_row);
+    page.add(&startup_group);
 
-    sec_box.append(&startup_group);
-    for (row, texts) in [
-        (
-            startup_row.upcast_ref::<gtk4::Widget>(),
-            vec![
-                tr("settings.startup_title"),
-                tr("settings.startup_desc"),
-                tr("settings.startup_new_tab"),
-                tr("settings.startup_restore"),
-                tr("settings.startup_blank"),
-            ],
-        ),
-        (
-            custom_start_row.upcast_ref::<gtk4::Widget>(),
-            vec![
-                tr("settings.custom_start_page_title"),
-                tr("settings.custom_start_page_desc"),
-            ],
-        ),
-        (
-            related_tabs_row.upcast_ref::<gtk4::Widget>(),
-            vec![
-                tr("settings.tabs_related_title"),
-                tr("settings.tabs_related_desc"),
-            ],
-        ),
-        (
-            close_last_row.upcast_ref::<gtk4::Widget>(),
-            vec![
-                tr("settings.close_last_tab_title"),
-                tr("settings.close_last_tab_desc"),
-            ],
-        ),
-    ] {
-        ctx.search
-            .register_row(sec, &startup_group, row, &texts, None);
-    }
+    // Downloads & Bergamot group
+    let dl_group = downloads::build_group(ctx);
+    page.add(&dl_group);
 
-    // Event wiring
+    // About navigation group
+    let (about_group, about_subpage) = about::build_group(ctx);
+    page.add(&about_group);
+
+    // Events
     {
         let inner_w = Rc::downgrade(ctx.inner);
         let win_w = ctx.win_weak.clone();
         let hyd = Rc::clone(&is_hydrating);
-        let hint_c = restart_hint.clone();
         lang_row.connect_selected_notify(move |row| {
             if hyd.get() {
                 return;
             }
             if let Some(val) = LANG_VALUES.get(row.selected() as usize) {
-                hint_c.set_visible(true);
                 if let Some(inner) = inner_w.upgrade() {
                     let _ = inner.apply_setting("ui_language", val);
                 }
@@ -230,16 +153,13 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         let inner_w = Rc::downgrade(ctx.inner);
         let win_w = ctx.win_weak.clone();
         let hyd = Rc::clone(&is_hydrating);
-        let custom_flag = Rc::clone(&is_custom_engine);
         let custom_row_c = custom_search_row.clone();
         engine_row.connect_selected_notify(move |row| {
             if hyd.get() {
                 return;
             }
             if let Some(&val) = ENGINE_VALUES.get(row.selected() as usize) {
-                let is_custom = val == "custom";
-                custom_flag.set(is_custom);
-                custom_row_c.set_visible(is_custom);
+                custom_row_c.set_visible(val == "custom");
                 if let Some(inner) = inner_w.upgrade() {
                     let _ = inner.apply_setting("default_search_engine", val);
                 }
@@ -293,15 +213,15 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         });
     }
 
-    {
+    for &(val, ref radio) in &startup_radios {
         let inner_w = Rc::downgrade(ctx.inner);
-        let win_w = ctx.win_weak.clone();
-        startup_seg.connect_changed(move |val| {
+        let hyd = Rc::clone(&is_hydrating);
+        radio.connect_toggled(move |btn| {
+            if hyd.get() || !btn.is_active() {
+                return;
+            }
             if let Some(inner) = inner_w.upgrade() {
                 let _ = inner.apply_setting("startup_action", val);
-            }
-            if let Some(win) = win_w.upgrade() {
-                win.show_toast(tr("settings.toast_saved"));
             }
         });
     }
@@ -365,7 +285,6 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         });
     }
 
-    // Hydrator
     ctx.hydrators.push(Box::new(move |snap: &SettingsSnapshot| {
         is_hydrating.set(true);
 
@@ -382,14 +301,20 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
             .unwrap_or(0) as u32;
         engine_row.set_selected(eng_idx);
 
-        let custom_eng = engine_val == "custom";
-        is_custom_engine.set(custom_eng);
-        custom_search_row.set_visible(custom_eng);
+        custom_search_row.set_visible(engine_val == "custom");
         custom_search_row.remove_css_class("error");
         custom_search_row.set_text(snap.raw_str("custom_search_engine_url"));
 
         omnibox_row.set_active(snap.bool_or("omnibox_suggestions", true));
-        startup_seg.set_active_value(snap.str_or("startup_action", "startpage"));
+
+        let startup_val = snap.str_or("startup_action", "startpage");
+        for &(val, ref radio) in &startup_radios {
+            if val == startup_val {
+                radio.set_active(true);
+                break;
+            }
+        }
+
         custom_start_row.remove_css_class("error");
         custom_start_row.set_text(snap.raw_str("custom_start_page_url"));
         related_tabs_row.set_active(snap.bool_or("open_tabs_related", true));
@@ -397,4 +322,6 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
 
         is_hydrating.set(false);
     }));
+
+    (page, about_subpage)
 }

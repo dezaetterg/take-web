@@ -759,15 +759,8 @@ impl Inner {
             dialog.set_initial_folder(Some(&gio::File::for_path(&initial)));
         }
 
-        let parent_win: gtk4::Window = self
-            .settings_window
-            .borrow()
-            .as_ref()
-            .map(|sw| sw.gtk_window().clone().upcast())
-            .unwrap_or_else(|| self.window.clone().upcast());
-
         let weak = Rc::downgrade(self);
-        dialog.select_folder(Some(&parent_win), None::<&gio::Cancellable>, move |res| {
+        dialog.select_folder(Some(&self.window), None::<&gio::Cancellable>, move |res| {
             let Ok(file) = res else {
                 return;
             };

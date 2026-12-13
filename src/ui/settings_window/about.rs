@@ -6,21 +6,32 @@ use gtk4::{Align, Box as GtkBox, Button, Image, Label, Orientation};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-use super::controls::make_group;
-use super::state::{SettingsSection, SettingsSnapshot};
+use super::controls::{make_group, make_nav_row, make_subpage};
+use super::state::SettingsSnapshot;
 use super::SectionBuildContext;
 use crate::i18n::tr;
 
 const TAKEWEB_LOGO_PNG: &[u8] = include_bytes!("../../../resources/icons/takeweb.png");
 
-pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
-    let sec = SettingsSection::About;
+pub(super) fn build_group(
+    ctx: &mut SectionBuildContext<'_>,
+) -> (adw::PreferencesGroup, adw::NavigationPage) {
+    let about_group = make_group("");
+    let version_short = format!("{} Beta", env!("CARGO_PKG_VERSION"));
+    let (nav_row, nav_badge) = make_nav_row(tr("settings.nav_about"), &version_short);
+    about_group.add(&nav_row);
 
-    // Hero card with static TakeWeb logo
-    let hero_card = GtkBox::new(Orientation::Vertical, 14);
-    hero_card.add_css_class("take-about-hero");
+    // Subpage: About TakeWeb
+    let page = adw::PreferencesPage::new();
 
-    let hero_top = GtkBox::new(Orientation::Horizontal, 16);
+    let hero_group = make_group("");
+    let hero_row = adw::PreferencesRow::new();
+    hero_row.set_activatable(false);
+
+    let hero_box = GtkBox::new(Orientation::Vertical, 12);
+    hero_box.add_css_class("take-about-hero");
+
+    let hero_top = GtkBox::new(Orientation::Horizontal, 14);
     hero_top.set_valign(Align::Center);
 
     let logo_img = if let Ok(texture) =
@@ -30,14 +41,14 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
     } else {
         Image::from_icon_name("web-browser-symbolic")
     };
-    logo_img.set_pixel_size(64);
+    logo_img.set_pixel_size(56);
     logo_img.set_valign(Align::Center);
 
-    let hero_text = GtkBox::new(Orientation::Vertical, 4);
+    let hero_text = GtkBox::new(Orientation::Vertical, 3);
     hero_text.set_hexpand(true);
     let title = Label::new(Some("TakeWeb"));
     title.set_xalign(0.0);
-    title.add_css_class("title-2");
+    title.add_css_class("title-3");
 
     let version_text = format!(
         "{} {} Beta (64-bit Linux)",
@@ -47,6 +58,7 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
     let version = Label::new(Some(&version_text));
     version.set_xalign(0.0);
     version.add_css_class("dim-label");
+    version.add_css_class("caption");
     version.add_css_class("take-tabular");
 
     let tagline = Label::new(Some(tr("settings.about_description")));
@@ -60,10 +72,10 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
 
     hero_top.append(&logo_img);
     hero_top.append(&hero_text);
-    hero_card.append(&hero_top);
+    hero_box.append(&hero_top);
 
     // Conditional update banner
-    let update_banner = GtkBox::new(Orientation::Horizontal, 12);
+    let update_banner = GtkBox::new(Orientation::Horizontal, 10);
     update_banner.add_css_class("take-update-banner");
     update_banner.set_visible(false);
     let update_label = Label::new(Some(tr("settings.about_update_available")));
@@ -75,35 +87,22 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
     download_btn.set_valign(Align::Center);
     update_banner.append(&update_label);
     update_banner.append(&download_btn);
-    hero_card.append(&update_banner);
+    hero_box.append(&update_banner);
 
-    // Actions row
-    let actions_box = GtkBox::new(Orientation::Horizontal, 8);
-    actions_box.set_margin_top(4);
-    let check_updates_btn = Button::with_label(tr("settings.about_check_updates_btn"));
-    let repo_btn = Button::with_label(tr("settings.about_repo_btn"));
-    let startpage_btn = Button::with_label(tr("settings.about_startpage_btn"));
-    startpage_btn.add_css_class("suggested-action");
-    let welcome_btn = Button::with_label(tr("settings.about_rerun_welcome_btn"));
+    hero_row.set_child(Some(&hero_box));
+    hero_group.add(&hero_row);
+    page.add(&hero_group);
 
-    actions_box.append(&check_updates_btn);
-    actions_box.append(&repo_btn);
-    actions_box.append(&startpage_btn);
-    actions_box.append(&welcome_btn);
-    hero_card.append(&actions_box);
-
-    sec_box.append(&hero_card);
-
-    // Tech specs group
     let info_group = make_group("");
-
     let license_row = adw::ActionRow::new();
     license_row.set_title(tr("settings.about_license_label"));
     license_row.set_subtitle(tr("settings.about_license_val"));
+    info_group.add(&license_row);
 
     let shield_row = adw::ActionRow::new();
     shield_row.set_title(tr("settings.about_shield_label"));
     shield_row.set_subtitle(tr("settings.about_shield_val"));
+    info_group.add(&shield_row);
 
     let cache_row = adw::ActionRow::new();
     cache_row.set_title(tr("settings.about_cache_label"));
@@ -111,62 +110,44 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
     let clean_cache_btn = Button::with_label(tr("settings.about_cache_clean"));
     clean_cache_btn.set_valign(Align::Center);
     cache_row.add_suffix(&clean_cache_btn);
+    info_group.add(&cache_row);
 
     let memory_row = adw::ActionRow::new();
     memory_row.set_title(tr("settings.about_memory_label"));
     memory_row.set_subtitle(tr("settings.about_memory_val"));
+    info_group.add(&memory_row);
+    page.add(&info_group);
 
-    for (row, t, d) in [
-        (
-            &license_row,
-            tr("settings.about_license_label"),
-            tr("settings.about_license_val"),
-        ),
-        (
-            &shield_row,
-            tr("settings.about_shield_label"),
-            tr("settings.about_shield_val"),
-        ),
-        (
-            &cache_row,
-            tr("settings.about_cache_label"),
-            tr("settings.about_cache_val"),
-        ),
-        (
-            &memory_row,
-            tr("settings.about_memory_label"),
-            tr("settings.about_memory_val"),
-        ),
-    ] {
-        info_group.add(row);
-        ctx.search
-            .register_row(sec, &info_group, row, &[t, d], None);
+    let actions_group = make_group("");
+    let check_updates_row = make_link_action_row(tr("settings.about_check_updates_btn"));
+    let repo_row = make_link_action_row(tr("settings.about_repo_btn"));
+    let startpage_row = make_link_action_row(tr("settings.about_startpage_btn"));
+    let welcome_row = make_link_action_row(tr("settings.about_rerun_welcome_btn"));
+    actions_group.add(&check_updates_row);
+    actions_group.add(&repo_row);
+    actions_group.add(&startpage_row);
+    actions_group.add(&welcome_row);
+    page.add(&actions_group);
+
+    let subpage = make_subpage(tr("settings.section_about"), &page);
+
+    {
+        let win_w = ctx.win_weak.clone();
+        let sub_c = subpage.clone();
+        nav_row.connect_activated(move |_| {
+            if let Some(win) = win_w.upgrade() {
+                win.push_subpage(&sub_c);
+            }
+        });
     }
-    sec_box.append(&info_group);
 
-    ctx.search.register_row(
-        sec,
-        &hero_card,
-        &hero_top,
-        &[
-            "TakeWeb",
-            &version_text,
-            tr("settings.about_description"),
-            tr("settings.about_check_updates_btn"),
-            tr("settings.about_repo_btn"),
-            tr("settings.about_rerun_welcome_btn"),
-        ],
-        None,
-    );
-
-    // Events
     let latest_release_url = Rc::new(RefCell::new(
         "https://github.com/dezaetterg/take-web/releases/latest".to_string(),
     ));
 
     {
         let inner_w = Rc::downgrade(ctx.inner);
-        check_updates_btn.connect_clicked(move |_| {
+        check_updates_row.connect_activated(move |_| {
             if let Some(inner) = inner_w.upgrade() {
                 let _ = inner.apply_setting("check_updates", "true");
             }
@@ -189,20 +170,14 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
 
     {
         let inner_w = Rc::downgrade(ctx.inner);
-        repo_btn.connect_clicked(move |_| {
+        let win_w = ctx.win_weak.clone();
+        repo_row.connect_activated(move |_| {
             if let Some(inner) = inner_w.upgrade() {
                 inner.open_tab("https://github.com/dezaetterg/take-web", None, true);
                 inner.window.present();
             }
-        });
-    }
-
-    {
-        let inner_w = Rc::downgrade(ctx.inner);
-        startpage_btn.connect_clicked(move |_| {
-            if let Some(inner) = inner_w.upgrade() {
-                inner.open_tab("take://start/", None, true);
-                inner.window.present();
+            if let Some(win) = win_w.upgrade() {
+                win.close();
             }
         });
     }
@@ -210,13 +185,27 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
     {
         let inner_w = Rc::downgrade(ctx.inner);
         let win_w = ctx.win_weak.clone();
-        welcome_btn.connect_clicked(move |_| {
+        startpage_row.connect_activated(move |_| {
+            if let Some(inner) = inner_w.upgrade() {
+                inner.open_tab("take://start/", None, true);
+                inner.window.present();
+            }
+            if let Some(win) = win_w.upgrade() {
+                win.close();
+            }
+        });
+    }
+
+    {
+        let inner_w = Rc::downgrade(ctx.inner);
+        let win_w = ctx.win_weak.clone();
+        welcome_row.connect_activated(move |_| {
             if let Some(inner) = inner_w.upgrade() {
                 inner.open_tab("take://welcome/", None, true);
                 inner.window.present();
             }
             if let Some(win) = win_w.upgrade() {
-                win.gtk_window().close();
+                win.close();
             }
         });
     }
@@ -234,7 +223,6 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         });
     }
 
-    // Hydrator
     let url_ref_h = Rc::clone(&latest_release_url);
     ctx.hydrators.push(Box::new(move |snap: &SettingsSnapshot| {
         if let Some(ref info) = snap.update_available {
@@ -245,8 +233,22 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
             ));
             *url_ref_h.borrow_mut() = info.release_url.clone();
             update_banner.set_visible(true);
+            nav_badge.set_text(&info.tag_name);
         } else {
             update_banner.set_visible(false);
+            nav_badge.set_text("");
         }
     }));
+
+    (about_group, subpage)
+}
+
+fn make_link_action_row(title: &str) -> adw::ActionRow {
+    let row = adw::ActionRow::new();
+    row.set_title(title);
+    row.set_activatable(true);
+    let arrow = Image::from_icon_name("go-next-symbolic");
+    arrow.add_css_class("dim-label");
+    row.add_suffix(&arrow);
+    row
 }

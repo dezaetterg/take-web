@@ -384,9 +384,9 @@
     "title": "Настройки - TakeWeb",
     "header": "Настройки",
     "search_placeholder": "Поиск в настройках...",
-    "nav_general": "Основные",
-    "nav_privacy": "Приватность и Защита",
-    "nav_appearance": "Внешний вид",
+    "nav_general": "Общие",
+    "nav_privacy": "Приватность",
+    "nav_appearance": "Вид",
     "nav_downloads": "Загрузки",
     "nav_about": "О браузере",
     "section_general": "Основные настройки",
@@ -600,7 +600,8 @@
     "search_empty_desc": "Попробуйте другой поисковый запрос",
     "confirm_delete_all_models": "Удалить все скачанные языковые пакеты Bergamot?",
     "about_rerun_welcome_btn": "Мастер настройки",
-    "site_exception_added_toast": "Добавлено исключение для {domain}"
+    "site_exception_added_toast": "Добавлено исключение для {domain}",
+    "site_exceptions_count": "Настроено: {count}"
   },
   "startpage": {
     "search_placeholder": "Введите запрос или адрес",

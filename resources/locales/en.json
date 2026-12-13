@@ -385,7 +385,7 @@
     "header": "Settings",
     "search_placeholder": "Search settings...",
     "nav_general": "General",
-    "nav_privacy": "Privacy & Protection",
+    "nav_privacy": "Privacy",
     "nav_appearance": "Appearance",
     "nav_downloads": "Downloads",
     "nav_about": "About",
@@ -600,7 +600,8 @@
     "search_empty_desc": "Try another keyword",
     "confirm_delete_all_models": "Delete all downloaded Bergamot offline translation packs?",
     "about_rerun_welcome_btn": "Setup Wizard",
-    "site_exception_added_toast": "Added exception for {domain}"
+    "site_exception_added_toast": "Added exception for {domain}",
+    "site_exceptions_count": "Configured: {count}"
   },
   "startpage": {
     "search_placeholder": "Search or enter address",

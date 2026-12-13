@@ -2,15 +2,18 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Label, StringList};
+use gtk4::StringList;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-use super::controls::{make_group, SegmentedControl};
-use super::state::{SettingsSection, SettingsSnapshot};
+use super::controls::make_group;
+use super::state::SettingsSnapshot;
 use super::SectionBuildContext;
 use crate::i18n::tr;
 
+const THEME_VALUES: [&str; 3] = ["system", "light", "dark"];
+const GTK_THEME_VALUES: [&str; 2] = ["takeweb", "system"];
+const TAB_BAR_VALUES: [&str; 3] = ["auto", "always", "never"];
 const ZOOM_PRESETS: [(&str, &str); 9] = [
     ("50", "50%"),
     ("75", "75%"),
@@ -22,35 +25,36 @@ const ZOOM_PRESETS: [(&str, &str); 9] = [
     ("175", "175%"),
     ("200", "200%"),
 ];
-
 const GRAPHICS_BACKENDS: [&str; 3] = ["auto", "wayland", "x11"];
 
-pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
-    let sec = SettingsSection::Appearance;
+pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::new();
+    page.set_name(Some("appearance"));
+    page.set_title(tr("settings.nav_appearance"));
+    page.set_icon_name(Some("applications-graphics-symbolic"));
+
     let is_hydrating = Rc::new(Cell::new(false));
 
     // Interface group
     let ui_group = make_group(tr("settings.appearance_card_title"));
 
-    let theme_row = adw::ActionRow::new();
+    let theme_row = adw::ComboRow::new();
     theme_row.set_title(tr("settings.theme_title"));
     theme_row.set_subtitle(tr("settings.theme_desc"));
-    let theme_seg = Rc::new(SegmentedControl::new(&[
-        ("system", tr("settings.theme_system")),
-        ("light", tr("settings.theme_light")),
-        ("dark", tr("settings.theme_dark")),
-    ]));
-    theme_row.add_suffix(theme_seg.widget());
+    theme_row.set_model(Some(&StringList::new(&[
+        tr("settings.theme_system"),
+        tr("settings.theme_light"),
+        tr("settings.theme_dark"),
+    ])));
     ui_group.add(&theme_row);
 
-    let gtk_row = adw::ActionRow::new();
+    let gtk_row = adw::ComboRow::new();
     gtk_row.set_title(tr("settings.gtk_theme_mode_title"));
     gtk_row.set_subtitle(tr("settings.gtk_theme_mode_desc"));
-    let gtk_seg = Rc::new(SegmentedControl::new(&[
-        ("takeweb", "TakeWeb"),
-        ("system", tr("settings.gtk_theme_mode_system")),
-    ]));
-    gtk_row.add_suffix(gtk_seg.widget());
+    gtk_row.set_model(Some(&StringList::new(&[
+        "TakeWeb",
+        tr("settings.gtk_theme_mode_system"),
+    ])));
     ui_group.add(&gtk_row);
 
     let sidebar_row = adw::SwitchRow::new();
@@ -58,15 +62,14 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
     sidebar_row.set_subtitle(tr("settings.sidebar_default_desc"));
     ui_group.add(&sidebar_row);
 
-    let tab_bar_row = adw::ActionRow::new();
+    let tab_bar_row = adw::ComboRow::new();
     tab_bar_row.set_title(tr("settings.tab_bar_mode_title"));
     tab_bar_row.set_subtitle(tr("settings.tab_bar_mode_desc"));
-    let tab_bar_seg = Rc::new(SegmentedControl::new(&[
-        ("auto", tr("settings.tab_bar_mode_auto")),
-        ("always", tr("settings.tab_bar_mode_always")),
-        ("never", tr("settings.tab_bar_mode_never")),
-    ]));
-    tab_bar_row.add_suffix(tab_bar_seg.widget());
+    tab_bar_row.set_model(Some(&StringList::new(&[
+        tr("settings.tab_bar_mode_auto"),
+        tr("settings.tab_bar_mode_always"),
+        tr("settings.tab_bar_mode_never"),
+    ])));
     ui_group.add(&tab_bar_row);
 
     let zoom_row = adw::ComboRow::new();
@@ -76,11 +79,11 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
     zoom_row.set_model(Some(&StringList::new(&zoom_labels)));
     zoom_row.add_css_class("take-tabular");
     ui_group.add(&zoom_row);
-
-    sec_box.append(&ui_group);
+    page.add(&ui_group);
 
     // Engine & rendering group
     let engine_group = make_group(tr("settings.graphics_backend_title"));
+    engine_group.set_description(Some(tr("settings.graphics_backend_restart_hint")));
 
     let hw_row = adw::SwitchRow::new();
     hw_row.set_title(tr("settings.hardware_accel_title"));
@@ -101,108 +104,35 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         tr("settings.graphics_backend_x11"),
     ])));
     engine_group.add(&backend_row);
-
-    let backend_hint = Label::new(Some(tr("settings.graphics_backend_restart_hint")));
-    backend_hint.set_xalign(0.0);
-    backend_hint.set_wrap(true);
-    backend_hint.add_css_class("take-settings-hint");
-    backend_hint.set_visible(false);
-
-    sec_box.append(&engine_group);
-    sec_box.append(&backend_hint);
-
-    // Register search entries
-    for (grp, row, texts) in [
-        (
-            &ui_group,
-            theme_row.upcast_ref::<gtk4::Widget>(),
-            vec![
-                tr("settings.theme_title"),
-                tr("settings.theme_desc"),
-                tr("settings.theme_system"),
-                tr("settings.theme_light"),
-                tr("settings.theme_dark"),
-            ],
-        ),
-        (
-            &ui_group,
-            gtk_row.upcast_ref::<gtk4::Widget>(),
-            vec![
-                tr("settings.gtk_theme_mode_title"),
-                tr("settings.gtk_theme_mode_desc"),
-                tr("settings.gtk_theme_mode_system"),
-            ],
-        ),
-        (
-            &ui_group,
-            sidebar_row.upcast_ref::<gtk4::Widget>(),
-            vec![
-                tr("settings.sidebar_default_title"),
-                tr("settings.sidebar_default_desc"),
-            ],
-        ),
-        (
-            &ui_group,
-            tab_bar_row.upcast_ref::<gtk4::Widget>(),
-            vec![
-                tr("settings.tab_bar_mode_title"),
-                tr("settings.tab_bar_mode_desc"),
-                tr("settings.tab_bar_mode_auto"),
-                tr("settings.tab_bar_mode_always"),
-                tr("settings.tab_bar_mode_never"),
-            ],
-        ),
-        (
-            &ui_group,
-            zoom_row.upcast_ref::<gtk4::Widget>(),
-            vec![tr("settings.zoom_title"), tr("settings.zoom_desc")],
-        ),
-        (
-            &engine_group,
-            hw_row.upcast_ref::<gtk4::Widget>(),
-            vec![
-                tr("settings.hardware_accel_title"),
-                tr("settings.hardware_accel_desc"),
-            ],
-        ),
-        (
-            &engine_group,
-            smooth_row.upcast_ref::<gtk4::Widget>(),
-            vec![
-                tr("settings.smooth_scrolling_title"),
-                tr("settings.smooth_scrolling_desc"),
-            ],
-        ),
-        (
-            &engine_group,
-            backend_row.upcast_ref::<gtk4::Widget>(),
-            vec![
-                tr("settings.graphics_backend_title"),
-                tr("settings.graphics_backend_desc"),
-                tr("settings.graphics_backend_auto"),
-                tr("settings.graphics_backend_wayland"),
-                tr("settings.graphics_backend_x11"),
-            ],
-        ),
-    ] {
-        ctx.search.register_row(sec, grp, row, &texts, None);
-    }
+    page.add(&engine_group);
 
     // Events
     {
         let inner_w = Rc::downgrade(ctx.inner);
-        theme_seg.connect_changed(move |val| {
-            if let Some(inner) = inner_w.upgrade() {
-                let _ = inner.apply_setting("theme", val);
+        let hyd = Rc::clone(&is_hydrating);
+        theme_row.connect_selected_notify(move |row| {
+            if hyd.get() {
+                return;
+            }
+            if let Some(val) = THEME_VALUES.get(row.selected() as usize) {
+                if let Some(inner) = inner_w.upgrade() {
+                    let _ = inner.apply_setting("theme", val);
+                }
             }
         });
     }
 
     {
         let inner_w = Rc::downgrade(ctx.inner);
-        gtk_seg.connect_changed(move |val| {
-            if let Some(inner) = inner_w.upgrade() {
-                let _ = inner.apply_setting("gtk_theme_mode", val);
+        let hyd = Rc::clone(&is_hydrating);
+        gtk_row.connect_selected_notify(move |row| {
+            if hyd.get() {
+                return;
+            }
+            if let Some(val) = GTK_THEME_VALUES.get(row.selected() as usize) {
+                if let Some(inner) = inner_w.upgrade() {
+                    let _ = inner.apply_setting("gtk_theme_mode", val);
+                }
             }
         });
     }
@@ -225,9 +155,15 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
 
     {
         let inner_w = Rc::downgrade(ctx.inner);
-        tab_bar_seg.connect_changed(move |val| {
-            if let Some(inner) = inner_w.upgrade() {
-                let _ = inner.apply_setting("tab_bar_mode", val);
+        let hyd = Rc::clone(&is_hydrating);
+        tab_bar_row.connect_selected_notify(move |row| {
+            if hyd.get() {
+                return;
+            }
+            if let Some(val) = TAB_BAR_VALUES.get(row.selected() as usize) {
+                if let Some(inner) = inner_w.upgrade() {
+                    let _ = inner.apply_setting("tab_bar_mode", val);
+                }
             }
         });
     }
@@ -283,13 +219,11 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         let inner_w = Rc::downgrade(ctx.inner);
         let win_w = ctx.win_weak.clone();
         let hyd = Rc::clone(&is_hydrating);
-        let hint_c = backend_hint.clone();
         backend_row.connect_selected_notify(move |row| {
             if hyd.get() {
                 return;
             }
             if let Some(val) = GRAPHICS_BACKENDS.get(row.selected() as usize) {
-                hint_c.set_visible(true);
                 if let Some(inner) = inner_w.upgrade() {
                     let _ = inner.apply_setting("graphics_backend", val);
                 }
@@ -300,14 +234,28 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
         });
     }
 
-    // Hydrator
     ctx.hydrators.push(Box::new(move |snap: &SettingsSnapshot| {
         is_hydrating.set(true);
 
-        theme_seg.set_active_value(snap.str_or("theme", "system"));
-        gtk_seg.set_active_value(snap.str_or("gtk_theme_mode", "takeweb"));
+        let theme_idx = THEME_VALUES
+            .iter()
+            .position(|&v| v == snap.str_or("theme", "system"))
+            .unwrap_or(0) as u32;
+        theme_row.set_selected(theme_idx);
+
+        let gtk_idx = GTK_THEME_VALUES
+            .iter()
+            .position(|&v| v == snap.str_or("gtk_theme_mode", "takeweb"))
+            .unwrap_or(0) as u32;
+        gtk_row.set_selected(gtk_idx);
+
         sidebar_row.set_active(snap.bool_or("sidebar_default_visible", true));
-        tab_bar_seg.set_active_value(snap.str_or("tab_bar_mode", "auto"));
+
+        let tb_idx = TAB_BAR_VALUES
+            .iter()
+            .position(|&v| v == snap.str_or("tab_bar_mode", "auto"))
+            .unwrap_or(0) as u32;
+        tab_bar_row.set_selected(tb_idx);
 
         let zoom_val = snap.str_or("default_zoom", "100");
         let zoom_idx = ZOOM_PRESETS
@@ -328,4 +276,6 @@ pub(super) fn build(sec_box: &GtkBox, ctx: &mut SectionBuildContext<'_>) {
 
         is_hydrating.set(false);
     }));
+
+    page
 }
