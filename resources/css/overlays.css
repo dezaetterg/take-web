@@ -311,13 +311,16 @@ button.take-overview-new-tab-btn:active {
 }
 
 /* Dialogs & Sheets */
-dialog,
+dialog {
+    background-color: transparent;
+}
+
 dialog sheet,
 dialog sheet.background,
-dialog .dialog-contents,
-dialog .body-scrolled-window,
-dialog .message-area,
-dialog .response-area,
+dialog:not(.take-settings-dialog) .dialog-contents,
+dialog:not(.take-settings-dialog) .body-scrolled-window,
+dialog:not(.take-settings-dialog) .message-area,
+dialog:not(.take-settings-dialog) .response-area,
 dialog.take-password-dialog sheet.background,
 dialog.take-password-dialog .response-area {
     background-color: @take_dialog_bg;
@@ -331,16 +334,16 @@ dialog sheet.background {
     box-shadow: 0 16px 48px @take_dialog_shadow, 0 2px 8px @take_reading_shadow;
 }
 
-dialog label,
-dialog .heading-bin label,
-dialog label.title-2,
-dialog label.title-4,
-dialog label.body {
+dialog:not(.take-settings-dialog) label,
+dialog:not(.take-settings-dialog) .heading-bin label,
+dialog:not(.take-settings-dialog) label.title-2,
+dialog:not(.take-settings-dialog) label.title-4,
+dialog:not(.take-settings-dialog) label.body {
     color: @take_dialog_fg;
 }
 
-dialog entry,
-dialog passwordentry {
+dialog:not(.take-settings-dialog) entry,
+dialog:not(.take-settings-dialog) passwordentry {
     background-color: @take_dialog_entry_bg;
     border: 1px solid @take_border_medium;
     border-radius: 10px;
@@ -349,13 +352,13 @@ dialog passwordentry {
     padding: 0 10px;
 }
 
-dialog entry text,
-dialog passwordentry text {
+dialog:not(.take-settings-dialog) entry text,
+dialog:not(.take-settings-dialog) passwordentry text {
     color: @take_dialog_fg;
 }
 
-dialog entry placeholder,
-dialog passwordentry placeholder {
+dialog:not(.take-settings-dialog) entry placeholder,
+dialog:not(.take-settings-dialog) passwordentry placeholder {
     color: @take_text_placeholder;
 }
 
@@ -389,7 +392,7 @@ dialog .response-area button.text-button:active {
 }
 
 dialog .response-area button.suggested-action,
-dialog button.suggested-action,
+dialog:not(.take-settings-dialog) button.suggested-action,
 alertdialog .response-area button.suggested-action,
 alertdialog button.suggested-action,
 .take-password-dialog button.suggested-action,
@@ -403,7 +406,7 @@ alertdialog button.suggested-action,
 }
 
 dialog .response-area button.suggested-action:hover,
-dialog button.suggested-action:hover,
+dialog:not(.take-settings-dialog) button.suggested-action:hover,
 alertdialog .response-area button.suggested-action:hover,
 alertdialog button.suggested-action:hover,
 .take-password-dialog button.suggested-action:hover,
@@ -414,7 +417,7 @@ alertdialog button.suggested-action:hover,
 }
 
 dialog .response-area button.suggested-action:active,
-dialog button.suggested-action:active,
+dialog:not(.take-settings-dialog) button.suggested-action:active,
 alertdialog .response-area button.suggested-action:active,
 alertdialog button.suggested-action:active,
 .take-password-dialog button.suggested-action:active,

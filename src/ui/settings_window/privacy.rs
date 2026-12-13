@@ -34,6 +34,7 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
     shield_group.add(&hero_row);
 
     let fine_tune_expander = adw::ExpanderRow::new();
+    fine_tune_expander.set_use_markup(false);
     fine_tune_expander.set_title(tr("settings.fine_tune_title"));
     fine_tune_expander.set_subtitle(tr("settings.fine_tune_desc"));
 
@@ -55,6 +56,7 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
     let sw_itp = make_switch("settings.itp_title", "settings.itp_desc");
 
     let cookie_row = adw::ComboRow::new();
+    cookie_row.set_use_markup(false);
     cookie_row.set_title(tr("settings.cookie_policy_title"));
     cookie_row.set_subtitle(tr("settings.cookie_policy_desc"));
     cookie_row.set_model(Some(&StringList::new(&[
@@ -109,6 +111,7 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
     let filters_pref = adw::PreferencesPage::new();
     let filters_group = make_group(tr("settings.filter_lists_title"));
     let filter_status_row = adw::ActionRow::new();
+    filter_status_row.set_use_markup(false);
     filter_status_row.set_title(tr("settings.filter_lists_title"));
     filter_status_row.set_subtitle(tr("settings.filter_lists_desc"));
     filter_status_row.add_css_class("take-tabular");
@@ -170,6 +173,7 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
     let exc_pref = adw::PreferencesPage::new();
     let exc_add_group = make_group(tr("settings.site_exceptions_title"));
     let exc_entry_row = adw::EntryRow::new();
+    exc_entry_row.set_use_markup(false);
     exc_entry_row.set_title(tr("settings.site_exceptions_add_title"));
     exc_entry_row.set_tooltip_text(Some(tr("settings.site_exceptions_desc")));
     exc_entry_row.set_show_apply_button(true);
@@ -608,6 +612,7 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
 
 fn make_switch(title_key: &str, desc_key: &str) -> adw::SwitchRow {
     let row = adw::SwitchRow::new();
+    row.set_use_markup(false);
     row.set_title(tr(title_key));
     row.set_subtitle(tr(desc_key));
     row
@@ -620,6 +625,7 @@ fn make_action_button_row(
     destructive: bool,
 ) -> (adw::ActionRow, Button) {
     let row = adw::ActionRow::new();
+    row.set_use_markup(false);
     row.set_title(tr(title_key));
     row.set_subtitle(tr(desc_key));
     let btn = Button::with_label(tr(btn_key));
@@ -643,6 +649,7 @@ fn rebuild_site_exceptions(
 
     if exceptions.is_empty() {
         let empty_row = adw::ActionRow::new();
+        empty_row.set_use_markup(false);
         empty_row.set_subtitle(tr("settings.site_exceptions_empty"));
         group.add(&empty_row);
         prev_rows.borrow_mut().push(empty_row);
@@ -651,6 +658,7 @@ fn rebuild_site_exceptions(
 
     for item in exceptions {
         let row = adw::ActionRow::new();
+        row.set_use_markup(false);
         row.set_title(&item.domain);
 
         let ctrl_box = GtkBox::new(Orientation::Horizontal, 8);

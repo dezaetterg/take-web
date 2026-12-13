@@ -95,16 +95,19 @@ pub(super) fn build_group(
 
     let info_group = make_group("");
     let license_row = adw::ActionRow::new();
+    license_row.set_use_markup(false);
     license_row.set_title(tr("settings.about_license_label"));
     license_row.set_subtitle(tr("settings.about_license_val"));
     info_group.add(&license_row);
 
     let shield_row = adw::ActionRow::new();
+    shield_row.set_use_markup(false);
     shield_row.set_title(tr("settings.about_shield_label"));
     shield_row.set_subtitle(tr("settings.about_shield_val"));
     info_group.add(&shield_row);
 
     let cache_row = adw::ActionRow::new();
+    cache_row.set_use_markup(false);
     cache_row.set_title(tr("settings.about_cache_label"));
     cache_row.set_subtitle(tr("settings.about_cache_val"));
     let clean_cache_btn = Button::with_label(tr("settings.about_cache_clean"));
@@ -113,6 +116,7 @@ pub(super) fn build_group(
     info_group.add(&cache_row);
 
     let memory_row = adw::ActionRow::new();
+    memory_row.set_use_markup(false);
     memory_row.set_title(tr("settings.about_memory_label"));
     memory_row.set_subtitle(tr("settings.about_memory_val"));
     info_group.add(&memory_row);
@@ -245,6 +249,7 @@ pub(super) fn build_group(
 
 fn make_link_action_row(title: &str) -> adw::ActionRow {
     let row = adw::ActionRow::new();
+    row.set_use_markup(false);
     row.set_title(title);
     row.set_activatable(true);
     let arrow = Image::from_icon_name("go-next-symbolic");

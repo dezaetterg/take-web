@@ -45,6 +45,7 @@ pub(super) fn build_page(
     let main_group = make_group("");
 
     let lang_row = adw::ComboRow::new();
+    lang_row.set_use_markup(false);
     lang_row.set_title(tr("settings.language_title"));
     lang_row.set_subtitle(tr("settings.language_desc"));
     lang_row.set_model(Some(&StringList::new(&[
@@ -55,6 +56,7 @@ pub(super) fn build_page(
     main_group.add(&lang_row);
 
     let engine_row = adw::ComboRow::new();
+    engine_row.set_use_markup(false);
     engine_row.set_title(tr("settings.search_engine_title"));
     engine_row.set_subtitle(tr("settings.search_engine_desc"));
     engine_row.set_model(Some(&StringList::new(&[
@@ -71,6 +73,7 @@ pub(super) fn build_page(
     main_group.add(&engine_row);
 
     let custom_search_row = adw::EntryRow::new();
+    custom_search_row.set_use_markup(false);
     custom_search_row.set_title(tr("settings.custom_search_url_title"));
     custom_search_row.set_tooltip_text(Some(tr("settings.custom_search_url_desc")));
     custom_search_row.set_show_apply_button(true);
@@ -78,6 +81,7 @@ pub(super) fn build_page(
     main_group.add(&custom_search_row);
 
     let omnibox_row = adw::SwitchRow::new();
+    omnibox_row.set_use_markup(false);
     omnibox_row.set_title(tr("settings.omnibox_suggestions_title"));
     omnibox_row.set_subtitle(tr("settings.omnibox_suggestions_desc"));
     main_group.add(&omnibox_row);
@@ -89,6 +93,7 @@ pub(super) fn build_page(
     let mut group_head: Option<CheckButton> = None;
     for (val, label_key) in STARTUP_VALUES {
         let row = adw::ActionRow::new();
+        row.set_use_markup(false);
         row.set_title(tr(label_key));
         row.set_activatable(true);
         let radio = CheckButton::new();
@@ -105,17 +110,20 @@ pub(super) fn build_page(
     }
 
     let custom_start_row = adw::EntryRow::new();
+    custom_start_row.set_use_markup(false);
     custom_start_row.set_title(tr("settings.custom_start_page_title"));
     custom_start_row.set_tooltip_text(Some(tr("settings.custom_start_page_desc")));
     custom_start_row.set_show_apply_button(true);
     startup_group.add(&custom_start_row);
 
     let related_tabs_row = adw::SwitchRow::new();
+    related_tabs_row.set_use_markup(false);
     related_tabs_row.set_title(tr("settings.tabs_related_title"));
     related_tabs_row.set_subtitle(tr("settings.tabs_related_desc"));
     startup_group.add(&related_tabs_row);
 
     let close_last_row = adw::SwitchRow::new();
+    close_last_row.set_use_markup(false);
     close_last_row.set_title(tr("settings.close_last_tab_title"));
     close_last_row.set_subtitle(tr("settings.close_last_tab_desc"));
     startup_group.add(&close_last_row);

@@ -14,13 +14,22 @@ type LevelSelectedSlot = Rc<RefCell<Option<Rc<dyn Fn(PrivacyPresetLevel)>>>>;
 pub(crate) fn make_group(title: &str) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     if !title.is_empty() {
-        group.set_title(title);
+        group.set_title(&glib::markup_escape_text(title));
     }
     group
 }
 
+pub(crate) fn set_group_description(group: &adw::PreferencesGroup, desc: &str) {
+    if desc.is_empty() {
+        group.set_description(None);
+    } else {
+        group.set_description(Some(&glib::markup_escape_text(desc)));
+    }
+}
+
 pub(crate) fn make_nav_row(title: &str, subtitle: &str) -> (adw::ActionRow, Label) {
     let row = adw::ActionRow::new();
+    row.set_use_markup(false);
     row.set_title(title);
     if !subtitle.is_empty() {
         row.set_subtitle(subtitle);
@@ -271,5 +280,14 @@ impl PrivacyLevelControl {
             }
         }
         self.ruler.queue_draw();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn group_title_escapes_ampersand_for_pango_markup() {
+        let escaped = glib::markup_escape_text("Take Shield & Privacy");
+        assert_eq!(escaped.as_str(), "Take Shield &amp; Privacy");
     }
 }

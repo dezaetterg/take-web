@@ -18,6 +18,7 @@ pub(super) fn build_group(ctx: &mut SectionBuildContext<'_>) -> adw::Preferences
     let dl_group = make_group(tr("settings.section_downloads"));
 
     let dir_row = adw::ActionRow::new();
+    dir_row.set_use_markup(false);
     dir_row.set_title(tr("settings.download_dir_title"));
     dir_row.set_subtitle("~/Downloads");
     let choose_dir_btn = Button::with_label(tr("settings.choose_download_dir_btn"));
@@ -26,6 +27,7 @@ pub(super) fn build_group(ctx: &mut SectionBuildContext<'_>) -> adw::Preferences
     dl_group.add(&dir_row);
 
     let ask_row = adw::SwitchRow::new();
+    ask_row.set_use_markup(false);
     ask_row.set_title(tr("settings.ask_download_title"));
     ask_row.set_subtitle(tr("settings.ask_download_desc"));
     dl_group.add(&ask_row);
@@ -38,6 +40,7 @@ pub(super) fn build_group(ctx: &mut SectionBuildContext<'_>) -> adw::Preferences
     let sub_pref_page = adw::PreferencesPage::new();
     let summary_group = make_group(tr("settings.bergamot_card_title"));
     let bergamot_summary_row = adw::ActionRow::new();
+    bergamot_summary_row.set_use_markup(false);
     bergamot_summary_row.set_title("Mozilla Bergamot");
     bergamot_summary_row.add_css_class("take-tabular");
     let delete_all_btn = Button::with_label(tr("settings.bergamot_delete_all_btn"));
@@ -160,6 +163,7 @@ fn rebuild_bergamot_models(
 
     if models.is_empty() {
         let empty_row = adw::ActionRow::new();
+        empty_row.set_use_markup(false);
         empty_row.set_subtitle(tr("settings.bergamot_empty"));
         group.add(&empty_row);
         prev_rows.borrow_mut().push(empty_row);
@@ -168,6 +172,7 @@ fn rebuild_bergamot_models(
 
     for item in models {
         let row = adw::ActionRow::new();
+        row.set_use_markup(false);
         let pair_upper = item.pair.to_uppercase();
         let name = tr("settings.bergamot_pack_name").replace("{pair}", &pair_upper);
         let desc = tr("settings.bergamot_pack_desc").replace("{size}", &item.size_formatted);

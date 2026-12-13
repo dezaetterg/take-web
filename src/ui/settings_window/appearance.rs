@@ -6,7 +6,7 @@ use gtk4::StringList;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-use super::controls::make_group;
+use super::controls::{make_group, set_group_description};
 use super::state::SettingsSnapshot;
 use super::SectionBuildContext;
 use crate::i18n::tr;
@@ -39,6 +39,7 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
     let ui_group = make_group(tr("settings.appearance_card_title"));
 
     let theme_row = adw::ComboRow::new();
+    theme_row.set_use_markup(false);
     theme_row.set_title(tr("settings.theme_title"));
     theme_row.set_subtitle(tr("settings.theme_desc"));
     theme_row.set_model(Some(&StringList::new(&[
@@ -49,6 +50,7 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
     ui_group.add(&theme_row);
 
     let gtk_row = adw::ComboRow::new();
+    gtk_row.set_use_markup(false);
     gtk_row.set_title(tr("settings.gtk_theme_mode_title"));
     gtk_row.set_subtitle(tr("settings.gtk_theme_mode_desc"));
     gtk_row.set_model(Some(&StringList::new(&[
@@ -58,11 +60,13 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
     ui_group.add(&gtk_row);
 
     let sidebar_row = adw::SwitchRow::new();
+    sidebar_row.set_use_markup(false);
     sidebar_row.set_title(tr("settings.sidebar_default_title"));
     sidebar_row.set_subtitle(tr("settings.sidebar_default_desc"));
     ui_group.add(&sidebar_row);
 
     let tab_bar_row = adw::ComboRow::new();
+    tab_bar_row.set_use_markup(false);
     tab_bar_row.set_title(tr("settings.tab_bar_mode_title"));
     tab_bar_row.set_subtitle(tr("settings.tab_bar_mode_desc"));
     tab_bar_row.set_model(Some(&StringList::new(&[
@@ -73,6 +77,7 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
     ui_group.add(&tab_bar_row);
 
     let zoom_row = adw::ComboRow::new();
+    zoom_row.set_use_markup(false);
     zoom_row.set_title(tr("settings.zoom_title"));
     zoom_row.set_subtitle(tr("settings.zoom_desc"));
     let zoom_labels: Vec<&str> = ZOOM_PRESETS.iter().map(|(_, lbl)| *lbl).collect();
@@ -83,19 +88,22 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
 
     // Engine & rendering group
     let engine_group = make_group(tr("settings.graphics_backend_title"));
-    engine_group.set_description(Some(tr("settings.graphics_backend_restart_hint")));
+    set_group_description(&engine_group, tr("settings.graphics_backend_restart_hint"));
 
     let hw_row = adw::SwitchRow::new();
+    hw_row.set_use_markup(false);
     hw_row.set_title(tr("settings.hardware_accel_title"));
     hw_row.set_subtitle(tr("settings.hardware_accel_desc"));
     engine_group.add(&hw_row);
 
     let smooth_row = adw::SwitchRow::new();
+    smooth_row.set_use_markup(false);
     smooth_row.set_title(tr("settings.smooth_scrolling_title"));
     smooth_row.set_subtitle(tr("settings.smooth_scrolling_desc"));
     engine_group.add(&smooth_row);
 
     let backend_row = adw::ComboRow::new();
+    backend_row.set_use_markup(false);
     backend_row.set_title(tr("settings.graphics_backend_title"));
     backend_row.set_subtitle(tr("settings.graphics_backend_desc"));
     backend_row.set_model(Some(&StringList::new(&[
