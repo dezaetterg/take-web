@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +21,7 @@ impl PrivacyPresetLevel {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn from_str_setting(val: &str) -> Option<Self> {
         match val.trim() {
             "1" => Some(Self::Basic),

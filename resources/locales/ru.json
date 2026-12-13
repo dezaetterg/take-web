@@ -592,7 +592,15 @@
     "filter_lists_updating_btn": "Обновление...",
     "filter_lists_status_rules": "Активных правил: {count}",
     "filter_lists_updated_toast": "Списки фильтров обновлены",
-    "filter_lists_update_failed_toast": "Не удалось обновить списки фильтров (проверьте сеть)"
+    "filter_lists_update_failed_toast": "Не удалось обновить списки фильтров (проверьте сеть)",
+    "fine_tune_title": "Тонкая настройка защиты",
+    "fine_tune_desc": "Отдельные щиты, политика cookie, WebRTC и выполнение JavaScript",
+    "invalid_url_toast": "Некорректный URL: {reason}",
+    "search_empty_title": "Ничего не найдено",
+    "search_empty_desc": "Попробуйте другой поисковый запрос",
+    "confirm_delete_all_models": "Удалить все скачанные языковые пакеты Bergamot?",
+    "about_rerun_welcome_btn": "Мастер настройки",
+    "site_exception_added_toast": "Добавлено исключение для {domain}"
   },
   "startpage": {
     "search_placeholder": "Введите запрос или адрес",

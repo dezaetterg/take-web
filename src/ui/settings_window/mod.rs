@@ -1,6 +1,11 @@
 #![allow(dead_code)]
 
+pub(crate) mod about;
+pub(crate) mod appearance;
 pub(crate) mod controls;
+pub(crate) mod downloads;
+pub(crate) mod general;
+pub(crate) mod privacy;
 pub(crate) mod search;
 pub(crate) mod state;
 
@@ -20,6 +25,13 @@ use search::SearchIndex;
 use state::{SettingsSection, SettingsSnapshot};
 
 type SectionHydrateFn = Box<dyn Fn(&SettingsSnapshot)>;
+
+pub(super) struct SectionBuildContext<'a> {
+    pub(super) inner: &'a Rc<Inner>,
+    pub(super) win_weak: &'a Weak<SettingsWindow>,
+    pub(super) search: &'a SearchIndex,
+    pub(super) hydrators: &'a mut Vec<SectionHydrateFn>,
+}
 
 pub(crate) struct SettingsWindow {
     window: adw::Window,
@@ -126,7 +138,8 @@ impl SettingsWindow {
 
         let empty_status = adw::StatusPage::new();
         empty_status.set_icon_name(Some("edit-find-symbolic"));
-        empty_status.set_title(crate::i18n::tr("history_popover.no_results"));
+        empty_status.set_title(crate::i18n::tr("settings.search_empty_title"));
+        empty_status.set_description(Some(crate::i18n::tr("settings.search_empty_desc")));
         empty_status.set_visible(false);
         sections_root.append(&empty_status);
 
@@ -153,7 +166,7 @@ impl SettingsWindow {
             hydrators: RefCell::new(Vec::new()),
         });
 
-        this.build_sections(inner, &sections_root);
+        Self::build_sections(&this, inner, &sections_root);
         this.select_section(initial_section);
 
         let snap = SettingsSnapshot::capture(inner);
@@ -163,7 +176,16 @@ impl SettingsWindow {
         this
     }
 
-    fn build_sections(&self, _inner: &Rc<Inner>, sections_root: &GtkBox) {
+    fn build_sections(this: &Rc<Self>, inner: &Rc<Inner>, sections_root: &GtkBox) {
+        let win_weak = Rc::downgrade(this);
+        let mut hydrators = Vec::new();
+        let mut ctx = SectionBuildContext {
+            inner,
+            win_weak: &win_weak,
+            search: &this.search_index,
+            hydrators: &mut hydrators,
+        };
+
         for section in SettingsSection::ALL {
             let sec_box = GtkBox::new(Orientation::Vertical, 16);
             let search_header = Label::new(Some(section.page_title()));
@@ -172,26 +194,24 @@ impl SettingsWindow {
             search_header.set_visible(false);
             sec_box.append(&search_header);
 
-            let placeholder_group = controls::make_group(section.page_title());
-            let placeholder_row = adw::ActionRow::new();
-            placeholder_row.set_title(section.nav_title());
-            placeholder_group.add(&placeholder_row);
-            sec_box.append(&placeholder_group);
-
-            self.search_index.register_section(
+            this.search_index.register_section(
                 section,
                 &sec_box,
                 search_header.upcast_ref::<gtk4::Widget>(),
             );
-            self.search_index.register_row(
-                section,
-                &placeholder_group,
-                &placeholder_row,
-                &[section.nav_title(), section.page_title()],
-                None,
-            );
+
+            match section {
+                SettingsSection::General => general::build(&sec_box, &mut ctx),
+                SettingsSection::Privacy => privacy::build(&sec_box, &mut ctx),
+                SettingsSection::Appearance => appearance::build(&sec_box, &mut ctx),
+                SettingsSection::Downloads => downloads::build(&sec_box, &mut ctx),
+                SettingsSection::About => about::build(&sec_box, &mut ctx),
+            }
+
             sections_root.append(&sec_box);
         }
+
+        *this.hydrators.borrow_mut() = hydrators;
     }
 
     fn wire_events(this: &Rc<Self>, inner: &Rc<Inner>, on_close: impl FnOnce() + 'static) {

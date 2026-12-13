@@ -254,7 +254,6 @@ impl Inner {
         Ok(())
     }
 
-    #[allow(dead_code)]
     pub(crate) fn apply_privacy_preset(self: &Rc<Self>, level: PrivacyPresetLevel) {
         let state = level.state();
         for (k, v) in state.to_kv_pairs() {

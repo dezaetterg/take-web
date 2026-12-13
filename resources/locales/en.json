@@ -592,7 +592,15 @@
     "filter_lists_updating_btn": "Updating...",
     "filter_lists_status_rules": "{count} active rules",
     "filter_lists_updated_toast": "Filter lists updated",
-    "filter_lists_update_failed_toast": "Could not update filter lists (check connection)"
+    "filter_lists_update_failed_toast": "Could not update filter lists (check connection)",
+    "fine_tune_title": "Fine-tune protection",
+    "fine_tune_desc": "Adjust individual shields, cookie policy, WebRTC, and JavaScript",
+    "invalid_url_toast": "Invalid URL: {reason}",
+    "search_empty_title": "No matching settings",
+    "search_empty_desc": "Try another keyword",
+    "confirm_delete_all_models": "Delete all downloaded Bergamot offline translation packs?",
+    "about_rerun_welcome_btn": "Setup Wizard",
+    "site_exception_added_toast": "Added exception for {domain}"
   },
   "startpage": {
     "search_placeholder": "Search or enter address",

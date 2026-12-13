@@ -115,6 +115,18 @@ impl SegmentedControl {
         self.suppress.set(false);
     }
 
+    pub(crate) fn active_value(&self) -> String {
+        for (item_val, btn) in &self.buttons {
+            if btn.is_active() {
+                return item_val.clone();
+            }
+        }
+        self.buttons
+            .first()
+            .map(|(v, _)| v.clone())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn connect_changed(&self, handler: impl Fn(&str) + 'static) {
         *self.on_changed.borrow_mut() = Some(Rc::new(handler));
     }
