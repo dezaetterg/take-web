@@ -20,6 +20,12 @@ thread_local! {
     static ACTIVE_STYLE: RefCell<Option<ActiveStyleState>> = const { RefCell::new(None) };
 }
 
+static ACTIVE_THEME_DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn is_active_theme_dark() -> bool {
+    ACTIVE_THEME_DARK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Assembles the complete GTK4 stylesheet by prepending the active theme palette
 /// followed by the modular component stylesheets.
 pub(crate) fn build_stylesheet(is_dark: bool) -> String {
@@ -46,6 +52,7 @@ pub(crate) fn build_stylesheet(is_dark: bool) -> String {
 /// Applies (or swaps) the browser CSS provider and icon theme mode on the default GDK display.
 /// No-ops if both `mode` and `is_dark` already match the currently installed provider.
 pub(crate) fn apply_style(mode: &str, is_dark: bool) {
+    ACTIVE_THEME_DARK.store(is_dark, std::sync::atomic::Ordering::Relaxed);
     let normalized = if mode == "system" {
         "system"
     } else {

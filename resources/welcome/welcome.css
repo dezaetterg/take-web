@@ -2,15 +2,17 @@
 
 :root {
   --canvas: #ffffff;
-  --surface: #f2f2f7;
-  --surface-hover: #e8e8ee;
+  --surface: #f3f4f8;
+  --surface-hover: #eaecf2;
+  --contour: rgba(0, 0, 0, 0.06);
   --segment-bg: rgba(118, 118, 128, 0.12);
   --segment-active: #ffffff;
-  --separator: rgba(60, 60, 67, 0.14);
+  --separator: rgba(60, 60, 67, 0.12);
   --text-primary: #1d1d1f;
   --text-secondary: #6e6e73;
   --accent: #007aff;
   --accent-hover: #006be0;
+  --accent-soft: rgba(0, 122, 255, 0.10);
   --brand: #5e5ce6;
   --tick: rgba(0, 0, 0, 0.20);
   --tactile: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
@@ -20,21 +22,23 @@
 }
 
 [data-theme="dark"] {
-  --canvas: #0c0c0e;
-  --surface: #1c1c1e;
-  --surface-hover: #262629;
+  --canvas: #0e1014;
+  --surface: #171a20;
+  --surface-hover: #1d2128;
+  --contour: rgba(255, 255, 255, 0.06);
   --segment-bg: rgba(118, 118, 128, 0.24);
-  --segment-active: #3a3a3c;
-  --separator: rgba(84, 84, 88, 0.44);
-  --text-primary: #f5f5f7;
-  --text-secondary: #8e8e93;
+  --segment-active: #2c313b;
+  --separator: rgba(255, 255, 255, 0.07);
+  --text-primary: #f2f4f8;
+  --text-secondary: #8b93a1;
   --accent: #0a84ff;
   --accent-hover: #2b96ff;
+  --accent-soft: rgba(10, 132, 255, 0.14);
   --brand: #7d7aff;
   --tick: rgba(255, 255, 255, 0.18);
-  --switch-off: rgba(120, 120, 128, 0.40);
+  --switch-off: rgba(120, 120, 128, 0.36);
   --switch-on: var(--accent);
-  --slider-track: rgba(120, 120, 128, 0.34);
+  --slider-track: rgba(120, 120, 128, 0.30);
 }
 
 *,
@@ -164,7 +168,7 @@ body {
   pointer-events: auto;
 }
 
-/* Step 1: TakeWeb Winking Raccoon Logo */
+/* Step 1: TakeWeb Static Logo */
 .hero-logo-wrap {
   position: relative;
   width: 72px;
@@ -174,80 +178,15 @@ body {
   background: transparent;
   padding: 0;
   border-radius: 17px;
-  cursor: pointer;
   display: block;
   overflow: hidden;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
-  animation: raccoon-head-wink 4.2s ease-in-out infinite;
-}
-
-.hero-logo-wrap:active,
-.hero-logo-wrap.play-wink {
-  animation: raccoon-manual-wink 0.85s ease-in-out;
 }
 
 .hero-logo-img {
   width: 72px;
   height: 72px;
   display: block;
-}
-
-.raccoon-wink-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 72px;
-  height: 72px;
-  pointer-events: none;
-}
-
-.raccoon-open-eye {
-  transform-origin: 167px 144px;
-  animation: raccoon-eye-wink 4.2s ease-in-out infinite;
-}
-
-.hero-logo-wrap.play-wink .raccoon-open-eye {
-  animation: raccoon-eye-manual 0.85s ease-in-out;
-}
-
-@keyframes raccoon-eye-wink {
-  0%, 56%, 86%, 100% {
-    opacity: 1;
-    transform: scaleY(1);
-  }
-  62%, 78% {
-    opacity: 0;
-    transform: scaleY(0.08);
-  }
-}
-
-@keyframes raccoon-head-wink {
-  0%, 56%, 88%, 100% {
-    transform: rotate(0deg) scale(1);
-  }
-  64%, 76% {
-    transform: rotate(2.4deg) scale(1.03);
-  }
-}
-
-@keyframes raccoon-eye-manual {
-  0%, 100% {
-    opacity: 1;
-    transform: scaleY(1);
-  }
-  25%, 70% {
-    opacity: 0;
-    transform: scaleY(0.08);
-  }
-}
-
-@keyframes raccoon-manual-wink {
-  0%, 100% {
-    transform: rotate(0deg) scale(1);
-  }
-  35%, 65% {
-    transform: rotate(2.8deg) scale(1.04);
-  }
 }
 
 /* Flat Minimalist Blue Glyphs (Steps 2-4) */
@@ -399,11 +338,14 @@ body {
   padding: 0 14px 7px;
 }
 
-/* Inset Grouped List Surface */
+/* Spaced Soft Rounded Rows */
 .inset-group {
-  background: var(--surface);
-  border-radius: 13px;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: transparent;
+  border-radius: 0;
+  overflow: visible;
 }
 
 .inset-row,
@@ -413,8 +355,10 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 12px 16px;
-  background: transparent;
+  padding: 12px 14px;
+  background: var(--surface);
+  border-radius: 11px;
+  box-shadow: 0 0 0 1px var(--contour);
   border: none;
   color: var(--text-primary);
   font-family: inherit;
@@ -422,26 +366,16 @@ body {
   font-weight: 400;
   text-align: left;
   position: relative;
+  transition: background-color 0.14s ease, box-shadow 0.14s ease, color 0.14s ease;
 }
 
 .list-check-row {
+  padding: 11px 14px;
   cursor: pointer;
-  transition: background-color 0.14s ease;
 }
 
 .list-check-row:hover {
   background: var(--surface-hover);
-}
-
-.inset-row + .inset-row::before,
-.list-check-row + .list-check-row::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 16px;
-  right: 0;
-  height: 1px;
-  background: var(--separator);
 }
 
 .row-check {
@@ -454,7 +388,10 @@ body {
 }
 
 .list-check-row.active {
-  font-weight: 500;
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 44%, transparent);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .list-check-row.active .row-check {
@@ -464,6 +401,10 @@ body {
 
 .inset-row {
   cursor: pointer;
+}
+
+.inset-row:not(.stack):hover {
+  background: var(--surface-hover);
 }
 
 .inset-row.stack {
@@ -564,7 +505,12 @@ body {
 
 /* Step 2: Privacy Slider Group */
 .privacy-slider-group {
+  background: var(--surface);
+  border-radius: 13px;
+  box-shadow: 0 0 0 1px var(--contour);
+  overflow: hidden;
   padding: 16px;
+  gap: 0;
 }
 
 .privacy-summary {
@@ -698,6 +644,14 @@ body {
 }
 
 /* Expandable Accordion */
+.accordion-group {
+  background: var(--surface);
+  border-radius: 13px;
+  box-shadow: 0 0 0 1px var(--contour);
+  overflow: hidden;
+  gap: 0;
+}
+
 .accordion-trigger {
   width: 100%;
   border: none;
@@ -741,11 +695,22 @@ body {
 
 .accordion-inner {
   overflow: hidden;
-  border-top: 0px solid var(--separator);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px;
 }
 
 .accordion-body.open .accordion-inner {
-  border-top: 1px solid var(--separator);
+  padding: 4px 10px 10px;
+}
+
+.accordion-inner .inset-row {
+  background: var(--canvas);
+}
+
+.accordion-inner .inset-row:not(.stack):hover {
+  background: var(--surface-hover);
 }
 
 /* Step 3: Choice Thumbnail Grids */
@@ -885,17 +850,11 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hero-logo-wrap,
-  .raccoon-open-eye,
   .lock-shackle-group,
   .lock-body-group,
   .sidebar-slide-group,
   .content-pane-rect,
   .gauge-needle {
     animation: none !important;
-  }
-
-  .raccoon-open-eye {
-    opacity: 0 !important;
   }
 }

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{current_lang}}">
+<html lang="{{current_lang}}" data-theme="{{current_theme}}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -30,19 +30,11 @@
 
       <!-- Floating Hero Icon Stage -->
       <div class="hero-stage" id="hero-stage">
-        <!-- Step 1: TakeWeb Logo with Animated Winking Raccoon -->
+        <!-- Step 1: TakeWeb Static Logo -->
         <div class="hero-item active" data-hero="1">
-          <button type="button" class="hero-logo-wrap" id="raccoon-logo-btn" title="TakeWeb">
+          <div class="hero-logo-wrap">
             <img src="takeweb.png" alt="TakeWeb" class="hero-logo-img" draggable="false">
-            <svg class="raccoon-wink-overlay" viewBox="0 0 256 256" aria-hidden="true">
-              <g class="raccoon-open-eye">
-                <ellipse cx="168" cy="144" rx="17" ry="11.5" fill="#24163e"/>
-                <ellipse cx="167" cy="142" rx="11.5" ry="12" fill="#fcfbfd"/>
-                <ellipse cx="164" cy="142" rx="8.2" ry="10.2" fill="#0d0524"/>
-                <circle cx="160" cy="136.5" r="2.7" fill="#ffffff"/>
-              </g>
-            </svg>
-          </button>
+          </div>
         </div>
 
         <!-- Step 2: Flat Blue Animated Padlock -->

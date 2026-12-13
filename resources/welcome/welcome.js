@@ -201,7 +201,7 @@
         block_autoplay: false,
         webrtc_protection: false,
         enable_javascript: true,
-        theme: 'system',
+        theme: document.documentElement.getAttribute('data-theme') || 'dark',
         gtk_theme_mode: 'takeweb',
         tab_bar_mode: 'auto',
         sidebar_default_visible: true,
@@ -428,17 +428,6 @@
             });
         });
 
-        // Interactive wink on logo click
-        const logoBtn = document.getElementById('raccoon-logo-btn');
-        if (logoBtn) {
-            logoBtn.addEventListener('click', () => {
-                logoBtn.classList.remove('play-wink');
-                void logoBtn.offsetWidth;
-                logoBtn.classList.add('play-wink');
-                setTimeout(() => logoBtn.classList.remove('play-wink'), 900);
-            });
-        }
-
         // Step 1: instant synchronous locale switch + persistence
         bindRadioGroup('lang-options', 'ui_language', (lang) => {
             switchLocaleSync(lang);
@@ -598,7 +587,12 @@
         state.block_autoplay = readBool(payload, 'block_autoplay', state.block_autoplay);
         state.webrtc_protection = readBool(payload, 'webrtc_protection', state.webrtc_protection);
         state.enable_javascript = readBool(payload, 'enable_javascript', state.enable_javascript);
-        if (payload.theme) state.theme = payload.theme;
+        if (payload.theme) {
+            state.theme = payload.theme;
+            if (payload.theme === 'light' || payload.theme === 'dark') {
+                document.documentElement.setAttribute('data-theme', payload.theme);
+            }
+        }
         if (payload.gtk_theme_mode) state.gtk_theme_mode = payload.gtk_theme_mode;
         if (payload.tab_bar_mode) state.tab_bar_mode = payload.tab_bar_mode;
         state.sidebar_default_visible = readBool(payload, 'sidebar_default_visible', state.sidebar_default_visible);
