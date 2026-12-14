@@ -1,6 +1,9 @@
 //! Background filter list auto-updater using `soup3::Session`.
 
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gtk4::gio;
@@ -39,7 +42,37 @@ fn is_https_scheme(uri: Option<&glib::Uri>) -> bool {
     uri.is_some_and(|u| u.scheme().eq_ignore_ascii_case("https"))
 }
 
-async fn download_text(session: &soup::Session, url: &str) -> Result<String, String> {
+pub(crate) fn remaining_filter_list_budget(consumed: usize) -> usize {
+    MAX_FILTER_LIST_BYTES.saturating_sub(consumed)
+}
+
+pub(crate) fn unique_temp_list_path(lists_dir: &Path, id: &str) -> PathBuf {
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    lists_dir.join(format!("{id}.txt.tmp.{}.{seq}", std::process::id()))
+}
+
+pub(crate) fn write_private_list_file_0600(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(bytes)?;
+    file.flush()
+}
+
+async fn download_text(
+    session: &soup::Session,
+    url: &str,
+    max_bytes: usize,
+) -> Result<String, String> {
+    if max_bytes == 0 {
+        return Err(format!("{url}: filter list size budget exhausted"));
+    }
     if !url
         .trim_start()
         .get(..8)
@@ -73,7 +106,7 @@ async fn download_text(session: &soup::Session, url: &str) -> Result<String, Str
     }
     if let Some(headers) = msg.response_headers() {
         let cl = headers.content_length();
-        if cl > MAX_FILTER_LIST_BYTES as i64 {
+        if cl > max_bytes as i64 {
             cancellable.cancel();
             return Err(format!("{url}: Content-Length too large ({cl} bytes)"));
         }
@@ -97,11 +130,9 @@ async fn download_text(session: &soup::Session, url: &str) -> Result<String, Str
         if chunk.is_empty() {
             break;
         }
-        if raw.len().saturating_add(chunk.len()) > MAX_FILTER_LIST_BYTES {
+        if raw.len().saturating_add(chunk.len()) > max_bytes {
             cancellable.cancel();
-            return Err(format!(
-                "{url}: response exceeded {MAX_FILTER_LIST_BYTES} bytes"
-            ));
+            return Err(format!("{url}: response exceeded {max_bytes} bytes"));
         }
         raw.extend_from_slice(&chunk);
     }
@@ -116,14 +147,23 @@ pub async fn update_enabled_lists(
 ) -> Result<usize, String> {
     let lists_dir = lists_subdir(cache_root);
     let dir_to_create = lists_dir.clone();
-    gio::spawn_blocking(move || std::fs::create_dir_all(&dir_to_create))
-        .await
-        .map_err(|e| format!("spawn_blocking failed: {e:?}"))?
-        .map_err(|e| format!("Failed to create {}: {e}", lists_dir.display()))?;
+    gio::spawn_blocking(move || -> std::io::Result<()> {
+        std::fs::create_dir_all(&dir_to_create)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ =
+                std::fs::set_permissions(&dir_to_create, std::fs::Permissions::from_mode(0o700));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("spawn_blocking failed: {e:?}"))?
+    .map_err(|e| format!("Failed to create {}: {e}", lists_dir.display()))?;
 
     let session = soup::Session::new();
     session.set_timeout(30);
-    session.set_user_agent(&format!("TakeWeb/{}", env!("CARGO_PKG_VERSION")));
+    session.set_user_agent("TakeWeb");
 
     let mut updated_count = 0usize;
     let mut last_err = None;
@@ -132,7 +172,9 @@ pub async fn update_enabled_lists(
         let mut combined = String::new();
         let mut ok = true;
         for url in id.source_urls() {
-            match download_text(&session, url).await {
+            let extra_nl = usize::from(!combined.is_empty());
+            let budget = remaining_filter_list_budget(combined.len().saturating_add(extra_nl));
+            match download_text(&session, url, budget).await {
                 Ok(part) => {
                     if !combined.is_empty() {
                         combined.push('\n');
@@ -151,11 +193,11 @@ pub async fn update_enabled_lists(
             continue;
         }
         let target = lists_dir.join(format!("{}.txt", id.as_str()));
-        let tmp = lists_dir.join(format!("{}.txt.tmp.{}", id.as_str(), std::process::id()));
+        let tmp = unique_temp_list_path(&lists_dir, id.as_str());
         let write_res = gio::spawn_blocking(move || -> Result<(), String> {
             let sanitized = strip_scriptlet_rules(&combined);
             validate_filter_list_text(&sanitized)?;
-            std::fs::write(&tmp, sanitized.as_bytes())
+            write_private_list_file_0600(&tmp, sanitized.as_bytes())
                 .map_err(|err| format!("write failed: {err}"))?;
             if let Err(err) = std::fs::rename(&tmp, &target) {
                 let _ = std::fs::remove_file(&tmp);
@@ -195,5 +237,39 @@ pub async fn update_enabled_lists(
         Ok(updated_count)
     } else {
         Err(last_err.unwrap_or_else(|| "No filter lists could be updated".to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        remaining_filter_list_budget, unique_temp_list_path, write_private_list_file_0600,
+    };
+    use takeweb_privacy::filter_lists::MAX_FILTER_LIST_BYTES;
+
+    #[test]
+    fn adblock_updater_budget_and_atomic_0600_write() {
+        assert_eq!(remaining_filter_list_budget(0), MAX_FILTER_LIST_BYTES);
+        assert_eq!(
+            remaining_filter_list_budget(1024),
+            MAX_FILTER_LIST_BYTES - 1024
+        );
+        assert_eq!(remaining_filter_list_budget(MAX_FILTER_LIST_BYTES + 100), 0);
+
+        let dir = std::env::temp_dir().join(format!("takeweb_ab_upd_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let p1 = unique_temp_list_path(&dir, "easylist");
+        let p2 = unique_temp_list_path(&dir, "easylist");
+        assert_ne!(p1, p2);
+        write_private_list_file_0600(&p1, b"||ads.example^\n").expect("atomic write");
+        assert!(write_private_list_file_0600(&p1, b"overwrite").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&p1).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

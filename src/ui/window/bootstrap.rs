@@ -31,7 +31,12 @@ pub(super) fn build_startup_privacy_config(
         Some(val) => val == "true",
         None => strict_fp,
     };
-    let is_ru_ui = crate::i18n::current_language() == crate::i18n::UiLanguage::Ru;
+    let standardize_language_enabled = settings
+        .get("shield_standardize_language")
+        .map(|v| v == "true")
+        .unwrap_or(false);
+    let is_ru_ui = !standardize_language_enabled
+        && crate::i18n::current_language() == crate::i18n::UiLanguage::Ru;
     let enabled_filter_lists: Vec<takeweb_privacy::filter_lists::FilterListId> =
         takeweb_privacy::filter_lists::FilterListId::ALL
             .iter()
@@ -57,10 +62,7 @@ pub(super) fn build_startup_privacy_config(
             .map(|v| v != "false")
             .unwrap_or(true),
         strict_fp_enabled: strict_fp,
-        standardize_language_enabled: settings
-            .get("shield_standardize_language")
-            .map(|v| v == "true")
-            .unwrap_or(false),
+        standardize_language_enabled,
         itp_enabled: settings
             .get("shield_itp")
             .map(|v| v != "false")
@@ -413,10 +415,13 @@ pub(super) fn open_initial_tabs_and_timers(
     }
 
     // Background AdBlock filter list auto-update (non-blocking, 20s after startup, max once per 48h).
-    if !is_test_suite && adblock_auto_update {
+    if !is_test_suite && adblock_auto_update && !start_private {
         let weak_adblock = Rc::downgrade(inner);
         glib::timeout_add_seconds_local_once(20, move || {
             if let Some(this) = weak_adblock.upgrade() {
+                if this.is_private_mode.get() {
+                    return;
+                }
                 let cache_root = crate::browser::adblock_updater::adblock_cache_root();
                 if crate::browser::adblock_updater::should_auto_update(&cache_root, true) {
                     this.trigger_adblock_list_update(false);
