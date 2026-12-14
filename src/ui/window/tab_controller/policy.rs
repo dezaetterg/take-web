@@ -11,6 +11,37 @@ use crate::browser::NetworkManager;
 use crate::privacy::url_cleaner::UrlCleaner;
 use crate::ui::tab::BrowserTab;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PolicyHttpsAction {
+    Allow,
+    Block,
+    RewriteMainFrame,
+    DeferToExtensionUpgrade,
+}
+
+pub(crate) fn resolve_policy_https_action(
+    https_upgraded: bool,
+    is_get_method: bool,
+    is_main_frame: bool,
+    is_redirect: bool,
+    current_view_is_https: bool,
+    web_extension_loaded: bool,
+) -> PolicyHttpsAction {
+    if !https_upgraded {
+        return PolicyHttpsAction::Allow;
+    }
+    if !is_get_method || (is_redirect && current_view_is_https) {
+        return PolicyHttpsAction::Block;
+    }
+    if is_main_frame {
+        PolicyHttpsAction::RewriteMainFrame
+    } else if web_extension_loaded {
+        PolicyHttpsAction::DeferToExtensionUpgrade
+    } else {
+        PolicyHttpsAction::Block
+    }
+}
+
 impl Inner {
     pub(crate) fn canonicalize_internal_navigation_uri(uri: &str) -> Option<String> {
         let parsed = url::Url::parse(uri).ok()?;
@@ -368,14 +399,32 @@ impl Inner {
                     } else {
                         None
                     };
-                    if https_upgraded.is_some() && (!is_get_method || !frame_target_top) {
+                    let web_ext_loaded = weak_policy
+                        .upgrade()
+                        .is_some_and(|this| this.engine.borrow().is_web_extension_loaded());
+                    let tab_requested_is_https = tab_ref.as_ref().is_some_and(|t| {
+                        t.requested_url()
+                            .get(..8)
+                            .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+                    });
+                    let current_view_is_https =
+                        current_view_lower.starts_with("https://") || tab_requested_is_https;
+                    let https_action = resolve_policy_https_action(
+                        https_upgraded.is_some(),
+                        is_get_method,
+                        is_main_frame,
+                        is_redirect,
+                        current_view_is_https,
+                        web_ext_loaded,
+                    );
+                    if https_action == PolicyHttpsAction::Block {
                         if is_priv_nav {
                             log::warn!(
-                                "HTTPS-Only: blocked insecure non-GET or subframe http:// request from private view"
+                                "HTTPS-Only: blocked insecure non-GET, downgrade, or subframe http:// request from private view"
                             );
                         } else {
                             log::warn!(
-                                "HTTPS-Only: blocked insecure non-GET or subframe http:// request to {uri}"
+                                "HTTPS-Only: blocked insecure non-GET, downgrade, or subframe http:// request to {uri}"
                             );
                         }
                         decision.ignore();
@@ -455,7 +504,7 @@ impl Inner {
                                 .borrow()
                                 .apply_settings_for_uri(view, &final_target);
                         }
-                        let should_rewrite = https_upgraded.is_some()
+                        let should_rewrite = https_action == PolicyHttpsAction::RewriteMainFrame
                             || (can_rewrite_navigation
                                 && (is_main_frame || is_from_internal_page)
                                 && is_get_method
@@ -471,7 +520,7 @@ impl Inner {
                             view.load_uri(&final_target);
                             return true;
                         }
-                    } else if https_upgraded.is_some() {
+                    } else if https_action == PolicyHttpsAction::RewriteMainFrame {
                         if let Some(ref t) = tab_ref {
                             if !t.is_private {
                                 log::debug!(
@@ -681,5 +730,35 @@ mod tests {
         );
         assert_eq!(Inner::format_file_chooser_title(Some("about:blank")), base);
         assert_eq!(Inner::format_file_chooser_title(None), base);
+    }
+
+    #[test]
+    fn https_only_policy_does_not_rewrite_main_frame_for_subframes() {
+        use super::{resolve_policy_https_action, PolicyHttpsAction};
+
+        assert_eq!(
+            resolve_policy_https_action(false, true, false, false, true, true),
+            PolicyHttpsAction::Allow
+        );
+        assert_eq!(
+            resolve_policy_https_action(true, true, true, false, false, true),
+            PolicyHttpsAction::RewriteMainFrame
+        );
+        assert_eq!(
+            resolve_policy_https_action(true, true, false, false, true, true),
+            PolicyHttpsAction::DeferToExtensionUpgrade
+        );
+        assert_eq!(
+            resolve_policy_https_action(true, true, false, false, true, false),
+            PolicyHttpsAction::Block
+        );
+        assert_eq!(
+            resolve_policy_https_action(true, false, true, false, false, true),
+            PolicyHttpsAction::Block
+        );
+        assert_eq!(
+            resolve_policy_https_action(true, true, true, true, true, true),
+            PolicyHttpsAction::Block
+        );
     }
 }

@@ -44,6 +44,7 @@ extern "C" {
 
     pub fn webkit_uri_request_get_uri(request: *mut WebKitURIRequest) -> *const c_char;
     pub fn webkit_uri_request_set_uri(request: *mut WebKitURIRequest, uri: *const c_char);
+    pub fn webkit_uri_response_get_uri(response: *mut WebKitURIResponse) -> *const c_char;
     pub fn webkit_uri_request_get_http_method(request: *mut WebKitURIRequest) -> *const c_char;
     pub fn webkit_uri_request_get_http_headers(
         request: *mut WebKitURIRequest,

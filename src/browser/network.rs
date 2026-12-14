@@ -222,40 +222,7 @@ impl NetworkManager {
     /// Localhost, `.local`/`.lan`/`.internal` hosts, loopback, and private/link-local LAN IPs
     /// are spared while lookalike domains such as `localhost.evil.com` are still upgraded.
     pub fn enforce_https_upgrade(url: &str) -> Option<String> {
-        let trimmed = url.trim();
-        if !trimmed
-            .get(..7)
-            .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
-        {
-            return None;
-        }
-        let rest = &trimmed[7..];
-        let parsed = url::Url::parse(trimmed).ok()?;
-        if parsed.scheme() != "http" {
-            return None;
-        }
-        let is_local_or_lan = match parsed.host()? {
-            url::Host::Domain(domain) => {
-                let d = domain.trim_end_matches('.').to_ascii_lowercase();
-                d == "localhost"
-                    || d.ends_with(".localhost")
-                    || d.ends_with(".local")
-                    || d.ends_with(".lan")
-                    || d.ends_with(".internal")
-            }
-            url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
-            url::Host::Ipv6(ip) => {
-                let seg0 = ip.segments()[0];
-                let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
-                let is_link_local = (seg0 & 0xffc0) == 0xfe80;
-                ip.is_loopback() || is_unique_local || is_link_local
-            }
-        };
-        if is_local_or_lan {
-            None
-        } else {
-            Some(format!("https://{rest}"))
-        }
+        takeweb_privacy::https_only::enforce_https_upgrade(url)
     }
 
     /// Calculates recursive directory size in bytes, skipping symlinks.

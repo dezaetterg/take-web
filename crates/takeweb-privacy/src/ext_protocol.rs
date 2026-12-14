@@ -65,6 +65,10 @@ pub fn should_reap_web_process(
     })
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExtensionConfig {
     pub adblock_enabled: bool,
@@ -72,6 +76,8 @@ pub struct ExtensionConfig {
     pub strict_fp_enabled: bool,
     pub standardize_language: bool,
     pub url_cleaning_enabled: bool,
+    #[serde(default = "default_true")]
+    pub https_only: bool,
     pub send_gpc: bool,
     pub accept_language: String,
     pub adblock_disabled_domains: Vec<String>,
@@ -93,6 +99,7 @@ impl Default for ExtensionConfig {
             strict_fp_enabled: false,
             standardize_language: false,
             url_cleaning_enabled: true,
+            https_only: true,
             send_gpc: true,
             accept_language: "en-US,en;q=0.9".to_string(),
             adblock_disabled_domains: Vec::new(),

@@ -235,6 +235,7 @@ impl BrowserEngine {
         if let Some(ref eph) = *self.ephemeral_network_manager.borrow() {
             eph.set_https_only(enabled);
         }
+        self.broadcast_extension_config();
     }
 
     pub fn is_https_only(&self) -> bool {

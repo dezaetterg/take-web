@@ -124,7 +124,7 @@ pub struct BrowserEngine {
     pub(super) strict_fp_enabled: Rc<std::cell::Cell<bool>>,
     pub(super) standardize_language_enabled: Rc<std::cell::Cell<bool>>,
     pub(super) itp_enabled: std::cell::Cell<bool>,
-    pub(super) https_only_enabled: std::cell::Cell<bool>,
+    pub(super) https_only_enabled: Rc<std::cell::Cell<bool>>,
     pub(super) cookie_policy: RefCell<String>,
     pub(super) fp_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) private_fp_disabled_domains: Rc<RefCell<Vec<String>>>,
@@ -383,7 +383,7 @@ impl BrowserEngine {
                 config.standardize_language_enabled,
             )),
             itp_enabled: std::cell::Cell::new(config.itp_enabled),
-            https_only_enabled: std::cell::Cell::new(config.https_only_enabled),
+            https_only_enabled: Rc::new(std::cell::Cell::new(config.https_only_enabled)),
             cookie_policy: RefCell::new(config.cookie_policy),
             fp_disabled_domains: Rc::new(RefCell::new(fp_disabled)),
             private_fp_disabled_domains: Rc::new(RefCell::new(Vec::new())),
@@ -465,6 +465,10 @@ impl BrowserEngine {
             (&self.hardened_user_content_manager, false),
             (&self.private_hardened_user_content_manager, true),
         ]
+    }
+
+    pub fn is_web_extension_loaded(&self) -> bool {
+        self.web_extension_loaded
     }
 
     pub(super) fn all_ucms(&self) -> [&UserContentManager; 2] {

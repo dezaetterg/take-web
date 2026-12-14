@@ -10,6 +10,7 @@ use takeweb_privacy::headers::{
     compute_referer_action, infer_request_type, is_document_navigation, RefererAction,
     RefererPolicy, CLIENT_HINTS_CSTR, HARDENED_ACCEPT_ENCODING, HARDENED_ACCEPT_HEADER,
 };
+use takeweb_privacy::https_only::{evaluate_https_only, HttpsOnlyDecision};
 use takeweb_privacy::tracker_classify::classify_tracker;
 use takeweb_privacy::url_cleaner::UrlCleaner;
 
@@ -86,7 +87,7 @@ unsafe fn emit_blocked_event(extension_ptr: usize, ev: &BlockedRequestEvent) {
 pub(crate) unsafe extern "C" fn on_send_request(
     web_page: *mut ffi::WebKitWebPage,
     request: *mut ffi::WebKitURIRequest,
-    _redirected_response: *mut ffi::WebKitURIResponse,
+    redirected_response: *mut ffi::WebKitURIResponse,
     _user_data: ffi::gpointer,
 ) -> ffi::gboolean {
     if web_page.is_null() || request.is_null() {
@@ -104,6 +105,28 @@ pub(crate) unsafe extern "C" fn on_send_request(
     let page_uri = cstr_to_string(ffi::webkit_web_page_get_uri(web_page)).unwrap_or_default();
     let method = cstr_to_string(ffi::webkit_uri_request_get_http_method(request))
         .unwrap_or_else(|| "GET".to_string());
+    let redirected_from = if redirected_response.is_null() {
+        None
+    } else {
+        cstr_to_string(ffi::webkit_uri_response_get_uri(redirected_response))
+    };
+
+    let https_only = state()
+        .lock()
+        .map(|guard| guard.config.https_only)
+        .unwrap_or(true);
+    match evaluate_https_only(https_only, &req_uri, &method, redirected_from.as_deref()) {
+        (HttpsOnlyDecision::Allow, _) => {}
+        (HttpsOnlyDecision::Block, _) => return 1,
+        (HttpsOnlyDecision::Upgrade, Some(upgraded)) => {
+            if let Ok(upgraded_c) = CString::new(upgraded.as_str()) {
+                ffi::webkit_uri_request_set_uri(request, upgraded_c.as_ptr());
+                req_uri = upgraded;
+            }
+        }
+        (HttpsOnlyDecision::Upgrade, None) => {}
+    }
+
     let headers = ffi::webkit_uri_request_get_http_headers(request);
 
     let sec_fetch_dest = header_one(headers, c"Sec-Fetch-Dest");
@@ -501,5 +524,31 @@ mod tests {
         );
         assert!(!sub_fp_exc);
         assert!(!sub_ref_exc);
+    }
+
+    #[test]
+    fn https_only_config_upgrades_subresources_and_blocks_downgrades() {
+        let cfg = ExtensionConfig::default();
+        assert!(cfg.https_only);
+        assert_eq!(
+            evaluate_https_only(cfg.https_only, "http://cdn.example/a.js", "GET", None),
+            (
+                HttpsOnlyDecision::Upgrade,
+                Some("https://cdn.example/a.js".to_string())
+            )
+        );
+        assert_eq!(
+            evaluate_https_only(
+                cfg.https_only,
+                "http://cdn.example/a.js",
+                "GET",
+                Some("https://cdn.example/redir")
+            ),
+            (HttpsOnlyDecision::Block, None)
+        );
+        assert_eq!(
+            evaluate_https_only(cfg.https_only, "http://cdn.example/form", "POST", None),
+            (HttpsOnlyDecision::Block, None)
+        );
     }
 }
