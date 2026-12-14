@@ -523,6 +523,9 @@ fn test_engine_webkit_profiles_and_sessions() {
             batched.resolve_url_for("http://example.com/path?utm_source=x"),
             "https://example.com/path"
         );
+
+        let second = BrowserEngine::new(BrowserProfile::Hardened, true);
+        assert_ne!(batched.private_filter_dir, second.private_filter_dir);
     });
 }
 

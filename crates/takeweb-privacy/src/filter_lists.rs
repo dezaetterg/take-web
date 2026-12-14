@@ -1,7 +1,9 @@
 //! Catalog, bundled offline snapshots, disk cache paths, and validation for industrial filter lists.
 
-use std::io::Read;
+use std::fs::OpenOptions;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
@@ -154,17 +156,17 @@ fn is_scriptlet_rule(line: &str) -> bool {
     if trimmed.is_empty() || trimmed.starts_with('!') || trimmed.starts_with('[') {
         return false;
     }
-    const MARKERS: [&str; 8] = [
-        "##+js(",
-        "#@#+js(",
-        "##script:inject(",
-        "#@#script:inject(",
-        "#%#",
-        "#@#%#",
-        "##^",
-        "#@#^",
-    ];
-    MARKERS.iter().any(|m| trimmed.contains(m))
+    const MARKERS: [&str; 4] = ["#%#", "#@#%#", "##^", "#@#^"];
+    if MARKERS.iter().any(|m| trimmed.contains(m)) {
+        return true;
+    }
+    if let Some(hash_pos) = trimmed.find('#') {
+        let cosmetic_part = &trimmed[hash_pos..];
+        if cosmetic_part.contains("+js(") || cosmetic_part.contains("script:inject(") {
+            return true;
+        }
+    }
+    false
 }
 
 /// Drops scriptlet and JS-injection rules from untrusted remote filter lists while
@@ -239,13 +241,33 @@ pub fn read_lists_state(cache_root: &Path) -> FilterListsState {
 }
 
 pub fn write_lists_state(cache_root: &Path, state: &FilterListsState) {
-    let _ = std::fs::create_dir_all(cache_root);
+    static STATE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    if std::fs::create_dir_all(cache_root).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(cache_root, std::fs::Permissions::from_mode(0o700));
+    }
     let path = state_json_path(cache_root);
-    let tmp = cache_root.join("state.json.tmp");
-    if let Ok(json) = serde_json::to_vec_pretty(state) {
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
+    let seq = STATE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = cache_root.join(format!("state.json.tmp.{}.{seq}", std::process::id()));
+    let Ok(json) = serde_json::to_vec_pretty(state) else {
+        return;
+    };
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    if let Ok(mut file) = opts.open(&tmp) {
+        if file.write_all(&json).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+            return;
         }
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -276,8 +298,13 @@ mod tests {
             "! comment ##+js(ignored)\n\
              ||tracker.example.com^\n\
              example.com##.ad-slot\n\
+             example.com#?#div:has(.ad)\n\
              example.com##+js(set-constant, x, '1)\n\
              example.com#@#+js(nowoif)\n\
+             example.com#?#+js(set-constant, y, '1)\n\
+             example.com#@?#+js(nowoif)\n\
+             example.com#?#script:inject(nowoif.js)\n\
+             example.com#@?#script:inject(nowoif.js)\n\
              example.com##script:inject(nowoif.js)\n\
              example.com#@#script:inject(nowoif.js)\n\
              example.com#%#//scriptlet\n\
@@ -293,7 +320,9 @@ mod tests {
         assert!(stripped.contains("! comment ##+js(ignored)"));
         assert!(stripped.contains("||tracker.example.com^"));
         assert!(stripped.contains("example.com##.ad-slot"));
+        assert!(stripped.contains("example.com#?#div:has(.ad)"));
         assert!(!stripped.contains("set-constant"));
+        assert!(!stripped.contains("nowoif"));
         assert!(!stripped.contains("script:inject"));
         assert!(!stripped.contains("#%#"));
         assert!(!stripped.contains("##^"));

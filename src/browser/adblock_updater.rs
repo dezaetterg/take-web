@@ -224,10 +224,15 @@ pub async fn update_enabled_lists(
             .iter()
             .map(|id| id.as_str().to_string())
             .collect();
+        let all_succeeded = updated_count == enabled_lists.len();
         let _ = gio::spawn_blocking(move || {
             let prev = read_lists_state(&cache_root_owned);
             let new_state = FilterListsState {
-                last_updated_unix: now_unix_secs(),
+                last_updated_unix: if all_succeeded {
+                    now_unix_secs()
+                } else {
+                    prev.last_updated_unix
+                },
                 rule_count: prev.rule_count,
                 active_lists,
             };

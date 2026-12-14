@@ -148,6 +148,7 @@ pub struct BrowserEngine {
     pub(super) private_extension_config: Rc<RefCell<ExtensionConfig>>,
     pub(super) web_extension_loaded: bool,
     pub(super) adblock_cache_dir: std::path::PathBuf,
+    pub(super) private_filter_dir: std::path::PathBuf,
 }
 
 impl Drop for BrowserEngine {
@@ -173,7 +174,7 @@ impl Drop for BrowserEngine {
                 }
             }
         }
-        let _ = std::fs::remove_dir_all(Self::private_filter_dir());
+        let _ = std::fs::remove_dir_all(&self.private_filter_dir);
     }
 }
 
@@ -238,6 +239,17 @@ impl BrowserEngine {
         let adblock_net_dir =
             takeweb_privacy::adblock_engine::network_dat_subdir(&adblock_cache_dir);
         let _ = std::fs::create_dir_all(&adblock_net_dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                &adblock_cache_dir,
+                std::fs::Permissions::from_mode(0o700),
+            );
+            let _ =
+                std::fs::set_permissions(&adblock_net_dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let private_filter_dir = Self::alloc_private_filter_dir();
 
         // WebKit Bubblewrap sandbox path configuration for fonts, system resources, and web extension
         Self::configure_sandbox_paths(&web_context, ext_dir.as_deref(), &adblock_cache_dir);
@@ -444,6 +456,7 @@ impl BrowserEngine {
             private_extension_config,
             web_extension_loaded,
             adblock_cache_dir,
+            private_filter_dir,
         };
         engine.setup_cosmetic_handlers();
         engine.initialize_adblock_engine();

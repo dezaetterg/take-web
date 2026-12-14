@@ -1,6 +1,8 @@
 //! Industrial adblock & cosmetic filtering engine backed by `adblock-rust` (Brave Shields).
 
 use std::collections::HashSet;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use adblock::lists::{FilterSet, ParseOptions, RuleTypes};
@@ -35,6 +37,44 @@ fn unique_tmp_suffix() -> String {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     format!("tmp.{}.{n}", std::process::id())
+}
+
+fn ensure_private_dir_0700(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("Failed to create dir {}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+fn write_private_file_atomic(
+    tmp_path: &Path,
+    final_path: &Path,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(tmp_path)
+        .map_err(|e| format!("Failed to create temp file {}: {e}", tmp_path.display()))?;
+    if let Err(e) = file.write_all(bytes) {
+        let _ = std::fs::remove_file(tmp_path);
+        return Err(format!("Failed to write {}: {e}", tmp_path.display()));
+    }
+    drop(file);
+    if let Err(e) = std::fs::rename(tmp_path, final_path) {
+        let _ = std::fs::remove_file(tmp_path);
+        return Err(format!("Failed to rename to {}: {e}", final_path.display()));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,7 +186,7 @@ impl AdblockEngine {
         lists_dir: Option<&Path>,
         enabled_lists: &[FilterListId],
     ) -> Result<(Self, PathBuf, usize), String> {
-        let _ = std::fs::create_dir_all(cache_dir);
+        ensure_private_dir_0700(cache_dir)?;
         let mut loaded_texts: Vec<(FilterListId, String)> = Vec::with_capacity(enabled_lists.len());
         for &id in enabled_lists {
             match load_effective_list_text(id, lists_dir) {
@@ -185,10 +225,8 @@ impl AdblockEngine {
         let (eng, rule_count) = Self::from_filter_texts(refs.iter().map(|(_, t)| *t));
         let serialized = eng.serialize();
         let tmp_dat = cache_dir.join(format!("engine-{key}.dat.{}", unique_tmp_suffix()));
-        if std::fs::write(&tmp_dat, &serialized).is_ok() {
-            let _ = std::fs::rename(&tmp_dat, &dat_path);
-            let _ = std::fs::write(&count_path, rule_count.to_string());
-        }
+        write_private_file_atomic(&tmp_dat, &dat_path, &serialized)?;
+        let _ = std::fs::write(&count_path, rule_count.to_string());
         prune_stale_dat_files(cache_dir, &key);
         Ok((eng, dat_path, rule_count))
     }
@@ -201,7 +239,7 @@ impl AdblockEngine {
         lists_dir: Option<&Path>,
         enabled_lists: &[FilterListId],
     ) -> Result<(Self, PathBuf, usize), String> {
-        let _ = std::fs::create_dir_all(cache_dir);
+        ensure_private_dir_0700(cache_dir)?;
         let mut loaded_texts: Vec<(FilterListId, String)> = Vec::with_capacity(enabled_lists.len());
         for &id in enabled_lists {
             match load_effective_list_text(id, lists_dir) {
@@ -219,7 +257,7 @@ impl AdblockEngine {
             .collect();
         let key = compute_engine_cache_key(&refs);
         let net_dir = network_dat_subdir(cache_dir);
-        let _ = std::fs::create_dir_all(&net_dir);
+        ensure_private_dir_0700(&net_dir)?;
         let cosmetic_dat = cache_dir.join(format!("engine-{key}-cosmetic.dat"));
         let network_dat = net_dir.join(format!("engine-{key}-network.dat"));
         let count_path = cache_dir.join(format!("engine-{key}.count"));
@@ -256,13 +294,11 @@ impl AdblockEngine {
 
         let tmp_suffix = unique_tmp_suffix();
         let tmp_cos = cache_dir.join(format!("engine-{key}-cosmetic.dat.{tmp_suffix}"));
-        let tmp_net = cache_dir.join(format!("engine-{key}-network.dat.{tmp_suffix}"));
-        if std::fs::write(&tmp_cos, &cosmetic_bytes).is_ok() {
-            let _ = std::fs::rename(&tmp_cos, &cosmetic_dat);
+        let tmp_net = net_dir.join(format!("engine-{key}-network.dat.{tmp_suffix}"));
+        if let Err(err) = write_private_file_atomic(&tmp_cos, &cosmetic_dat, &cosmetic_bytes) {
+            log::warn!("adblock: failed to persist cosmetic .dat cache: {err}");
         }
-        if std::fs::write(&tmp_net, &network_bytes).is_ok() {
-            let _ = std::fs::rename(&tmp_net, &network_dat);
-        }
+        write_private_file_atomic(&tmp_net, &network_dat, &network_bytes)?;
         let _ = std::fs::write(&count_path, rule_count.to_string());
         prune_stale_dat_files(cache_dir, &key);
         Ok((cosmetic_eng, network_dat, rule_count))

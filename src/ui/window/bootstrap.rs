@@ -415,11 +415,12 @@ pub(super) fn open_initial_tabs_and_timers(
     }
 
     // Background AdBlock filter list auto-update (non-blocking, 20s after startup, max once per 48h).
-    if !is_test_suite && adblock_auto_update && !start_private {
+    let adblock_on_boot = inner.engine.borrow().is_adblock_enabled();
+    if !is_test_suite && adblock_on_boot && adblock_auto_update && !start_private {
         let weak_adblock = Rc::downgrade(inner);
         glib::timeout_add_seconds_local_once(20, move || {
             if let Some(this) = weak_adblock.upgrade() {
-                if this.is_private_mode.get() {
+                if this.is_private_mode.get() || !this.engine.borrow().is_adblock_enabled() {
                     return;
                 }
                 let cache_root = crate::browser::adblock_updater::adblock_cache_root();

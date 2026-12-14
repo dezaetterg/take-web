@@ -81,25 +81,26 @@ impl BrowserEngine {
         log::info!("WebRTC protection set to: {protect}");
     }
 
+    pub fn is_adblock_enabled(&self) -> bool {
+        self.adblock_enabled.get()
+    }
+
     pub fn set_adblock_enabled(&self, enabled: bool) {
         if self.adblock_enabled.get() == enabled {
             return;
         }
         self.adblock_enabled.set(enabled);
         let has_private_filter = self.private_content_filter.borrow().is_some();
+        let has_normal_exceptions = !self.adblock_disabled_domains.borrow().is_empty();
         if let Some(filter) = self.content_filter.borrow().as_ref() {
-            let targets: Vec<&webkit6::UserContentManager> = if has_private_filter {
-                vec![&self.hardened_user_content_manager]
+            if enabled {
+                self.hardened_user_content_manager.add_filter(filter);
+                if !has_private_filter && !has_normal_exceptions {
+                    self.private_hardened_user_content_manager
+                        .add_filter(filter);
+                }
             } else {
-                vec![
-                    &self.hardened_user_content_manager,
-                    &self.private_hardened_user_content_manager,
-                ]
-            };
-            for ucm in targets {
-                if enabled {
-                    ucm.add_filter(filter);
-                } else {
+                for ucm in self.all_ucms() {
                     ucm.remove_filter(filter);
                 }
             }
@@ -114,6 +115,9 @@ impl BrowserEngine {
             }
         }
         if enabled {
+            if self.adblock_dat_path.borrow().is_none() {
+                self.rebuild_content_filter(None::<fn()>);
+            }
             let needs_load = self
                 .adblock_engine
                 .read()
@@ -124,10 +128,21 @@ impl BrowserEngine {
                 self.initialize_adblock_engine();
             }
         } else {
+            self.adblock_reload_gen
+                .set(self.adblock_reload_gen.get().wrapping_add(1));
+            if let Some(prev) = self.filter_cancellable.borrow_mut().take() {
+                prev.cancel();
+            }
+            if let Some(prev) = self.private_filter_cancellable.borrow_mut().take() {
+                prev.cancel();
+            }
             if let Ok(mut guard) = self.adblock_engine.write() {
                 *guard = None;
             }
             *self.adblock_dat_path.borrow_mut() = None;
+            self.adblock_rule_count.set(0);
+            self.adblock_dat_version
+                .set(self.adblock_dat_version.get() + 1);
             crate::browser::performance::trim_process_memory();
         }
         self.rebuild_user_scripts();
@@ -202,7 +217,6 @@ impl BrowserEngine {
         log::info!("Standardize language (en-US) set to: {enabled}");
     }
 
-    #[cfg(test)]
     pub fn is_standardize_language_enabled(&self) -> bool {
         self.standardize_language_enabled.get()
     }

@@ -13,7 +13,7 @@ use super::BrowserEngine;
 pub(super) struct FilterTarget {
     pub(super) slot: Rc<RefCell<Option<UserContentFilter>>>,
     pub(super) ucms: Vec<UserContentManager>,
-    pub(super) adblock_on: bool,
+    pub(super) adblock_on: Rc<std::cell::Cell<bool>>,
     pub(super) pending: Rc<std::cell::Cell<usize>>,
 }
 
@@ -24,7 +24,7 @@ impl FilterTarget {
                 ucm.remove_filter(old_filter);
             }
         }
-        if self.adblock_on {
+        if self.adblock_on.get() {
             for ucm in &self.ucms {
                 ucm.add_filter(&filter);
             }
@@ -249,6 +249,10 @@ impl BrowserEngine {
                     ucm.remove_filter(&old_filter);
                 }
             }
+            if let Some(old_priv) = self.private_content_filter.borrow_mut().take() {
+                self.private_hardened_user_content_manager
+                    .remove_filter(&old_priv);
+            }
             self.broadcast_extension_config();
             if let Some(done) = on_done {
                 done();
@@ -300,7 +304,7 @@ impl BrowserEngine {
         let target = FilterTarget {
             slot: self.content_filter.clone(),
             ucms: target_ucms,
-            adblock_on: self.adblock_enabled.get(),
+            adblock_on: self.adblock_enabled.clone(),
             pending: self.filter_saves_pending.clone(),
         };
 
@@ -358,6 +362,10 @@ impl BrowserEngine {
                 target,
                 on_done,
             );
+        }
+
+        if needs_separate_private_filter || self.private_content_filter.borrow().is_some() {
+            self.rebuild_private_content_filter(None::<fn()>);
         }
     }
 
@@ -570,12 +578,12 @@ impl BrowserEngine {
         let cancellable = gio::Cancellable::new();
         *self.private_filter_cancellable.borrow_mut() = Some(cancellable.clone());
 
-        let filter_dir = Self::private_filter_dir();
-        let _ = std::fs::create_dir_all(&filter_dir);
+        let filter_dir = &self.private_filter_dir;
+        let _ = std::fs::create_dir_all(filter_dir);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&filter_dir, std::fs::Permissions::from_mode(0o700));
+            let _ = std::fs::set_permissions(filter_dir, std::fs::Permissions::from_mode(0o700));
         }
         let store = UserContentFilterStore::new(&filter_dir.to_string_lossy());
         let rules_bytes =
@@ -590,7 +598,7 @@ impl BrowserEngine {
         let target = FilterTarget {
             slot: self.private_content_filter.clone(),
             ucms: vec![self.private_hardened_user_content_manager.clone()],
-            adblock_on: self.adblock_enabled.get(),
+            adblock_on: self.adblock_enabled.clone(),
             pending: self.filter_saves_pending.clone(),
         };
 
@@ -630,17 +638,21 @@ impl BrowserEngine {
                     .add_filter(shared);
             }
         }
-        let filter_dir = Self::private_filter_dir();
-        let _ = std::fs::remove_dir_all(&filter_dir);
+        let _ = std::fs::remove_dir_all(&self.private_filter_dir);
     }
 
-    pub(super) fn private_filter_dir() -> std::path::PathBuf {
+    pub(super) fn alloc_private_filter_dir() -> std::path::PathBuf {
+        static ENGINE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = ENGINE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let base = glib::user_runtime_dir();
         let root = if base.as_os_str().is_empty() {
             std::env::temp_dir()
         } else {
             base
         };
-        root.join(format!("takeweb-private-filters-{}", std::process::id()))
+        root.join(format!(
+            "takeweb-private-filters-{}-{seq}",
+            std::process::id()
+        ))
     }
 }

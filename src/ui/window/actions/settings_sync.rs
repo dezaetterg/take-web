@@ -98,7 +98,12 @@ impl Inner {
         &self,
     ) -> Vec<takeweb_privacy::filter_lists::FilterListId> {
         let all = self.db.get_all_settings().unwrap_or_default();
-        let is_ru = crate::i18n::current_language() == crate::i18n::UiLanguage::Ru;
+        let standardize_lang = all
+            .get("shield_standardize_language")
+            .map(|v| v == "true")
+            .unwrap_or_else(|| self.engine.borrow().is_standardize_language_enabled());
+        let is_ru =
+            !standardize_lang && crate::i18n::current_language() == crate::i18n::UiLanguage::Ru;
         takeweb_privacy::filter_lists::FilterListId::ALL
             .iter()
             .copied()
