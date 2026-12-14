@@ -100,6 +100,7 @@ pub struct BrowserEngine {
     pub(super) web_settings: Settings,
     pub(super) compat_settings: Settings,
     pub(super) internal_settings: Settings,
+    pub(super) offline_settings: Settings,
     pub(super) profile: Rc<RefCell<BrowserProfile>>,
     pub(super) hardened_user_content_manager: UserContentManager,
     pub(super) private_hardened_user_content_manager: UserContentManager,
@@ -312,9 +313,15 @@ impl BrowserEngine {
         let web_settings = Settings::new();
         let compat_settings = Settings::new();
         let internal_settings = Settings::new();
+        let offline_settings = Settings::new();
 
         // Hardware acceleration & modern web engine performance
-        for s in [&web_settings, &compat_settings, &internal_settings] {
+        for s in [
+            &web_settings,
+            &compat_settings,
+            &internal_settings,
+            &offline_settings,
+        ] {
             s.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
             s.set_enable_2d_canvas_acceleration(true);
             s.set_enable_webgl(true);
@@ -367,6 +374,14 @@ impl BrowserEngine {
             internal_settings.set_enable_webgl(false);
         }
 
+        offline_settings.set_enable_javascript(false);
+        offline_settings.set_enable_page_cache(false);
+        offline_settings.set_enable_developer_extras(false);
+        offline_settings.set_enable_2d_canvas_acceleration(false);
+        offline_settings.set_enable_webgl(false);
+        offline_settings.set_allow_file_access_from_file_urls(false);
+        offline_settings.set_allow_universal_access_from_file_urls(false);
+
         let content_filter = Rc::new(RefCell::new(None));
         let private_content_filter = Rc::new(RefCell::new(None));
         let (fp_disabled, adblock_disabled) =
@@ -379,6 +394,7 @@ impl BrowserEngine {
             web_settings,
             compat_settings,
             internal_settings,
+            offline_settings,
             profile: Rc::new(RefCell::new(profile)),
             hardened_user_content_manager,
             private_hardened_user_content_manager,

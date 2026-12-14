@@ -125,6 +125,9 @@ impl Inner {
         if state.tabs.is_empty() {
             return;
         }
+        if self.is_private_mode.get() {
+            self.exit_private_browsing();
+        }
 
         let outgoing: Vec<_> = (0..self.normal_tab_view.n_pages())
             .map(|i| self.normal_tab_view.nth_page(i))

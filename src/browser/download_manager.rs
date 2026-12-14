@@ -37,6 +37,7 @@ pub struct DownloadManager {
     items: ItemList,
     listeners: ListenerList,
     custom_download_dir: RefCell<Option<PathBuf>>,
+    reserved_destinations: RefCell<std::collections::HashSet<PathBuf>>,
     ask_destination: Cell<bool>,
     parent_window: RefCell<Option<gtk4::Window>>,
 }
@@ -47,6 +48,7 @@ impl DownloadManager {
             items: Rc::new(RefCell::new(Vec::new())),
             listeners: Rc::new(RefCell::new(Vec::new())),
             custom_download_dir: RefCell::new(None),
+            reserved_destinations: RefCell::new(std::collections::HashSet::new()),
             ask_destination: Cell::new(false),
             parent_window: RefCell::new(None),
         })
@@ -155,14 +157,23 @@ impl DownloadManager {
 
     /// Clears any in-RAM downloads that originated from private (incognito) browsing.
     pub fn clear_private_downloads(&self) {
+        let mut to_release = Vec::new();
         {
             let items = self.items.borrow();
             for item in items.iter() {
                 let guard = item.borrow();
-                if guard.is_private && guard.status == DownloadStatus::Downloading {
-                    guard.download.cancel();
+                if guard.is_private {
+                    if guard.status == DownloadStatus::Downloading {
+                        guard.download.cancel();
+                    }
+                    if !guard.destination.as_os_str().is_empty() {
+                        to_release.push(guard.destination.clone());
+                    }
                 }
             }
+        }
+        for path in to_release {
+            self.release_reserved_destination(&path);
         }
         self.items.borrow_mut().retain(|it| !it.borrow().is_private);
         self.notify_listeners();
@@ -229,7 +240,16 @@ impl DownloadManager {
             let final_filename =
                 Self::resolve_suggested_filename(suggested, req_uri.as_deref(), mime.as_deref());
 
-            let target_dir = mgr.active_download_dir();
+            let candidate_dir = mgr.active_download_dir();
+            let target_dir = if Self::is_safe_download_dir(&candidate_dir) {
+                candidate_dir
+            } else {
+                log::warn!(
+                    "Rejected unsafe active download directory {}; falling back to default",
+                    candidate_dir.display()
+                );
+                Self::default_download_dir()
+            };
             if let Err(err) = std::fs::create_dir_all(&target_dir) {
                 log::warn!(
                     "Could not create download directory {}: {err}",
@@ -298,7 +318,7 @@ impl DownloadManager {
                 return true;
             }
 
-            let destination = Self::unique_destination(&target_dir, &final_filename);
+            let destination = mgr.reserve_unique_destination(&target_dir, &final_filename);
             let dest_str = destination.to_string_lossy().to_string();
 
             let is_priv = if let Some(it) = item_weak.upgrade() {
@@ -358,10 +378,14 @@ impl DownloadManager {
         let item_weak = Rc::downgrade(&item);
         let mgr_weak = Rc::downgrade(self);
         download.connect_finished(move |_dl| {
+            let mut finished_dest = None;
             if let Some(item) = item_weak.upgrade() {
                 let mut guard = item.borrow_mut();
                 guard.status = DownloadStatus::Finished;
                 guard.progress = 1.0;
+                if !guard.destination.as_os_str().is_empty() {
+                    finished_dest = Some(guard.destination.clone());
+                }
                 if !guard.is_private {
                     log::info!(
                         "Download id={} finished: {}",
@@ -371,6 +395,9 @@ impl DownloadManager {
                 }
             }
             if let Some(mgr) = mgr_weak.upgrade() {
+                if let Some(dest) = finished_dest {
+                    mgr.release_reserved_destination(&dest);
+                }
                 mgr.notify_listeners();
             }
         });
@@ -379,8 +406,12 @@ impl DownloadManager {
         let item_weak = Rc::downgrade(&item);
         let mgr_weak = Rc::downgrade(self);
         download.connect_failed(move |_, err| {
+            let mut failed_dest = None;
             if let Some(item) = item_weak.upgrade() {
                 let mut guard = item.borrow_mut();
+                if !guard.destination.as_os_str().is_empty() {
+                    failed_dest = Some(guard.destination.clone());
+                }
                 if guard.status != DownloadStatus::Cancelled {
                     let msg = err.message().to_string();
                     if msg.to_lowercase().contains("cancell") {
@@ -397,6 +428,9 @@ impl DownloadManager {
                 );
             }
             if let Some(mgr) = mgr_weak.upgrade() {
+                if let Some(dest) = failed_dest {
+                    mgr.release_reserved_destination(&dest);
+                }
                 mgr.notify_listeners();
             }
         });
@@ -404,14 +438,23 @@ impl DownloadManager {
 
     /// Cancels an in-progress download.
     pub fn cancel_download(&self, id: u64) {
-        let items = self.items.borrow();
-        if let Some(item) = items.iter().find(|i| i.borrow().id == id) {
-            let mut guard = item.borrow_mut();
-            if guard.status == DownloadStatus::Downloading {
-                guard.download.cancel();
-                guard.status = DownloadStatus::Cancelled;
-                log::info!("Download id={} was cancelled by user", id);
+        let mut released_dest = None;
+        {
+            let items = self.items.borrow();
+            if let Some(item) = items.iter().find(|i| i.borrow().id == id) {
+                let mut guard = item.borrow_mut();
+                if guard.status == DownloadStatus::Downloading {
+                    guard.download.cancel();
+                    guard.status = DownloadStatus::Cancelled;
+                    if !guard.destination.as_os_str().is_empty() {
+                        released_dest = Some(guard.destination.clone());
+                    }
+                    log::info!("Download id={} was cancelled by user", id);
+                }
             }
+        }
+        if let Some(dest) = released_dest {
+            self.release_reserved_destination(&dest);
         }
         self.notify_listeners();
     }
@@ -497,8 +540,22 @@ impl DownloadManager {
         }
     }
 
+    fn is_stripped_filename_char(c: char) -> bool {
+        c.is_control()
+            || matches!(
+                c,
+                '/' | '\\'
+                    | '\0'
+                    | '\u{061C}'
+                    | '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2066}'..='\u{2069}'
+                    | '\u{FEFF}'
+            )
+    }
+
     /// Sanitizes an untrusted filename suggested by a remote server or Content-Disposition.
-    /// Strips directory components, path traversal tokens (`..`), control characters,
+    /// Strips directory components, path traversal tokens (`..`), control/BiDi/zero-width chars,
     /// and leading periods. Falls back to "download.bin" if empty.
     pub fn sanitize_filename(suggested: &str) -> String {
         let base = std::path::Path::new(suggested)
@@ -508,7 +565,7 @@ impl DownloadManager {
 
         let filtered: String = base
             .chars()
-            .filter(|c| !c.is_control() && *c != '/' && *c != '\\' && *c != '\0')
+            .filter(|c| !Self::is_stripped_filename_char(*c))
             .collect();
 
         let trimmed = filtered.trim().trim_start_matches('.');
@@ -549,9 +606,19 @@ impl DownloadManager {
     }
 
     pub fn unique_destination(dir: &Path, filename: &str) -> PathBuf {
+        Self::unique_destination_with_check(dir, filename, |cand| {
+            std::fs::symlink_metadata(cand).is_err()
+        })
+    }
+
+    fn unique_destination_with_check(
+        dir: &Path,
+        filename: &str,
+        mut is_free: impl FnMut(&Path) -> bool,
+    ) -> PathBuf {
         let safe_filename = Self::sanitize_filename(filename);
         let candidate = dir.join(&safe_filename);
-        if std::fs::symlink_metadata(&candidate).is_err() {
+        if is_free(&candidate) {
             return candidate;
         }
 
@@ -562,7 +629,7 @@ impl DownloadManager {
 
         for i in 1..1000 {
             let next = dir.join(format!("{stem} ({i}){ext}"));
-            if std::fs::symlink_metadata(&next).is_err() {
+            if is_free(&next) {
                 return next;
             }
         }
@@ -571,6 +638,19 @@ impl DownloadManager {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         dir.join(format!("{stem}-{}-{nanos}{ext}", std::process::id()))
+    }
+
+    pub fn reserve_unique_destination(&self, dir: &Path, filename: &str) -> PathBuf {
+        let mut reserved = self.reserved_destinations.borrow_mut();
+        let chosen = Self::unique_destination_with_check(dir, filename, |cand| {
+            !reserved.contains(cand) && std::fs::symlink_metadata(cand).is_err()
+        });
+        reserved.insert(chosen.clone());
+        chosen
+    }
+
+    pub fn release_reserved_destination(&self, path: &Path) {
+        self.reserved_destinations.borrow_mut().remove(path);
     }
 }
 
@@ -756,5 +836,36 @@ mod tests {
         assert!(DownloadManager::is_dangerous_system_dir(Path::new(
             "/var/run"
         )));
+    }
+
+    #[test]
+    fn sanitize_filename_strips_bidi_and_zero_width() {
+        let spoofed = "invoice\u{202E}gpj.exe";
+        assert_eq!(
+            DownloadManager::sanitize_filename(spoofed),
+            "invoicegpj.exe"
+        );
+
+        let zw = "doc\u{200B}\u{200E}\u{FEFF}\u{2066}name.pdf";
+        assert_eq!(DownloadManager::sanitize_filename(zw), "docname.pdf");
+    }
+
+    #[test]
+    fn reserve_unique_destination_avoids_inflight_collisions() {
+        let temp_dir = std::env::temp_dir().join(format!("takeweb_dl_res_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let mgr = DownloadManager::new();
+        let d1 = mgr.reserve_unique_destination(&temp_dir, "report.pdf");
+        let d2 = mgr.reserve_unique_destination(&temp_dir, "report.pdf");
+        assert_eq!(d1, temp_dir.join("report.pdf"));
+        assert_eq!(d2, temp_dir.join("report (1).pdf"));
+
+        mgr.release_reserved_destination(&d1);
+        let d3 = mgr.reserve_unique_destination(&temp_dir, "report.pdf");
+        assert_eq!(d3, temp_dir.join("report.pdf"));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

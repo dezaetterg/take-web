@@ -267,9 +267,9 @@ impl DownloadsPopover {
                         .build();
                     let dest = item.destination.clone();
                     open_btn.connect_clicked(move |_| {
-                        let uri = format!("file://{}", dest.to_string_lossy());
+                        let uri = gio::File::for_path(&dest).uri();
                         let _ = gio::AppInfo::launch_default_for_uri(
-                            &uri,
+                            uri.as_str(),
                             None::<&gio::AppLaunchContext>,
                         );
                     });

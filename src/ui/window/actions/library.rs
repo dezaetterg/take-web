@@ -231,9 +231,7 @@ impl Inner {
                         this.library_changed();
 
                         // Asynchronously save MHTML archive for offline reading
-                        let mut offline_dir = glib::user_data_dir();
-                        offline_dir.push("takeweb");
-                        offline_dir.push("offline_reading");
+                        let offline_dir = offline_reading_dir();
                         if let Err(e) = std::fs::create_dir_all(&offline_dir) {
                             log::warn!("Failed to create offline reading directory: {e}");
                             return;
@@ -304,5 +302,75 @@ impl Inner {
                 }
             },
         );
+    }
+}
+
+pub(crate) fn offline_reading_dir() -> std::path::PathBuf {
+    glib::user_data_dir()
+        .join("takeweb")
+        .join("offline_reading")
+}
+
+pub(crate) fn validate_offline_reading_path_in_dir(
+    path: &std::path::Path,
+    base_dir: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    if !path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mht"))
+    {
+        return None;
+    }
+    let canon_base = std::fs::canonicalize(base_dir).ok()?;
+    let canon_file = std::fs::canonicalize(path).ok()?;
+    canon_file.starts_with(&canon_base).then_some(canon_file)
+}
+
+pub(crate) fn validate_offline_reading_path(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    validate_offline_reading_path_in_dir(path, &offline_reading_dir())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_offline_reading_path_in_dir;
+
+    #[test]
+    fn offline_reading_path_validation_blocks_traversal_symlinks_and_non_mht() {
+        let base = std::env::temp_dir().join(format!("takeweb_offline_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let offline = base.join("offline_reading");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&offline).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let valid_mht = offline.join("page_1.mht");
+        std::fs::write(&valid_mht, b"From: <saved>\r\n").unwrap();
+        assert_eq!(
+            validate_offline_reading_path_in_dir(&valid_mht, &offline),
+            Some(std::fs::canonicalize(&valid_mht).unwrap())
+        );
+
+        let non_mht = offline.join("note.html");
+        std::fs::write(&non_mht, b"<html/>").unwrap();
+        assert!(validate_offline_reading_path_in_dir(&non_mht, &offline).is_none());
+
+        let escaped = outside.join("secret.mht");
+        std::fs::write(&escaped, b"secret").unwrap();
+        let traversal = offline.join("../outside/secret.mht");
+        assert!(validate_offline_reading_path_in_dir(&traversal, &offline).is_none());
+
+        #[cfg(unix)]
+        {
+            let link = offline.join("link.mht");
+            std::os::unix::fs::symlink(&escaped, &link).unwrap();
+            assert!(validate_offline_reading_path_in_dir(&link, &offline).is_none());
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

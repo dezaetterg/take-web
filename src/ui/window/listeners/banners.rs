@@ -1,12 +1,19 @@
 use super::super::Inner;
 use crate::privacy::session_guard::PrivateSessionGuard;
 use gtk4::gdk::Key;
+use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::EventControllerKey;
+use libadwaita as adw;
+use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 use webkit6::prelude::*;
+
+pub(crate) fn is_high_risk_tls_error(errors: gio::TlsCertificateFlags) -> bool {
+    errors.intersects(gio::TlsCertificateFlags::REVOKED | gio::TlsCertificateFlags::INSECURE)
+}
 
 pub(super) fn connect_banners(inner: &Rc<Inner>) {
     // Connect restore banner actions (restore or dismiss crashed session)
@@ -197,13 +204,51 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
                 if let Some(this) = weak_tls_allow.upgrade() {
                     if let Some(view) = this.active_pending_tls_view() {
                         if let Some(pending) = this.take_pending_tls_error(&view) {
-                            if let Some(session) = view.network_session() {
-                                session.allow_tls_certificate_for_host(
-                                    &pending.certificate,
-                                    &pending.host,
+                            if is_high_risk_tls_error(pending.errors) {
+                                let title = crate::i18n::tr_fmt(
+                                    "app.tls_high_risk_title",
+                                    &[("host", &pending.host)],
                                 );
+                                let body = crate::i18n::tr_fmt(
+                                    "app.tls_high_risk_body",
+                                    &[("host", &pending.host)],
+                                );
+                                let dialog = adw::AlertDialog::new(Some(&title), Some(&body));
+                                dialog
+                                    .add_response("cancel", crate::i18n::tr("private_lock.cancel"));
+                                dialog.add_response(
+                                    "confirm",
+                                    crate::i18n::tr("app.tls_high_risk_confirm"),
+                                );
+                                dialog.set_response_appearance(
+                                    "confirm",
+                                    adw::ResponseAppearance::Destructive,
+                                );
+                                dialog.set_default_response(Some("cancel"));
+                                dialog.set_close_response("cancel");
+
+                                let view_confirm = view.clone();
+                                let cert = pending.certificate.clone();
+                                let host = pending.host.clone();
+                                let uri = pending.failing_uri.clone();
+                                dialog.connect_response(None, move |_, response| {
+                                    if response == "confirm" {
+                                        if let Some(session) = view_confirm.network_session() {
+                                            session.allow_tls_certificate_for_host(&cert, &host);
+                                        }
+                                        view_confirm.load_uri(&uri);
+                                    }
+                                });
+                                dialog.present(Some(&this.window));
+                            } else {
+                                if let Some(session) = view.network_session() {
+                                    session.allow_tls_certificate_for_host(
+                                        &pending.certificate,
+                                        &pending.host,
+                                    );
+                                }
+                                view.load_uri(&pending.failing_uri);
                             }
-                            view.load_uri(&pending.failing_uri);
                         }
                     } else {
                         this.banners.tls_error.set_visible_revealed(false);
@@ -415,5 +460,21 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_high_risk_tls_error;
+    use gtk4::gio;
+
+    #[test]
+    fn high_risk_tls_error_flags() {
+        assert!(is_high_risk_tls_error(gio::TlsCertificateFlags::REVOKED));
+        assert!(is_high_risk_tls_error(gio::TlsCertificateFlags::INSECURE));
+        assert!(!is_high_risk_tls_error(gio::TlsCertificateFlags::EXPIRED));
+        assert!(!is_high_risk_tls_error(
+            gio::TlsCertificateFlags::UNKNOWN_CA
+        ));
     }
 }

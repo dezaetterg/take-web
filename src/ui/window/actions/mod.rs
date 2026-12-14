@@ -39,6 +39,9 @@ impl Inner {
                 }
             }
             AppMenuAction::RestoreSession => {
+                if self.is_private_mode.get() {
+                    self.exit_private_browsing();
+                }
                 let to_restore = self.session.last_crashed.borrow().clone().or_else(|| {
                     self.session
                         .path
@@ -544,11 +547,12 @@ impl Inner {
                 url,
                 offline_path,
             } => {
-                if let Some(path) = offline_path
+                if let Some(canonical) = offline_path
                     .as_deref()
-                    .filter(|p| std::path::Path::new(p).exists())
+                    .and_then(|p| library::validate_offline_reading_path(std::path::Path::new(p)))
                 {
-                    self.open_in_current_tab(&format!("file://{path}"));
+                    let uri = gio::File::for_path(&canonical).uri();
+                    self.open_in_current_tab(uri.as_str());
                     self.toast(crate::i18n::tr("app.offline_copy_opened"));
                 } else {
                     self.open_in_current_tab(&url);
@@ -572,12 +576,13 @@ impl Inner {
             SidebarAction::DeleteReadingItem(id) => {
                 match self.db.delete_reading_item(id) {
                     Ok(Some(path)) => {
-                        let file_path = std::path::Path::new(&path);
-                        if file_path.exists() {
-                            if let Err(err) = std::fs::remove_file(file_path) {
+                        if let Some(canonical) =
+                            library::validate_offline_reading_path(std::path::Path::new(&path))
+                        {
+                            if let Err(err) = std::fs::remove_file(&canonical) {
                                 log::warn!("cannot remove offline archive file {path}: {err}");
                             } else {
-                                log::info!("Removed offline archive file {path}");
+                                log::info!("Removed offline archive file {}", canonical.display());
                             }
                         }
                         self.toast(crate::i18n::tr("app.removed_from_reading_list"));
