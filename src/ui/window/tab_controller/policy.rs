@@ -42,6 +42,18 @@ pub(crate) fn resolve_policy_https_action(
     }
 }
 
+pub(crate) fn should_persist_permission(
+    pane_is_private: bool,
+    window_is_private: bool,
+    origin: &str,
+    persistence_key: Option<&str>,
+) -> bool {
+    !pane_is_private
+        && !window_is_private
+        && crate::browser::permissions::is_persistable_origin(origin)
+        && persistence_key.is_some()
+}
+
 impl Inner {
     pub(crate) fn canonicalize_internal_navigation_uri(uri: &str) -> Option<String> {
         let parsed = url::Url::parse(uri).ok()?;
@@ -71,7 +83,10 @@ impl Inner {
         (canonical != uri).then_some(canonical)
     }
 
-    fn is_active_file_chooser_view(&self, view: &webkit6::WebView) -> bool {
+    fn is_active_prompt_view(&self, view: &webkit6::WebView, pane_is_private: bool) -> bool {
+        if pane_is_private != self.is_private_mode.get() {
+            return false;
+        }
         let is_active_tab = self.current_tab().is_some_and(|t| {
             t.is_private == self.is_private_mode.get() && t.view().as_ref() == Some(view)
         });
@@ -100,8 +115,9 @@ impl Inner {
         &self,
         view: &webkit6::WebView,
         request: &webkit6::FileChooserRequest,
+        pane_is_private: bool,
     ) {
-        if !self.is_active_file_chooser_view(view) {
+        if !self.is_active_prompt_view(view, pane_is_private) {
             request.cancel();
             return;
         }
@@ -545,9 +561,13 @@ impl Inner {
                 request.deny();
                 return true;
             };
+            if !this.is_active_prompt_view(view, pane_is_private) {
+                request.deny();
+                return true;
+            }
 
-            let (perm_type, extra_details) = permissions::inspect_request(request);
-            if perm_type == PermissionType::Unknown {
+            let inspected = permissions::inspect_request_detailed(request);
+            if inspected.perm_type == PermissionType::Unknown {
                 log::warn!("Unhandled WebKit permission request type from view; strictly denying");
                 request.deny();
                 return true;
@@ -555,19 +575,31 @@ impl Inner {
 
             let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
             let origin = permissions::extract_origin_from_uri(&uri);
-            let perm_key = perm_type.as_str();
+            let can_persist = should_persist_permission(
+                pane_is_private,
+                this.is_private_mode.get(),
+                &origin,
+                inspected.persistence_key.as_deref(),
+            );
 
             // Never inherit persistent SQLite permission decisions inside Private Mode.
-            if !pane_is_private && !this.is_private_mode.get() {
-                if let Ok(Some(saved_state)) = this.db.get_site_permission(&origin, perm_key) {
-                    if saved_state == "allow" {
-                        log::debug!("Permission auto-allowed from DB: {origin} -> {perm_key}");
-                        request.allow();
-                        return true;
-                    } else if saved_state == "deny" {
-                        log::debug!("Permission auto-denied from DB: {origin} -> {perm_key}");
-                        request.deny();
-                        return true;
+            if can_persist {
+                if let Some(ref persist_key) = inspected.persistence_key {
+                    if let Ok(Some(saved_state)) = this.db.get_site_permission(&origin, persist_key)
+                    {
+                        if saved_state == "allow" {
+                            log::debug!(
+                                "Permission auto-allowed from DB: {origin} -> {persist_key}"
+                            );
+                            request.allow();
+                            return true;
+                        } else if saved_state == "deny" {
+                            log::debug!(
+                                "Permission auto-denied from DB: {origin} -> {persist_key}"
+                            );
+                            request.deny();
+                            return true;
+                        }
                     }
                 }
             }
@@ -575,42 +607,48 @@ impl Inner {
             let req_clone = request.clone();
             let weak_inner = Rc::downgrade(&this);
             let origin_clone = origin.clone();
+            let persist_key = inspected.persistence_key;
+            let label_key = persist_key
+                .as_deref()
+                .unwrap_or_else(|| inspected.perm_type.as_str())
+                .to_string();
 
             let info = permissions::PermissionRequestInfo {
                 origin,
-                permission_type: perm_type,
-                description: perm_type.description().to_string(),
-                icon_name: perm_type.icon_name(),
-                extra_details,
+                permission_type: inspected.perm_type,
+                description: inspected.perm_type.description().to_string(),
+                icon_name: inspected.perm_type.icon_name(),
+                extra_details: inspected.extra_details,
+                allow_remember: can_persist,
             };
 
             this.permission_bar.prompt(info, move |allowed, remember| {
                 if allowed {
                     if !pane_is_private {
                         log::debug!(
-                            "Permission granted by user: {origin_clone} -> {perm_key} (remember: {remember})"
+                            "Permission granted by user: {origin_clone} -> {label_key} (remember: {remember})"
                         );
                     }
                     req_clone.allow();
                 } else {
                     if !pane_is_private {
                         log::debug!(
-                            "Permission denied by user: {origin_clone} -> {perm_key} (remember: {remember})"
+                            "Permission denied by user: {origin_clone} -> {label_key} (remember: {remember})"
                         );
                     }
                     req_clone.deny();
                 }
 
-                if remember && !pane_is_private {
-                    if let Some(inner) = weak_inner.upgrade() {
-                        if !inner.is_private_mode.get() {
-                            let state = if allowed { "allow" } else { "deny" };
-                            if inner.async_db.is_enabled() {
-                                inner
-                                    .async_db
-                                    .set_site_permission(&origin_clone, perm_key, state);
-                            } else {
-                                let _ = inner.db.set_site_permission(&origin_clone, perm_key, state);
+                if remember && can_persist {
+                    if let Some(ref key) = persist_key {
+                        if let Some(inner) = weak_inner.upgrade() {
+                            if !inner.is_private_mode.get() {
+                                let state = if allowed { "allow" } else { "deny" };
+                                if inner.async_db.is_enabled() {
+                                    inner.async_db.set_site_permission(&origin_clone, key, state);
+                                } else {
+                                    let _ = inner.db.set_site_permission(&origin_clone, key, state);
+                                }
                             }
                         }
                     }
@@ -626,7 +664,7 @@ impl Inner {
                 request.cancel();
                 return true;
             };
-            this.handle_file_chooser_request(view, request);
+            this.handle_file_chooser_request(view, request, pane_is_private);
             true
         });
 
@@ -760,5 +798,41 @@ mod tests {
             resolve_policy_https_action(true, true, true, true, true, true),
             PolicyHttpsAction::Block
         );
+    }
+
+    #[test]
+    fn permission_persistence_blocks_private_non_http_and_ephemeral_types() {
+        use super::should_persist_permission;
+
+        assert!(should_persist_permission(
+            false,
+            false,
+            "https://meet.example",
+            Some("microphone")
+        ));
+        assert!(!should_persist_permission(
+            true,
+            false,
+            "https://meet.example",
+            Some("microphone")
+        ));
+        assert!(!should_persist_permission(
+            false,
+            true,
+            "https://meet.example",
+            Some("microphone")
+        ));
+        assert!(!should_persist_permission(
+            false,
+            false,
+            "https://meet.example",
+            None
+        ));
+        assert!(!should_persist_permission(
+            false,
+            false,
+            "file:///tmp/page.html",
+            Some("geolocation")
+        ));
     }
 }

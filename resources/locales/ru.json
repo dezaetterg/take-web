@@ -222,6 +222,7 @@
     "perm_microphone": "доступ к микрофону",
     "perm_camera": "доступ к веб-камере",
     "perm_camera_microphone": "доступ к веб-камере и микрофону",
+    "perm_display_capture": "захват экрана",
     "perm_notifications": "отправку системных уведомлений",
     "perm_pointer_lock": "захват указателя мыши",
     "perm_storage": "доступ к cookie и данным хранилища",

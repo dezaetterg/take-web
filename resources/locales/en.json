@@ -222,6 +222,7 @@
     "perm_microphone": "access to microphone",
     "perm_camera": "access to camera",
     "perm_camera_microphone": "access to camera and microphone",
+    "perm_display_capture": "screen sharing",
     "perm_notifications": "permission to send notifications",
     "perm_pointer_lock": "mouse pointer lock",
     "perm_storage": "access to cookies and storage data",

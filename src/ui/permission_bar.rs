@@ -41,7 +41,7 @@ impl PermissionBar {
 
         let remember_check = CheckButton::with_label(crate::i18n::tr("permission_bar.remember"));
         remember_check.add_css_class("take-permission-check");
-        remember_check.set_active(true);
+        remember_check.set_active(false);
         container.append(&remember_check);
 
         let deny_btn = Button::builder()
@@ -152,13 +152,14 @@ impl PermissionBar {
             ],
         );
         self.label.set_markup(&markup);
-        self.remember_check.set_active(true);
+        self.remember_check.set_visible(info.allow_remember);
+        self.remember_check.set_active(false);
         self.revealer.set_can_target(true);
         self.revealer.set_reveal_child(true);
     }
 
     fn finish_current(&self, allowed: bool) {
-        let remember = self.remember_check.is_active();
+        let remember = self.remember_check.is_visible() && self.remember_check.is_active();
         if let Some(cb) = self.active_callback.borrow_mut().take() {
             cb(allowed, remember);
         }
