@@ -139,6 +139,13 @@ impl BrowserEngine {
         );
     }
 
+    pub(super) fn should_keep_fallback_content_filter(
+        web_extension_loaded: bool,
+        has_dat_path: bool,
+    ) -> bool {
+        !web_extension_loaded || !has_dat_path
+    }
+
     pub fn initialize_adblock_engine(&self) {
         self.reload_adblock_engine_async(None::<fn()>);
     }
@@ -167,6 +174,13 @@ impl BrowserEngine {
         let cache_dir = self.adblock_cache_dir.clone();
         let ctx = self.shared_extension_ctx();
         let gen_slot = self.adblock_reload_gen.clone();
+        let web_ext_loaded = self.web_extension_loaded;
+        let content_filter_slot = self.content_filter.clone();
+        let private_content_filter_slot = self.private_content_filter.clone();
+        let hardened_ucm = self.hardened_user_content_manager.clone();
+        let private_hardened_ucm = self.private_hardened_user_content_manager.clone();
+        let filter_cancellable_slot = self.filter_cancellable.clone();
+        let private_filter_cancellable_slot = self.private_filter_cancellable.clone();
         let (tx, rx) = crate::browser::async_util::oneshot::channel();
         std::thread::spawn(move || {
             let lists_dir = lists_subdir(&cache_dir);
@@ -201,6 +215,21 @@ impl BrowserEngine {
                     ctx.adblock_dat_version
                         .set(ctx.adblock_dat_version.get() + 1);
                     ctx.broadcast();
+                    if web_ext_loaded {
+                        if let Some(prev) = filter_cancellable_slot.borrow_mut().take() {
+                            prev.cancel();
+                        }
+                        if let Some(prev) = private_filter_cancellable_slot.borrow_mut().take() {
+                            prev.cancel();
+                        }
+                        if let Some(old_filter) = content_filter_slot.borrow_mut().take() {
+                            hardened_ucm.remove_filter(&old_filter);
+                            private_hardened_ucm.remove_filter(&old_filter);
+                        }
+                        if let Some(old_priv) = private_content_filter_slot.borrow_mut().take() {
+                            private_hardened_ucm.remove_filter(&old_priv);
+                        }
+                    }
                     log::info!("adblock: loaded split engine ({rule_count} rules)");
                 }
             }
@@ -211,7 +240,10 @@ impl BrowserEngine {
     }
 
     pub fn rebuild_content_filter<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
-        if self.web_extension_loaded {
+        if !Self::should_keep_fallback_content_filter(
+            self.web_extension_loaded,
+            self.adblock_dat_path.borrow().is_some(),
+        ) {
             if let Some(old_filter) = self.content_filter.borrow_mut().take() {
                 for ucm in self.all_ucms() {
                     ucm.remove_filter(&old_filter);
@@ -255,7 +287,9 @@ impl BrowserEngine {
         let store = UserContentFilterStore::new(&filter_dir.to_string_lossy());
         let has_private_adblock_override =
             !self.private_adblock_disabled_domains.borrow().is_empty();
-        let target_ucms = if has_private_adblock_override {
+        let needs_separate_private_filter =
+            has_private_adblock_override || !exception_domains.is_empty();
+        let target_ucms = if needs_separate_private_filter {
             vec![self.hardened_user_content_manager.clone()]
         } else {
             vec![
@@ -388,11 +422,11 @@ impl BrowserEngine {
         if !self.adblock_enabled.get() {
             return true;
         }
-        if Self::host_matches_list(url_or_host, &self.adblock_disabled_domains.borrow()) {
-            return true;
+        if is_private {
+            Self::host_matches_list(url_or_host, &self.private_adblock_disabled_domains.borrow())
+        } else {
+            Self::host_matches_list(url_or_host, &self.adblock_disabled_domains.borrow())
         }
-        is_private
-            && Self::host_matches_list(url_or_host, &self.private_adblock_disabled_domains.borrow())
     }
 
     /// Returns per-site `(disable_adblock, disable_fingerprint)` exception flags purely from
@@ -401,19 +435,20 @@ impl BrowserEngine {
         if url_or_host.is_empty() || Self::is_internal_uri(url_or_host) {
             return (false, false);
         }
-        let disable_adblock =
-            Self::host_matches_list(url_or_host, &self.adblock_disabled_domains.borrow())
-                || (is_private
-                    && Self::host_matches_list(
-                        url_or_host,
-                        &self.private_adblock_disabled_domains.borrow(),
-                    ));
-        let disable_fp = Self::host_matches_list(url_or_host, &self.fp_disabled_domains.borrow())
-            || (is_private
-                && Self::host_matches_list(
+        let (disable_adblock, disable_fp) = if is_private {
+            (
+                Self::host_matches_list(
                     url_or_host,
-                    &self.private_fp_disabled_domains.borrow(),
-                ));
+                    &self.private_adblock_disabled_domains.borrow(),
+                ),
+                Self::host_matches_list(url_or_host, &self.private_fp_disabled_domains.borrow()),
+            )
+        } else {
+            (
+                Self::host_matches_list(url_or_host, &self.adblock_disabled_domains.borrow()),
+                Self::host_matches_list(url_or_host, &self.fp_disabled_domains.borrow()),
+            )
+        };
         (disable_adblock, disable_fp)
     }
 
@@ -430,11 +465,11 @@ impl BrowserEngine {
         if !self.anti_fp_enabled.get() || !self.current_profile().enables_anti_fingerprinting() {
             return true;
         }
-        if Self::host_matches_list(url_or_host, &self.fp_disabled_domains.borrow()) {
-            return true;
+        if is_private {
+            Self::host_matches_list(url_or_host, &self.private_fp_disabled_domains.borrow())
+        } else {
+            Self::host_matches_list(url_or_host, &self.fp_disabled_domains.borrow())
         }
-        is_private
-            && Self::host_matches_list(url_or_host, &self.private_fp_disabled_domains.borrow())
     }
 
     pub fn add_private_fp_exception(&self, domain: &str) {
@@ -503,14 +538,19 @@ impl BrowserEngine {
     /// Compiles and attaches a private-session-only content filter in a temporary directory
     /// so private site exceptions never leak to normal browsing or persist on disk.
     pub fn rebuild_private_content_filter<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
-        if self.web_extension_loaded {
+        if !Self::should_keep_fallback_content_filter(
+            self.web_extension_loaded,
+            self.adblock_dat_path.borrow().is_some(),
+        ) {
             self.broadcast_extension_config();
             if let Some(done) = on_done {
                 done();
             }
             return;
         }
-        if self.private_adblock_disabled_domains.borrow().is_empty() {
+        if self.private_adblock_disabled_domains.borrow().is_empty()
+            && self.adblock_disabled_domains.borrow().is_empty()
+        {
             self.reset_private_content_filter();
             if let Some(done) = on_done {
                 done();
@@ -521,13 +561,8 @@ impl BrowserEngine {
         static EMBEDDED_DEFAULT_RULES: &str =
             include_str!("../../../resources/filters/default_rules.json");
 
-        let mut merged = self.adblock_disabled_domains.borrow().clone();
-        for dom in self.private_adblock_disabled_domains.borrow().iter() {
-            if !merged.contains(dom) {
-                merged.push(dom.clone());
-            }
-        }
-        let exception_domains = Self::normalized_adblock_domains(&merged);
+        let exception_domains =
+            Self::normalized_adblock_domains(&self.private_adblock_disabled_domains.borrow());
 
         if let Some(prev) = self.private_filter_cancellable.borrow_mut().take() {
             prev.cancel();
@@ -589,7 +624,7 @@ impl BrowserEngine {
             self.private_hardened_user_content_manager
                 .remove_filter(&old_priv);
         }
-        if self.adblock_enabled.get() {
+        if self.adblock_enabled.get() && self.adblock_disabled_domains.borrow().is_empty() {
             if let Some(shared) = self.content_filter.borrow().as_ref() {
                 self.private_hardened_user_content_manager
                     .add_filter(shared);

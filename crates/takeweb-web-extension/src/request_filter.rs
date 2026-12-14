@@ -17,9 +17,14 @@ use takeweb_privacy::url_cleaner::UrlCleaner;
 use crate::{cstr_to_string, ffi, reload_engine_if_needed, state};
 
 fn matches_site_list(url: &str, public: &[String], private: &[String], is_priv: bool) -> bool {
-    !url.is_empty()
-        && (host_matches_domain_list(url, public)
-            || (is_priv && host_matches_domain_list(url, private)))
+    if url.is_empty() {
+        return false;
+    }
+    if is_priv {
+        host_matches_domain_list(url, private)
+    } else {
+        host_matches_domain_list(url, public)
+    }
 }
 
 unsafe fn header_one(headers: *mut ffi::SoupMessageHeaders, name: &CStr) -> Option<String> {
@@ -456,6 +461,18 @@ mod tests {
                 false,
                 false,
                 "https://private-only.example/app",
+                "",
+                None,
+            ),
+            (false, false)
+        );
+        // Private view does not inherit normal-only exceptions
+        assert_eq!(
+            evaluate_fp_header_exceptions(
+                &cfg,
+                true,
+                false,
+                "https://normal-only.example/app",
                 "",
                 None,
             ),

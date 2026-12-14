@@ -273,6 +273,7 @@ pub fn resolve_web_extension_dir() -> Option<PathBuf> {
 #[derive(Clone)]
 pub(super) struct SharedExtensionContext {
     pub(super) web_context: WebContext,
+    pub(super) private_web_context: WebContext,
     pub(super) adblock_engine: Arc<RwLock<Option<AdblockEngine>>>,
     pub(super) adblock_dat_path: Rc<RefCell<Option<String>>>,
     pub(super) adblock_dat_version: Rc<Cell<u64>>,
@@ -289,6 +290,7 @@ pub(super) struct SharedExtensionContext {
     pub(super) private_fp_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) private_page_ids: Rc<RefCell<Vec<u64>>>,
     pub(super) extension_config: Rc<RefCell<ExtensionConfig>>,
+    pub(super) private_extension_config: Rc<RefCell<ExtensionConfig>>,
 }
 
 impl SharedExtensionContext {
@@ -303,7 +305,7 @@ impl SharedExtensionContext {
             .clone()
     }
 
-    pub(super) fn build_config(&self) -> ExtensionConfig {
+    fn build_base_config(&self) -> ExtensionConfig {
         let accept_language = if self.standardize_language_enabled.get() {
             crate::i18n::UiLanguage::En.accept_language_header()
         } else {
@@ -318,26 +320,47 @@ impl SharedExtensionContext {
             https_only: self.https_only_enabled.get(),
             send_gpc: true,
             accept_language: accept_language.to_string(),
-            adblock_disabled_domains: self.adblock_disabled_domains.borrow().clone(),
-            fp_disabled_domains: self.fp_disabled_domains.borrow().clone(),
-            private_adblock_disabled_domains: self
-                .private_adblock_disabled_domains
-                .borrow()
-                .clone(),
-            private_fp_disabled_domains: self.private_fp_disabled_domains.borrow().clone(),
-            private_page_ids: self.private_page_ids.borrow().clone(),
+            adblock_disabled_domains: Vec::new(),
+            fp_disabled_domains: Vec::new(),
+            private_adblock_disabled_domains: Vec::new(),
+            private_fp_disabled_domains: Vec::new(),
+            private_page_ids: Vec::new(),
             adblock_dat_path: self.adblock_dat_path.borrow().clone(),
             adblock_dat_version: self.adblock_dat_version.get(),
             fontconfig_path: Self::cached_fontconfig_path(),
         }
     }
 
+    pub(super) fn build_normal_config(&self) -> ExtensionConfig {
+        let mut cfg = self.build_base_config();
+        cfg.adblock_disabled_domains = self.adblock_disabled_domains.borrow().clone();
+        cfg.fp_disabled_domains = self.fp_disabled_domains.borrow().clone();
+        cfg
+    }
+
+    pub(super) fn build_private_config(&self) -> ExtensionConfig {
+        let mut cfg = self.build_base_config();
+        cfg.private_adblock_disabled_domains =
+            self.private_adblock_disabled_domains.borrow().clone();
+        cfg.private_fp_disabled_domains = self.private_fp_disabled_domains.borrow().clone();
+        cfg.private_page_ids = self.private_page_ids.borrow().clone();
+        cfg
+    }
+
     pub(super) fn broadcast(&self) {
-        let cfg = self.build_config();
-        *self.extension_config.borrow_mut() = cfg.clone();
-        if let Ok(json) = serde_json::to_string(&cfg) {
+        let normal_cfg = self.build_normal_config();
+        *self.extension_config.borrow_mut() = normal_cfg.clone();
+        if let Ok(json) = serde_json::to_string(&normal_cfg) {
             let msg = UserMessage::new(MSG_CONFIG_UPDATE, Some(&glib::Variant::from(json)));
             self.web_context.send_message_to_all_extensions(&msg);
+        }
+
+        let private_cfg = self.build_private_config();
+        *self.private_extension_config.borrow_mut() = private_cfg.clone();
+        if let Ok(json) = serde_json::to_string(&private_cfg) {
+            let msg = UserMessage::new(MSG_CONFIG_UPDATE, Some(&glib::Variant::from(json)));
+            self.private_web_context
+                .send_message_to_all_extensions(&msg);
         }
     }
 }
@@ -348,6 +371,7 @@ pub(super) fn attach_web_extension(
     config_slot: Rc<RefCell<ExtensionConfig>>,
     tracker_callback: Rc<RefCell<Option<TrackerCallback>>>,
     private_page_ids: Rc<RefCell<Vec<u64>>>,
+    force_private_context: bool,
 ) {
     let ext_dir_str = ext_dir.to_string_lossy().into_owned();
     let cfg_init = config_slot.clone();
@@ -369,7 +393,9 @@ pub(super) fn attach_web_extension(
             return true;
         };
         if let Ok(ev) = serde_json::from_str::<BlockedRequestEvent>(json) {
-            let is_priv = ev.is_private || private_page_ids.borrow().contains(&ev.page_id);
+            let is_priv = force_private_context
+                || ev.is_private
+                || private_page_ids.borrow().contains(&ev.page_id);
             if let Some(ref cb) = *tracker_callback.borrow() {
                 cb(&ev.domain, &ev.rule, is_priv, Some(ev.page_id));
             }
@@ -382,6 +408,7 @@ impl BrowserEngine {
     pub(super) fn shared_extension_ctx(&self) -> SharedExtensionContext {
         SharedExtensionContext {
             web_context: self.web_context.clone(),
+            private_web_context: self.private_web_context.clone(),
             adblock_engine: self.adblock_engine.clone(),
             adblock_dat_path: self.adblock_dat_path.clone(),
             adblock_dat_version: self.adblock_dat_version.clone(),
@@ -398,6 +425,7 @@ impl BrowserEngine {
             private_fp_disabled_domains: self.private_fp_disabled_domains.clone(),
             private_page_ids: self.private_page_ids.clone(),
             extension_config: self.extension_config.clone(),
+            private_extension_config: self.private_extension_config.clone(),
         }
     }
 
@@ -418,16 +446,32 @@ impl BrowserEngine {
         if !self.web_extension_loaded {
             return false;
         }
-        let req = ReapIdleRequest {
-            active_pages: active_pages.to_vec(),
+        let priv_ids = self.private_page_ids.borrow();
+        let (private_pages, normal_pages): (Vec<ActivePageRef>, Vec<ActivePageRef>) = active_pages
+            .iter()
+            .cloned()
+            .partition(|p| priv_ids.contains(&p.page_id));
+        drop(priv_ids);
+
+        let mut sent = false;
+        if let Ok(json) = serde_json::to_string(&ReapIdleRequest {
+            active_pages: normal_pages,
             trim_memory,
-        };
-        if let Ok(json) = serde_json::to_string(&req) {
+        }) {
             let msg = UserMessage::new(MSG_REAP_IDLE, Some(&glib::Variant::from(json)));
             self.web_context.send_message_to_all_extensions(&msg);
-            return true;
+            sent = true;
         }
-        false
+        if let Ok(json) = serde_json::to_string(&ReapIdleRequest {
+            active_pages: private_pages,
+            trim_memory,
+        }) {
+            let msg = UserMessage::new(MSG_REAP_IDLE, Some(&glib::Variant::from(json)));
+            self.private_web_context
+                .send_message_to_all_extensions(&msg);
+            sent = true;
+        }
+        sent
     }
 
     pub fn adblock_rule_count(&self) -> usize {

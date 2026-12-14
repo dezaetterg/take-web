@@ -164,26 +164,14 @@ impl BrowserEngine {
             );
             self.hardened_user_content_manager.add_script(&fp_script);
 
-            let mut merged_fp = fp_disabled.clone();
-            for dom in private_fp_disabled.iter() {
-                if !merged_fp.contains(dom) {
-                    merged_fp.push(dom.clone());
-                }
-            }
-            let mut merged_adblock = adblock_disabled.clone();
-            for dom in private_adblock_disabled.iter() {
-                if !merged_adblock.contains(dom) {
-                    merged_adblock.push(dom.clone());
-                }
-            }
             let private_secret = self.private_session_secret.borrow().clone();
             let private_fp_script =
                 crate::privacy::anti_fingerprint::create_user_script_with_options(
                     &crate::privacy::anti_fingerprint::AntiFpScriptOptions {
                         secret: &private_secret,
                         bridge_token: &private_bridge_prefix,
-                        fp_disabled_domains: &merged_fp,
-                        adblock_disabled_domains: &merged_adblock,
+                        fp_disabled_domains: &private_fp_disabled,
+                        adblock_disabled_domains: &private_adblock_disabled,
                         standardize_language: standardize_lang,
                         strict_fp_mode: self.strict_fp_enabled.get(),
                         adblock_enabled,

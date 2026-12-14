@@ -8,7 +8,7 @@ const ISOLATED_FONTCONFIG_XML: &str = r#"<?xml version="1.0"?>
   <dir>/usr/share/fonts</dir>
   <dir>/run/host/fonts</dir>
   <cachedir>/var/cache/fontconfig</cachedir>
-  <cachedir prefix="xdg">fontconfig</cachedir>
+  <cachedir prefix="xdg">takeweb/fontconfig/cache</cachedir>
   <selectfont>
     <rejectfont>
       <pattern></pattern>
@@ -73,9 +73,16 @@ const ISOLATED_FONTCONFIG_XML: &str = r#"<?xml version="1.0"?>
 /// Writes the isolated Fontconfig profile under user cache dir and returns its directory.
 pub fn ensure_isolated_fontconfig_file() -> Option<std::path::PathBuf> {
     let fc_dir = glib::user_cache_dir().join("takeweb").join("fontconfig");
-    if let Err(err) = std::fs::create_dir_all(&fc_dir) {
+    let fc_cache_dir = fc_dir.join("cache");
+    if let Err(err) = std::fs::create_dir_all(&fc_cache_dir) {
         log::warn!("fontconfig: failed to create cache dir: {err}");
         return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&fc_dir, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(&fc_cache_dir, std::fs::Permissions::from_mode(0o700));
     }
     let conf_path = fc_dir.join("takeweb-fonts.conf");
     let needs_write = std::fs::read_to_string(&conf_path)

@@ -491,6 +491,26 @@ fn test_engine_webkit_profiles_and_sessions() {
         assert!(batched.is_adblock_disabled_for_url("https://sub.example.com/"));
         assert!(batched.is_fingerprint_disabled_for_url("https://sub.example.com/"));
         assert_eq!(
+            batched.site_exception_flags("https://sub.example.com/", false),
+            (true, true)
+        );
+        assert_eq!(
+            batched.site_exception_flags("https://sub.example.com/", true),
+            (false, false)
+        );
+        assert!(
+            !batched.is_fingerprint_disabled_for_url_with_privacy("https://sub.example.com/", true)
+        );
+        assert!(BrowserEngine::should_keep_fallback_content_filter(
+            true, false
+        ));
+        assert!(!BrowserEngine::should_keep_fallback_content_filter(
+            true, true
+        ));
+        assert!(BrowserEngine::should_keep_fallback_content_filter(
+            false, true
+        ));
+        assert_eq!(
             batched.resolve_url_for("http://example.com/path?utm_source=x"),
             "http://example.com/path"
         );

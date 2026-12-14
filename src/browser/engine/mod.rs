@@ -94,6 +94,7 @@ pub(super) enum EngineFeatureProfile {
 
 pub struct BrowserEngine {
     pub(super) web_context: WebContext,
+    pub(super) private_web_context: WebContext,
     pub(super) network_manager: NetworkManager,
     pub(super) ephemeral_network_manager: RefCell<Option<NetworkManager>>,
     pub(super) web_settings: Settings,
@@ -131,8 +132,8 @@ pub struct BrowserEngine {
     pub(super) private_fp_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) adblock_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) private_adblock_disabled_domains: Rc<RefCell<Vec<String>>>,
-    pub(super) filter_cancellable: RefCell<Option<gio::Cancellable>>,
-    pub(super) private_filter_cancellable: RefCell<Option<gio::Cancellable>>,
+    pub(super) filter_cancellable: Rc<RefCell<Option<gio::Cancellable>>>,
+    pub(super) private_filter_cancellable: Rc<RefCell<Option<gio::Cancellable>>>,
     pub(super) filter_saves_pending: Rc<std::cell::Cell<usize>>,
     pub(super) adblock_engine: Arc<RwLock<Option<AdblockEngine>>>,
     pub(super) enabled_filter_lists: Rc<RefCell<Vec<FilterListId>>>,
@@ -143,6 +144,7 @@ pub struct BrowserEngine {
     pub(super) adblock_updating: Rc<std::cell::Cell<bool>>,
     pub(super) private_page_ids: Rc<RefCell<Vec<u64>>>,
     pub(super) extension_config: Rc<RefCell<ExtensionConfig>>,
+    pub(super) private_extension_config: Rc<RefCell<ExtensionConfig>>,
     pub(super) web_extension_loaded: bool,
     pub(super) adblock_cache_dir: std::path::PathBuf,
 }
@@ -201,6 +203,9 @@ impl BrowserEngine {
         let web_context = WebContext::builder()
             .memory_pressure_settings(&wp_pressure)
             .build();
+        let private_web_context = WebContext::builder()
+            .memory_pressure_settings(&wp_pressure)
+            .build();
         log::info!(
             "WebProcess memory pressure configured: limit={wp_limit_mb}MB, cons={wp_cons:.2}, strict={wp_strict:.2}, kill={wp_kill:.2}, poll=4s"
         );
@@ -209,9 +214,11 @@ impl BrowserEngine {
         // images in WebKit's MemoryCache while Back/Forward PageCache remains separately controlled
         // (and idle cross-origin WebKitWebProcess instances are still reaped via takeweb-reap-idle).
         web_context.set_cache_model(CacheModel::DocumentBrowser);
+        private_web_context.set_cache_model(CacheModel::DocumentBrowser);
 
         // Internal pages are served from memory over `take://`; no file:// access needed.
         scheme_handler::register(&web_context, test_mode);
+        scheme_handler::register(&private_web_context, test_mode);
 
         // Set WebKit preferred languages according to configured UI or English standardization
         let preferred = if config.standardize_language_enabled {
@@ -222,17 +229,23 @@ impl BrowserEngine {
         let spell = crate::i18n::current_language().spell_checking_languages();
         web_context.set_preferred_languages(preferred);
         web_context.set_spell_checking_languages(spell);
+        private_web_context.set_preferred_languages(preferred);
+        private_web_context.set_spell_checking_languages(spell);
 
         let ext_dir = web_extension::resolve_web_extension_dir();
         let adblock_cache_dir = crate::browser::adblock_updater::adblock_cache_root();
-        let _ = std::fs::create_dir_all(&adblock_cache_dir);
+        let adblock_net_dir =
+            takeweb_privacy::adblock_engine::network_dat_subdir(&adblock_cache_dir);
+        let _ = std::fs::create_dir_all(&adblock_net_dir);
 
         // WebKit Bubblewrap sandbox path configuration for fonts, system resources, and web extension
         Self::configure_sandbox_paths(&web_context, ext_dir.as_deref(), &adblock_cache_dir);
+        Self::configure_sandbox_paths(&private_web_context, ext_dir.as_deref(), &adblock_cache_dir);
 
         let tracker_callback: Rc<RefCell<Option<TrackerCallback>>> = Rc::new(RefCell::new(None));
         let private_page_ids: Rc<RefCell<Vec<u64>>> = Rc::new(RefCell::new(Vec::new()));
         let extension_config = Rc::new(RefCell::new(ExtensionConfig::default()));
+        let private_extension_config = Rc::new(RefCell::new(ExtensionConfig::default()));
         let web_extension_loaded = if let Some(ref dir) = ext_dir {
             web_extension::attach_web_extension(
                 &web_context,
@@ -240,6 +253,15 @@ impl BrowserEngine {
                 extension_config.clone(),
                 tracker_callback.clone(),
                 private_page_ids.clone(),
+                false,
+            );
+            web_extension::attach_web_extension(
+                &private_web_context,
+                dir,
+                private_extension_config.clone(),
+                tracker_callback.clone(),
+                private_page_ids.clone(),
+                true,
             );
             log::info!(
                 "engine: WebProcess extension attached from {}",
@@ -351,6 +373,7 @@ impl BrowserEngine {
             Self::partition_privacy_exceptions(&config.exceptions);
         let engine = Self {
             web_context,
+            private_web_context,
             network_manager,
             ephemeral_network_manager: RefCell::new(None),
             web_settings,
@@ -390,8 +413,8 @@ impl BrowserEngine {
             private_fp_disabled_domains: Rc::new(RefCell::new(Vec::new())),
             adblock_disabled_domains: Rc::new(RefCell::new(adblock_disabled)),
             private_adblock_disabled_domains: Rc::new(RefCell::new(Vec::new())),
-            filter_cancellable: RefCell::new(None),
-            private_filter_cancellable: RefCell::new(None),
+            filter_cancellable: Rc::new(RefCell::new(None)),
+            private_filter_cancellable: Rc::new(RefCell::new(None)),
             filter_saves_pending: Rc::new(std::cell::Cell::new(0)),
             adblock_engine: Arc::new(RwLock::new(None)),
             enabled_filter_lists: Rc::new(RefCell::new(config.enabled_filter_lists)),
@@ -402,6 +425,7 @@ impl BrowserEngine {
             adblock_updating: Rc::new(std::cell::Cell::new(false)),
             private_page_ids,
             extension_config,
+            private_extension_config,
             web_extension_loaded,
             adblock_cache_dir,
         };
@@ -433,12 +457,9 @@ impl BrowserEngine {
             PathBuf::from("/usr/share/pixmaps"),
         ];
 
-        let user_data = glib::user_data_dir();
-        candidate_paths.push(user_data.join("icons"));
-
-        let user_cache = glib::user_cache_dir();
-        candidate_paths.push(user_cache.join("fontconfig"));
-        candidate_paths.push(adblock_cache_dir.to_path_buf());
+        candidate_paths.push(takeweb_privacy::adblock_engine::network_dat_subdir(
+            adblock_cache_dir,
+        ));
         if let Some(dir) = ext_dir {
             candidate_paths.push(dir.to_path_buf());
         }
@@ -584,12 +605,16 @@ impl BrowserEngine {
     pub fn update_memory_pressure_mode(&self, low_mem: bool) {
         if low_mem {
             self.web_context.set_cache_model(CacheModel::DocumentViewer);
+            self.private_web_context
+                .set_cache_model(CacheModel::DocumentViewer);
             self.web_settings.set_enable_page_cache(false);
             self.compat_settings.set_enable_page_cache(false);
             let _ = self.trigger_webkit_memory_pressure_relief();
         } else {
             let page_cache = Self::page_cache_enabled_from_env();
             self.web_context
+                .set_cache_model(CacheModel::DocumentBrowser);
+            self.private_web_context
                 .set_cache_model(CacheModel::DocumentBrowser);
             self.web_settings.set_enable_page_cache(page_cache);
             self.compat_settings.set_enable_page_cache(page_cache);
@@ -654,8 +679,14 @@ impl BrowserEngine {
             .map(|nm| nm.session())
             .unwrap_or_else(|| self.network_manager.session());
 
+        let context = if is_private {
+            &self.private_web_context
+        } else {
+            &self.web_context
+        };
+
         let view = WebView::builder()
-            .web_context(&self.web_context)
+            .web_context(context)
             .network_session(session)
             .settings(&self.internal_settings)
             .user_content_manager(&ucm)
@@ -827,6 +858,11 @@ impl BrowserEngine {
             &self.internal_settings
         };
 
+        let context = if is_ephemeral {
+            &self.private_web_context
+        } else {
+            &self.web_context
+        };
         let view = match related {
             Some(opener) => WebView::builder()
                 .settings(initial_settings)
@@ -834,7 +870,7 @@ impl BrowserEngine {
                 .related_view(opener)
                 .build(),
             None => WebView::builder()
-                .web_context(&self.web_context)
+                .web_context(context)
                 .network_session(session)
                 .settings(initial_settings)
                 .user_content_manager(ucm)
@@ -872,9 +908,11 @@ impl BrowserEngine {
                 if !uri.starts_with("http://") && !uri.starts_with("https://") {
                     return;
                 }
-                let excepted = Self::host_matches_list(&uri, &adblock_disabled_ref.borrow())
-                    || (is_ephemeral
-                        && Self::host_matches_list(&uri, &private_adblock_disabled_ref.borrow()));
+                let excepted = if is_ephemeral {
+                    Self::host_matches_list(&uri, &private_adblock_disabled_ref.borrow())
+                } else {
+                    Self::host_matches_list(&uri, &adblock_disabled_ref.borrow())
+                };
                 if excepted {
                     return;
                 }
@@ -914,19 +952,12 @@ impl BrowserEngine {
                 };
 
                 if !req_uri.is_empty() {
-                    let adblock_excepted = {
+                    let adblock_excepted = if is_ephemeral {
+                        let priv_list = private_adblock_disabled_ref.borrow();
+                        !priv_list.is_empty() && Self::host_matches_list(host_to_check, &priv_list)
+                    } else {
                         let list = adblock_disabled_ref.borrow();
-                        let matches_persistent =
-                            !list.is_empty() && Self::host_matches_list(host_to_check, &list);
-                        if matches_persistent {
-                            true
-                        } else if is_ephemeral {
-                            let priv_list = private_adblock_disabled_ref.borrow();
-                            !priv_list.is_empty()
-                                && Self::host_matches_list(host_to_check, &priv_list)
-                        } else {
-                            false
-                        }
+                        !list.is_empty() && Self::host_matches_list(host_to_check, &list)
                     };
                     if !adblock_excepted {
                         let uri_str = req_uri;

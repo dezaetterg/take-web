@@ -16,6 +16,10 @@ use crate::filter_lists::{
 
 const MAX_ADBLOCK_URL_BYTES: usize = 16 * 1024;
 
+pub fn network_dat_subdir(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("network")
+}
+
 fn truncate_url_for_adblock(s: &str) -> &str {
     if s.len() <= MAX_ADBLOCK_URL_BYTES {
         return s;
@@ -214,8 +218,10 @@ impl AdblockEngine {
             .map(|(id, s)| (*id, s.as_str()))
             .collect();
         let key = compute_engine_cache_key(&refs);
+        let net_dir = network_dat_subdir(cache_dir);
+        let _ = std::fs::create_dir_all(&net_dir);
         let cosmetic_dat = cache_dir.join(format!("engine-{key}-cosmetic.dat"));
-        let network_dat = cache_dir.join(format!("engine-{key}-network.dat"));
+        let network_dat = net_dir.join(format!("engine-{key}-network.dat"));
         let count_path = cache_dir.join(format!("engine-{key}.count"));
 
         if cosmetic_dat.exists() && network_dat.exists() {
@@ -348,26 +354,31 @@ impl AdblockEngine {
     }
 }
 
-fn prune_stale_dat_files(cache_dir: &Path, active_key: &str) {
-    let keep_dat = format!("engine-{active_key}.dat");
-    let keep_cosmetic = format!("engine-{active_key}-cosmetic.dat");
-    let keep_network = format!("engine-{active_key}-network.dat");
-    let keep_cnt = format!("engine-{active_key}.count");
-    if let Ok(entries) = std::fs::read_dir(cache_dir) {
+fn prune_dat_dir(dir: &Path, keep_names: &[&str]) {
+    if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name_str = name.to_string_lossy();
             if name_str.starts_with("engine-")
                 && (name_str.ends_with(".dat") || name_str.ends_with(".count"))
-                && name_str != keep_dat
-                && name_str != keep_cosmetic
-                && name_str != keep_network
-                && name_str != keep_cnt
+                && !keep_names.iter().any(|keep| name_str == *keep)
             {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
     }
+}
+
+fn prune_stale_dat_files(cache_dir: &Path, active_key: &str) {
+    let keep_dat = format!("engine-{active_key}.dat");
+    let keep_cosmetic = format!("engine-{active_key}-cosmetic.dat");
+    let keep_network = format!("engine-{active_key}-network.dat");
+    let keep_cnt = format!("engine-{active_key}.count");
+    prune_dat_dir(
+        cache_dir,
+        &[keep_dat.as_str(), keep_cosmetic.as_str(), keep_cnt.as_str()],
+    );
+    prune_dat_dir(&network_dat_subdir(cache_dir), &[keep_network.as_str()]);
 }
 
 fn wrap_injected_script(raw: String) -> String {
@@ -646,7 +657,11 @@ example.org#@#.ad-placement\n";
                 .expect("split adblock compile");
         assert!(rule_count > 50_000);
         assert!(net_dat_path.exists());
-        let cos_dat_path = net_dat_path.parent().unwrap().join(
+        assert_eq!(
+            net_dat_path.parent(),
+            Some(network_dat_subdir(&dir).as_path())
+        );
+        let cos_dat_path = dir.join(
             net_dat_path
                 .file_name()
                 .unwrap()
