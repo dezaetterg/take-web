@@ -105,33 +105,30 @@ impl Inner {
                 continue;
             }
             if let Some(view) = tab.view() {
-                let origin = if tab.is_private {
-                    String::new()
-                } else {
-                    let uri = view
-                        .uri()
-                        .map(|u| u.to_string())
-                        .unwrap_or_else(|| tab.logical_url());
-                    takeweb_privacy::ext_protocol::extract_http_origin(&uri)
-                };
+                let uri = view
+                    .uri()
+                    .map(|u| u.to_string())
+                    .unwrap_or_else(|| tab.logical_url());
                 refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
                     page_id: view.page_id(),
-                    origin,
+                    origin: active_page_origin_for_reap(tab.is_private, &uri),
                 });
             }
         }
         if let Some(ref view) = *self.split.web_view.borrow() {
+            let split_is_private = self.is_private_mode.get()
+                || view.network_session().is_some_and(|s| s.is_ephemeral());
             let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
             refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
                 page_id: view.page_id(),
-                origin: takeweb_privacy::ext_protocol::extract_http_origin(&uri),
+                origin: active_page_origin_for_reap(split_is_private, &uri),
             });
         }
         if let Some(ref view) = *self.translator.view.borrow() {
             let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
             refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
                 page_id: view.page_id(),
-                origin: takeweb_privacy::ext_protocol::extract_http_origin(&uri),
+                origin: active_page_origin_for_reap(self.is_private_mode.get(), &uri),
             });
         }
         refs
@@ -1038,5 +1035,28 @@ mod tests {
             "https://other.example",
             std::iter::empty::<String>()
         ));
+    }
+
+    #[test]
+    fn reap_active_page_origin_blanks_private_views() {
+        use super::active_page_origin_for_reap;
+
+        assert_eq!(
+            active_page_origin_for_reap(true, "https://secret.example/path"),
+            ""
+        );
+        assert_eq!(
+            active_page_origin_for_reap(false, "https://Public.Example:8443/path"),
+            "https://public.example:8443"
+        );
+        assert_eq!(active_page_origin_for_reap(false, "take://start/"), "");
+    }
+}
+
+pub(crate) fn active_page_origin_for_reap(is_private: bool, uri: &str) -> String {
+    if is_private {
+        String::new()
+    } else {
+        takeweb_privacy::ext_protocol::extract_http_origin(uri)
     }
 }

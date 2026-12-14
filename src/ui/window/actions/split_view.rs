@@ -6,23 +6,93 @@ use webkit6::prelude::*;
 use super::super::{Inner, PRIVACY_URL, START_URL, TRACKERS_URL, WELCOME_URL};
 use crate::ui::tab::BrowserTab;
 
+pub(crate) fn split_navigation_url(url: &str, is_private: bool, https_only: bool) -> String {
+    if is_private && crate::browser::BrowserEngine::logical_url(url) == START_URL {
+        return "take://start/?private=1".to_string();
+    }
+    if https_only {
+        crate::browser::NetworkManager::enforce_https_upgrade(url)
+            .unwrap_or_else(|| url.to_string())
+    } else {
+        url.to_string()
+    }
+}
+
 impl Inner {
+    pub(crate) fn sync_letterboxing_for_split_view(&self, target_url: Option<&str>) {
+        let Some(ref view) = *self.split.web_view.borrow() else {
+            return;
+        };
+        let split_is_private =
+            self.is_private_mode.get() || view.network_session().is_some_and(|s| s.is_ephemeral());
+        let raw_url = target_url
+            .map(str::to_string)
+            .or_else(|| {
+                view.uri()
+                    .map(|u| crate::browser::BrowserEngine::logical_url(&u))
+            })
+            .unwrap_or_else(|| self.split.requested_url.borrow().clone());
+        let enabled = self.prefs.letterboxing_enabled.get();
+        let fp_disabled = self
+            .engine
+            .borrow()
+            .is_fingerprint_disabled_for_url_with_privacy(&raw_url, split_is_private);
+        let active = BrowserTab::should_apply_letterboxing(enabled, fp_disabled, &raw_url);
+        let container_ref = self.split.container.borrow();
+        let cw = container_ref.as_ref().map(|c| c.width()).unwrap_or(0);
+        let ch = container_ref.as_ref().map(|c| c.height()).unwrap_or(0);
+        let avail_w = if cw > 0 {
+            cw
+        } else {
+            self.split.paned.width() / 2
+        };
+        let avail_h = if ch > 0 {
+            ch
+        } else {
+            self.split.paned.height()
+        };
+        let (ms, me, mt, mb) = if active {
+            BrowserTab::compute_letterbox_margins(avail_w, avail_h)
+        } else {
+            (0, 0, 0, 0)
+        };
+        if view.margin_start() != ms {
+            view.set_margin_start(ms);
+        }
+        if view.margin_end() != me {
+            view.set_margin_end(me);
+        }
+        if view.margin_top() != mt {
+            view.set_margin_top(mt);
+        }
+        if view.margin_bottom() != mb {
+            view.set_margin_bottom(mb);
+        }
+        if let Some(ref split_box) = *container_ref {
+            let wants_class = active && (ms > 0 || me > 0 || mt > 0 || mb > 0);
+            let has_class = split_box.has_css_class("take-letterbox-container");
+            if wants_class && !has_class {
+                split_box.add_css_class("take-letterbox-container");
+            } else if !wants_class && has_class {
+                split_box.remove_css_class("take-letterbox-container");
+            }
+        }
+    }
+
     pub(crate) fn navigate_split_view(self: &Rc<Self>, view: &webkit6::WebView, url: &str) {
         if let Some(section) = crate::ui::settings_window::state::parse_settings_target(url) {
             self.open_settings_section(section);
             return;
         }
+        let split_is_private =
+            self.is_private_mode.get() || view.network_session().is_some_and(|s| s.is_ephemeral());
         let effective_url = {
             let engine = self.engine.borrow();
             engine.apply_settings_for_uri(view, url);
-            if engine.is_https_only() {
-                crate::browser::NetworkManager::enforce_https_upgrade(url)
-                    .unwrap_or_else(|| url.to_string())
-            } else {
-                url.to_string()
-            }
+            split_navigation_url(url, split_is_private, engine.is_https_only())
         };
         *self.split.requested_url.borrow_mut() = effective_url.clone();
+        self.sync_letterboxing_for_split_view(Some(&effective_url));
         view.load_uri(&effective_url);
     }
     pub(crate) fn set_split_pane_focused(&self, right_focused: bool) {
@@ -41,6 +111,7 @@ impl Inner {
                 start_widget.remove_css_class("take-split-active-pane");
             }
         }
+        self.update_tls_banner();
         self.sync_chrome();
     }
 
@@ -405,12 +476,25 @@ impl Inner {
                 if matches!(
                     event,
                     webkit6::LoadEvent::Committed | webkit6::LoadEvent::Finished
+                ) {
+                    this.sync_letterboxing_for_split_view(None);
+                }
+                if matches!(
+                    event,
+                    webkit6::LoadEvent::Committed | webkit6::LoadEvent::Finished
                 ) && view
                     .uri()
                     .as_deref()
                     .is_some_and(|u| u.starts_with("take:") || u.starts_with("about:"))
                 {
-                    let js = this.current_data_theme_js();
+                    let js = if split_is_private {
+                        format!(
+                            "{} if (document.documentElement) {{ document.documentElement.setAttribute('data-private', 'true'); }} if (document.body) document.body.classList.add('private-session');",
+                            this.current_data_theme_js()
+                        )
+                    } else {
+                        this.current_data_theme_js()
+                    };
                     view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
                 }
                 if event == webkit6::LoadEvent::Finished {
@@ -500,6 +584,7 @@ impl Inner {
         *self.split.web_view.borrow_mut() = Some(web_view);
         self.split.active.set(true);
         self.split.focused.set(true);
+        self.sync_letterboxing_for_split_view(None);
     }
 
     fn attach_split_view_security_signals(
@@ -538,5 +623,30 @@ impl Inner {
         });
 
         self.attach_shared_security_signals(view, None, split_is_private);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_navigation_url;
+
+    #[test]
+    fn split_navigation_marks_private_startpage_and_upgrades_http() {
+        assert_eq!(
+            split_navigation_url("take://start", true, true),
+            "take://start/?private=1"
+        );
+        assert_eq!(
+            split_navigation_url("take://start/", false, true),
+            "take://start/"
+        );
+        assert_eq!(
+            split_navigation_url("http://example.com/path", true, true),
+            "https://example.com/path"
+        );
+        assert_eq!(
+            split_navigation_url("http://example.com/path", false, false),
+            "http://example.com/path"
+        );
     }
 }

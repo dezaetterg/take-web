@@ -267,6 +267,7 @@ impl Inner {
                 eng.is_fingerprint_disabled_for_url_with_privacy(&logical, tab.is_private);
             tab.apply_letterboxing_for_url(&logical, enabled && !fp_disabled, avail_w, avail_h);
         }
+        self.sync_letterboxing_for_split_view(None);
     }
 
     pub(crate) fn on_setting_changed(self: &Rc<Self>, key: &str, value: &str) {

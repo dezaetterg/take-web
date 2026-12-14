@@ -843,13 +843,13 @@ impl Inner {
             None
         };
 
-        let ordered_candidates = if self.split.active.get() && self.split.focused.get() {
-            [split_view, tab_view]
+        let active_candidate = if self.split.active.get() && self.split.focused.get() {
+            split_view
         } else {
-            [tab_view, split_view]
+            tab_view
         };
 
-        ordered_candidates.into_iter().flatten().find(|candidate| {
+        active_candidate.filter(|candidate| {
             list.iter()
                 .any(|(weak_v, _)| weak_v.upgrade().is_some_and(|v| v == *candidate))
         })
