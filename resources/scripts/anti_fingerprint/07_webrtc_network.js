@@ -6,6 +6,7 @@
                 const PRIV_V4_RE = /(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/;
                 const PRIV_V6_RE = /(?:^|[\s:])(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+|(?:^|[\s:])::1(?=$|[\s:])/i;
                 const MDNS_RE = /[a-z0-9-]+\.local\b/i;
+                const HOST_TYP_RE = /\btyp\s+host\b/i;
 
                 function isSensitiveIceText(str) {
                     if (!str || typeof str !== 'string') return false;
@@ -14,7 +15,7 @@
 
                 function isHostIceCandidateObj(c) {
                     if (!c) return false;
-                    return c.type === 'host' || (typeof c.candidate === 'string' && /\btyp\s+host\b/i.test(c.candidate));
+                    return c.type === 'host' || (typeof c.candidate === 'string' && nativeRegExpTest.call(HOST_TYP_RE, c.candidate));
                 }
 
                 function shouldDropIceEvent(event) {
@@ -36,7 +37,7 @@
 
                     for (let i = 0; i < lines.length; i++) {
                         const line = lines[i];
-                        if (nativeRegExpTest.call(/^a=candidate:/i, line) && (isSensitiveIceText(line) || /\btyp\s+host\b/i.test(line))) {
+                        if (nativeRegExpTest.call(/^a=candidate:/i, line) && (isSensitiveIceText(line) || nativeRegExpTest.call(HOST_TYP_RE, line))) {
                             changed = true;
                             continue;
                         }
@@ -45,7 +46,7 @@
                             /(^|[\s:])(IP4\s+)(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/g,
                             '$1$20.0.0.0'
                         );
-                        updated = nativeStrReplace.call(updated, /(^|[\s:])(IP6\s+)(?!::(?:\s|$))[0-9a-f:]+/ig, '$1$2::');
+                        updated = nativeStrReplace.call(updated, /(^|[\s:])(IP6\s+)(?!::(?:\s|$))[0-9a-f:.]+(?:%[^\s]+)?/ig, '$1$2::');
                         updated = nativeStrReplace.call(updated, /[a-z0-9-]+\.local\b/ig, '0.0.0.0');
                         if (updated !== line) changed = true;
                         kept.push(updated);
@@ -242,7 +243,7 @@
                                 const sanitized = new Map();
                                 report.forEach(function(stat, id) {
                                     if (stat && (stat.type === 'local-candidate' || stat.type === 'remote-candidate')) {
-                                        if ((STRICT_FP_MODE && stat.candidateType === 'host') || isSensitiveIceText(stat.ip) || isSensitiveIceText(stat.address) || isSensitiveIceText(stat.url)) {
+                                        if (stat.candidateType === 'host' || isSensitiveIceText(stat.ip) || isSensitiveIceText(stat.address) || isSensitiveIceText(stat.url)) {
                                             redacted = true;
                                             return;
                                         }

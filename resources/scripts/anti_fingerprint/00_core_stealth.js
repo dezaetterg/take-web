@@ -489,8 +489,11 @@
             let hasOwnScript = false;
             try {
                 if (NativeRealmCustomEvent && nativeRealmDispatchEvent) {
-                    const probe = { installed: false };
-                    const ev = new NativeRealmCustomEvent(REALM_PING_CH, { detail: probe });
+                    const probe = nativeCreate(null);
+                    probe.installed = false;
+                    const evInit = nativeCreate(null);
+                    evInit.detail = probe;
+                    const ev = new NativeRealmCustomEvent(REALM_PING_CH, evInit);
                     nativeRealmDispatchEvent.call(w, ev);
                     hasOwnScript = probe.installed === true;
                 }

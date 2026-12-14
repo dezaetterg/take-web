@@ -325,6 +325,7 @@ impl SharedExtensionContext {
             private_adblock_disabled_domains: Vec::new(),
             private_fp_disabled_domains: Vec::new(),
             private_page_ids: Vec::new(),
+            is_private_context: false,
             adblock_dat_path: self.adblock_dat_path.borrow().clone(),
             adblock_dat_version: self.adblock_dat_version.get(),
             fontconfig_path: Self::cached_fontconfig_path(),
@@ -333,6 +334,7 @@ impl SharedExtensionContext {
 
     pub(super) fn build_normal_config(&self) -> ExtensionConfig {
         let mut cfg = self.build_base_config();
+        cfg.is_private_context = false;
         cfg.adblock_disabled_domains = self.adblock_disabled_domains.borrow().clone();
         cfg.fp_disabled_domains = self.fp_disabled_domains.borrow().clone();
         cfg
@@ -340,6 +342,7 @@ impl SharedExtensionContext {
 
     pub(super) fn build_private_config(&self) -> ExtensionConfig {
         let mut cfg = self.build_base_config();
+        cfg.is_private_context = true;
         cfg.private_adblock_disabled_domains =
             self.private_adblock_disabled_domains.borrow().clone();
         cfg.private_fp_disabled_domains = self.private_fp_disabled_domains.borrow().clone();

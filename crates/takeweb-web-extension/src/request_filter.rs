@@ -138,20 +138,12 @@ pub(crate) unsafe extern "C" fn on_send_request(
     let sec_fetch_mode = header_one(headers, c"Sec-Fetch-Mode");
     let accept_hdr = header_one(headers, c"Accept");
     let referer_hdr = header_one(headers, c"Referer");
-    let raw_doc_nav = is_document_navigation(
+    let is_doc_nav = is_document_navigation(
         sec_fetch_dest.as_deref(),
         sec_fetch_mode.as_deref(),
         accept_hdr.as_deref(),
         &req_uri,
     );
-    let cross_origin_http_subdoc = is_plain_http_cross_origin_subdocument(
-        sec_fetch_dest.as_deref(),
-        sec_fetch_mode.as_deref(),
-        &page_uri,
-        &req_uri,
-        referer_hdr.as_deref(),
-    );
-    let is_doc_nav = raw_doc_nav && !cross_origin_http_subdoc;
 
     let effective_source_url = if is_doc_nav
         || page_uri.is_empty()
@@ -182,7 +174,8 @@ pub(crate) unsafe extern "C" fn on_send_request(
                 guard.page_origins.insert(page_id, nav_origin);
             }
         }
-        let is_priv = guard.config.private_page_ids.contains(&page_id);
+        let is_priv =
+            guard.config.is_private_context || guard.config.private_page_ids.contains(&page_id);
         let ab_exc = !guard.config.adblock_enabled
             || matches_site_list(
                 &effective_source_url,
@@ -190,12 +183,26 @@ pub(crate) unsafe extern "C" fn on_send_request(
                 &guard.config.private_adblock_disabled_domains,
                 is_priv,
             );
-        let is_non_top_doc = is_non_top_document_request(sec_fetch_dest.as_deref(), is_doc_nav);
+        let is_non_top_doc = is_non_top_document_request_for_fp(
+            sec_fetch_dest.as_deref(),
+            sec_fetch_mode.as_deref(),
+            is_doc_nav,
+            &page_uri,
+            &req_uri,
+        );
+        let fp_source_url = if is_non_top_doc
+            && !page_uri.is_empty()
+            && (page_uri.starts_with("http://") || page_uri.starts_with("https://"))
+        {
+            page_uri.as_str()
+        } else {
+            effective_source_url.as_str()
+        };
         let (fp_exc, referer_fp_exc) = evaluate_fp_header_exceptions(
             &guard.config,
             is_priv,
             is_non_top_doc,
-            &effective_source_url,
+            fp_source_url,
             &page_uri,
             referer_hdr.as_deref(),
         );
@@ -363,31 +370,28 @@ pub(crate) unsafe extern "C" fn on_send_request(
     0
 }
 
-fn is_plain_http_cross_origin_subdocument(
+fn is_non_top_document_request_for_fp(
     sec_fetch_dest: Option<&str>,
     sec_fetch_mode: Option<&str>,
+    is_doc_nav: bool,
     page_uri: &str,
     req_uri: &str,
-    referer_hdr: Option<&str>,
 ) -> bool {
-    let has_fetch_metadata = sec_fetch_dest.is_some_and(|s| !s.is_empty())
-        || sec_fetch_mode.is_some_and(|s| !s.is_empty());
-    if has_fetch_metadata || page_uri.is_empty() {
-        return false;
+    if let Some(dest) = sec_fetch_dest.filter(|s| !s.is_empty()) {
+        return !dest.eq_ignore_ascii_case("document");
     }
-    let page_origin = extract_http_origin(page_uri);
-    let req_origin = extract_http_origin(req_uri);
-    if page_origin.is_empty() || req_origin.is_empty() || page_origin == req_origin {
-        return false;
+    if !is_doc_nav {
+        return true;
     }
-    referer_hdr.is_some_and(|r| extract_http_origin(r) == page_origin)
-}
-
-fn is_non_top_document_request(sec_fetch_dest: Option<&str>, is_doc_nav: bool) -> bool {
-    match sec_fetch_dest.filter(|s| !s.is_empty()) {
-        Some(dest) => !dest.eq_ignore_ascii_case("document"),
-        None => !is_doc_nav,
+    let has_fetch_mode = sec_fetch_mode.is_some_and(|s| !s.is_empty());
+    if !has_fetch_mode && !page_uri.is_empty() {
+        let page_origin = extract_http_origin(page_uri);
+        let req_origin = extract_http_origin(req_uri);
+        if !page_origin.is_empty() && !req_origin.is_empty() && page_origin != req_origin {
+            return true;
+        }
     }
+    false
 }
 
 /// Evaluates per-site header protection exceptions using the top-level/page source context
@@ -540,13 +544,38 @@ mod tests {
 
     #[test]
     fn plain_http_top_document_vs_subresource_scoping() {
-        assert!(!is_non_top_document_request(None, true));
-        assert!(is_non_top_document_request(Some(""), false));
-        assert!(!is_non_top_document_request(Some("document"), false));
-        assert!(is_non_top_document_request(Some("iframe"), true));
+        assert!(!is_non_top_document_request_for_fp(
+            None,
+            None,
+            true,
+            "",
+            "http://trusted.example/page",
+        ));
+        assert!(is_non_top_document_request_for_fp(
+            Some(""),
+            None,
+            false,
+            "",
+            "http://trusted.example/sub.js",
+        ));
+        assert!(!is_non_top_document_request_for_fp(
+            Some("document"),
+            Some("navigate"),
+            false,
+            "https://untrusted.example/",
+            "https://trusted.example/page",
+        ));
+        assert!(is_non_top_document_request_for_fp(
+            Some("iframe"),
+            Some("navigate"),
+            true,
+            "https://untrusted.example/",
+            "https://trusted.example/embed",
+        ));
 
         let cfg = cfg_with_exception("trusted.example");
-        let is_non_top = is_non_top_document_request(None, true);
+        let is_non_top =
+            is_non_top_document_request_for_fp(None, None, true, "", "http://trusted.example/page");
         let (fp_exc, ref_exc) = evaluate_fp_header_exceptions(
             &cfg,
             false,
@@ -558,7 +587,13 @@ mod tests {
         assert!(fp_exc);
         assert!(ref_exc);
 
-        let is_subresource_non_top = is_non_top_document_request(None, false);
+        let is_subresource_non_top = is_non_top_document_request_for_fp(
+            None,
+            None,
+            false,
+            "http://untrusted.example/article",
+            "http://untrusted.example/sub.js",
+        );
         let (sub_fp_exc, sub_ref_exc) = evaluate_fp_header_exceptions(
             &cfg,
             false,
@@ -599,31 +634,57 @@ mod tests {
 
     #[test]
     fn plain_http_cross_origin_subdocument_and_client_hints_scoping() {
-        assert!(is_plain_http_cross_origin_subdocument(
+        // Cross-origin plain-HTTP subdocuments (even with referrerpolicy="no-referrer") keep
+        // document-navigation URL cleaning / Accept classification while staying FP-hardened.
+        assert!(is_document_navigation(
             None,
             None,
+            Some("text/html,application/xhtml+xml"),
+            "http://trusted.example/embed",
+        ));
+        let non_top_no_ref = is_non_top_document_request_for_fp(
+            None,
+            None,
+            true,
             "http://untrusted.example/article",
             "http://trusted.example/embed",
-            Some("http://untrusted.example/article"),
-        ));
-        assert!(!is_plain_http_cross_origin_subdocument(
-            Some("document"),
-            None,
-            "http://untrusted.example/article",
-            "http://trusted.example/embed",
-            Some("http://untrusted.example/article"),
-        ));
+        );
+        assert!(non_top_no_ref);
+
         let cfg = cfg_with_exception("trusted.example");
         let (fp_exc, ref_exc) = evaluate_fp_header_exceptions(
             &cfg,
             false,
-            true,
+            non_top_no_ref,
             "http://untrusted.example/article",
             "http://untrusted.example/article",
-            Some("http://untrusted.example/article"),
+            None,
         );
         assert!(!fp_exc);
         assert!(!ref_exc);
+
+        // Context-level private flag forces private scoping even before page_ids sync.
+        let mut priv_cfg = ExtensionConfig {
+            is_private_context: true,
+            fp_disabled_domains: vec!["normal-only.example".to_string()],
+            private_fp_disabled_domains: vec!["private-only.example".to_string()],
+            ..ExtensionConfig::default()
+        };
+        let is_priv = priv_cfg.is_private_context || priv_cfg.private_page_ids.contains(&999);
+        assert!(is_priv);
+        assert_eq!(
+            evaluate_fp_header_exceptions(
+                &priv_cfg,
+                is_priv,
+                false,
+                "https://normal-only.example/",
+                "",
+                None,
+            ),
+            (false, false)
+        );
+        priv_cfg.is_private_context = false;
+        assert!(!(priv_cfg.is_private_context || priv_cfg.private_page_ids.contains(&999)));
 
         assert_eq!(CLIENT_HINTS_CSTR.len(), 15);
         assert!(CLIENT_HINTS_CSTR.contains(&c"Sec-CH-UA-Form-Factors"));

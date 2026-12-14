@@ -294,10 +294,6 @@ impl Inner {
                     }
 
                     let nav_type = nav_action.as_ref().map(|a| a.navigation_type());
-                    let is_user_gesture = nav_action
-                        .as_ref()
-                        .map(|a| a.is_user_gesture())
-                        .unwrap_or(false);
                     let logical_target = crate::browser::BrowserEngine::logical_url(&uri);
 
                     let is_explicit_tab_request = if let Some(ref t) = tab_ref {
@@ -332,8 +328,6 @@ impl Inner {
                             || current_view_uri == "about:blank"
                             || is_from_internal_page
                             || is_explicit_tab_request
-                            || is_user_gesture
-                            || nav_type == Some(webkit6::NavigationType::LinkClicked)
                             || nav_type == Some(webkit6::NavigationType::BackForward)
                             || nav_type == Some(webkit6::NavigationType::Reload));
                     let is_get_method = req
@@ -408,7 +402,14 @@ impl Inner {
                         t.requested_url()
                             .get(..8)
                             .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
-                    });
+                    }) || (tab_ref.is_none()
+                        && weak_policy.upgrade().is_some_and(|this| {
+                            this.split
+                                .requested_url
+                                .borrow()
+                                .get(..8)
+                                .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+                        }));
                     let current_view_is_https =
                         current_view_lower.starts_with("https://") || tab_requested_is_https;
                     let https_action = resolve_policy_https_action(
@@ -432,7 +433,11 @@ impl Inner {
                         decision.ignore();
                         return true;
                     }
-                    let effective_uri = https_upgraded.clone().unwrap_or_else(|| uri.to_string());
+                    let effective_uri = if https_action == PolicyHttpsAction::RewriteMainFrame {
+                        https_upgraded.clone().unwrap_or_else(|| uri.to_string())
+                    } else {
+                        uri.to_string()
+                    };
 
                     let is_oauth_or_auth = UrlCleaner::is_auth_or_oauth_url(uri.as_str())
                         || UrlCleaner::is_auth_or_oauth_url(&effective_uri);
@@ -492,7 +497,7 @@ impl Inner {
                         };
 
                         let final_target = cleaned_uri.unwrap_or(effective_uri);
-                        if is_main_frame || is_from_internal_page || is_redirect {
+                        if is_main_frame || is_from_internal_page {
                             if !final_target.starts_with("javascript:")
                                 && final_target != "about:blank"
                             {

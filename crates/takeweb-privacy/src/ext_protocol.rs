@@ -85,6 +85,8 @@ pub struct ExtensionConfig {
     pub private_adblock_disabled_domains: Vec<String>,
     pub private_fp_disabled_domains: Vec<String>,
     pub private_page_ids: Vec<u64>,
+    #[serde(default)]
+    pub is_private_context: bool,
     pub adblock_dat_path: Option<String>,
     pub adblock_dat_version: u64,
     #[serde(default)]
@@ -107,6 +109,7 @@ impl Default for ExtensionConfig {
             private_adblock_disabled_domains: Vec::new(),
             private_fp_disabled_domains: Vec::new(),
             private_page_ids: Vec::new(),
+            is_private_context: false,
             adblock_dat_path: None,
             adblock_dat_version: 0,
             fontconfig_path: None,
