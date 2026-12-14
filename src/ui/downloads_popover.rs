@@ -68,9 +68,10 @@ impl DownloadsPopover {
             .tooltip_text(crate::i18n::tr("downloads.open_folder"))
             .css_classes(["take-nav-button", "take-open-folder-btn"])
             .build();
-        open_folder_btn.connect_clicked(|_| {
-            let dir = DownloadManager::default_download_dir();
-            let uri = format!("file://{}", dir.to_string_lossy());
+        let mgr_open = Rc::clone(&manager);
+        open_folder_btn.connect_clicked(move |_| {
+            let dir = mgr_open.active_download_dir();
+            let uri = gio::File::for_path(&dir).uri();
             let _ = gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>);
         });
         header.append(&open_folder_btn);

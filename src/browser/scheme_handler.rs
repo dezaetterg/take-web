@@ -277,10 +277,10 @@ pub fn detect_raster_wallpaper_mime(bytes: &[u8]) -> Option<&'static str> {
 }
 
 fn respond_normal_custom_wallpaper_async(request: &URISchemeRequest) {
-    let is_ephemeral = request
+    let is_non_ephemeral = request
         .web_view()
-        .is_some_and(|v| v.network_session().is_some_and(|s| s.is_ephemeral()));
-    if is_ephemeral {
+        .is_some_and(|v| v.network_session().is_some_and(|s| !s.is_ephemeral()));
+    if !is_non_ephemeral {
         respond(
             request,
             403,
@@ -395,10 +395,10 @@ pub fn resolve_favicon_path(path: &str) -> Option<std::path::PathBuf> {
 }
 
 fn respond_favicon_async(request: &URISchemeRequest, path: &str) {
-    let is_ephemeral = request
+    let is_non_ephemeral = request
         .web_view()
-        .is_some_and(|v| v.network_session().is_some_and(|s| s.is_ephemeral()));
-    if is_ephemeral {
+        .is_some_and(|v| v.network_session().is_some_and(|s| !s.is_ephemeral()));
+    if !is_non_ephemeral {
         respond(
             request,
             403,

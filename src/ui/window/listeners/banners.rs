@@ -205,7 +205,7 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
             .connect_clicked(move |_| {
                 if let Some(this) = weak_tls_allow.upgrade() {
                     if let Some(view) = this.active_pending_tls_view() {
-                        if let Some(pending) = this.take_pending_tls_error(&view) {
+                        if let Some(pending) = this.peek_pending_tls_error(&view) {
                             if is_high_risk_tls_error(pending.errors) {
                                 let title = crate::i18n::tr_fmt(
                                     "app.tls_high_risk_title",
@@ -229,27 +229,44 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
                                 dialog.set_default_response(Some("cancel"));
                                 dialog.set_close_response("cancel");
 
-                                let view_confirm = view.clone();
-                                let cert = pending.certificate.clone();
-                                let host = pending.host.clone();
-                                let uri = pending.failing_uri.clone();
+                                let weak_inner = Rc::downgrade(&this);
+                                let weak_view = view.downgrade();
+                                let expected_host = pending.host.clone();
+                                let expected_uri = pending.failing_uri.clone();
                                 dialog.connect_response(None, move |_, response| {
                                     if response == "confirm" {
-                                        if let Some(session) = view_confirm.network_session() {
-                                            session.allow_tls_certificate_for_host(&cert, &host);
+                                        if let (Some(inner), Some(live_view)) =
+                                            (weak_inner.upgrade(), weak_view.upgrade())
+                                        {
+                                            if let Some(taken) =
+                                                inner.take_pending_tls_error(&live_view)
+                                            {
+                                                if taken.host == expected_host
+                                                    && taken.failing_uri == expected_uri
+                                                {
+                                                    if let Some(session) =
+                                                        live_view.network_session()
+                                                    {
+                                                        session.allow_tls_certificate_for_host(
+                                                            &taken.certificate,
+                                                            &taken.host,
+                                                        );
+                                                    }
+                                                    live_view.load_uri(&taken.failing_uri);
+                                                }
+                                            }
                                         }
-                                        view_confirm.load_uri(&uri);
                                     }
                                 });
                                 dialog.present(Some(&this.window));
-                            } else {
+                            } else if let Some(taken) = this.take_pending_tls_error(&view) {
                                 if let Some(session) = view.network_session() {
                                     session.allow_tls_certificate_for_host(
-                                        &pending.certificate,
-                                        &pending.host,
+                                        &taken.certificate,
+                                        &taken.host,
                                     );
                                 }
-                                view.load_uri(&pending.failing_uri);
+                                view.load_uri(&taken.failing_uri);
                             }
                         }
                     } else {
@@ -459,6 +476,18 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
             glib::idle_add_local_once(move || {
                 if let Some(this) = w.upgrade() {
                     this.sync_letterboxing_for_all_tabs();
+                }
+            });
+        });
+
+        let weak_paned = Rc::downgrade(inner);
+        inner.split.paned.connect_position_notify(move |_| {
+            let w = weak_paned.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(this) = w.upgrade() {
+                    if this.split.active.get() {
+                        this.sync_letterboxing_for_all_tabs();
+                    }
                 }
             });
         });

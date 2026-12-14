@@ -171,6 +171,7 @@ impl OverviewState {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct PendingTlsError {
     pub(super) failing_uri: String,
     pub(super) host: String,
@@ -840,6 +841,29 @@ impl Inner {
         };
         if removed {
             self.update_tls_banner();
+        }
+    }
+
+    pub(super) fn peek_pending_tls_error(
+        &self,
+        view: &webkit6::WebView,
+    ) -> Option<PendingTlsError> {
+        let mut list = self.banners.pending_tls_errors.borrow_mut();
+        list.retain(|(weak_v, _)| weak_v.upgrade().is_some());
+        list.iter()
+            .find(|(weak_v, _)| weak_v.upgrade().is_some_and(|v| v == *view))
+            .map(|(_, entry)| entry.clone())
+    }
+
+    pub(super) fn maybe_clear_private_custom_wallpaper(&self) {
+        let any_other_private = LIVE_WINDOWS.with(|windows| {
+            windows.borrow().iter().any(|w| {
+                !std::ptr::eq(w.as_ref(), self)
+                    && (w.is_private_mode.get() || w.tabs.borrow().iter().any(|t| t.is_private))
+            })
+        });
+        if !any_other_private {
+            crate::browser::scheme_handler::clear_private_custom_wallpaper();
         }
     }
 

@@ -64,6 +64,15 @@ pub(super) fn setup_window_listeners(
     inner.register_tab_actions();
     inner.register_window_actions(app);
 
+    let weak_dl = Rc::downgrade(inner);
+    inner
+        .download_manager
+        .set_can_prompt_callback(move |item_is_private| {
+            weak_dl
+                .upgrade()
+                .is_some_and(|this| this.is_private_mode.get() == item_is_private)
+        });
+
     engine_ipc::connect_engine_ipc(inner);
     apply_initial_settings(inner);
 }

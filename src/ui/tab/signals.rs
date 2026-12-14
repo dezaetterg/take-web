@@ -261,7 +261,7 @@ impl BrowserTab {
                 }
 
                 if is_private {
-                    log::warn!("Load failed in private tab: {error} ({domain}:{code})");
+                    log::warn!("Load failed in private tab ({domain}:{code})");
                 } else {
                     log::warn!("Load failed for '{failing_uri}': {error} ({domain}:{code})");
                 }

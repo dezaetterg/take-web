@@ -124,6 +124,7 @@ impl Inner {
     }
 
     pub(crate) fn close_split_view(self: &Rc<Self>) {
+        self.permission_bar.dismiss_all();
         self.split.active.set(false);
         self.split.focused.set(false);
         if let Some(start_widget) = self.split.paned.start_child() {
@@ -138,6 +139,7 @@ impl Inner {
             self.schedule_view_process_cleanup(old_view, true);
         }
         self.update_tls_banner();
+        self.sync_letterboxing_for_all_tabs();
         self.sync_chrome();
     }
 
@@ -463,6 +465,9 @@ impl Inner {
                 if this.split.active.get() && this.split.focused.get() {
                     this.sync_chrome();
                 }
+                if event == webkit6::LoadEvent::Started {
+                    this.permission_bar.dismiss_all();
+                }
                 if matches!(
                     event,
                     webkit6::LoadEvent::Started
@@ -584,7 +589,7 @@ impl Inner {
         *self.split.web_view.borrow_mut() = Some(web_view);
         self.split.active.set(true);
         self.split.focused.set(true);
-        self.sync_letterboxing_for_split_view(None);
+        self.sync_letterboxing_for_all_tabs();
     }
 
     fn attach_split_view_security_signals(

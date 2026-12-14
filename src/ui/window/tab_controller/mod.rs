@@ -153,11 +153,7 @@ impl Inner {
             }
         }
 
-        if is_private
-            && !switching
-            && self.is_private_mode.get()
-            && self.private_tab_view.n_pages() <= 1
-        {
+        if is_private && !switching && self.private_tab_view.n_pages() <= 1 {
             let maybe_view = if let Some(tab) = self.tab_for_page(page) {
                 self.memory_manager.unregister_tab(tab.id);
                 if let Some(view) = tab.web_view.borrow_mut().take() {
@@ -171,17 +167,21 @@ impl Inner {
             };
             self.tabs.borrow_mut().retain(|tab| tab.page != *page);
             self.engine.borrow().wipe_ephemeral_network();
+            self.maybe_clear_private_custom_wallpaper();
+            self.purge_private_translator_state();
             self.download_manager.clear_private_downloads();
 
-            // Smoothly exit private mode FIRST so overview and tab bar reparent to normal_tab_view
-            self.exit_private_browsing();
-            self.reset_mpris_playback();
+            if self.is_private_mode.get() {
+                // Smoothly exit private mode FIRST so overview and tab bar reparent to normal_tab_view
+                self.exit_private_browsing();
+                self.reset_mpris_playback();
+                self.toast(crate::i18n::tr("app.all_private_tabs_closed"));
+            }
             self.sync_downloads_ui_for_mode();
             self.private_tab_view.close_page_finish(page, true);
             if let Some(view) = maybe_view {
                 self.schedule_view_process_cleanup(view, true);
             }
-            self.toast(crate::i18n::tr("app.all_private_tabs_closed"));
             return;
         }
 
@@ -539,8 +539,9 @@ impl Inner {
                     this.is_private_mode.get() || this.tabs.borrow().iter().any(|t| t.is_private);
                 if has_private {
                     this.purge_private_translator_state();
-                    crate::browser::scheme_handler::clear_private_custom_wallpaper();
+                    this.download_manager.clear_private_downloads();
                     this.engine.borrow().wipe_ephemeral_network();
+                    this.maybe_clear_private_custom_wallpaper();
                 }
                 this.persist_active_group();
                 this.save_current_session(true);

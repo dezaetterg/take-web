@@ -345,12 +345,11 @@ pub const MEDIA_LISTENER_SCRIPT: &str = r#"
                 if (navigator.mediaSession.metadata.artist) artist = navigator.mediaSession.metadata.artist;
             }
             let position = (target && typeof target.currentTime === 'number') ? target.currentTime : 0;
-            let cleanUrl = (window.location.origin || '') + (window.location.pathname || '');
             window.webkit.messageHandlers.takeMedia.postMessage(JSON.stringify({
                 event: event,
                 title: title,
                 artist: artist,
-                url: cleanUrl,
+                url: window.location.href || '',
                 position: position
             }));
         } catch (_) {}

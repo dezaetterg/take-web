@@ -167,6 +167,9 @@ impl Inner {
     }
 
     pub(super) fn reopen_closed_tab(self: &Rc<Self>) {
+        if self.is_private_mode.get() {
+            return;
+        }
         let closed = self.closed_tabs.borrow_mut().pop();
         match closed {
             Some(closed) => {

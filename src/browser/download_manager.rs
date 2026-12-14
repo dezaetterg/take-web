@@ -30,6 +30,7 @@ pub struct DownloadItem {
 }
 
 type DownloadListener = Box<dyn Fn()>;
+type DownloadPromptPredicate = Box<dyn Fn(bool) -> bool>;
 type ListenerList = Rc<RefCell<Vec<DownloadListener>>>;
 type ItemList = Rc<RefCell<Vec<Rc<RefCell<DownloadItem>>>>>;
 
@@ -40,6 +41,7 @@ pub struct DownloadManager {
     reserved_destinations: RefCell<std::collections::HashSet<PathBuf>>,
     ask_destination: Cell<bool>,
     parent_window: RefCell<Option<gtk4::Window>>,
+    can_prompt_cb: RefCell<Option<DownloadPromptPredicate>>,
 }
 
 impl DownloadManager {
@@ -51,12 +53,18 @@ impl DownloadManager {
             reserved_destinations: RefCell::new(std::collections::HashSet::new()),
             ask_destination: Cell::new(false),
             parent_window: RefCell::new(None),
+            can_prompt_cb: RefCell::new(None),
         })
     }
 
     /// Associates the main application window with FileDialog popups.
     pub fn set_parent_window(&self, win: Option<gtk4::Window>) {
         *self.parent_window.borrow_mut() = win;
+    }
+
+    /// Controls whether an interactive Save-As dialog may prompt for `is_private`.
+    pub fn set_can_prompt_callback(&self, cb: impl Fn(bool) -> bool + 'static) {
+        *self.can_prompt_cb.borrow_mut() = Some(Box::new(cb));
     }
 
     /// Returns true if `path` points to a sensitive system root or a directory inside one.
@@ -157,6 +165,7 @@ impl DownloadManager {
 
     /// Clears any in-RAM downloads that originated from private (incognito) browsing.
     pub fn clear_private_downloads(&self) {
+        let mut to_cancel = Vec::new();
         let mut to_release = Vec::new();
         {
             let items = self.items.borrow();
@@ -164,13 +173,16 @@ impl DownloadManager {
                 let guard = item.borrow();
                 if guard.is_private {
                     if guard.status == DownloadStatus::Downloading {
-                        guard.download.cancel();
+                        to_cancel.push(guard.download.clone());
                     }
                     if !guard.destination.as_os_str().is_empty() {
                         to_release.push(guard.destination.clone());
                     }
                 }
             }
+        }
+        for dl in to_cancel {
+            dl.cancel();
         }
         for path in to_release {
             self.release_reserved_destination(&path);
@@ -258,6 +270,15 @@ impl DownloadManager {
             }
 
             if mgr.ask_destination.get() {
+                let can_prompt = mgr
+                    .can_prompt_cb
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|cb| cb(is_private));
+                if !can_prompt {
+                    dl.cancel();
+                    return true;
+                }
                 let file_dialog = gtk4::FileDialog::new();
                 file_dialog.set_title(crate::i18n::tr("downloads.save_file_as"));
                 file_dialog.set_initial_name(Some(&final_filename));
@@ -438,13 +459,14 @@ impl DownloadManager {
 
     /// Cancels an in-progress download.
     pub fn cancel_download(&self, id: u64) {
+        let mut dl_to_cancel = None;
         let mut released_dest = None;
         {
             let items = self.items.borrow();
             if let Some(item) = items.iter().find(|i| i.borrow().id == id) {
                 let mut guard = item.borrow_mut();
                 if guard.status == DownloadStatus::Downloading {
-                    guard.download.cancel();
+                    dl_to_cancel = Some(guard.download.clone());
                     guard.status = DownloadStatus::Cancelled;
                     if !guard.destination.as_os_str().is_empty() {
                         released_dest = Some(guard.destination.clone());
@@ -452,6 +474,9 @@ impl DownloadManager {
                     log::info!("Download id={} was cancelled by user", id);
                 }
             }
+        }
+        if let Some(dl) = dl_to_cancel {
+            dl.cancel();
         }
         if let Some(dest) = released_dest {
             self.release_reserved_destination(&dest);

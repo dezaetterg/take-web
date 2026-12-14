@@ -551,6 +551,7 @@ impl Inner {
         }
 
         self.engine.borrow().wipe_ephemeral_network();
+        self.maybe_clear_private_custom_wallpaper();
         self.purge_private_translator_state();
         self.download_manager.clear_private_downloads();
         self.sync_downloads_ui_for_mode();

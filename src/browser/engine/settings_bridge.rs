@@ -12,7 +12,10 @@ impl BrowserEngine {
     pub fn settings_for_uri_with_privacy(&self, uri: &str, is_private: bool) -> &Settings {
         if Self::is_internal_uri(uri) {
             &self.internal_settings
-        } else if uri.starts_with("file://") {
+        } else if uri
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
+        {
             &self.offline_settings
         } else if self.is_fingerprint_disabled_for_url_with_privacy(uri, is_private) {
             &self.compat_settings
