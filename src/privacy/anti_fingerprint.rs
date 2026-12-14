@@ -486,6 +486,16 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("__take_bridge_"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("BRIDGE_TOKEN"));
         assert!(!ANTI_FINGERPRINT_SCRIPT.contains("SESSION_SALT.slice"));
+        assert!(
+            !include_str!("../../resources/scripts/anti_fingerprint/00_core_stealth.js")
+                .contains("/*__TAKE_BRIDGE_TOKEN__*/")
+        );
+        assert_eq!(
+            ANTI_FINGERPRINT_SCRIPT
+                .matches("/*__TAKE_BRIDGE_TOKEN__*/")
+                .count(),
+            1
+        );
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("IS_ADBLOCK_EXCEPTED"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("__fpDisabled = null;"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("__adblockDisabled = null;"));
@@ -900,6 +910,12 @@ assert.strictEqual(gotUnpatched.navigator.hardwareConcurrency, parentCores, 'unp
 // Case 2: iframe that already ran its own script (has REALM_PING_CH listener) must not be double-patched
 const patchedIframe = new parent.HTMLIFrameElement();
 const childSandbox = makeSandbox(false);
+let interceptedEvents = 0;
+childSandbox.EventTarget.prototype.dispatchEvent = function(ev) {
+    interceptedEvents++;
+    return false;
+};
+childSandbox.dispatchEvent = childSandbox.EventTarget.prototype.dispatchEvent;
 vm.runInNewContext(code, childSandbox);
 Object.defineProperty(childSandbox.Navigator.prototype, 'hardwareConcurrency', {
     get() { return 77; },
@@ -908,6 +924,16 @@ Object.defineProperty(childSandbox.Navigator.prototype, 'hardwareConcurrency', {
 parent.__iframeCWStore.set(patchedIframe, childSandbox);
 const gotPatched = patchedIframe.contentWindow;
 assert.strictEqual(gotPatched.navigator.hardwareConcurrency, 77, 'already-patched child realm must not be re-patched');
+assert.strictEqual(interceptedEvents, 0, 'protectRealm must never call child mutable dispatchEvent or leak channel name');
+
+// Case 3: distinct origins must derive distinct realm ping channels
+const otherOriginSandbox = makeSandbox(false);
+otherOriginSandbox.location = { href: 'https://other.example/', hostname: 'other.example', protocol: 'https:', origin: 'https://other.example' };
+vm.runInNewContext(code, otherOriginSandbox);
+const parentListeners = Object.keys(parent.__listeners || {});
+const otherListeners = Object.keys(otherOriginSandbox.__listeners || {});
+const sharedChannels = parentListeners.filter(k => k.startsWith('__take_r_') && otherListeners.includes(k));
+assert.strictEqual(sharedChannels.length, 0, 'unrelated origins must not share a realm channel identifier');
 "#;
 
         let built = build_script(&AntiFpScriptOptions {

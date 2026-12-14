@@ -9,12 +9,6 @@
     }
     // Injected by BrowserEngine at runtime or fallback seed
     const SESSION_SALT = "/*__TAKE_SESSION_SECRET__*/";
-    const REALM_TOKEN = "/*__TAKE_BRIDGE_TOKEN__*/";
-    const REALM_PING_CH = '__take_realm_' + (
-        REALM_TOKEN && REALM_TOKEN.indexOf('__TAKE_') === -1 && REALM_TOKEN.length >= 24
-            ? REALM_TOKEN.slice(0, 24)
-            : 'fallback'
-    );
     const NativeRealmCustomEvent = typeof CustomEvent === 'function' ? CustomEvent : null;
     const nativeRealmAddEventListener = (typeof EventTarget !== 'undefined' && EventTarget.prototype && typeof EventTarget.prototype.addEventListener === 'function')
         ? EventTarget.prototype.addEventListener
@@ -22,15 +16,6 @@
     const nativeRealmDispatchEvent = (typeof EventTarget !== 'undefined' && EventTarget.prototype && typeof EventTarget.prototype.dispatchEvent === 'function')
         ? EventTarget.prototype.dispatchEvent
         : (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' ? window.dispatchEvent : null);
-    if (typeof window !== 'undefined' && nativeRealmAddEventListener) {
-        try {
-            nativeRealmAddEventListener.call(window, REALM_PING_CH, function(ev) {
-                if (ev && ev.detail && typeof ev.detail === 'object') {
-                    ev.detail.installed = true;
-                }
-            }, { capture: true });
-        } catch (_) {}
-    }
     const STRICT_FP_MODE = /*__TAKE_STRICT_FP_MODE__*/;
     const ADBLOCK_ENABLED = /*__TAKE_ADBLOCK_ENABLED__*/;
     const WEB_EXTENSION_ACTIVE = /*__TAKE_WEB_EXTENSION_ACTIVE__*/;
@@ -72,6 +57,31 @@
             }
         } catch (_) {}
         return '';
+    }
+
+    function computeRealmPingChannel(host) {
+        const key = 'realm:' + SESSION_SALT + ':' + (host || '');
+        let h1 = 2166136261;
+        let h2 = 0x9e3779b9;
+        for (let i = 0; i < key.length; i++) {
+            const c = key.charCodeAt(i);
+            h1 ^= c;
+            h1 = Math.imul(h1, 16777619);
+            h2 ^= (c + i) & 0xff;
+            h2 = Math.imul(h2, 2246822519);
+        }
+        return '__take_r_' + (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+    }
+
+    const REALM_PING_CH = computeRealmPingChannel(getEffectiveHostname());
+    if (typeof window !== 'undefined' && nativeRealmAddEventListener) {
+        try {
+            nativeRealmAddEventListener.call(window, REALM_PING_CH, function(ev) {
+                if (ev && ev.detail && typeof ev.detail === 'object') {
+                    ev.detail.installed = true;
+                }
+            }, { capture: true });
+        } catch (_) {}
     }
 
     function hostMatchesDomainList(host, list) {
@@ -467,42 +477,48 @@
             }
         } catch (_) {}
         try {
-            let hasOwnScript = false;
             let nav = null;
             try {
                 nav = w.navigator || null;
+            } catch (_) {
+                return;
+            }
+            if (nav && patchedNavigators.has(nav)) {
+                return;
+            }
+            let hasOwnScript = false;
+            try {
                 if (NativeRealmCustomEvent && nativeRealmDispatchEvent) {
                     const probe = { installed: false };
                     const ev = new NativeRealmCustomEvent(REALM_PING_CH, { detail: probe });
-                    const dispatchFn = (w.EventTarget && w.EventTarget.prototype && typeof w.EventTarget.prototype.dispatchEvent === 'function')
-                        ? w.EventTarget.prototype.dispatchEvent
-                        : nativeRealmDispatchEvent;
-                    dispatchFn.call(w, ev);
+                    nativeRealmDispatchEvent.call(w, ev);
                     hasOwnScript = probe.installed === true;
                 }
             } catch (_) {
                 return;
             }
-            if (!hasOwnScript && (!nav || !patchedNavigators.has(nav))) {
+            if (hasOwnScript) {
                 if (nav) patchedNavigators.add(nav);
-                for (let i = 0; i < realmPatchers.length; i++) {
-                    try {
-                        realmPatchers[i](w);
-                    } catch (_) {}
-                }
-                hookFrameRealmGetters(w.HTMLIFrameElement);
-                hookFrameRealmGetters(w.HTMLFrameElement);
-                hookDomFrameMutators(w);
-                if (typeof w.open === 'function') {
-                    try {
-                        const origWOpen = w.open;
-                        w.open = registerNative(function() {
-                            const popupWin = origWOpen.apply(this, arguments);
-                            if (popupWin) protectRealm(popupWin);
-                            return popupWin;
-                        }, 'open', origWOpen);
-                    } catch (_) {}
-                }
+                return;
+            }
+            if (nav) patchedNavigators.add(nav);
+            for (let i = 0; i < realmPatchers.length; i++) {
+                try {
+                    realmPatchers[i](w);
+                } catch (_) {}
+            }
+            hookFrameRealmGetters(w.HTMLIFrameElement);
+            hookFrameRealmGetters(w.HTMLFrameElement);
+            hookDomFrameMutators(w);
+            if (typeof w.open === 'function') {
+                try {
+                    const origWOpen = w.open;
+                    w.open = registerNative(function() {
+                        const popupWin = origWOpen.apply(this, arguments);
+                        if (popupWin) protectRealm(popupWin);
+                        return popupWin;
+                    }, 'open', origWOpen);
+                } catch (_) {}
             }
         } catch (_) {}
     }

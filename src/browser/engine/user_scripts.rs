@@ -410,36 +410,27 @@ impl BrowserEngine {
         for (ucm, is_private) in self.ucms_with_privacy() {
             ucm.register_script_message_handler("fingerprintDefended", Some(IPC_WORLD));
             let cb = callback.clone();
+            let rate = Rc::new(std::cell::Cell::new((std::time::Instant::now(), 0u32)));
             ucm.connect_script_message_received(Some("fingerprintDefended"), move |_, val| {
                 let raw = val.to_str();
                 let json_str = raw.as_str();
-                if let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) {
-                    if let Some(vector) = obj.get("vector").and_then(|v| v.as_str()) {
-                        let is_valid = matches!(
-                            vector,
-                            "canvas"
-                                | "webgl"
-                                | "audio"
-                                | "fonts"
-                                | "screen"
-                                | "navigator"
-                                | "timezone"
-                                | "touch"
-                                | "webrtc"
-                                | "timers"
+                if json_str.len() > MAX_FINGERPRINT_IPC_BYTES {
+                    return;
+                }
+                if !allow_rate_limited_event(
+                    &rate,
+                    std::time::Instant::now(),
+                    MAX_FINGERPRINT_IPC_PER_SEC,
+                ) {
+                    return;
+                }
+                match parse_fingerprint_ipc_payload(json_str) {
+                    Ok(Some((vector, count))) => cb(vector, count, is_private),
+                    Ok(None) => {}
+                    Err(invalid) => {
+                        log::warn!(
+                            "SECURITY: fingerprintDefended rejected invalid vector {invalid:?}"
                         );
-                        if !is_valid {
-                            log::warn!(
-                                "SECURITY: fingerprintDefended rejected invalid vector {vector:?}"
-                            );
-                            return;
-                        }
-                        let count = obj
-                            .get("count")
-                            .and_then(|c| c.as_u64())
-                            .unwrap_or(1)
-                            .clamp(1, 100);
-                        cb(vector, count, is_private);
                     }
                 }
             });
@@ -666,5 +657,94 @@ impl BrowserEngine {
         ucm.connect_script_message_received(Some("testRunner"), move |_, val| {
             process_console_message(val);
         });
+    }
+}
+
+const MAX_FINGERPRINT_IPC_BYTES: usize = 256;
+const MAX_FINGERPRINT_IPC_PER_SEC: u32 = 20;
+
+fn allow_rate_limited_event(
+    rate: &std::cell::Cell<(std::time::Instant, u32)>,
+    now: std::time::Instant,
+    max_per_sec: u32,
+) -> bool {
+    let (win_start, count) = rate.get();
+    if now.duration_since(win_start) >= std::time::Duration::from_secs(1) {
+        rate.set((now, 1));
+        true
+    } else if count >= max_per_sec {
+        false
+    } else {
+        rate.set((win_start, count + 1));
+        true
+    }
+}
+
+fn parse_fingerprint_ipc_payload(json_str: &str) -> Result<Option<(&'static str, u64)>, String> {
+    if json_str.len() > MAX_FINGERPRINT_IPC_BYTES {
+        return Ok(None);
+    }
+    let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) else {
+        return Ok(None);
+    };
+    let Some(raw_vector) = obj.get("vector").and_then(|v| v.as_str()) else {
+        return Ok(None);
+    };
+    let vector = match raw_vector {
+        "canvas" => "canvas",
+        "webgl" => "webgl",
+        "audio" => "audio",
+        "fonts" => "fonts",
+        "screen" => "screen",
+        "navigator" => "navigator",
+        "timezone" => "timezone",
+        "touch" => "touch",
+        "webrtc" => "webrtc",
+        "timers" => "timers",
+        other => return Err(other.to_string()),
+    };
+    let count = obj
+        .get("count")
+        .and_then(|c| c.as_u64())
+        .unwrap_or(1)
+        .clamp(1, 100);
+    Ok(Some((vector, count)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fingerprint_ipc_enforces_size_vector_clamp_and_rate_limit() {
+        assert_eq!(
+            parse_fingerprint_ipc_payload(r#"{"vector":"canvas","count":500}"#),
+            Ok(Some(("canvas", 100)))
+        );
+        assert!(parse_fingerprint_ipc_payload(r#"{"vector":"bogus","count":1}"#).is_err());
+
+        let oversized = format!(r#"{{"vector":"canvas","pad":"{}"}}"#, "a".repeat(300));
+        assert!(oversized.len() > MAX_FINGERPRINT_IPC_BYTES);
+        assert_eq!(parse_fingerprint_ipc_payload(&oversized), Ok(None));
+
+        let t0 = std::time::Instant::now();
+        let rate = std::cell::Cell::new((t0, 0u32));
+        for _ in 0..MAX_FINGERPRINT_IPC_PER_SEC {
+            assert!(allow_rate_limited_event(
+                &rate,
+                t0,
+                MAX_FINGERPRINT_IPC_PER_SEC
+            ));
+        }
+        assert!(!allow_rate_limited_event(
+            &rate,
+            t0 + std::time::Duration::from_millis(500),
+            MAX_FINGERPRINT_IPC_PER_SEC
+        ));
+        assert!(allow_rate_limited_event(
+            &rate,
+            t0 + std::time::Duration::from_secs(1),
+            MAX_FINGERPRINT_IPC_PER_SEC
+        ));
     }
 }
