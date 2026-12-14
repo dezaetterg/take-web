@@ -1,8 +1,106 @@
 use gtk4::glib;
+use gtk4::prelude::*;
+use sha2::{Digest, Sha256};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use webkit6::prelude::*;
 
 use super::super::Inner;
+
+const MAX_PWA_ICON_DIMENSION: i32 = 256;
+const MAX_PWA_ICON_FILE_BYTES: u64 = 2 * 1024 * 1024;
+static PWA_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(unix)]
+fn set_mode_0600(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+}
+
+#[cfg(not(unix))]
+fn set_mode_0600(_path: &Path) {}
+
+pub(crate) fn write_file_atomic_0600(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = target.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing parent directory")
+    })?;
+    let name = target.file_name().and_then(|n| n.to_str()).unwrap_or("pwa");
+    let seq = PWA_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{name}.tmp.{}.{seq}", std::process::id()));
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&tmp)?;
+    if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    drop(file);
+    if let Err(err) = std::fs::rename(&tmp, target) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    set_mode_0600(target);
+    Ok(())
+}
+
+pub(crate) fn sanitize_pwa_launch_url(raw_url: &str) -> Option<String> {
+    if raw_url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let mut parsed = url::Url::parse(raw_url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none_or(str::is_empty) {
+        return None;
+    }
+    let _ = parsed.set_username("");
+    let _ = parsed.set_password(None);
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    Some(parsed.into())
+}
+
+pub(crate) fn build_pwa_app_id(domain_clean: &str) -> String {
+    let normalized = domain_clean.trim().to_ascii_lowercase();
+    let digest: [u8; 32] = Sha256::digest(normalized.as_bytes()).into();
+    let hash8: String = digest.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in normalized.chars() {
+        if slug.len() >= 48 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch);
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = slug.trim_matches('-');
+    let safe_slug = if trimmed.is_empty() { "app" } else { trimmed };
+    format!("takeweb-app-{safe_slug}-{hash8}")
+}
+
+fn read_regular_icon_bytes(path: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink()
+        || !meta.file_type().is_file()
+        || meta.len() == 0
+        || meta.len() > MAX_PWA_ICON_FILE_BYTES
+    {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
 
 /// Sanitizes a single-line string value for a Freedesktop `.desktop` entry.
 /// Removes CR/LF/NUL and ASCII control characters so a malicious `<title>`
@@ -86,18 +184,18 @@ impl Inner {
         let Some(tab) = self.current_tab() else {
             return;
         };
-        let url = tab.logical_url();
-        if !url.starts_with("http://") && !url.starts_with("https://") {
-            self.toast(crate::i18n::tr("pwa_install_invalid_url"));
+        if self.is_private_mode.get() || tab.is_private {
+            self.toast(crate::i18n::tr("pwa.disabled_in_private"));
             return;
         }
-
-        let parsed_url = match url::Url::parse(&url) {
-            Ok(u) => u,
-            Err(_) => {
-                self.toast(crate::i18n::tr("pwa_install_invalid_url"));
-                return;
-            }
+        let url = tab.logical_url();
+        let Some(launch_url) = sanitize_pwa_launch_url(&url) else {
+            self.toast(crate::i18n::tr("pwa_install_invalid_url"));
+            return;
+        };
+        let Ok(parsed_url) = url::Url::parse(&launch_url) else {
+            self.toast(crate::i18n::tr("pwa_install_invalid_url"));
+            return;
         };
 
         let host = parsed_url.host_str().unwrap_or("app").to_string();
@@ -109,17 +207,7 @@ impl Inner {
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| domain_clean.to_string());
 
-        let slug: String = domain_clean
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() {
-                    c.to_ascii_lowercase()
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        let app_id = format!("takeweb-app-{}", slug);
+        let app_id = build_pwa_app_id(domain_clean);
 
         // Save favicon if available to ~/.local/share/icons/<app_id>.png
         let icons_dir = glib::user_data_dir().join("icons");
@@ -128,28 +216,35 @@ impl Inner {
 
         let mut icon_saved = false;
         if let Some(texture) = tab.view().and_then(|v| v.favicon()) {
-            if texture.save_to_png(&icon_path).is_ok() {
-                icon_saved = true;
+            let w = texture.width();
+            let h = texture.height();
+            if w > 0 && h > 0 && w <= MAX_PWA_ICON_DIMENSION && h <= MAX_PWA_ICON_DIMENSION {
+                let png_bytes = texture.save_to_png_bytes();
+                if write_file_atomic_0600(&icon_path, png_bytes.as_ref()).is_ok() {
+                    icon_saved = true;
+                }
             }
         }
         if !icon_saved {
             if let Some(cached_fav) =
                 crate::browser::favicon::FaviconManager::global().cached_file_path(domain_clean)
             {
-                if cached_fav.exists() && std::fs::copy(&cached_fav, &icon_path).is_ok() {
-                    icon_saved = true;
+                if let Some(bytes) = read_regular_icon_bytes(&cached_fav) {
+                    if write_file_atomic_0600(&icon_path, &bytes).is_ok() {
+                        icon_saved = true;
+                    }
                 }
             }
         }
         if !icon_saved {
             let fallback = std::path::PathBuf::from("/usr/share/takeweb/icons/takeweb.png");
-            if fallback.exists() {
-                let _ = std::fs::copy(&fallback, &icon_path);
+            if let Some(bytes) = read_regular_icon_bytes(&fallback) {
+                let _ = write_file_atomic_0600(&icon_path, &bytes);
             } else if let Ok(exe) = std::env::current_exe() {
                 if let Some(parent) = exe.parent() {
                     let local_icon = parent.join("resources/icons/takeweb.png");
-                    if local_icon.exists() {
-                        let _ = std::fs::copy(&local_icon, &icon_path);
+                    if let Some(bytes) = read_regular_icon_bytes(&local_icon) {
+                        let _ = write_file_atomic_0600(&icon_path, &bytes);
                     }
                 }
             }
@@ -176,16 +271,8 @@ impl Inner {
         };
 
         let display_title = sanitize_desktop_string(&page_title);
-        match std::fs::write(&desktop_path, desktop_content) {
+        match write_file_atomic_0600(&desktop_path, desktop_content.as_bytes()) {
             Ok(()) => {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = std::fs::set_permissions(
-                        &desktop_path,
-                        std::fs::Permissions::from_mode(0o644),
-                    );
-                }
                 let _ = std::process::Command::new("update-desktop-database")
                     .arg(&apps_dir)
                     .spawn();
@@ -247,5 +334,42 @@ mod tests {
             "/icon.png"
         )
         .is_none());
+    }
+
+    #[test]
+    fn pwa_url_sanitization_app_id_and_atomic_write_0600() {
+        assert_eq!(
+            sanitize_pwa_launch_url(
+                "https://user:pass@app.example.com:8443/dash?token=secret#frag"
+            )
+            .as_deref(),
+            Some("https://app.example.com:8443/dash")
+        );
+        assert_eq!(sanitize_pwa_launch_url("take://settings"), None);
+        assert_eq!(sanitize_pwa_launch_url("file:///etc/passwd"), None);
+
+        let id_hyphen = build_pwa_app_id("a-b.com");
+        let id_dot = build_pwa_app_id("a.b.com");
+        assert_ne!(id_hyphen, id_dot);
+        let long_id = build_pwa_app_id(&format!("{}.example.com", "sub".repeat(40)));
+        assert!(long_id.len() < 72);
+
+        let tmp_dir = std::env::temp_dir().join(format!("takeweb-pwa-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let target = tmp_dir.join("app.desktop");
+        write_file_atomic_0600(&target, b"[Desktop Entry]\n").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"[Desktop Entry]\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::symlink_metadata(&target)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

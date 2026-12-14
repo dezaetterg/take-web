@@ -298,7 +298,8 @@
     "menu_install": "Install as Web App",
     "installed_success": "Application installed successfully:",
     "install_failed": "Failed to install application",
-    "invalid_url": "Installation is only available for web sites (http/https)"
+    "invalid_url": "Installation is only available for web sites (http/https)",
+    "disabled_in_private": "Web apps cannot be installed in private mode"
   },
   "translate": {
     "page_tooltip": "Local Page Translation (Bergamot WASM)",
