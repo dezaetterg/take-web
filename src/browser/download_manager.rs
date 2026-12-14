@@ -605,6 +605,7 @@ impl DownloadManager {
         }
     }
 
+    #[cfg(test)]
     pub fn unique_destination(dir: &Path, filename: &str) -> PathBuf {
         Self::unique_destination_with_check(dir, filename, |cand| {
             std::fs::symlink_metadata(cand).is_err()

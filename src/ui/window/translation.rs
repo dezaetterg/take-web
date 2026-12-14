@@ -234,7 +234,7 @@ impl Inner {
 
         if !should_allow_model_download(tab.is_private, user_initiated, plan.missing_bytes) {
             let msg = crate::i18n::tr("translate_status_error_network");
-            let js = crate::browser::translator::build_download_error_js(&msg);
+            let js = crate::browser::translator::build_download_error_js(msg);
             web_view.evaluate_javascript(
                 &js,
                 Some(crate::browser::engine::IPC_WORLD),
