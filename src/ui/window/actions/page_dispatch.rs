@@ -113,6 +113,20 @@ impl Inner {
     }
 
     pub(crate) fn push_trackers_page_data(&self, view: &webkit6::WebView) {
+        let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+        if uri == "take://trackers"
+            || uri.starts_with("take://trackers/")
+            || uri.starts_with("take://trackers?")
+            || uri == "take://privacy"
+            || uri.starts_with("take://privacy/")
+            || uri.starts_with("take://privacy?")
+        {
+            let token_js = format!(
+                "if (!window.__TAKE_ACTION_TOKEN__) Object.defineProperty(window, '__TAKE_ACTION_TOKEN__', {{ value: '{}', writable: false, configurable: false }});",
+                self.engine.borrow().action_token()
+            );
+            view.evaluate_javascript(&token_js, None, None, None::<&gio::Cancellable>, |_| {});
+        }
         self.push_page_data(
             view,
             "updateTrackersPageData",

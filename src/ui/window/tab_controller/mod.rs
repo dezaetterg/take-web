@@ -535,6 +535,13 @@ impl Inner {
                 if let Some(id) = this.reorder_refresh_source.borrow_mut().take() {
                     id.remove();
                 }
+                let has_private =
+                    this.is_private_mode.get() || this.tabs.borrow().iter().any(|t| t.is_private);
+                if has_private {
+                    this.purge_private_translator_state();
+                    crate::browser::scheme_handler::clear_private_custom_wallpaper();
+                    this.engine.borrow().wipe_ephemeral_network();
+                }
                 this.persist_active_group();
                 this.save_current_session(true);
             }

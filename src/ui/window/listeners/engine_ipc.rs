@@ -359,7 +359,7 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
     inner
         .engine
         .borrow()
-        .setup_action_listener(move |json_str| {
+        .setup_action_listener(move |json_str, is_private| {
             let Some(this) = weak_action_ipc.upgrade() else {
                 return;
             };
@@ -367,21 +367,26 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                 return;
             };
             let action = val.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            let private_active = is_private || this.is_private_mode.get();
             if action == "add_favorite" {
+                if private_active {
+                    return;
+                }
                 let title = val
                     .get("title")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .trim();
                 let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
-                if !title.is_empty() && !url.is_empty() {
+                if !title.is_empty() && !url.is_empty() && title.len() <= 512 && url.len() <= 2048 {
                     let full_url = if !url.contains("://") {
                         format!("https://{url}")
                     } else {
                         url.to_string()
                     };
-                    if crate::storage::database::BrowserDatabase::validate_http_url(&full_url)
-                        .is_none()
+                    if full_url.len() > 2048
+                        || crate::storage::database::BrowserDatabase::validate_http_url(&full_url)
+                            .is_none()
                     {
                         log::warn!("SECURITY: Rejected non-http/https favorite URL: {full_url}");
                         return;
@@ -398,8 +403,14 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                     }
                 }
             } else if action == "delete_favorite" {
+                if private_active {
+                    return;
+                }
                 let id = val.get("id").and_then(|v| v.as_i64());
                 let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if url.len() > 2048 {
+                    return;
+                }
                 let mut deleted = false;
                 if let Some(bookmark_id) = id {
                     if let Ok(count) = this.db.delete_favorite_bookmark(bookmark_id) {
@@ -429,6 +440,9 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                     this.library_changed();
                 }
             } else if action == "reorder_favorites" {
+                if private_active {
+                    return;
+                }
                 let ids: Vec<i64> = val
                     .get("ids")
                     .and_then(|v| v.as_array())
@@ -445,6 +459,25 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                     } else {
                         this.library_changed();
                     }
+                }
+            } else if action == "clear_trackers" {
+                if private_active {
+                    return;
+                }
+                let focused_view = if this.split.active.get() && this.split.focused.get() {
+                    this.split.web_view.borrow().clone()
+                } else {
+                    this.current_tab().and_then(|t| t.view())
+                };
+                let is_trackers_page = focused_view
+                    .and_then(|v| v.uri())
+                    .map(|u| crate::browser::BrowserEngine::logical_url(&u))
+                    .is_some_and(|u| {
+                        u == super::super::TRACKERS_URL || u == super::super::PRIVACY_URL
+                    });
+                if is_trackers_page {
+                    this.clear_tracker_stats();
+                    this.refresh_privacy_pages();
                 }
             } else if action == "pick_custom_wallpaper" {
                 this.open_custom_wallpaper_picker();

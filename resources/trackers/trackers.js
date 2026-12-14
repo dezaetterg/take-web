@@ -64,8 +64,13 @@ function setupEventListeners() {
     if (confirmBtn && modal) {
         confirmBtn.addEventListener('click', () => {
             modal.classList.remove('open');
-            // Trigger internal action intercepted by WebKit decide_policy
-            window.location.href = 'take://action/clear-trackers';
+            const jsonPayload = JSON.stringify({
+                action: 'clear_trackers',
+                token: window.__TAKE_ACTION_TOKEN__ || ''
+            });
+            window.dispatchEvent(new CustomEvent('__take_internal_ipc', {
+                detail: { channel: 'takeAction', payload: jsonPayload }
+            }));
         });
     }
 

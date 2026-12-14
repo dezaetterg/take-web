@@ -26,7 +26,7 @@ impl BrowserEngine {
             ucm.add_script(&ipc_token_script);
         }
 
-        // Privilege separation: __TAKE_ACTION_TOKEN__ is injected ONLY into take://start
+        // Privilege separation: __TAKE_ACTION_TOKEN__ is injected ONLY into take://start, take://trackers, and take://privacy
         let action_token_script_src = format!(
             "Object.defineProperty(window, '__TAKE_ACTION_TOKEN__', {{ value: '{}', writable: false, configurable: false }});",
             self.action_token
@@ -35,14 +35,21 @@ impl BrowserEngine {
             &action_token_script_src,
             UserContentInjectedFrames::TopFrame,
             UserScriptInjectionTime::Start,
-            &["take://start/*", "take://start"],
+            &[
+                "take://start/*",
+                "take://start",
+                "take://trackers/*",
+                "take://trackers",
+                "take://privacy/*",
+                "take://privacy",
+            ],
             &[],
         );
         for ucm in self.all_ucms() {
             ucm.add_script(&action_token_script);
         }
 
-        // Isolated-world bridge for internal pages (`take://welcome` and `take://start`),
+        // Isolated-world bridge for internal pages (`take://welcome`, `take://start`, `take://trackers`, `take://privacy`),
         // keeping `settingsChange` and `takeAction` messageHandlers hidden from web pages.
         let internal_ipc_bridge_src = r#"(function() {
             window.addEventListener('__take_internal_ipc', function(e) {
@@ -66,6 +73,10 @@ impl BrowserEngine {
                 "take://welcome",
                 "take://start/*",
                 "take://start",
+                "take://trackers/*",
+                "take://trackers",
+                "take://privacy/*",
+                "take://privacy",
             ],
             &[],
         );
@@ -236,6 +247,7 @@ impl BrowserEngine {
             let engine_slot = self.adblock_engine.clone();
             let ab_disabled = self.adblock_disabled_domains.clone();
             let priv_ab_disabled = self.private_adblock_disabled_domains.clone();
+            let rate = Rc::new(std::cell::Cell::new((std::time::Instant::now(), 0u32)));
             ucm.connect_script_message_with_reply_received(
                 Some("takeCosmetic"),
                 move |_, val, reply| {
@@ -243,9 +255,18 @@ impl BrowserEngine {
                         reply.return_error_message("missing JSC context");
                         return true;
                     };
+                    if !allow_rate_limited_event(
+                        &rate,
+                        std::time::Instant::now(),
+                        MAX_COSMETIC_IPC_PER_SEC,
+                    ) {
+                        let jsc_val = webkit6::javascriptcore::Value::new_string(&ctx, Some("{}"));
+                        reply.return_value(&jsc_val);
+                        return true;
+                    }
                     let raw = val.to_str();
                     let json_str = raw.as_str();
-                    if json_str.len() > 262_144 {
+                    if json_str.len() > MAX_COSMETIC_IPC_BYTES {
                         let jsc_val = webkit6::javascriptcore::Value::new_string(&ctx, Some("{}"));
                         reply.return_value(&jsc_val);
                         return true;
@@ -260,8 +281,11 @@ impl BrowserEngine {
                     };
                     let url = req.get("url").and_then(|v| v.as_str()).unwrap_or("");
                     let excepted = !adblock_on.get()
-                        || Self::host_matches_list(url, &ab_disabled.borrow())
-                        || (is_private && Self::host_matches_list(url, &priv_ab_disabled.borrow()));
+                        || if is_private {
+                            Self::host_matches_list(url, &priv_ab_disabled.borrow())
+                        } else {
+                            Self::host_matches_list(url, &ab_disabled.borrow())
+                        };
                     if excepted || url.is_empty() {
                         let jsc_val = webkit6::javascriptcore::Value::new_string(
                             &ctx,
@@ -271,62 +295,55 @@ impl BrowserEngine {
                         return true;
                     }
 
-                    let guard = engine_slot.read().unwrap_or_else(|e| e.into_inner());
-                    let Some(eng) = guard.as_ref() else {
-                        let jsc_val = webkit6::javascriptcore::Value::new_string(&ctx, Some("{}"));
-                        reply.return_value(&jsc_val);
-                        return true;
-                    };
-
-                    let msg_type = req.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                    let response_json = if msg_type == "init" {
-                        let plan = eng.cosmetic_plan_for_url(url);
-                        serde_json::json!({
-                            "css": plan.css,
-                            "generichide": plan.generichide,
-                            "exceptions": plan.exceptions,
-                        })
-                        .to_string()
-                    } else if msg_type == "survey" {
-                        let classes: Vec<String> = req
-                            .get("classes")
-                            .and_then(|v| v.as_array())
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(|x| x.as_str().map(str::to_string))
-                                    .take(1500)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        let ids: Vec<String> = req
-                            .get("ids")
-                            .and_then(|v| v.as_array())
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(|x| x.as_str().map(str::to_string))
-                                    .take(500)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        let exceptions: Vec<String> = req
-                            .get("exceptions")
-                            .and_then(|v| v.as_array())
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(|x| x.as_str().map(str::to_string))
-                                    .take(512)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        let css = eng.hidden_class_id_css(&classes, &ids, &exceptions);
-                        serde_json::json!({ "css": css }).to_string()
+                    let msg_type = req
+                        .get("type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let url_owned = url.to_string();
+                    let (classes, ids, exceptions) = if msg_type == "survey" {
+                        (
+                            bounded_cosmetic_tokens(req.get("classes"), MAX_COSMETIC_CLASSES),
+                            bounded_cosmetic_tokens(req.get("ids"), MAX_COSMETIC_IDS),
+                            bounded_cosmetic_tokens(req.get("exceptions"), MAX_COSMETIC_EXCEPTIONS),
+                        )
                     } else {
-                        "{}".to_string()
+                        (Vec::new(), Vec::new(), Vec::new())
                     };
 
-                    let jsc_val =
-                        webkit6::javascriptcore::Value::new_string(&ctx, Some(&response_json));
-                    reply.return_value(&jsc_val);
+                    let engine_clone = engine_slot.clone();
+                    let reply_clone = reply.clone();
+                    let ctx_clone = ctx.clone();
+                    glib::spawn_future_local(async move {
+                        let response_json = gtk4::gio::spawn_blocking(move || {
+                            let guard = engine_clone.read().unwrap_or_else(|e| e.into_inner());
+                            let Some(eng) = guard.as_ref() else {
+                                return "{}".to_string();
+                            };
+                            if msg_type == "init" {
+                                let plan = eng.cosmetic_plan_for_url(&url_owned);
+                                serde_json::json!({
+                                    "css": plan.css,
+                                    "generichide": plan.generichide,
+                                    "exceptions": plan.exceptions,
+                                })
+                                .to_string()
+                            } else if msg_type == "survey" {
+                                let css = eng.hidden_class_id_css(&classes, &ids, &exceptions);
+                                serde_json::json!({ "css": css }).to_string()
+                            } else {
+                                "{}".to_string()
+                            }
+                        })
+                        .await
+                        .unwrap_or_else(|_| "{}".to_string());
+
+                        let jsc_val = webkit6::javascriptcore::Value::new_string(
+                            &ctx_clone,
+                            Some(&response_json),
+                        );
+                        reply_clone.return_value(&jsc_val);
+                    });
                     true
                 },
             );
@@ -508,9 +525,19 @@ impl BrowserEngine {
         for (ucm, is_private) in self.ucms_with_privacy() {
             ucm.register_script_message_handler("takeReaderMode", Some(IPC_WORLD));
             let cb = callback.clone();
+            let rate = Rc::new(std::cell::Cell::new((std::time::Instant::now(), 0u32)));
             ucm.connect_script_message_received(Some("takeReaderMode"), move |_, val| {
                 let raw = val.to_str();
                 let json_str = raw.as_str();
+                if json_str.len() > MAX_READER_IPC_BYTES
+                    || !allow_rate_limited_event(
+                        &rate,
+                        std::time::Instant::now(),
+                        MAX_READER_IPC_PER_SEC,
+                    )
+                {
+                    return;
+                }
                 if let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) {
                     let active = obj.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
                     let url = obj.get("url").and_then(|v| v.as_str()).unwrap_or("");
@@ -526,27 +553,34 @@ impl BrowserEngine {
     }
 
     /// Registers the `takeAction` IPC handler for internal pages (e.g. adding a favorite from start page).
-    pub fn setup_action_listener<F: Fn(&str) + 'static>(&self, callback: F) {
+    pub fn setup_action_listener<F: Fn(&str, bool) + 'static>(&self, callback: F) {
         let callback = Rc::new(callback);
         *self.action_callback.borrow_mut() = Some(callback.clone());
         let expected_token = self.action_token.clone();
-        for ucm in self.all_ucms() {
+        for (ucm, is_private) in self.ucms_with_privacy() {
             ucm.register_script_message_handler("takeAction", Some(IPC_WORLD));
             let cb = callback.clone();
             let token_clone = expected_token.clone();
+            let rate = Rc::new(std::cell::Cell::new((std::time::Instant::now(), 0u32)));
             ucm.connect_script_message_received(Some("takeAction"), move |_, val| {
                 let raw = val.to_str();
                 let json_str = raw.as_str();
-                if json_str.len() > 131_072 {
+                if json_str.len() > MAX_ACTION_IPC_BYTES
+                    || !allow_rate_limited_event(
+                        &rate,
+                        std::time::Instant::now(),
+                        MAX_ACTION_IPC_PER_SEC,
+                    )
+                {
                     return;
                 }
                 if let Ok(obj) = serde_json::from_str::<serde_json::Value>(json_str) {
                     let msg_token = obj.get("token").and_then(|t| t.as_str()).unwrap_or("");
-                    if msg_token.is_empty() || msg_token != token_clone.as_str() {
+                    if !verify_action_token(&token_clone, msg_token) {
                         log::warn!("Blocked unauthorized takeAction IPC message (invalid or missing action token)");
                         return;
                     }
-                    cb(json_str);
+                    cb(json_str, is_private);
                 }
             });
         }
@@ -662,6 +696,37 @@ impl BrowserEngine {
 
 const MAX_FINGERPRINT_IPC_BYTES: usize = 256;
 const MAX_FINGERPRINT_IPC_PER_SEC: u32 = 20;
+const MAX_ACTION_IPC_BYTES: usize = 16_384;
+const MAX_ACTION_IPC_PER_SEC: u32 = 20;
+const MAX_READER_IPC_BYTES: usize = 4_096;
+const MAX_READER_IPC_PER_SEC: u32 = 10;
+const MAX_COSMETIC_IPC_BYTES: usize = 65_536;
+const MAX_COSMETIC_IPC_PER_SEC: u32 = 15;
+const MAX_COSMETIC_CLASSES: usize = 500;
+const MAX_COSMETIC_IDS: usize = 200;
+const MAX_COSMETIC_EXCEPTIONS: usize = 256;
+const MAX_COSMETIC_TOKEN_LEN: usize = 128;
+
+fn verify_action_token(expected: &str, provided: &str) -> bool {
+    !expected.is_empty()
+        && !provided.is_empty()
+        && bool::from(expected.as_bytes().ct_eq(provided.as_bytes()))
+}
+
+fn bounded_cosmetic_tokens(val: Option<&serde_json::Value>, max_items: usize) -> Vec<String> {
+    val.and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| {
+                    x.as_str()
+                        .filter(|s| !s.is_empty() && s.len() <= MAX_COSMETIC_TOKEN_LEN)
+                        .map(str::to_string)
+                })
+                .take(max_items)
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 fn allow_rate_limited_event(
     rate: &std::cell::Cell<(std::time::Instant, u32)>,
@@ -746,5 +811,25 @@ mod tests {
             t0 + std::time::Duration::from_secs(1),
             MAX_FINGERPRINT_IPC_PER_SEC
         ));
+    }
+
+    #[test]
+    fn action_token_cosmetic_and_reader_ipc_bounds() {
+        assert!(verify_action_token("secret-token-123", "secret-token-123"));
+        assert!(!verify_action_token("secret-token-123", ""));
+        assert!(!verify_action_token("", "secret-token-123"));
+        assert!(!verify_action_token("secret-token-123", "wrong-token"));
+
+        let huge = "x".repeat(MAX_COSMETIC_TOKEN_LEN + 1);
+        let arr = serde_json::json!(["banner-ad", huge, "", "sponsor"]);
+        let filtered = bounded_cosmetic_tokens(Some(&arr), 2);
+        assert_eq!(
+            filtered,
+            vec!["banner-ad".to_string(), "sponsor".to_string()]
+        );
+
+        assert_eq!(MAX_ACTION_IPC_BYTES, 16_384);
+        assert_eq!(MAX_READER_IPC_BYTES, 4_096);
+        assert_eq!(MAX_COSMETIC_IPC_BYTES, 65_536);
     }
 }

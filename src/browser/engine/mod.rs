@@ -37,7 +37,7 @@ pub type SettingsChangeCallback = Rc<dyn Fn(&str, &str)>;
 pub type TranslateIpcCallback = Rc<dyn Fn(&str)>;
 pub type TranslatorHostCallback = Rc<dyn Fn(&str, bool)>;
 pub type ReaderModeCallback = Rc<dyn Fn(bool, &str, Option<&str>, Option<u32>, bool)>;
-pub type ActionCallback = Rc<dyn Fn(&str)>;
+pub type ActionCallback = Rc<dyn Fn(&str, bool)>;
 pub type MediaIpcCallback = Rc<dyn Fn(&str, &str, &str, &str, Option<f64>, Option<bool>, bool)>;
 pub type EphemeralSessionCallback = Rc<dyn Fn(&webkit6::NetworkSession)>;
 

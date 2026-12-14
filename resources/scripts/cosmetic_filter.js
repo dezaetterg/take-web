@@ -19,6 +19,11 @@
     let generichide = false;
     let exceptions = [];
     let disabled = false;
+    const MAX_SEEN_CLASSES = 4000;
+    const MAX_SEEN_IDS = 2000;
+    const MAX_PENDING_CLASSES = 500;
+    const MAX_PENDING_IDS = 200;
+    const MAX_MUTATION_NODES_PER_BATCH = 200;
     const seenClasses = new Set();
     const seenIds = new Set();
     const pendingClasses = new Set();
@@ -58,17 +63,21 @@
 
     function collectElementTokens(el) {
         if (!el || el.nodeType !== 1) return;
-        if (el.id && !seenIds.has(el.id)) {
+        if (el.id && !seenIds.has(el.id) && seenIds.size < MAX_SEEN_IDS) {
             seenIds.add(el.id);
-            pendingIds.add(el.id);
+            if (pendingIds.size < MAX_PENDING_IDS) {
+                pendingIds.add(el.id);
+            }
         }
         const cls = el.classList;
         if (cls && cls.length > 0) {
             for (let i = 0; i < cls.length; i++) {
                 const c = cls[i];
-                if (c && !seenClasses.has(c)) {
+                if (c && !seenClasses.has(c) && seenClasses.size < MAX_SEEN_CLASSES) {
                     seenClasses.add(c);
-                    pendingClasses.add(c);
+                    if (pendingClasses.size < MAX_PENDING_CLASSES) {
+                        pendingClasses.add(c);
+                    }
                 }
             }
         }
@@ -101,8 +110,8 @@
             return;
         }
         lastFlushAt = Date.now();
-        const classes = Array.from(pendingClasses).slice(0, 1500);
-        const ids = Array.from(pendingIds).slice(0, 500);
+        const classes = Array.from(pendingClasses).slice(0, MAX_PENDING_CLASSES);
+        const ids = Array.from(pendingIds).slice(0, MAX_PENDING_IDS);
         pendingClasses.clear();
         pendingIds.clear();
 
@@ -143,12 +152,12 @@
     function scheduleSurvey() {
         if (disabled || generichide) return;
         const elapsed = Date.now() - lastFlushAt;
-        if (elapsed >= 50 && surveyTimer === null) {
+        if (elapsed >= 150 && surveyTimer === null) {
             queueImmediateFlush();
             return;
         }
         if (surveyTimer !== null) return;
-        surveyTimer = setTimeout(flushSurvey, 50);
+        surveyTimer = setTimeout(flushSurvey, 150);
     }
 
     function startObserver() {
@@ -157,14 +166,19 @@
         flushSurvey();
         if (typeof MutationObserver === 'function') {
             observer = new MutationObserver(function(mutations) {
+                let processedNodes = 0;
                 for (let i = 0; i < mutations.length; i++) {
+                    if (processedNodes >= MAX_MUTATION_NODES_PER_BATCH) break;
                     const m = mutations[i];
                     if (m.type === 'childList') {
                         for (let j = 0; j < m.addedNodes.length; j++) {
+                            if (processedNodes >= MAX_MUTATION_NODES_PER_BATCH) break;
                             collectSubtree(m.addedNodes[j]);
+                            processedNodes++;
                         }
                     } else if (m.type === 'attributes' && m.target) {
                         collectElementTokens(m.target);
+                        processedNodes++;
                     }
                 }
                 if (pendingClasses.size > 0 || pendingIds.size > 0) {

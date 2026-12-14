@@ -335,34 +335,12 @@ impl Inner {
                         .unwrap_or(true);
 
                     if uri_lower.starts_with("take://action/") {
-                        if !is_from_internal_page {
-                            if is_priv_nav {
-                                log::warn!("Blocked unauthorized action request from private tab");
-                            } else {
-                                log::warn!(
-                                    "Blocked unauthorized action request from non-internal origin ({current_view_uri}): {uri}"
-                                );
-                            }
-                            decision.ignore();
-                            return true;
-                        }
-                        let action_path = uri.trim_start_matches("take://action/");
-                        if action_path == "clear-trackers" {
-                            if let Some(this) = weak_policy.upgrade() {
-                                this.clear_tracker_stats();
-                                this.refresh_privacy_pages();
-                            }
-                        } else if action_path.starts_with("set-privacy") {
-                            if let Some(this) = weak_policy.upgrade() {
-                                if let Ok(parsed) = url::Url::parse(&uri) {
-                                    for (k, v) in parsed.query_pairs() {
-                                        if k == "level" {
-                                            let _ = this.db.set_setting("privacy_level", &v);
-                                        }
-                                    }
-                                    this.refresh_privacy_pages();
-                                }
-                            }
+                        if is_priv_nav {
+                            log::warn!("Blocked take://action request from private tab");
+                        } else {
+                            log::warn!(
+                                "Blocked deprecated take://action navigation ({current_view_uri}): {uri}"
+                            );
                         }
                         decision.ignore();
                         return true;
