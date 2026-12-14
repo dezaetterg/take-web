@@ -291,7 +291,7 @@ impl AdblockEngine {
 
     /// Returns cosmetic scriptlets (`##+js(...)`) for `url` without computing full CSS plans.
     pub fn scriptlet_for_url(&self, url: &str) -> String {
-        self.engine.url_cosmetic_resources(url).injected_script
+        wrap_injected_script(self.engine.url_cosmetic_resources(url).injected_script)
     }
 
     /// Returns cosmetic CSS rules, exceptions, and scriptlets for `url`.
@@ -320,7 +320,7 @@ impl AdblockEngine {
         exceptions.sort_unstable();
         CosmeticPlan {
             css,
-            injected_script: resources.injected_script,
+            injected_script: wrap_injected_script(resources.injected_script),
             generichide: resources.generichide,
             exceptions,
         }
@@ -367,6 +367,14 @@ fn prune_stale_dat_files(cache_dir: &Path, active_key: &str) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
+    }
+}
+
+fn wrap_injected_script(raw: String) -> String {
+    if raw.trim().is_empty() {
+        String::new()
+    } else {
+        format!("(function(){{\n'use strict';\n{raw}\n}})();")
     }
 }
 
@@ -449,42 +457,42 @@ pub fn builtin_resources() -> Vec<Resource> {
         make_template_resource(
             "set-constant.js",
             &["set.js", "ubo-set-constant.js"],
-            "(()=>{const p='{{1}}'.split('.');let v='{{2}}';const map={undefined:undefined,false:false,true:true,null:null,noopFunc:()=>{},trueFunc:()=>true,falseFunc:()=>false,'':''};const val=Object.prototype.hasOwnProperty.call(map,v)?map[v]:(/^-?\\d+$/.test(v)?Number(v):v);let o=window;for(let i=0;i<p.length-1;i++){if(!o[p[i]]||typeof o[p[i]]!=='object')return;o=o[p[i]];}try{Object.defineProperty(o,p[p.length-1],{get:()=>val,set:()=>{},configurable:true});}catch(_){}})();",
+            "function setConstant(p=\"\",v=\"\"){const parts=String(p).split('.');const valStr=String(v);const map={undefined:undefined,false:false,true:true,null:null,noopFunc:()=>{},trueFunc:()=>true,falseFunc:()=>false,'':''};const val=Object.prototype.hasOwnProperty.call(map,valStr)?map[valStr]:(/^-?\\d+$/.test(valStr)?Number(valStr):valStr);let o=window;for(let i=0;i<parts.length-1;i++){if(!o[parts[i]]||typeof o[parts[i]]!=='object')return;o=o[parts[i]];}try{Object.defineProperty(o,parts[parts.length-1],{get:()=>val,set:()=>{},configurable:true});}catch(_){}}",
         ),
         make_template_resource(
             "abort-on-property-read.js",
             &["aopr.js", "ubo-abort-on-property-read.js"],
-            "(()=>{const p='{{1}}'.split('.');const n=String.fromCharCode(65+Math.floor(Math.random()*26))+Math.random().toString(36).slice(2,8);let o=window;for(let i=0;i<p.length-1;i++){if(!o[p[i]])return;o=o[p[i]];}try{Object.defineProperty(o,p[p.length-1],{get:()=>{throw new ReferenceError(n);},set:()=>{},configurable:true});}catch(_){}})();",
+            "function abortOnPropertyRead(p=\"\"){const parts=String(p).split('.');const n=String.fromCharCode(65+Math.floor(Math.random()*26))+Math.random().toString(36).slice(2,8);let o=window;for(let i=0;i<parts.length-1;i++){if(!o[parts[i]])return;o=o[parts[i]];}try{Object.defineProperty(o,parts[parts.length-1],{get:()=>{throw new ReferenceError(n);},set:()=>{},configurable:true});}catch(_){}}",
         ),
         make_template_resource(
             "abort-on-property-write.js",
             &["aopw.js", "ubo-abort-on-property-write.js"],
-            "(()=>{const p='{{1}}'.split('.');const n=String.fromCharCode(65+Math.floor(Math.random()*26))+Math.random().toString(36).slice(2,8);let o=window;for(let i=0;i<p.length-1;i++){if(!o[p[i]])return;o=o[p[i]];}try{Object.defineProperty(o,p[p.length-1],{get:()=>undefined,set:()=>{throw new ReferenceError(n);},configurable:true});}catch(_){}})();",
+            "function abortOnPropertyWrite(p=\"\"){const parts=String(p).split('.');const n=String.fromCharCode(65+Math.floor(Math.random()*26))+Math.random().toString(36).slice(2,8);let o=window;for(let i=0;i<parts.length-1;i++){if(!o[parts[i]])return;o=o[parts[i]];}try{Object.defineProperty(o,parts[parts.length-1],{get:()=>undefined,set:()=>{throw new ReferenceError(n);},configurable:true});}catch(_){}}",
         ),
         make_template_resource(
             "nowoif.js",
             &["no-window-open-if.js", "ubo-nowoif.js"],
-            "(()=>{const needle='{{1}}';const orig=window.open;window.open=function(u){if(!needle||String(u||'').includes(needle))return null;return orig.apply(this,arguments);};})();",
+            "function nowoif(needle=\"\"){const n=String(needle);const orig=window.open;window.open=function(u){if(!n||String(u||'').includes(n))return null;return orig.apply(this,arguments);};}",
         ),
         make_template_resource(
             "noeval.js",
             &["noeval-if.js", "ubo-noeval-if.js"],
-            "(()=>{const needle='{{1}}';const orig=window.eval;window.eval=function(s){if(!needle||String(s||'').includes(needle))return;return orig.call(this,s);};})();",
+            "function noeval(needle=\"\"){const n=String(needle);const orig=window.eval;window.eval=function(s){if(!n||String(s||'').includes(n))return;return orig.call(this,s);};}",
         ),
         make_template_resource(
             "no-setTimeout-if.js",
             &["nostif.js", "ubo-no-setTimeout-if.js"],
-            "(()=>{const needle='{{1}}';const orig=window.setTimeout;window.setTimeout=function(fn){if(needle&&String(fn||'').includes(needle))return 0;return orig.apply(this,arguments);};})();",
+            "function noSetTimeoutIf(needle=\"\"){const n=String(needle);const orig=window.setTimeout;window.setTimeout=function(fn){if(n&&String(fn||'').includes(n))return 0;return orig.apply(this,arguments);};}",
         ),
         make_template_resource(
             "no-setInterval-if.js",
             &["nosiif.js", "ubo-no-setInterval-if.js"],
-            "(()=>{const needle='{{1}}';const orig=window.setInterval;window.setInterval=function(fn){if(needle&&String(fn||'').includes(needle))return 0;return orig.apply(this,arguments);};})();",
+            "function noSetIntervalIf(needle=\"\"){const n=String(needle);const orig=window.setInterval;window.setInterval=function(fn){if(n&&String(fn||'').includes(n))return 0;return orig.apply(this,arguments);};}",
         ),
         make_template_resource(
             "addEventListener-defuser.js",
             &["aeld.js", "ubo-addEventListener-defuser.js"],
-            "(()=>{const t='{{1}}';const p='{{2}}';const orig=EventTarget.prototype.addEventListener;EventTarget.prototype.addEventListener=function(type,fn){if((!t||type===t)&&(!p||String(fn||'').includes(p)))return;return orig.apply(this,arguments);};})();",
+            "function addEventListenerDefuser(t=\"\",p=\"\"){const ev=String(t);const pat=String(p);const orig=EventTarget.prototype.addEventListener;EventTarget.prototype.addEventListener=function(type,fn){if((!ev||type===ev)&&(!pat||String(fn||'').includes(pat)))return;return orig.apply(this,arguments);};}",
         ),
     ]
 }
@@ -674,5 +682,42 @@ example.org#@#.ad-placement\n";
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_scriptlet_arguments_are_safely_quoted_and_iife_scoped() {
+        let list = "\
+example.org##+js(set-constant, foo'bar\";globalThis.__pwn=1;//, baz'qux)\n\
+example.org##+js(nowoif)\n";
+        let (eng, _) = AdblockEngine::from_filter_texts([list]);
+        let script = eng.scriptlet_for_url("https://example.org/page");
+        assert!(script.starts_with("(function(){"));
+        assert!(script.ends_with("})();"));
+        assert!(!script.contains("{{1}}"));
+        assert!(!script.contains("{{2}}"));
+        assert!(script.contains(r#"setConstant("foo'bar\";globalThis.__pwn=1;//", "baz'qux")"#));
+        assert!(script.contains("nowoif()"));
+
+        if let Ok(out) = std::process::Command::new("node").arg("--version").output() {
+            if out.status.success() {
+                let tmp = std::env::temp_dir()
+                    .join(format!("takeweb-scriptlet-{}.js", std::process::id()));
+                let harness = format!(
+                    "globalThis.window = globalThis; globalThis.__pwn = 0;\n{script}\nif (globalThis.__pwn !== 0) process.exit(2);\nif (typeof globalThis.setConstant !== 'undefined') process.exit(3);\n"
+                );
+                std::fs::write(&tmp, harness).unwrap();
+                let res = std::process::Command::new("node")
+                    .arg(&tmp)
+                    .output()
+                    .unwrap();
+                let _ = std::fs::remove_file(&tmp);
+                assert!(
+                    res.status.success(),
+                    "scriptlet JS check failed (status {:?}): {}",
+                    res.status.code(),
+                    String::from_utf8_lossy(&res.stderr)
+                );
+            }
+        }
     }
 }

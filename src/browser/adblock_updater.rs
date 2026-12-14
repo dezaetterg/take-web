@@ -7,8 +7,8 @@ use gtk4::gio;
 use gtk4::glib;
 use soup::prelude::*;
 use takeweb_privacy::filter_lists::{
-    lists_subdir, read_lists_state, validate_filter_list_text, write_lists_state, FilterListId,
-    FilterListsState, MAX_FILTER_LIST_BYTES,
+    lists_subdir, read_lists_state, strip_scriptlet_rules, validate_filter_list_text,
+    write_lists_state, FilterListId, FilterListsState, MAX_FILTER_LIST_BYTES,
 };
 
 pub const AUTO_UPDATE_INTERVAL_SECS: u64 = 48 * 3600;
@@ -35,9 +35,26 @@ pub fn should_auto_update(cache_root: &Path, auto_update_enabled: bool) -> bool 
     now_unix_secs().saturating_sub(state.last_updated_unix) >= AUTO_UPDATE_INTERVAL_SECS
 }
 
+fn is_https_scheme(uri: Option<&glib::Uri>) -> bool {
+    uri.is_some_and(|u| u.scheme().eq_ignore_ascii_case("https"))
+}
+
 async fn download_text(session: &soup::Session, url: &str) -> Result<String, String> {
+    if !url
+        .trim_start()
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
+        return Err(format!("{url}: non-HTTPS source URL rejected"));
+    }
     let msg = soup::Message::new("GET", url).map_err(|e| format!("{url}: {e}"))?;
     let cancellable = gio::Cancellable::new();
+    let cancel_on_redirect = cancellable.clone();
+    msg.connect_restarted(move |m| {
+        if !is_https_scheme(m.uri().as_ref()) {
+            cancel_on_redirect.cancel();
+        }
+    });
     let (tx, rx) = crate::browser::async_util::oneshot::channel();
     let cancel_clone = cancellable.clone();
     session.send_async(&msg, glib::Priority::LOW, Some(&cancel_clone), move |res| {
@@ -47,6 +64,10 @@ async fn download_text(session: &soup::Session, url: &str) -> Result<String, Str
         .await
         .map_err(|_| format!("{url}: cancelled"))?
         .map_err(|e| format!("{url}: {e}"))?;
+    if !is_https_scheme(msg.uri().as_ref()) {
+        cancellable.cancel();
+        return Err(format!("{url}: redirected to non-HTTPS URI"));
+    }
     if msg.status() != soup::Status::Ok {
         return Err(format!("{url}: HTTP {:?}", msg.status()));
     }
@@ -132,8 +153,9 @@ pub async fn update_enabled_lists(
         let target = lists_dir.join(format!("{}.txt", id.as_str()));
         let tmp = lists_dir.join(format!("{}.txt.tmp.{}", id.as_str(), std::process::id()));
         let write_res = gio::spawn_blocking(move || -> Result<(), String> {
-            validate_filter_list_text(&combined)?;
-            std::fs::write(&tmp, combined.as_bytes())
+            let sanitized = strip_scriptlet_rules(&combined);
+            validate_filter_list_text(&sanitized)?;
+            std::fs::write(&tmp, sanitized.as_bytes())
                 .map_err(|err| format!("write failed: {err}"))?;
             if let Err(err) = std::fs::rename(&tmp, &target) {
                 let _ = std::fs::remove_file(&tmp);

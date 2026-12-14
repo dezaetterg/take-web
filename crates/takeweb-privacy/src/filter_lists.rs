@@ -7,7 +7,7 @@ use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const ADBLOCK_SCHEMA_VERSION: u32 = 1;
+pub const ADBLOCK_SCHEMA_VERSION: u32 = 2;
 pub const MAX_FILTER_LIST_BYTES: usize = 25 * 1024 * 1024;
 pub const MIN_FILTER_LIST_RULES: usize = 50;
 
@@ -149,6 +149,37 @@ pub fn load_bundled_list_text(id: FilterListId) -> Result<String, String> {
     Ok(text)
 }
 
+fn is_scriptlet_rule(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('!') || trimmed.starts_with('[') {
+        return false;
+    }
+    const MARKERS: [&str; 8] = [
+        "##+js(",
+        "#@#+js(",
+        "##script:inject(",
+        "#@#script:inject(",
+        "#%#",
+        "#@#%#",
+        "##^",
+        "#@#^",
+    ];
+    MARKERS.iter().any(|m| trimmed.contains(m))
+}
+
+/// Drops scriptlet and JS-injection rules from untrusted remote filter lists while
+/// preserving network blocking rules, CSS hiding rules, and comments.
+pub fn strip_scriptlet_rules(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for line in raw.lines() {
+        if !is_scriptlet_rule(line) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// Loads the freshest validated list text for `id`: prefers `lists_dir/<id>.txt` when present
 /// and valid, otherwise falls back to the bundled `.txt.gz` snapshot.
 pub fn load_effective_list_text(
@@ -158,8 +189,9 @@ pub fn load_effective_list_text(
     if let Some(dir) = lists_dir {
         let cached = dir.join(format!("{}.txt", id.as_str()));
         if let Ok(content) = std::fs::read_to_string(&cached) {
-            if validate_filter_list_text(&content).is_ok() {
-                return Ok(content);
+            let sanitized = strip_scriptlet_rules(&content);
+            if validate_filter_list_text(&sanitized).is_ok() {
+                return Ok(sanitized);
             }
         }
     }
@@ -236,5 +268,45 @@ mod tests {
             let txt = load_bundled_list_text(id).expect("bundled list decompresses");
             validate_filter_list_text(&txt).expect("bundled list validates");
         }
+    }
+
+    #[test]
+    fn test_strip_scriptlet_rules_from_remote_and_cached_lists() {
+        let mut raw = String::from(
+            "! comment ##+js(ignored)\n\
+             ||tracker.example.com^\n\
+             example.com##.ad-slot\n\
+             example.com##+js(set-constant, x, '1)\n\
+             example.com#@#+js(nowoif)\n\
+             example.com##script:inject(nowoif.js)\n\
+             example.com#@#script:inject(nowoif.js)\n\
+             example.com#%#//scriptlet\n\
+             example.com#@#%#//scriptlet\n\
+             example.com##^script:has-text(ad)\n\
+             example.com#@#^script\n",
+        );
+        for i in 0..60 {
+            raw.push_str(&format!("||ad{i}.example.org^\n"));
+        }
+
+        let stripped = strip_scriptlet_rules(&raw);
+        assert!(stripped.contains("! comment ##+js(ignored)"));
+        assert!(stripped.contains("||tracker.example.com^"));
+        assert!(stripped.contains("example.com##.ad-slot"));
+        assert!(!stripped.contains("set-constant"));
+        assert!(!stripped.contains("script:inject"));
+        assert!(!stripped.contains("#%#"));
+        assert!(!stripped.contains("##^"));
+        assert!(!stripped.contains("#@#^"));
+
+        let tmp = std::env::temp_dir().join(format!("takeweb-filter-strip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("easylist.txt"), &raw).unwrap();
+
+        let loaded = load_effective_list_text(FilterListId::EasyList, Some(&tmp)).unwrap();
+        assert!(!loaded.contains("set-constant"));
+        assert!(loaded.contains("||tracker.example.com^"));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
