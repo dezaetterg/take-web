@@ -1,8 +1,12 @@
 use std::cell::{Cell, RefCell};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
+use sha2::{Digest, Sha256};
 use takeweb_privacy::adblock_engine::AdblockEngine;
 use takeweb_privacy::ext_protocol::{
     ActivePageRef, BlockedRequestEvent, ExtensionConfig, ReapIdleRequest, MSG_CONFIG_UPDATE,
@@ -14,91 +18,235 @@ use webkit6::{UserMessage, WebContext};
 use super::{BrowserEngine, TrackerCallback};
 
 const EXT_FILENAME: &str = "libtakeweb_web_extension.so";
+const MAX_EXTENSION_BYTES: usize = 32 * 1024 * 1024;
+const SYSTEM_EXT_DIRS: [&str; 3] = [
+    "/app/lib/takeweb/extensions",
+    "/usr/lib/takeweb/extensions",
+    "/usr/local/lib/takeweb/extensions",
+];
 
-fn stage_extension_into_cache(so_path: &Path) -> Option<PathBuf> {
-    let stage_dir = glib::user_cache_dir().join("takeweb").join("web-ext");
-    if std::fs::create_dir_all(&stage_dir).is_err() {
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(unix)]
+fn set_mode_0700(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+}
+
+#[cfg(not(unix))]
+fn set_mode_0700(_path: &Path) {}
+
+fn read_regular_file_sha256(path: &Path) -> Option<(Vec<u8>, [u8; 32])> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
         return None;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&stage_dir, std::fs::Permissions::from_mode(0o700));
+    let len = meta.len();
+    if len == 0 || len as usize > MAX_EXTENSION_BYTES {
+        return None;
     }
-    let target = stage_dir.join(EXT_FILENAME);
-    let needs_copy = match (std::fs::metadata(so_path), std::fs::metadata(&target)) {
-        (Ok(src_m), Ok(dst_m)) => {
-            src_m.len() != dst_m.len() || src_m.modified().ok() > dst_m.modified().ok()
-        }
-        (Ok(_), Err(_)) => true,
-        _ => return None,
+    let file = File::open(path).ok()?;
+    let mut buf = Vec::with_capacity(len as usize);
+    let read_bytes = file
+        .take((MAX_EXTENSION_BYTES as u64) + 1)
+        .read_to_end(&mut buf)
+        .ok()?;
+    if read_bytes == 0 || read_bytes > MAX_EXTENSION_BYTES {
+        return None;
+    }
+    let digest: [u8; 32] = Sha256::digest(&buf).into();
+    Some((buf, digest))
+}
+
+fn ensure_private_dir(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return false;
     };
-    if needs_copy {
-        let tmp = stage_dir.join(format!("{EXT_FILENAME}.tmp"));
-        if std::fs::copy(so_path, &tmp).is_ok() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700));
-            }
-            let _ = std::fs::rename(&tmp, &target);
-        }
+    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        return false;
     }
-    if target.exists() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700));
+    set_mode_0700(dir);
+    true
+}
+
+fn prune_stale_stage_dirs(staging_root: &Path, current_pid: u32) {
+    let Ok(entries) = std::fs::read_dir(staging_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() || !ft.is_dir() {
+            continue;
         }
-        Some(stage_dir)
-    } else {
-        None
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let Some(pid_str) = name_str.strip_prefix("web-ext-") else {
+            continue;
+        };
+        let Ok(pid) = pid_str.parse::<u32>() else {
+            continue;
+        };
+        if pid == current_pid {
+            continue;
+        }
+        if !Path::new(&format!("/proc/{pid}")).exists() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
 }
 
-/// Resolves the clean directory containing `libtakeweb_web_extension.so` for WebKitGTK.
-pub fn resolve_web_extension_dir() -> Option<PathBuf> {
-    if let Ok(env_dir) = std::env::var("TAKEWEB_WEB_EXTENSION_DIR") {
-        let dir = PathBuf::from(env_dir);
-        if dir.join(EXT_FILENAME).is_file() {
-            return Some(dir);
-        }
+pub(crate) fn stage_extension_in_dir(so_path: &Path, stage_dir: &Path) -> Option<PathBuf> {
+    let (src_bytes, src_hash) = read_regular_file_sha256(so_path)?;
+    if !ensure_private_dir(stage_dir) {
+        return None;
     }
 
-    let mut candidate_files: Vec<PathBuf> = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            let ext_sub = exe_dir.join("extensions");
-            if ext_sub.join(EXT_FILENAME).is_file() {
-                return Some(ext_sub);
-            }
-            candidate_files.push(exe_dir.join(EXT_FILENAME));
-            if let Some(parent) = exe_dir.parent() {
-                candidate_files.push(parent.join(EXT_FILENAME));
-                if let Some(grandparent) = parent.parent() {
-                    candidate_files.push(grandparent.join(EXT_FILENAME));
+    if let Ok(entries) = std::fs::read_dir(stage_dir) {
+        for entry in entries.flatten() {
+            if entry.file_name() != EXT_FILENAME {
+                let p = entry.path();
+                if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                    let _ = std::fs::remove_dir_all(&p);
+                } else {
+                    let _ = std::fs::remove_file(&p);
                 }
             }
         }
     }
 
-    for so_path in &candidate_files {
-        if so_path.is_file() {
-            if let Some(staged) = stage_extension_into_cache(so_path) {
+    let target = stage_dir.join(EXT_FILENAME);
+    let up_to_date = read_regular_file_sha256(&target)
+        .map(|(_, dst_hash)| dst_hash == src_hash)
+        .unwrap_or(false);
+
+    if !up_to_date {
+        if std::fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
+            let _ = std::fs::remove_file(&target);
+        }
+        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = stage_dir.join(format!(".{EXT_FILENAME}.tmp.{}.{seq}", std::process::id()));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o700);
+        }
+        let mut tmp_file = opts.open(&tmp).ok()?;
+        if tmp_file.write_all(&src_bytes).is_err() || tmp_file.sync_all().is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return None;
+        }
+        drop(tmp_file);
+        if std::fs::rename(&tmp, &target).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return None;
+        }
+    }
+
+    set_mode_0700(&target);
+    read_regular_file_sha256(&target)
+        .filter(|(_, h)| *h == src_hash)
+        .map(|_| stage_dir.to_path_buf())
+}
+
+fn stage_extension_securely(so_path: &Path) -> Option<PathBuf> {
+    let pid = std::process::id();
+    let dir_name = format!("web-ext-{pid}");
+    let runtime_root = glib::user_runtime_dir().join("takeweb");
+    if ensure_private_dir(&runtime_root) {
+        prune_stale_stage_dirs(&runtime_root, pid);
+        if let Some(staged) = stage_extension_in_dir(so_path, &runtime_root.join(&dir_name)) {
+            return Some(staged);
+        }
+    }
+    let cache_root = glib::user_cache_dir().join("takeweb");
+    if ensure_private_dir(&cache_root) {
+        prune_stale_stage_dirs(&cache_root, pid);
+        if let Some(staged) = stage_extension_in_dir(so_path, &cache_root.join(&dir_name)) {
+            return Some(staged);
+        }
+    }
+    None
+}
+
+pub(crate) fn candidate_files_for_exe(exe_path: &Path, debug_build: bool) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let Some(exe_dir) = exe_path.parent() else {
+        return files;
+    };
+    files.push(exe_dir.join("extensions").join(EXT_FILENAME));
+    files.push(exe_dir.join(EXT_FILENAME));
+    if debug_build {
+        if let Some(parent) = exe_dir.parent() {
+            files.push(parent.join(EXT_FILENAME));
+            if let Some(grandparent) = parent.parent() {
+                files.push(grandparent.join(EXT_FILENAME));
+            }
+        }
+    }
+    files
+}
+
+fn first_system_extension_dir() -> Option<PathBuf> {
+    for raw in SYSTEM_EXT_DIRS {
+        let dir = PathBuf::from(raw);
+        if dir.join(EXT_FILENAME).is_file() {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+fn is_system_install_exe(exe_path: &Path) -> bool {
+    exe_path.starts_with("/app/") || exe_path.starts_with("/usr/")
+}
+
+/// Resolves the clean directory containing `libtakeweb_web_extension.so` for WebKitGTK.
+pub fn resolve_web_extension_dir() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Ok(env_dir) = std::env::var("TAKEWEB_WEB_EXTENSION_DIR") {
+        let candidate = PathBuf::from(env_dir).join(EXT_FILENAME);
+        if candidate.is_file() {
+            if let Some(staged) = stage_extension_securely(&candidate) {
                 return Some(staged);
             }
         }
     }
 
-    let user_ext_dir = glib::user_data_dir().join("takeweb").join("extensions");
-    for clean_dir in [
-        PathBuf::from("/app/lib/takeweb/extensions"),
-        PathBuf::from("/usr/lib/takeweb/extensions"),
-        PathBuf::from("/usr/local/lib/takeweb/extensions"),
-        user_ext_dir,
-    ] {
-        if clean_dir.join(EXT_FILENAME).is_file() {
-            return Some(clean_dir);
+    let exe_path = std::env::current_exe().ok();
+    if exe_path.as_deref().is_some_and(is_system_install_exe) {
+        if let Some(sys_dir) = first_system_extension_dir() {
+            return Some(sys_dir);
+        }
+    }
+
+    if let Some(ref exe) = exe_path {
+        for so_path in candidate_files_for_exe(exe, cfg!(debug_assertions)) {
+            if so_path.is_file() {
+                if let Some(staged) = stage_extension_securely(&so_path) {
+                    return Some(staged);
+                }
+            }
+        }
+    }
+
+    if let Some(sys_dir) = first_system_extension_dir() {
+        return Some(sys_dir);
+    }
+
+    let user_ext_file = glib::user_data_dir()
+        .join("takeweb")
+        .join("extensions")
+        .join(EXT_FILENAME);
+    if user_ext_file.is_file() {
+        if let Some(staged) = stage_extension_securely(&user_ext_file) {
+            return Some(staged);
         }
     }
 
@@ -113,7 +261,7 @@ pub fn resolve_web_extension_dir() -> Option<PathBuf> {
             manifest_dir.join("target").join("debug").join(EXT_FILENAME),
         ] {
             if so_path.is_file() {
-                if let Some(staged) = stage_extension_into_cache(&so_path) {
+                if let Some(staged) = stage_extension_securely(&so_path) {
                     return Some(staged);
                 }
             }
@@ -296,5 +444,58 @@ impl BrowserEngine {
 
     pub fn enabled_filter_lists(&self) -> Vec<FilterListId> {
         self.enabled_filter_lists.borrow().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staging_overwrites_same_size_tampered_binary_and_removes_rogue_files() {
+        let base = std::env::temp_dir().join(format!("takeweb-ext-stage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src_dir = base.join("src");
+        let stage_dir = base.join("stage");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&stage_dir).unwrap();
+
+        let src_so = src_dir.join(EXT_FILENAME);
+        let genuine_bytes = b"\x7fELF-genuine-takeweb-extension-payload";
+        std::fs::write(&src_so, genuine_bytes).unwrap();
+
+        // Plant a same-length tampered file in stage_dir (written after src so mtime >= src) and a rogue .so.
+        let tampered_bytes = b"\x7fELF-tamperd-takeweb-extension-payload";
+        assert_eq!(genuine_bytes.len(), tampered_bytes.len());
+        let staged_target = stage_dir.join(EXT_FILENAME);
+        let rogue_so = stage_dir.join("libevil.so");
+        std::fs::write(&staged_target, tampered_bytes).unwrap();
+        std::fs::write(&rogue_so, b"\x7fELF-evil").unwrap();
+
+        let out_dir = stage_extension_in_dir(&src_so, &stage_dir).expect("stage succeeds");
+        assert_eq!(out_dir, stage_dir);
+        assert_eq!(std::fs::read(&staged_target).unwrap(), genuine_bytes);
+        assert!(!rogue_so.exists(), "rogue extra .so must be deleted");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn release_candidate_discovery_does_not_probe_home_parents() {
+        let exe = Path::new("/home/user/.local/bin/takeweb");
+        let release_candidates = candidate_files_for_exe(exe, false);
+        assert_eq!(
+            release_candidates,
+            vec![
+                PathBuf::from("/home/user/.local/bin/extensions/libtakeweb_web_extension.so"),
+                PathBuf::from("/home/user/.local/bin/libtakeweb_web_extension.so"),
+            ]
+        );
+        assert!(!release_candidates
+            .iter()
+            .any(|p| p == Path::new("/home/user/libtakeweb_web_extension.so")));
+        assert!(!release_candidates
+            .iter()
+            .any(|p| p == Path::new("/home/user/.local/libtakeweb_web_extension.so")));
     }
 }
