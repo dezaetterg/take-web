@@ -12,7 +12,7 @@ use crate::ui::tab::BrowserTab;
 use crate::ui::window::session::{ClosedTab, MAX_CLOSED_TABS};
 
 thread_local! {
-    pub(crate) static DETACHED_TABS: RefCell<Vec<Rc<BrowserTab>>> = const { RefCell::new(Vec::new()) };
+    pub(crate) static DETACHED_TABS: RefCell<Vec<(usize, Rc<BrowserTab>)>> = const { RefCell::new(Vec::new()) };
 }
 
 mod groups;
@@ -301,11 +301,12 @@ impl Inner {
                 return;
             };
             let is_priv = view == &this.private_tab_view;
+            let src_win_ptr = Rc::as_ptr(&this) as usize;
             let was_tracked =
                 if let Some(pos) = this.tabs.borrow().iter().position(|t| t.page == *page) {
                     let tab = this.tabs.borrow_mut().remove(pos);
                     this.memory_manager.unregister_tab(tab.id);
-                    DETACHED_TABS.with(|dt| dt.borrow_mut().push(tab));
+                    DETACHED_TABS.with(|dt| dt.borrow_mut().push((src_win_ptr, tab)));
                     true
                 } else {
                     false
@@ -337,13 +338,57 @@ impl Inner {
                 return;
             }
             let is_priv = view == &this.private_tab_view;
+            let dst_win_ptr = Rc::as_ptr(&this) as usize;
             let stashed = DETACHED_TABS.with(|dt| {
                 let mut list = dt.borrow_mut();
                 list.iter()
-                    .position(|t| t.page == *page)
+                    .position(|(_, t)| t.page == *page)
                     .map(|pos| list.remove(pos))
             });
-            if let Some(tab) = stashed {
+            let stashed_is_private = stashed.as_ref().map(|(_, t)| t.is_private);
+            let page_webview_ephemeral = || {
+                let mut child = page.child().first_child();
+                while let Some(w) = child {
+                    if let Ok(wv) = w.clone().downcast::<webkit6::WebView>() {
+                        return wv.network_session().map(|s| s.is_ephemeral());
+                    }
+                    child = w.next_sibling();
+                }
+                None
+            };
+            let view_is_ephemeral = stashed
+                .as_ref()
+                .and_then(|(_, t)| t.view())
+                .and_then(|v| v.network_session())
+                .map(|s| s.is_ephemeral())
+                .or_else(page_webview_ephemeral)
+                .unwrap_or_else(|| stashed_is_private.unwrap_or(is_priv));
+
+            if !is_valid_tab_attachment(is_priv, stashed_is_private, view_is_ephemeral) {
+                let view_c = view.clone();
+                let page_c = page.clone();
+                glib::idle_add_local_once(move || {
+                    view_c.close_page(&page_c);
+                });
+                this.schedule_refresh();
+                return;
+            }
+
+            if let Some((src_win_ptr, tab)) = stashed {
+                if src_win_ptr != dst_win_ptr {
+                    let target_url = tab.logical_url();
+                    drop(tab);
+                    let view_c = view.clone();
+                    let page_c = page.clone();
+                    glib::idle_add_local_once(move || {
+                        view_c.close_page(&page_c);
+                    });
+                    if !target_url.is_empty() && this.is_private_mode.get() == is_priv {
+                        this.open_tab(&target_url, None, true);
+                    }
+                    this.schedule_refresh();
+                    return;
+                }
                 this.register_tab(&tab);
             } else if this.tab_for_page(page).is_none() {
                 if let Ok(container) = page.child().downcast::<gtk4::Box>() {
@@ -734,5 +779,30 @@ mod tests {
             window.close();
             crate::ui::gtk_test::pump_main_context(Duration::from_millis(40));
         });
+    }
+
+    #[test]
+    fn tab_attachment_rejects_cross_mode_and_ephemeral_mismatches() {
+        use super::is_valid_tab_attachment;
+
+        assert!(is_valid_tab_attachment(false, Some(false), false));
+        assert!(is_valid_tab_attachment(true, Some(true), true));
+        assert!(!is_valid_tab_attachment(true, Some(false), false));
+        assert!(!is_valid_tab_attachment(false, Some(true), true));
+        assert!(!is_valid_tab_attachment(true, Some(true), false));
+        assert!(!is_valid_tab_attachment(false, Some(false), true));
+        assert!(is_valid_tab_attachment(false, None, false));
+        assert!(!is_valid_tab_attachment(true, None, false));
+    }
+}
+
+pub(crate) fn is_valid_tab_attachment(
+    target_is_private: bool,
+    stashed_is_private: Option<bool>,
+    view_is_ephemeral: bool,
+) -> bool {
+    match stashed_is_private {
+        Some(src_priv) => src_priv == target_is_private && view_is_ephemeral == target_is_private,
+        None => view_is_ephemeral == target_is_private,
     }
 }

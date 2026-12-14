@@ -450,7 +450,10 @@ impl Inner {
 
         let weak = Rc::downgrade(self);
         let opener_page = page_weak.clone();
+        let opener_tab_private = tab.is_private;
         view.connect_create(move |opener, nav_action| {
+            let opener_is_private =
+                opener_tab_private || opener.network_session().is_some_and(|s| s.is_ephemeral());
             let opener_uri = opener.uri().map(|u| u.to_string()).unwrap_or_default();
             let target_uri = nav_action
                 .request()
@@ -462,14 +465,28 @@ impl Inner {
             if (target_lower.starts_with("take://") && !opener_lower.starts_with("take://"))
                 || (target_lower.starts_with("file://") && !opener_lower.starts_with("file://"))
             {
-                log::warn!("Blocked untrusted window.open({target_uri}) from {opener_uri}");
+                if opener_is_private {
+                    log::warn!("Blocked untrusted window.open from private tab");
+                } else {
+                    log::warn!("Blocked untrusted window.open({target_uri}) from {opener_uri}");
+                }
                 return None;
             }
             let this = weak.upgrade()?;
+            if !can_create_popup_tab(
+                opener_is_private,
+                this.is_private_mode.get(),
+                this.session_guard.is_locked(),
+            ) {
+                return None;
+            }
             let parent = opener_page.upgrade();
-            let is_priv = this.is_private_mode.get();
-            let target_view = this.tab_view();
-            let web_view = if is_priv {
+            let target_view = if opener_is_private {
+                &this.private_tab_view
+            } else {
+                &this.normal_tab_view
+            };
+            let web_view = if opener_is_private {
                 this.engine
                     .borrow()
                     .create_private_web_view_related_to(Some(opener))
@@ -479,7 +496,7 @@ impl Inner {
                     .create_web_view_related_to(Some(opener))
             };
             this.is_creating_tab.set(true);
-            let tab = Rc::new(if is_priv {
+            let tab = Rc::new(if opener_is_private {
                 BrowserTab::from_private_web_view(web_view.clone(), target_view, parent.as_ref())
             } else {
                 BrowserTab::from_web_view(web_view.clone(), target_view, parent.as_ref())
@@ -504,7 +521,12 @@ impl Inner {
         let weak = Rc::downgrade(self);
         view.connect_close(move |_| {
             if let (Some(this), Some(page)) = (weak.upgrade(), page_weak.upgrade()) {
-                this.tab_view().close_page(&page);
+                let target_view = if opener_tab_private {
+                    &this.private_tab_view
+                } else {
+                    &this.normal_tab_view
+                };
+                target_view.close_page(&page);
             }
         });
 
@@ -636,5 +658,29 @@ impl Inner {
 
             false
         });
+    }
+}
+
+pub(crate) fn can_create_popup_tab(
+    opener_is_private: bool,
+    window_is_private: bool,
+    private_locked: bool,
+) -> bool {
+    opener_is_private == window_is_private && !(opener_is_private && private_locked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_create_popup_tab;
+
+    #[test]
+    fn popup_creation_enforces_mode_and_private_lock() {
+        assert!(can_create_popup_tab(false, false, false));
+        assert!(can_create_popup_tab(false, false, true));
+        assert!(can_create_popup_tab(true, true, false));
+        assert!(!can_create_popup_tab(true, false, false));
+        assert!(!can_create_popup_tab(true, false, true));
+        assert!(!can_create_popup_tab(true, true, true));
+        assert!(!can_create_popup_tab(false, true, false));
     }
 }
