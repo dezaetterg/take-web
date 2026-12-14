@@ -58,7 +58,22 @@ impl Inner {
         }
     }
 
-    pub(super) fn ensure_translator_view(&self, is_private: bool) {
+    fn reset_translator_slot(&self, is_private: bool, terminate_process: bool) {
+        let slot = self.host_slot(is_private);
+        if let Some(src) = slot.idle_source.borrow_mut().take() {
+            src.remove();
+        }
+        slot.host_ready.set(false);
+        slot.pending_jobs.borrow_mut().clear();
+        if let Some(view) = slot.view.borrow_mut().take() {
+            self.content_overlay.remove_overlay(&view);
+            if terminate_process {
+                view.terminate_web_process();
+            }
+        }
+    }
+
+    pub(super) fn ensure_translator_view(self: &Rc<Self>, is_private: bool) {
         let slot = self.host_slot(is_private);
         if slot.view.borrow().is_some() {
             return;
@@ -70,21 +85,26 @@ impl Inner {
         view.set_opacity(0.0);
         view.set_can_target(false);
         view.set_can_focus(false);
+        let weak_self = Rc::downgrade(self);
+        view.connect_web_process_terminated(move |terminated_view, _| {
+            if let Some(this) = weak_self.upgrade() {
+                let matches_slot = this
+                    .host_slot(is_private)
+                    .view
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|v| v == terminated_view);
+                if matches_slot {
+                    this.reset_translator_slot(is_private, false);
+                }
+            }
+        });
         self.content_overlay.add_overlay(&view);
         *slot.view.borrow_mut() = Some(view);
     }
 
     pub(super) fn unload_translator_view(&self, is_private: bool) {
-        let slot = self.host_slot(is_private);
-        if let Some(src) = slot.idle_source.borrow_mut().take() {
-            src.remove();
-        }
-        slot.host_ready.set(false);
-        slot.pending_jobs.borrow_mut().clear();
-        if let Some(view) = slot.view.borrow_mut().take() {
-            self.content_overlay.remove_overlay(&view);
-            view.terminate_web_process();
-        }
+        self.reset_translator_slot(is_private, true);
     }
 
     pub(super) fn touch_translator_idle_timer(self: &Rc<Self>, is_private: bool) {
@@ -144,21 +164,24 @@ impl Inner {
             .inflight_requests
             .borrow_mut()
             .retain(|_, req| !req.is_private);
-        self.translator
-            .nonces
-            .borrow_mut()
-            .retain(|_, weak| weak.upgrade().is_some_and(|t| !t.is_private));
-        let private_ids: std::collections::HashSet<u64> = self
+        self.translator.nonces.borrow_mut().retain(|_, weak| {
+            weak.strong_count() > 0 && weak.upgrade().is_some_and(|t| !t.is_private)
+        });
+        for tab in self.tabs.borrow().iter().filter(|t| t.is_private) {
+            tab.translator_injected.set(false);
+            tab.translator_user_initiated.set(false);
+        }
+        let live_normal_ids: std::collections::HashSet<u64> = self
             .tabs
             .borrow()
             .iter()
-            .filter(|t| t.is_private)
+            .filter(|t| !t.is_private)
             .map(|t| t.id)
             .collect();
         self.translator
             .tab_rate_limits
             .borrow_mut()
-            .retain(|id, _| !private_ids.contains(id));
+            .retain(|id, _| live_normal_ids.contains(id));
     }
 
     pub(super) fn rotate_tab_translator_nonce(&self, tab: &Rc<BrowserTab>) {

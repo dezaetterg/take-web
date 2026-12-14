@@ -172,7 +172,7 @@ pub(super) fn connect_popovers(inner: &Rc<Inner>) {
                 if let Some(this) = weak_tr.upgrade() {
                     if let Some(tab) = this.current_tab() {
                         let url = tab.logical_url();
-                        if !is_web_url(&url) && !url.starts_with("file://") {
+                        if !is_web_url(&url) {
                             this.toast(crate::i18n::tr("translate_status_internal_disabled"));
                             return;
                         }

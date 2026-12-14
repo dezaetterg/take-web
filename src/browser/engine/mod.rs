@@ -708,6 +708,24 @@ impl BrowserEngine {
             .user_content_manager(&ucm)
             .build();
 
+        if is_private {
+            let page_id = view.page_id();
+            {
+                let mut ids = self.private_page_ids.borrow_mut();
+                if !ids.contains(&page_id) {
+                    ids.push(page_id);
+                }
+            }
+            self.broadcast_extension_config();
+            let ctx = self.shared_extension_ctx();
+            view.connect_destroy(move |_| {
+                ctx.private_page_ids
+                    .borrow_mut()
+                    .retain(|&id| id != page_id);
+                ctx.broadcast();
+            });
+        }
+
         view.connect_decide_policy(|_, decision, decision_type| {
             use webkit6::{NavigationPolicyDecision, PolicyDecisionType, ResponsePolicyDecision};
             let uri = match decision_type {

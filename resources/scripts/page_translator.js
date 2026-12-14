@@ -727,9 +727,10 @@
                     pendingRoots.forEach((rootEl) => {
                         if (batchNodes.length >= MAX_BATCH_NODES) return;
                         const blocks = collectTranslatableBlocks(rootEl);
-                        for (let k = 0; k < blocks.length && batchNodes.length < MAX_BATCH_NODES; k++) {
+                        for (const nList of blocks.values()) {
+                            if (batchNodes.length >= MAX_BATCH_NODES) break;
                             const remaining = MAX_BATCH_NODES - batchNodes.length;
-                            batchNodes.push(...blocks[k].slice(0, remaining));
+                            batchNodes.push(...nList.slice(0, remaining));
                         }
                     });
                     pendingRoots.clear();

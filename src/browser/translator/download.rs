@@ -1,7 +1,8 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 
 use gtk4::gio;
 use gtk4::prelude::*;
@@ -259,21 +260,52 @@ where
     let part_path = unique_part_path(dest_path);
     let msg = soup::Message::new("GET", url)
         .map_err(|e| TranslateDownloadError::NetworkError(e.to_string()))?;
-    let redirect_cancel = cancellable.clone();
+    let req_cancel = gio::Cancellable::new();
+    if cancellable.is_cancelled() {
+        return Err(TranslateDownloadError::Cancelled);
+    }
+    let forward_cancel = req_cancel.clone();
+    let cancel_handler = cancellable.connect_cancelled(move |_| {
+        forward_cancel.cancel();
+    });
+    struct CancelForwardGuard<'a> {
+        outer: &'a gio::Cancellable,
+        id: Option<gio::CancelledHandlerId>,
+    }
+    impl Drop for CancelForwardGuard<'_> {
+        fn drop(&mut self) {
+            if let Some(id) = self.id.take() {
+                self.outer.disconnect_cancelled(id);
+            }
+        }
+    }
+    let _cancel_guard = CancelForwardGuard {
+        outer: cancellable,
+        id: cancel_handler,
+    };
+    if cancellable.is_cancelled() {
+        return Err(TranslateDownloadError::Cancelled);
+    }
+
+    let redirect_aborted = Arc::new(AtomicBool::new(false));
+    let redirect_flag = Arc::clone(&redirect_aborted);
+    let redirect_cancel = req_cancel.clone();
     msg.connect_restarted(move |m| {
         if !is_https_uri(m.uri().as_ref()) {
+            redirect_flag.store(true, Ordering::SeqCst);
             redirect_cancel.cancel();
         }
     });
 
-    let stream = soup_send_stream(session, &msg, cancellable)
+    let stream = soup_send_stream(session, &msg, &req_cancel)
         .await
         .map_err(|e| {
-            if cancellable.is_cancelled() || e.matches(gio::IOErrorEnum::Cancelled) {
-                TranslateDownloadError::Cancelled
-            } else {
-                TranslateDownloadError::NetworkError(e.to_string())
-            }
+            classify_send_error(
+                redirect_aborted.load(Ordering::SeqCst),
+                cancellable.is_cancelled(),
+                e.matches(gio::IOErrorEnum::Cancelled),
+                e.to_string(),
+            )
         })?;
     if !is_https_uri(msg.uri().as_ref()) {
         return Err(TranslateDownloadError::NetworkError(
@@ -299,14 +331,16 @@ where
             return Err(TranslateDownloadError::Cancelled);
         }
 
-        let chunk = match stream_read_chunk(&stream, 64 * 1024, cancellable).await {
+        let chunk = match stream_read_chunk(&stream, 64 * 1024, &req_cancel).await {
             Ok(bytes) => bytes,
             Err(e) => {
                 let _ = cmd_tx.send(WriterCommand::Abort);
-                if cancellable.is_cancelled() || e.matches(gio::IOErrorEnum::Cancelled) {
-                    return Err(TranslateDownloadError::Cancelled);
-                }
-                return Err(TranslateDownloadError::NetworkError(e.to_string()));
+                return Err(classify_send_error(
+                    redirect_aborted.load(Ordering::SeqCst),
+                    cancellable.is_cancelled(),
+                    e.matches(gio::IOErrorEnum::Cancelled),
+                    e.to_string(),
+                ));
             }
         };
 
@@ -461,10 +495,48 @@ where
     Ok(())
 }
 
+fn classify_send_error(
+    redirect_aborted: bool,
+    outer_cancelled: bool,
+    err_is_cancelled: bool,
+    err_msg: String,
+) -> TranslateDownloadError {
+    if redirect_aborted {
+        return TranslateDownloadError::NetworkError(
+            "Download redirected to non-HTTPS URI".to_string(),
+        );
+    }
+    if outer_cancelled || err_is_cancelled {
+        return TranslateDownloadError::Cancelled;
+    }
+    TranslateDownloadError::NetworkError(err_msg)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_https_url_str, open_private_part_file, unique_part_path};
+    use super::{
+        classify_send_error, is_https_url_str, open_private_part_file, unique_part_path,
+        TranslateDownloadError,
+    };
     use std::path::Path;
+
+    #[test]
+    fn classify_error_treats_non_https_redirect_as_network_error() {
+        assert_eq!(
+            classify_send_error(true, false, true, "Cancelled".to_string()),
+            TranslateDownloadError::NetworkError(
+                "Download redirected to non-HTTPS URI".to_string()
+            )
+        );
+        assert_eq!(
+            classify_send_error(false, true, true, "Cancelled".to_string()),
+            TranslateDownloadError::Cancelled
+        );
+        assert_eq!(
+            classify_send_error(false, false, false, "timeout".to_string()),
+            TranslateDownloadError::NetworkError("timeout".to_string())
+        );
+    }
 
     #[test]
     fn model_part_path_is_unique_and_https_check_enforced() {
