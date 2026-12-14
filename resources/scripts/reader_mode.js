@@ -146,8 +146,12 @@
         return null;
     }
 
-    function sanitizeNodeInto(srcNode, destParent) {
-        if (!srcNode) return;
+    const MAX_SANITIZE_DEPTH = 40;
+    const MAX_SANITIZE_NODES = 15000;
+
+    function sanitizeNodeInto(srcNode, destParent, depth = 0, budget = { count: 0 }) {
+        if (!srcNode || depth > MAX_SANITIZE_DEPTH || budget.count >= MAX_SANITIZE_NODES) return;
+        budget.count++;
         if (srcNode.nodeType === Node.TEXT_NODE) {
             const text = srcNode.nodeValue;
             if (text) {
@@ -182,12 +186,12 @@
                 if (rowspan > 1 && rowspan <= 20) cleanEl.setAttribute('rowspan', String(rowspan));
             }
             for (let child = srcNode.firstChild; child; child = child.nextSibling) {
-                sanitizeNodeInto(child, cleanEl);
+                sanitizeNodeInto(child, cleanEl, depth + 1, budget);
             }
             destParent.appendChild(cleanEl);
         } else {
             for (let child = srcNode.firstChild; child; child = child.nextSibling) {
-                sanitizeNodeInto(child, destParent);
+                sanitizeNodeInto(child, destParent, depth + 1, budget);
             }
         }
     }

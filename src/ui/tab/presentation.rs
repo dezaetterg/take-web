@@ -226,8 +226,8 @@ impl BrowserTab {
         };
         view.evaluate_javascript(
             raw_js,
-            None,
             Some(crate::browser::engine::IPC_WORLD),
+            None,
             None::<&gtk4::gio::Cancellable>,
             |_| {},
         );

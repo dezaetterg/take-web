@@ -160,6 +160,11 @@ function initCustomization() {
 
     // --- Wallpaper Management ---
     const allCards = document.querySelectorAll('.wallpaper-card');
+    const allowedPresets = new Set(
+        Array.from(allCards)
+            .map(c => c.dataset.wallpaper)
+            .filter(v => v && v !== 'none' && v !== 'custom')
+    );
 
     function updateActiveCard(type, val) {
         allCards.forEach(c => {
@@ -197,6 +202,10 @@ function initCustomization() {
             updateActiveCard('custom');
         } else if (type === 'preset' && value) {
             const normalized = value === 'purple_hills.png' ? 'purple_hills.webp' : value;
+            if (!allowedPresets.has(normalized)) {
+                applyWallpaper('none');
+                return;
+            }
             if (normalized.startsWith('gradient:')) {
                 wallpaperEl.style.backgroundImage = normalized.substring('gradient:'.length);
             } else {
@@ -634,7 +643,7 @@ function renderFavorites(favorites) {
 
     // Static entries carry the brand SVG icons; reuse them when the URL matches.
     if (!grid.dataset.templates) {
-        const templates = {};
+        const templates = Object.create(null);
         grid.querySelectorAll('a.favorite-item').forEach((a) => {
             const icon = a.querySelector('.squircle-icon');
             if (icon) {

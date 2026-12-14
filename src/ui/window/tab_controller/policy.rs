@@ -271,7 +271,15 @@ impl Inner {
                     }
 
                     if uri_lower.starts_with("take://") && is_middle_click && !is_from_internal_page {
-                        log::warn!("Blocked middle-click navigation to internal URI from {current_view_uri}");
+                        if is_priv_nav {
+                            log::warn!(
+                                "Blocked middle-click navigation to internal URI from private view"
+                            );
+                        } else {
+                            log::warn!(
+                                "Blocked middle-click navigation to internal URI from {current_view_uri}"
+                            );
+                        }
                         decision.ignore();
                         return true;
                     }

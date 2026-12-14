@@ -8,7 +8,6 @@ use crate::browser::scheme_handler::detect_raster_wallpaper_mime;
 
 const MAX_WALLPAPER_INPUT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_WALLPAPER_ENCODED_BYTES: usize = 2_500_000;
-const MAX_WALLPAPER_RAW_FALLBACK_BYTES: usize = 3_500_000;
 const MAX_WALLPAPER_DIMENSION: i32 = 16384;
 const MAX_WALLPAPER_PIXELS: u64 = 64_000_000;
 
@@ -143,13 +142,7 @@ pub(crate) fn encode_custom_wallpaper_bytes(bytes: &[u8]) -> Option<(Vec<u8>, &'
             }
             None
         }
-        Err(_) => {
-            if bytes.len() <= MAX_WALLPAPER_RAW_FALLBACK_BYTES {
-                Some((bytes.to_vec(), mime))
-            } else {
-                None
-            }
-        }
+        Err(_) => None,
     }
 }
 

@@ -186,8 +186,10 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
                 if let Some(this) = weak_fb_dismiss.upgrade() {
                     this.banners.fb_compat_dismissed.set(true);
                     this.banners.fb_compat.set_visible_revealed(false);
-                    if let Err(e) = this.db.set_setting("fb_compat_dismissed", "1") {
-                        log::warn!("failed to persist fb_compat_dismissed: {e}");
+                    if !this.is_private_mode.get() {
+                        if let Err(e) = this.db.set_setting("fb_compat_dismissed", "1") {
+                            log::warn!("failed to persist fb_compat_dismissed: {e}");
+                        }
                     }
                 }
             });

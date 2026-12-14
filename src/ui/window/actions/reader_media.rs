@@ -5,6 +5,10 @@ use webkit6::prelude::*;
 use super::super::Inner;
 use crate::ui::tab::BrowserTab;
 
+pub(crate) fn is_reader_toggle_allowed(url: &str, is_error_page: bool) -> bool {
+    !is_error_page && (url.starts_with("http://") || url.starts_with("https://"))
+}
+
 impl Inner {
     pub(crate) fn has_auto_translate_enabled(&self) -> bool {
         self.translator.auto_enabled.get() || !self.translator.auto_languages.borrow().is_empty()
@@ -114,7 +118,7 @@ impl Inner {
             return;
         };
         let url = tab.logical_url();
-        if url.starts_with("take://") {
+        if !is_reader_toggle_allowed(&url, tab.is_error_page.get()) {
             self.toast(crate::i18n::tr("reader_mode_not_available"));
             return;
         }
@@ -170,6 +174,20 @@ impl Inner {
         font_size: Option<u32>,
         is_private: bool,
     ) {
+        let Some(tab) = self.current_tab() else {
+            return;
+        };
+        let matches_active_tab = tab.is_private == is_private
+            && !source_url.is_empty()
+            && (tab
+                .view()
+                .and_then(|v| v.uri())
+                .is_some_and(|u| u.as_str() == source_url)
+                || tab.logical_url() == source_url);
+        if !matches_active_tab {
+            log::debug!("Ignored takeReaderMode IPC from inactive or mismatched tab");
+            return;
+        }
         if !is_private && !self.is_private_mode.get() {
             if let Some(t) = theme {
                 if matches!(t, "auto" | "light" | "sepia" | "dark") {
@@ -186,20 +204,6 @@ impl Inner {
                     self.async_db.set_setting("reader_font_size", &clamped);
                 }
             }
-        }
-
-        let Some(tab) = self.current_tab() else {
-            return;
-        };
-        let matches_active_tab = !source_url.is_empty()
-            && (tab
-                .view()
-                .and_then(|v| v.uri())
-                .is_some_and(|u| u.as_str() == source_url)
-                || tab.logical_url() == source_url);
-        if !matches_active_tab {
-            log::debug!("Ignored takeReaderMode IPC from inactive tab");
-            return;
         }
         self.is_reader_active.set(active);
         if active {
@@ -284,5 +288,20 @@ impl Inner {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_reader_toggle_allowed;
+
+    #[test]
+    fn reader_toggle_requires_non_error_http_page() {
+        assert!(is_reader_toggle_allowed("https://example.com/post", false));
+        assert!(is_reader_toggle_allowed("http://example.com/post", false));
+        assert!(!is_reader_toggle_allowed("https://example.com/post", true));
+        assert!(!is_reader_toggle_allowed("take://start", false));
+        assert!(!is_reader_toggle_allowed("about:blank", false));
+        assert!(!is_reader_toggle_allowed("file:///tmp/page.mht", false));
     }
 }

@@ -395,6 +395,20 @@ pub fn resolve_favicon_path(path: &str) -> Option<std::path::PathBuf> {
 }
 
 fn respond_favicon_async(request: &URISchemeRequest, path: &str) {
+    let is_ephemeral = request
+        .web_view()
+        .is_some_and(|v| v.network_session().is_some_and(|s| s.is_ephemeral()));
+    if is_ephemeral {
+        respond(
+            request,
+            403,
+            "Forbidden",
+            "text/plain; charset=utf-8",
+            INTERNAL_CSP,
+            b"403 Forbidden",
+        );
+        return;
+    }
     let Some(file_path) = resolve_favicon_path(path) else {
         respond(
             request,
