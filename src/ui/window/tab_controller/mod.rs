@@ -649,6 +649,17 @@ impl Inner {
     }
 }
 
+pub(crate) fn is_valid_tab_attachment(
+    target_is_private: bool,
+    stashed_is_private: Option<bool>,
+    view_is_ephemeral: bool,
+) -> bool {
+    match stashed_is_private {
+        Some(src_priv) => src_priv == target_is_private && view_is_ephemeral == target_is_private,
+        None => view_is_ephemeral == target_is_private,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -795,16 +806,5 @@ mod tests {
         assert!(!is_valid_tab_attachment(false, Some(false), true));
         assert!(is_valid_tab_attachment(false, None, false));
         assert!(!is_valid_tab_attachment(true, None, false));
-    }
-}
-
-pub(crate) fn is_valid_tab_attachment(
-    target_is_private: bool,
-    stashed_is_private: Option<bool>,
-    view_is_ephemeral: bool,
-) -> bool {
-    match stashed_is_private {
-        Some(src_priv) => src_priv == target_is_private && view_is_ephemeral == target_is_private,
-        None => view_is_ephemeral == target_is_private,
     }
 }

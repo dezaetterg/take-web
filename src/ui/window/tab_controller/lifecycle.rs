@@ -888,6 +888,14 @@ impl Inner {
     }
 }
 
+pub(crate) fn active_page_origin_for_reap(is_private: bool, uri: &str) -> String {
+    if is_private {
+        String::new()
+    } else {
+        takeweb_privacy::ext_protocol::extract_http_origin(uri)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Inner;
@@ -1050,13 +1058,5 @@ mod tests {
             "https://public.example:8443"
         );
         assert_eq!(active_page_origin_for_reap(false, "take://start/"), "");
-    }
-}
-
-pub(crate) fn active_page_origin_for_reap(is_private: bool, uri: &str) -> String {
-    if is_private {
-        String::new()
-    } else {
-        takeweb_privacy::ext_protocol::extract_http_origin(uri)
     }
 }
