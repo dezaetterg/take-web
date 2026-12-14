@@ -35,7 +35,7 @@ impl Inner {
         detected_lang: &str,
         url: &str,
     ) {
-        if !url.starts_with("http://") && !url.starts_with("https://") {
+        if tab.is_private || (!url.starts_with("http://") && !url.starts_with("https://")) {
             return;
         }
 
@@ -48,21 +48,20 @@ impl Inner {
         if let Some(target_lang) = self.auto_translate_target_for(detected_lang) {
             if detected_lang != target_lang {
                 *tab.auto_translated_for_uri.borrow_mut() = Some(url.to_string());
-                if !tab.is_private {
-                    log::info!(
-                        "Auto-translating tab #{} from {} to {} for {}",
-                        tab.id,
-                        detected_lang,
-                        target_lang,
-                        url
-                    );
-                }
+                log::info!(
+                    "Auto-translating tab #{} from {} to {} for {}",
+                    tab.id,
+                    detected_lang,
+                    target_lang,
+                    url
+                );
                 self.start_bergamot_translation_flow_for_tab(
                     Some(Rc::clone(tab)),
                     detected_lang,
                     &target_lang,
                     "page",
                     "auto_page",
+                    false,
                 );
             }
         }
@@ -73,7 +72,7 @@ impl Inner {
         tab: &Rc<BrowserTab>,
         url: &str,
     ) {
-        if !url.starts_with("http://") && !url.starts_with("https://") {
+        if tab.is_private || (!url.starts_with("http://") && !url.starts_with("https://")) {
             return;
         }
 
@@ -94,18 +93,17 @@ impl Inner {
         if let Some(detected) = detected {
             if detected != target_lang {
                 *tab.auto_translated_for_uri.borrow_mut() = Some(url.to_string());
-                if !tab.is_private {
-                    log::info!(
-                        "Triggering auto-translate for tab #{} ({detected} -> {target_lang}) on {url}",
-                        tab.id
-                    );
-                }
+                log::info!(
+                    "Triggering auto-translate for tab #{} ({detected} -> {target_lang}) on {url}",
+                    tab.id
+                );
                 self.start_bergamot_translation_flow_for_tab(
                     Some(Rc::clone(tab)),
                     &detected,
                     &target_lang,
                     "page",
                     "auto_page",
+                    false,
                 );
             }
         }

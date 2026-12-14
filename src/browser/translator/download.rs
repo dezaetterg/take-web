@@ -1,6 +1,7 @@
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gtk4::gio;
 use gtk4::prelude::*;
@@ -97,6 +98,37 @@ enum WriterCommand {
     Abort,
 }
 
+fn is_https_uri(uri: Option<&glib::Uri>) -> bool {
+    uri.is_some_and(|u| u.scheme().eq_ignore_ascii_case("https"))
+}
+
+pub(crate) fn is_https_url_str(url: &str) -> bool {
+    url.trim_start()
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+}
+
+pub(crate) fn unique_part_path(dest_path: &Path) -> PathBuf {
+    static PART_SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = PART_SEQ.fetch_add(1, Ordering::Relaxed);
+    let fname = dest_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("asset");
+    dest_path.with_file_name(format!("{fname}.part.{}.{seq}", std::process::id()))
+}
+
+fn open_private_part_file(part_path: &Path) -> std::io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(part_path)
+}
+
 fn spawn_asset_writer(
     part_path: PathBuf,
     dest_path: PathBuf,
@@ -113,8 +145,13 @@ fn spawn_asset_writer(
                     let _ = init_tx.send(Err(TranslateDownloadError::IoError(e.to_string())));
                     return;
                 }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+                }
             }
-            let mut part_file = match File::create(&part_path) {
+            let mut part_file = match open_private_part_file(&part_path) {
                 Ok(f) => f,
                 Err(e) => {
                     let _ = init_tx.send(Err(TranslateDownloadError::IoError(e.to_string())));
@@ -213,10 +250,21 @@ where
             "Invalid destination path".to_string(),
         ));
     }
+    if !is_https_url_str(url) {
+        return Err(TranslateDownloadError::NetworkError(
+            "Non-HTTPS download source rejected".to_string(),
+        ));
+    }
 
-    let part_path = dest_path.with_extension("part");
+    let part_path = unique_part_path(dest_path);
     let msg = soup::Message::new("GET", url)
         .map_err(|e| TranslateDownloadError::NetworkError(e.to_string()))?;
+    let redirect_cancel = cancellable.clone();
+    msg.connect_restarted(move |m| {
+        if !is_https_uri(m.uri().as_ref()) {
+            redirect_cancel.cancel();
+        }
+    });
 
     let stream = soup_send_stream(session, &msg, cancellable)
         .await
@@ -227,6 +275,11 @@ where
                 TranslateDownloadError::NetworkError(e.to_string())
             }
         })?;
+    if !is_https_uri(msg.uri().as_ref()) {
+        return Err(TranslateDownloadError::NetworkError(
+            "Download redirected to non-HTTPS URI".to_string(),
+        ));
+    }
 
     let status = msg.status();
     if status != soup::Status::Ok {
@@ -406,4 +459,41 @@ where
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_https_url_str, open_private_part_file, unique_part_path};
+    use std::path::Path;
+
+    #[test]
+    fn model_part_path_is_unique_and_https_check_enforced() {
+        assert!(is_https_url_str("https://cdn.example.com/model.bin"));
+        assert!(is_https_url_str("HTTPS://cdn.example.com/model.bin"));
+        assert!(!is_https_url_str("http://cdn.example.com/model.bin"));
+
+        let dest = Path::new("/tmp/bergamot-model.intgemm.bin");
+        let p1 = unique_part_path(dest);
+        let p2 = unique_part_path(dest);
+        assert_ne!(p1, p2);
+        assert!(p1
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("bergamot-model.intgemm.bin.part.")));
+
+        let temp_dir = std::env::temp_dir().join(format!("takeweb_dl_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+        let part = unique_part_path(&temp_dir.join("vocab.spm"));
+        let file = open_private_part_file(&part).expect("open unique part file");
+        drop(file);
+        assert!(open_private_part_file(&part).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&part).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

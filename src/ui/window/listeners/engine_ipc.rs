@@ -91,12 +91,14 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                         .and_then(|v| v.as_str())
                         .unwrap_or("req")
                         .to_string();
+                    let user_initiated = verified_tab.translator_user_initiated.get();
                     this.start_bergamot_translation_flow_for_tab(
                         Some(verified_tab),
                         &source_lang,
                         &target_lang,
                         &action,
                         &request_id,
+                        user_initiated,
                     );
                 }
                 "translateBatch" => {
@@ -107,6 +109,19 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                         .to_string();
                     if request_id.is_empty() || request_id.len() > 64 {
                         return;
+                    }
+                    {
+                        let mut rates = this.translator.tab_rate_limits.borrow_mut();
+                        let now = std::time::Instant::now();
+                        let entry = rates.entry(verified_tab.id).or_insert((now, 0));
+                        if now.duration_since(entry.0) >= std::time::Duration::from_secs(2) {
+                            *entry = (now, 1);
+                        } else if entry.1 >= 20 {
+                            log::warn!("Rate-limited translateBatch from tab #{}", verified_tab.id);
+                            return;
+                        } else {
+                            entry.1 += 1;
+                        }
                     }
                     let is_pivot = payload
                         .get("isPivot")
@@ -149,19 +164,34 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                         return;
                     }
                     if let Some(view) = verified_tab.view() {
-                        if request_id.is_empty() || request_id.len() > 128 {
+                        let current_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+                        let expected_origin =
+                            takeweb_privacy::ext_protocol::extract_http_origin(&current_uri);
+                        if expected_origin.is_empty() {
                             return;
                         }
                         let composite_id = format!("{}:{request_id}", verified_tab.id);
                         {
                             let mut inflight = this.translator.inflight_requests.borrow_mut();
-                            if inflight.len() >= 256 {
+                            let tab_inflight = inflight
+                                .values()
+                                .filter(|req| req.tab_id == verified_tab.id)
+                                .count();
+                            if inflight.len() >= 256 || tab_inflight >= 32 {
                                 log::warn!("Blocked translateBatch: too many inflight requests");
                                 return;
                             }
                             inflight.insert(
                                 composite_id.clone(),
-                                (verified_tab.id, request_id.clone(), view),
+                                super::super::InflightTranslateRequest {
+                                    tab_id: verified_tab.id,
+                                    is_private: verified_tab.is_private,
+                                    nav_id: verified_tab.navigation_id.get(),
+                                    expected_origin,
+                                    orig_request_id: request_id.clone(),
+                                    tab: Rc::downgrade(&verified_tab),
+                                    view,
+                                },
                             );
                         }
                         let js = crate::browser::translator::build_host_run_job_js(
@@ -170,7 +200,7 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                             is_pivot,
                             &texts,
                         );
-                        this.dispatch_to_translator_host(js);
+                        this.dispatch_to_translator_host(verified_tab.is_private, js);
                     }
                 }
                 "pageLanguageDetected" => {
@@ -199,7 +229,7 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
     inner
         .engine
         .borrow()
-        .setup_translator_host_listener(move |json_str| {
+        .setup_translator_host_listener(move |json_str, host_is_private| {
             let Some(this) = weak_host_ipc.upgrade() else {
                 return;
             };
@@ -209,14 +239,10 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
             let msg_type = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
             match msg_type {
                 "hostReady" => {
-                    this.translator.host_ready.set(true);
-                    let jobs: Vec<String> = this
-                        .translator
-                        .pending_jobs
-                        .borrow_mut()
-                        .drain(..)
-                        .collect();
-                    if let Some(ref view) = *this.translator.view.borrow() {
+                    let slot = this.host_slot(host_is_private);
+                    slot.host_ready.set(true);
+                    let jobs: Vec<String> = slot.pending_jobs.borrow_mut().drain(..).collect();
+                    if let Some(ref view) = *slot.view.borrow() {
                         for js in jobs {
                             view.evaluate_javascript(
                                 &js,
@@ -242,24 +268,35 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    if let Some((_, orig_request_id, view)) = this
+                    if let Some(req) = this
                         .translator
                         .inflight_requests
                         .borrow_mut()
                         .remove(request_id)
                     {
-                        let js = crate::browser::translator::build_batch_result_js(
-                            &orig_request_id,
-                            Some(&translations),
-                            None,
-                        );
-                        view.evaluate_javascript(
-                            &js,
-                            Some(crate::browser::engine::IPC_WORLD),
-                            None,
-                            None::<&gio::Cancellable>,
-                            |_| {},
-                        );
+                        if req.is_private == host_is_private
+                            && req.tab.upgrade().is_some_and(|t| {
+                                super::super::translation::is_translate_callback_valid(
+                                    &t,
+                                    req.nav_id,
+                                    &req.view,
+                                    &req.expected_origin,
+                                )
+                            })
+                        {
+                            let js = crate::browser::translator::build_batch_result_js(
+                                &req.orig_request_id,
+                                Some(&translations),
+                                None,
+                            );
+                            req.view.evaluate_javascript(
+                                &js,
+                                Some(crate::browser::engine::IPC_WORLD),
+                                None,
+                                None::<&gio::Cancellable>,
+                                |_| {},
+                            );
+                        }
                     }
                 }
                 "jobError" => {
@@ -271,25 +308,38 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                         .get("error")
                         .and_then(|v| v.as_str())
                         .unwrap_or("Bergamot WASM error");
-                    this.translator.popover.show_download_error(err_msg);
-                    if let Some((_, orig_request_id, view)) = this
+                    if this.is_private_mode.get() == host_is_private {
+                        this.translator.popover.show_download_error(err_msg);
+                    }
+                    if let Some(req) = this
                         .translator
                         .inflight_requests
                         .borrow_mut()
                         .remove(request_id)
                     {
-                        let js = crate::browser::translator::build_batch_result_js(
-                            &orig_request_id,
-                            None,
-                            Some(err_msg),
-                        );
-                        view.evaluate_javascript(
-                            &js,
-                            Some(crate::browser::engine::IPC_WORLD),
-                            None,
-                            None::<&gio::Cancellable>,
-                            |_| {},
-                        );
+                        if req.is_private == host_is_private
+                            && req.tab.upgrade().is_some_and(|t| {
+                                super::super::translation::is_translate_callback_valid(
+                                    &t,
+                                    req.nav_id,
+                                    &req.view,
+                                    &req.expected_origin,
+                                )
+                            })
+                        {
+                            let js = crate::browser::translator::build_batch_result_js(
+                                &req.orig_request_id,
+                                None,
+                                Some(err_msg),
+                            );
+                            req.view.evaluate_javascript(
+                                &js,
+                                Some(crate::browser::engine::IPC_WORLD),
+                                None,
+                                None::<&gio::Cancellable>,
+                                |_| {},
+                            );
+                        }
                     }
                 }
                 _ => {}

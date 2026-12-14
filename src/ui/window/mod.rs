@@ -68,16 +68,44 @@ pub(super) struct SplitPaneState {
     pub(super) requested_url: RefCell<String>,
 }
 
-pub(super) struct TranslatorState {
-    pub(super) popover: Rc<TranslatePopover>,
-    pub(super) download_cancellable: RefCell<Option<gio::Cancellable>>,
+pub(super) struct TranslatorHostSlot {
     pub(super) view: RefCell<Option<webkit6::WebView>>,
     pub(super) idle_source: RefCell<Option<glib::SourceId>>,
     pub(super) host_ready: Cell<bool>,
     pub(super) pending_jobs: RefCell<Vec<String>>,
+}
+
+impl TranslatorHostSlot {
+    pub(super) fn new() -> Self {
+        Self {
+            view: RefCell::new(None),
+            idle_source: RefCell::new(None),
+            host_ready: Cell::new(false),
+            pending_jobs: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+pub(super) struct InflightTranslateRequest {
+    pub(super) tab_id: u64,
+    pub(super) is_private: bool,
+    pub(super) nav_id: u64,
+    pub(super) expected_origin: String,
+    pub(super) orig_request_id: String,
+    pub(super) tab: std::rc::Weak<BrowserTab>,
+    pub(super) view: webkit6::WebView,
+}
+
+pub(super) struct TranslatorState {
+    pub(super) popover: Rc<TranslatePopover>,
+    pub(super) download_cancellable: RefCell<Option<gio::Cancellable>>,
+    pub(super) private_download_cancellable: RefCell<Option<gio::Cancellable>>,
+    pub(super) normal_host: TranslatorHostSlot,
+    pub(super) private_host: TranslatorHostSlot,
     pub(super) inflight_requests:
-        RefCell<std::collections::HashMap<String, (u64, String, webkit6::WebView)>>,
+        RefCell<std::collections::HashMap<String, InflightTranslateRequest>>,
     pub(super) nonces: RefCell<std::collections::HashMap<String, std::rc::Weak<BrowserTab>>>,
+    pub(super) tab_rate_limits: RefCell<std::collections::HashMap<u64, (std::time::Instant, u32)>>,
     pub(super) auto_enabled: Cell<bool>,
     pub(super) auto_target: RefCell<String>,
     pub(super) auto_languages: RefCell<std::collections::HashMap<String, String>>,
@@ -460,12 +488,12 @@ impl BrowserWindow {
             translator: TranslatorState {
                 popover: Rc::clone(&layout.translate_popover),
                 download_cancellable: RefCell::new(None),
-                view: RefCell::new(None),
-                idle_source: RefCell::new(None),
-                host_ready: Cell::new(false),
-                pending_jobs: RefCell::new(Vec::new()),
+                private_download_cancellable: RefCell::new(None),
+                normal_host: TranslatorHostSlot::new(),
+                private_host: TranslatorHostSlot::new(),
                 inflight_requests: RefCell::new(std::collections::HashMap::new()),
                 nonces: RefCell::new(std::collections::HashMap::new()),
+                tab_rate_limits: RefCell::new(std::collections::HashMap::new()),
                 auto_enabled: Cell::new(auto_translate_enabled),
                 auto_target: RefCell::new(auto_translate_target),
                 auto_languages: RefCell::new(auto_translate_languages),

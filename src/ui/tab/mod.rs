@@ -55,6 +55,8 @@ pub struct BrowserTab {
     pub is_error_page: Rc<Cell<bool>>,
     error_load_pending: Rc<Cell<bool>>,
     pub translator_injected: Cell<bool>,
+    pub translator_user_initiated: Cell<bool>,
+    pub navigation_id: Cell<u64>,
     pub opened_by_web: Cell<bool>,
 }
 
@@ -179,6 +181,8 @@ impl BrowserTab {
             is_error_page,
             error_load_pending,
             translator_injected: Cell::new(false),
+            translator_user_initiated: Cell::new(false),
+            navigation_id: Cell::new(0),
             opened_by_web: Cell::new(false),
         }
     }
@@ -258,6 +262,8 @@ impl BrowserTab {
             is_error_page: Rc::new(Cell::new(false)),
             error_load_pending: Rc::new(Cell::new(false)),
             translator_injected: Cell::new(false),
+            translator_user_initiated: Cell::new(false),
+            navigation_id: Cell::new(0),
             opened_by_web: Cell::new(false),
         }
     }
@@ -354,6 +360,8 @@ impl BrowserTab {
             is_error_page,
             error_load_pending,
             translator_injected: Cell::new(false),
+            translator_user_initiated: Cell::new(false),
+            navigation_id: Cell::new(0),
             opened_by_web: Cell::new(false),
         }
     }

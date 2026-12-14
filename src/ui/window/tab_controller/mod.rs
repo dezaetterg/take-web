@@ -248,7 +248,8 @@ impl Inner {
             self.translator
                 .inflight_requests
                 .borrow_mut()
-                .retain(|_, (req_tid, _, _)| *req_tid != tid);
+                .retain(|_, req| req.tab_id != tid);
+            self.translator.tab_rate_limits.borrow_mut().remove(&tid);
         }
         self.translator
             .nonces
@@ -326,6 +327,8 @@ impl Inner {
                     && this.is_private_mode.get()
                 {
                     this.exit_private_browsing();
+                } else if is_priv && this.private_tab_view.n_pages() == 0 {
+                    this.purge_private_translator_state();
                 }
                 this.schedule_refresh();
             }

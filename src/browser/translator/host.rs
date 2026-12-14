@@ -9,6 +9,8 @@ pub const TRANSLATOR_HOST_HTML: &str = r#"<!DOCTYPE html>
 (function() {
     'use strict';
 
+    const IS_PRIVATE_HOST = String(window.location && window.location.search || '').includes('private=1');
+
     const GEMM_TO_FALLBACK_FUNCTIONS_MAP = {
         int8_prepare_a: 'int8PrepareAFallback',
         int8_prepare_b: 'int8PrepareBFallback',
@@ -120,7 +122,9 @@ pub const TRANSLATOR_HOST_HTML: &str = r#"<!DOCTYPE html>
                     },
                     onRuntimeInitialized() {
                         try {
-                            blockingService = new Module.BlockingService({ cacheSize: 16384 });
+                            blockingService = new Module.BlockingService({
+                                cacheSize: IS_PRIVATE_HOST ? 0 : 16384
+                            });
                             wasmModule = Module;
                             resolve();
                         } catch (err) {

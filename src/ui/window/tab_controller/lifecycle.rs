@@ -94,7 +94,8 @@ impl Inner {
             })
             .count();
         let split_live = usize::from(self.split.web_view.borrow().is_some());
-        let translator_live = usize::from(self.translator.view.borrow().is_some());
+        let translator_live = usize::from(self.translator.normal_host.view.borrow().is_some())
+            + usize::from(self.translator.private_host.view.borrow().is_some());
         tabs_live + split_live + translator_live
     }
 
@@ -124,11 +125,18 @@ impl Inner {
                 origin: active_page_origin_for_reap(split_is_private, &uri),
             });
         }
-        if let Some(ref view) = *self.translator.view.borrow() {
+        if let Some(ref view) = *self.translator.normal_host.view.borrow() {
             let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
             refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
                 page_id: view.page_id(),
-                origin: active_page_origin_for_reap(self.is_private_mode.get(), &uri),
+                origin: active_page_origin_for_reap(false, &uri),
+            });
+        }
+        if let Some(ref view) = *self.translator.private_host.view.borrow() {
+            let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+            refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
+                page_id: view.page_id(),
+                origin: active_page_origin_for_reap(true, &uri),
             });
         }
         refs
@@ -448,6 +456,7 @@ impl Inner {
         self.reset_transient_ui_for_mode_switch();
         self.pause_private_tabs_media();
         self.reset_mpris_playback();
+        self.purge_private_translator_state();
         if self.split.active.get() {
             self.close_split_view();
         }
@@ -542,10 +551,7 @@ impl Inner {
         }
 
         self.engine.borrow().wipe_ephemeral_network();
-        self.translator.inflight_requests.borrow_mut().clear();
-        if let Some(translator_view) = self.translator.view.borrow_mut().take() {
-            translator_view.terminate_web_process();
-        }
+        self.purge_private_translator_state();
         self.download_manager.clear_private_downloads();
         self.sync_downloads_ui_for_mode();
 

@@ -35,6 +35,7 @@ pub type TrackerCallback = Rc<dyn Fn(&str, &str, bool, Option<u64>)>;
 pub type FingerprintCallback = Rc<dyn Fn(&str, u64, bool)>;
 pub type SettingsChangeCallback = Rc<dyn Fn(&str, &str)>;
 pub type TranslateIpcCallback = Rc<dyn Fn(&str)>;
+pub type TranslatorHostCallback = Rc<dyn Fn(&str, bool)>;
 pub type ReaderModeCallback = Rc<dyn Fn(bool, &str, Option<&str>, Option<u32>, bool)>;
 pub type ActionCallback = Rc<dyn Fn(&str)>;
 pub type MediaIpcCallback = Rc<dyn Fn(&str, &str, &str, &str, Option<f64>, Option<bool>, bool)>;
@@ -107,7 +108,7 @@ pub struct BrowserEngine {
     pub(super) fingerprint_callback: Rc<RefCell<Option<FingerprintCallback>>>,
     pub(super) settings_callback: Rc<RefCell<Option<SettingsChangeCallback>>>,
     pub(super) translate_callback: Rc<RefCell<Option<TranslateIpcCallback>>>,
-    pub(super) translator_host_callback: Rc<RefCell<Option<TranslateIpcCallback>>>,
+    pub(super) translator_host_callback: Rc<RefCell<Option<TranslatorHostCallback>>>,
     pub(super) reader_mode_callback: Rc<RefCell<Option<ReaderModeCallback>>>,
     pub(super) action_callback: Rc<RefCell<Option<ActionCallback>>>,
     pub(super) media_callback: Rc<RefCell<Option<MediaIpcCallback>>>,
@@ -629,7 +630,7 @@ impl BrowserEngine {
 
     /// Creates a dedicated internal WebView running `take://translator/index.html`
     /// so Bergamot WASM executes in an isolated first-party context immune to website CSP.
-    pub fn create_translator_view(&self) -> WebView {
+    pub fn create_translator_view(&self, is_private: bool) -> WebView {
         let ucm = UserContentManager::new();
         ucm.register_script_message_handler("takeTranslatorHost", None);
         let host_cb_slot = self.translator_host_callback.clone();
@@ -638,18 +639,69 @@ impl BrowserEngine {
             let json_str = raw.as_str();
             if json_str.len() <= 262_144 {
                 if let Some(ref cb) = *host_cb_slot.borrow() {
-                    cb(json_str);
+                    cb(json_str, is_private);
                 }
             }
         });
 
+        let ephemeral_nm = if is_private {
+            Some(self.get_or_create_ephemeral_network())
+        } else {
+            None
+        };
+        let session = ephemeral_nm
+            .as_ref()
+            .map(|nm| nm.session())
+            .unwrap_or_else(|| self.network_manager.session());
+
         let view = WebView::builder()
             .web_context(&self.web_context)
-            .network_session(self.network_manager.session())
+            .network_session(session)
             .settings(&self.internal_settings)
             .user_content_manager(&ucm)
             .build();
-        view.load_uri("take://translator/index.html");
+
+        view.connect_decide_policy(|_, decision, decision_type| {
+            use webkit6::{NavigationPolicyDecision, PolicyDecisionType, ResponsePolicyDecision};
+            let uri = match decision_type {
+                PolicyDecisionType::NavigationAction => decision
+                    .downcast_ref::<NavigationPolicyDecision>()
+                    .and_then(|nav| nav.navigation_action())
+                    .and_then(|act| act.request())
+                    .and_then(|req| req.uri()),
+                PolicyDecisionType::Response => decision
+                    .downcast_ref::<ResponsePolicyDecision>()
+                    .and_then(|resp| resp.request())
+                    .and_then(|req| req.uri()),
+                PolicyDecisionType::NewWindowAction => {
+                    decision.ignore();
+                    return true;
+                }
+                _ => None,
+            };
+            let allowed = uri.as_deref().is_some_and(|u| {
+                u.starts_with("take://translator/")
+                    || u == "take://translator"
+                    || u.starts_with("take-bergamot://")
+            });
+            if !allowed {
+                decision.ignore();
+                return true;
+            }
+            false
+        });
+        view.connect_create(|_, _| None);
+        view.connect_permission_request(|_, request| {
+            request.deny();
+            true
+        });
+
+        let target_uri = if is_private {
+            "take://translator/index.html?private=1"
+        } else {
+            "take://translator/index.html"
+        };
+        view.load_uri(target_uri);
         view
     }
 

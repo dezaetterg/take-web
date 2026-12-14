@@ -212,7 +212,22 @@ pub(super) fn wire_runtime_hooks(inner: &Rc<Inner>, tab_bar: &adw::TabBar, app: 
             if let Some(id) = destroyed.reclaim_source.borrow_mut().take() {
                 id.remove();
             }
-            if let Some(id) = destroyed.translator.idle_source.borrow_mut().take() {
+            if let Some(id) = destroyed
+                .translator
+                .normal_host
+                .idle_source
+                .borrow_mut()
+                .take()
+            {
+                id.remove();
+            }
+            if let Some(id) = destroyed
+                .translator
+                .private_host
+                .idle_source
+                .borrow_mut()
+                .take()
+            {
                 id.remove();
             }
             let next_active = LIVE_WINDOWS.with(|windows| {

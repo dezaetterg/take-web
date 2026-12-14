@@ -217,7 +217,11 @@ impl Inner {
             }
 
             if event == LoadEvent::Committed {
-                tab_load.translator_injected.set(false);
+                if let Some(this) = weak.upgrade() {
+                    this.rotate_tab_translator_nonce(&tab_load);
+                } else {
+                    tab_load.translator_injected.set(false);
+                }
                 if let Some(uri) = view.uri() {
                     let logical = BrowserEngine::logical_url(&uri);
                     let prev_req = tab_load.logical_url();

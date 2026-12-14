@@ -31,7 +31,10 @@ const TEST_SUITE_CSP: &str = "default-src * data: blob: 'unsafe-inline' 'unsafe-
 const TRANSLATOR_CSP: &str = "default-src 'self' take: take-bergamot: data: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; \
     script-src 'self' take: take-bergamot: data: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; \
     worker-src 'self' take: take-bergamot: blob:; \
-    connect-src 'self' take: take-bergamot: data: blob:;";
+    connect-src 'self' take: take-bergamot: data: blob:; \
+    form-action 'none'; \
+    base-uri 'none'; \
+    frame-ancestors 'none'";
 
 struct Asset {
     mime: &'static str,

@@ -182,6 +182,7 @@ pub(super) fn connect_popovers(inner: &Rc<Inner>) {
                             true,
                         );
                         if let Some(view) = tab.view() {
+                            tab.translator_user_initiated.set(true);
                             this.ensure_translator_injected(&tab, &view);
                             view.evaluate_javascript(
                                 &js,
@@ -200,8 +201,12 @@ pub(super) fn connect_popovers(inner: &Rc<Inner>) {
         let weak_cancel_tr = Rc::downgrade(inner);
         inner.translator.popover.set_on_cancel_download(move || {
             if let Some(this) = weak_cancel_tr.upgrade() {
-                if let Some(cancellable) = this.translator.download_cancellable.borrow_mut().take()
-                {
+                let slot = if this.is_private_mode.get() {
+                    &this.translator.private_download_cancellable
+                } else {
+                    &this.translator.download_cancellable
+                };
+                if let Some(cancellable) = slot.borrow_mut().take() {
                     cancellable.cancel();
                 }
                 if let Some(tab) = this.current_tab() {

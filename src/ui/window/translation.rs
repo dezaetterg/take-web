@@ -1,15 +1,69 @@
-use super::Inner;
+use super::{Inner, TranslatorHostSlot};
 use crate::ui::tab::BrowserTab;
 use gtk4::prelude::*;
 use std::rc::Rc;
 use webkit6::prelude::*;
 
+pub(super) fn should_allow_model_download(
+    is_private: bool,
+    user_initiated: bool,
+    missing_bytes: u64,
+) -> bool {
+    missing_bytes == 0 || !is_private || user_initiated
+}
+
+pub(super) fn is_translate_callback_state_valid(
+    expected_nav_id: u64,
+    current_nav_id: u64,
+    same_view: bool,
+    expected_origin: &str,
+    current_uri: &str,
+) -> bool {
+    if !same_view || expected_nav_id != current_nav_id {
+        return false;
+    }
+    if expected_origin.is_empty() {
+        return true;
+    }
+    let current_origin = takeweb_privacy::ext_protocol::extract_http_origin(current_uri);
+    current_origin == expected_origin
+}
+
+pub(super) fn is_translate_callback_valid(
+    tab: &BrowserTab,
+    expected_nav_id: u64,
+    expected_view: &webkit6::WebView,
+    expected_origin: &str,
+) -> bool {
+    let Some(cur_view) = tab.view() else {
+        return false;
+    };
+    let same_view = cur_view == *expected_view;
+    let current_uri = cur_view.uri().map(|u| u.to_string()).unwrap_or_default();
+    is_translate_callback_state_valid(
+        expected_nav_id,
+        tab.navigation_id.get(),
+        same_view,
+        expected_origin,
+        &current_uri,
+    )
+}
+
 impl Inner {
-    pub(super) fn ensure_translator_view(&self) {
-        if self.translator.view.borrow().is_some() {
+    pub(super) fn host_slot(&self, is_private: bool) -> &TranslatorHostSlot {
+        if is_private {
+            &self.translator.private_host
+        } else {
+            &self.translator.normal_host
+        }
+    }
+
+    pub(super) fn ensure_translator_view(&self, is_private: bool) {
+        let slot = self.host_slot(is_private);
+        if slot.view.borrow().is_some() {
             return;
         }
-        let view = self.engine.borrow().create_translator_view();
+        let view = self.engine.borrow().create_translator_view(is_private);
         view.set_size_request(1, 1);
         view.set_halign(gtk4::Align::Start);
         view.set_valign(gtk4::Align::Start);
@@ -17,58 +71,109 @@ impl Inner {
         view.set_can_target(false);
         view.set_can_focus(false);
         self.content_overlay.add_overlay(&view);
-        *self.translator.view.borrow_mut() = Some(view);
+        *slot.view.borrow_mut() = Some(view);
     }
 
-    pub(super) fn unload_translator_view(&self) {
-        if let Some(src) = self.translator.idle_source.borrow_mut().take() {
+    pub(super) fn unload_translator_view(&self, is_private: bool) {
+        let slot = self.host_slot(is_private);
+        if let Some(src) = slot.idle_source.borrow_mut().take() {
             src.remove();
         }
-        self.translator.host_ready.set(false);
-        self.translator.pending_jobs.borrow_mut().clear();
-        if let Some(view) = self.translator.view.borrow_mut().take() {
+        slot.host_ready.set(false);
+        slot.pending_jobs.borrow_mut().clear();
+        if let Some(view) = slot.view.borrow_mut().take() {
             self.content_overlay.remove_overlay(&view);
             view.terminate_web_process();
         }
     }
 
-    pub(super) fn touch_translator_idle_timer(self: &Rc<Self>) {
-        if let Some(prev) = self.translator.idle_source.borrow_mut().take() {
+    pub(super) fn touch_translator_idle_timer(self: &Rc<Self>, is_private: bool) {
+        let slot = self.host_slot(is_private);
+        if let Some(prev) = slot.idle_source.borrow_mut().take() {
             prev.remove();
         }
         let weak = Rc::downgrade(self);
         let source_id = glib::timeout_add_seconds_local_once(300, move || {
             if let Some(this) = weak.upgrade() {
-                *this.translator.idle_source.borrow_mut() = None;
-                this.unload_translator_view();
+                *this.host_slot(is_private).idle_source.borrow_mut() = None;
+                this.unload_translator_view(is_private);
                 log::info!("Unloaded idle translator WebView to reclaim RAM");
             }
         });
-        *self.translator.idle_source.borrow_mut() = Some(source_id);
+        *slot.idle_source.borrow_mut() = Some(source_id);
     }
 
-    pub(super) fn dispatch_to_translator_host(self: &Rc<Self>, js: String) {
-        self.ensure_translator_view();
-        self.touch_translator_idle_timer();
-        if self.translator.host_ready.get() {
-            if let Some(ref view) = *self.translator.view.borrow() {
+    pub(super) fn dispatch_to_translator_host(self: &Rc<Self>, is_private: bool, js: String) {
+        self.ensure_translator_view(is_private);
+        self.touch_translator_idle_timer(is_private);
+        let slot = self.host_slot(is_private);
+        if slot.host_ready.get() {
+            if let Some(ref view) = *slot.view.borrow() {
                 view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
             }
         } else {
-            self.translator.pending_jobs.borrow_mut().push(js);
+            slot.pending_jobs.borrow_mut().push(js);
         }
     }
 
     pub(super) fn evict_translator_host_models(&self) {
-        if let Some(ref view) = *self.translator.view.borrow() {
-            view.evaluate_javascript(
-                "if (window.__bergamotHost && window.__bergamotHost.evictModels) { window.__bergamotHost.evictModels(); }",
-                None,
-                None,
-                None::<&gio::Cancellable>,
-                |_| {},
-            );
+        for is_private in [false, true] {
+            if let Some(ref view) = *self.host_slot(is_private).view.borrow() {
+                view.evaluate_javascript(
+                    "if (window.__bergamotHost && window.__bergamotHost.evictModels) { window.__bergamotHost.evictModels(); }",
+                    None,
+                    None,
+                    None::<&gio::Cancellable>,
+                    |_| {},
+                );
+            }
         }
+    }
+
+    pub(super) fn purge_private_translator_state(&self) {
+        if let Some(cancellable) = self
+            .translator
+            .private_download_cancellable
+            .borrow_mut()
+            .take()
+        {
+            cancellable.cancel();
+        }
+        self.unload_translator_view(true);
+        self.translator
+            .inflight_requests
+            .borrow_mut()
+            .retain(|_, req| !req.is_private);
+        self.translator
+            .nonces
+            .borrow_mut()
+            .retain(|_, weak| weak.upgrade().is_some_and(|t| !t.is_private));
+        let private_ids: std::collections::HashSet<u64> = self
+            .tabs
+            .borrow()
+            .iter()
+            .filter(|t| t.is_private)
+            .map(|t| t.id)
+            .collect();
+        self.translator
+            .tab_rate_limits
+            .borrow_mut()
+            .retain(|id, _| !private_ids.contains(id));
+    }
+
+    pub(super) fn rotate_tab_translator_nonce(&self, tab: &Rc<BrowserTab>) {
+        let next_nav = tab.navigation_id.get().wrapping_add(1);
+        tab.navigation_id.set(next_nav);
+        tab.translator_injected.set(false);
+        tab.translator_user_initiated.set(false);
+        self.translator
+            .nonces
+            .borrow_mut()
+            .retain(|_, weak| weak.upgrade().is_some_and(|t| !Rc::ptr_eq(&t, tab)));
+        self.translator
+            .inflight_requests
+            .borrow_mut()
+            .retain(|_, req| req.tab_id != tab.id);
     }
 
     pub(super) fn ensure_translator_injected(
@@ -112,6 +217,7 @@ impl Inner {
         target_lang: &str,
         action: &str,
         request_id: &str,
+        user_initiated: bool,
     ) {
         let tab = tab_opt.or_else(|| self.current_tab());
         let Some(tab) = tab else {
@@ -122,17 +228,40 @@ impl Inner {
         else {
             return;
         };
-
-        if let Some(prev) = self.translator.download_cancellable.borrow_mut().take() {
-            prev.cancel();
-        }
-        let cancellable = gio::Cancellable::new();
-        *self.translator.download_cancellable.borrow_mut() = Some(cancellable.clone());
-
-        let weak_this = Rc::downgrade(self);
         let Some(web_view) = tab.view() else {
             return;
         };
+
+        if !should_allow_model_download(tab.is_private, user_initiated, plan.missing_bytes) {
+            let msg = crate::i18n::tr("translate_status_error_network");
+            let js = crate::browser::translator::build_download_error_js(&msg);
+            web_view.evaluate_javascript(
+                &js,
+                Some(crate::browser::engine::IPC_WORLD),
+                None,
+                None::<&gio::Cancellable>,
+                |_| {},
+            );
+            return;
+        }
+
+        let cancel_slot = if tab.is_private {
+            &self.translator.private_download_cancellable
+        } else {
+            &self.translator.download_cancellable
+        };
+        if let Some(prev) = cancel_slot.borrow_mut().take() {
+            prev.cancel();
+        }
+        let cancellable = gio::Cancellable::new();
+        *cancel_slot.borrow_mut() = Some(cancellable.clone());
+
+        let weak_this = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(&tab);
+        let tab_is_private = tab.is_private;
+        let expected_nav_id = tab.navigation_id.get();
+        let current_uri = web_view.uri().map(|u| u.to_string()).unwrap_or_default();
+        let expected_origin = takeweb_privacy::ext_protocol::extract_http_origin(&current_uri);
         let action_owned = action.to_string();
         let request_id_owned = request_id.to_string();
 
@@ -141,13 +270,28 @@ impl Inner {
 
         glib::spawn_future_local(async move {
             let weak_progress = weak_this.clone();
+            let weak_tab_prog = weak_tab.clone();
             let view_progress = web_view.clone();
+            let origin_prog = expected_origin.clone();
             let res = crate::browser::translator::ensure_plan_downloaded(
                 &plan,
                 &cancellable,
                 move |progress| {
+                    let Some(tab_live) = weak_tab_prog.upgrade() else {
+                        return;
+                    };
+                    if !is_translate_callback_valid(
+                        &tab_live,
+                        expected_nav_id,
+                        &view_progress,
+                        &origin_prog,
+                    ) {
+                        return;
+                    }
                     if let Some(win) = weak_progress.upgrade() {
-                        win.translator.popover.show_download_progress(&progress);
+                        if win.is_private_mode.get() == tab_is_private {
+                            win.translator.popover.show_download_progress(&progress);
+                        }
                     }
                     let js = crate::browser::translator::build_download_progress_js(&progress);
                     view_progress.evaluate_javascript(
@@ -164,11 +308,20 @@ impl Inner {
             let Some(win) = weak_this.upgrade() else {
                 return;
             };
+            let Some(tab_live) = weak_tab.upgrade() else {
+                return;
+            };
+            if !is_translate_callback_valid(&tab_live, expected_nav_id, &web_view, &expected_origin)
+            {
+                return;
+            }
 
             match res {
                 Ok(()) => {
-                    win.ensure_translator_view();
-                    win.translator.popover.mark_loading_wasm();
+                    win.ensure_translator_view(tab_is_private);
+                    if win.is_private_mode.get() == tab_is_private {
+                        win.translator.popover.mark_loading_wasm();
+                    }
                     win.refresh_settings_pages();
                     let js = crate::browser::translator::build_models_ready_js(
                         &plan,
@@ -186,8 +339,10 @@ impl Inner {
                 }
                 Err(err) => {
                     let msg = err.to_string();
-                    win.translator.popover.show_download_error(&msg);
-                    win.toast(&msg);
+                    if win.is_private_mode.get() == tab_is_private {
+                        win.translator.popover.show_download_error(&msg);
+                        win.toast(&msg);
+                    }
                     let js = crate::browser::translator::build_download_error_js(&msg);
                     web_view.evaluate_javascript(
                         &js,
@@ -199,5 +354,47 @@ impl Inner {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_translate_callback_state_valid, should_allow_model_download};
+
+    #[test]
+    fn translate_callback_guard_and_private_download_policy() {
+        assert!(should_allow_model_download(false, false, 1024));
+        assert!(should_allow_model_download(true, false, 0));
+        assert!(!should_allow_model_download(true, false, 1024));
+        assert!(should_allow_model_download(true, true, 1024));
+
+        assert!(is_translate_callback_state_valid(
+            3,
+            3,
+            true,
+            "https://example.com",
+            "https://example.com/article"
+        ));
+        assert!(!is_translate_callback_state_valid(
+            3,
+            4,
+            true,
+            "https://example.com",
+            "https://example.com/article"
+        ));
+        assert!(!is_translate_callback_state_valid(
+            3,
+            3,
+            true,
+            "https://example.com",
+            "https://evil.example/article"
+        ));
+        assert!(!is_translate_callback_state_valid(
+            3,
+            3,
+            false,
+            "https://example.com",
+            "https://example.com/article"
+        ));
     }
 }

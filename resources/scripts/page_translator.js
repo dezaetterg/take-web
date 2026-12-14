@@ -703,12 +703,16 @@
         if (state.mutationObserver || !('MutationObserver' in window) || !document.body) {
             return;
         }
+        const MAX_PENDING_ROOTS = 256;
+        const MAX_BATCH_NODES = 200;
         const pendingRoots = new Set();
         state.mutationObserver = new MutationObserver((mutations) => {
             if (!state.isPageTranslated) return;
             for (let i = 0; i < mutations.length; i++) {
+                if (pendingRoots.size >= MAX_PENDING_ROOTS) break;
                 const added = mutations[i].addedNodes;
                 for (let j = 0; j < added.length; j++) {
+                    if (pendingRoots.size >= MAX_PENDING_ROOTS) break;
                     const node = added[j];
                     if (node.nodeType === Node.ELEMENT_NODE && node.id !== '__take_translate_host__') {
                         pendingRoots.add(node);
@@ -721,14 +725,18 @@
                     if (!state.isPageTranslated) return;
                     const batchNodes = [];
                     pendingRoots.forEach((rootEl) => {
+                        if (batchNodes.length >= MAX_BATCH_NODES) return;
                         const blocks = collectTranslatableBlocks(rootEl);
-                        blocks.forEach((nList) => batchNodes.push(...nList));
+                        for (let k = 0; k < blocks.length && batchNodes.length < MAX_BATCH_NODES; k++) {
+                            const remaining = MAX_BATCH_NODES - batchNodes.length;
+                            batchNodes.push(...blocks[k].slice(0, remaining));
+                        }
                     });
                     pendingRoots.clear();
                     if (batchNodes.length > 0 && arePairsLoadedInWorker(state.activePairs)) {
                         processNodeQueue(batchNodes);
                     }
-                }, 150);
+                }, 500);
             }
         });
 
