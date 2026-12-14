@@ -138,12 +138,20 @@ pub(crate) unsafe extern "C" fn on_send_request(
     let sec_fetch_mode = header_one(headers, c"Sec-Fetch-Mode");
     let accept_hdr = header_one(headers, c"Accept");
     let referer_hdr = header_one(headers, c"Referer");
-    let is_doc_nav = is_document_navigation(
+    let raw_doc_nav = is_document_navigation(
         sec_fetch_dest.as_deref(),
         sec_fetch_mode.as_deref(),
         accept_hdr.as_deref(),
         &req_uri,
     );
+    let cross_origin_http_subdoc = is_plain_http_cross_origin_subdocument(
+        sec_fetch_dest.as_deref(),
+        sec_fetch_mode.as_deref(),
+        &page_uri,
+        &req_uri,
+        referer_hdr.as_deref(),
+    );
+    let is_doc_nav = raw_doc_nav && !cross_origin_http_subdoc;
 
     let effective_source_url = if is_doc_nav
         || page_uri.is_empty()
@@ -353,6 +361,26 @@ pub(crate) unsafe extern "C" fn on_send_request(
     }
 
     0
+}
+
+fn is_plain_http_cross_origin_subdocument(
+    sec_fetch_dest: Option<&str>,
+    sec_fetch_mode: Option<&str>,
+    page_uri: &str,
+    req_uri: &str,
+    referer_hdr: Option<&str>,
+) -> bool {
+    let has_fetch_metadata = sec_fetch_dest.is_some_and(|s| !s.is_empty())
+        || sec_fetch_mode.is_some_and(|s| !s.is_empty());
+    if has_fetch_metadata || page_uri.is_empty() {
+        return false;
+    }
+    let page_origin = extract_http_origin(page_uri);
+    let req_origin = extract_http_origin(req_uri);
+    if page_origin.is_empty() || req_origin.is_empty() || page_origin == req_origin {
+        return false;
+    }
+    referer_hdr.is_some_and(|r| extract_http_origin(r) == page_origin)
 }
 
 fn is_non_top_document_request(sec_fetch_dest: Option<&str>, is_doc_nav: bool) -> bool {
@@ -567,5 +595,39 @@ mod tests {
             evaluate_https_only(cfg.https_only, "http://cdn.example/form", "POST", None),
             (HttpsOnlyDecision::Block, None)
         );
+    }
+
+    #[test]
+    fn plain_http_cross_origin_subdocument_and_client_hints_scoping() {
+        assert!(is_plain_http_cross_origin_subdocument(
+            None,
+            None,
+            "http://untrusted.example/article",
+            "http://trusted.example/embed",
+            Some("http://untrusted.example/article"),
+        ));
+        assert!(!is_plain_http_cross_origin_subdocument(
+            Some("document"),
+            None,
+            "http://untrusted.example/article",
+            "http://trusted.example/embed",
+            Some("http://untrusted.example/article"),
+        ));
+        let cfg = cfg_with_exception("trusted.example");
+        let (fp_exc, ref_exc) = evaluate_fp_header_exceptions(
+            &cfg,
+            false,
+            true,
+            "http://untrusted.example/article",
+            "http://untrusted.example/article",
+            Some("http://untrusted.example/article"),
+        );
+        assert!(!fp_exc);
+        assert!(!ref_exc);
+
+        assert_eq!(CLIENT_HINTS_CSTR.len(), 15);
+        assert!(CLIENT_HINTS_CSTR.contains(&c"Sec-CH-UA-Form-Factors"));
+        assert!(CLIENT_HINTS_CSTR.contains(&c"Sec-CH-Prefers-Color-Scheme"));
+        assert!(CLIENT_HINTS_CSTR.contains(&c"Sec-CH-DPR"));
     }
 }

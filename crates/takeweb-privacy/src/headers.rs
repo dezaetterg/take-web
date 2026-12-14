@@ -18,6 +18,11 @@ pub const CLIENT_HINTS_HEADERS: &[&str] = &[
     "Sec-CH-UA-Arch",
     "Sec-CH-UA-Bitness",
     "Sec-CH-UA-WoW64",
+    "Sec-CH-UA-Form-Factors",
+    "Sec-CH-Prefers-Color-Scheme",
+    "Sec-CH-DPR",
+    "Sec-CH-Viewport-Width",
+    "Sec-CH-Viewport-Height",
 ];
 
 pub const CLIENT_HINTS_CSTR: &[&std::ffi::CStr] = &[
@@ -31,6 +36,11 @@ pub const CLIENT_HINTS_CSTR: &[&std::ffi::CStr] = &[
     c"Sec-CH-UA-Arch",
     c"Sec-CH-UA-Bitness",
     c"Sec-CH-UA-WoW64",
+    c"Sec-CH-UA-Form-Factors",
+    c"Sec-CH-Prefers-Color-Scheme",
+    c"Sec-CH-DPR",
+    c"Sec-CH-Viewport-Width",
+    c"Sec-CH-Viewport-Height",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -20,7 +20,7 @@
                 function shouldDropIceEvent(event) {
                     const c = event && event.candidate;
                     if (!c) return false;
-                    if ((STRICT_FP_MODE && isHostIceCandidateObj(c)) || isSensitiveIceText(c.candidate) || isSensitiveIceText(c.address)) {
+                    if (isHostIceCandidateObj(c) || isSensitiveIceText(c.candidate) || isSensitiveIceText(c.address)) {
                         recordDefense('webrtc', 1);
                         return true;
                     }
@@ -36,7 +36,7 @@
 
                     for (let i = 0; i < lines.length; i++) {
                         const line = lines[i];
-                        if (nativeRegExpTest.call(/^a=candidate:/i, line) && (isSensitiveIceText(line) || (STRICT_FP_MODE && /\btyp\s+host\b/i.test(line)))) {
+                        if (nativeRegExpTest.call(/^a=candidate:/i, line) && (isSensitiveIceText(line) || /\btyp\s+host\b/i.test(line))) {
                             changed = true;
                             continue;
                         }
@@ -45,8 +45,7 @@
                             /(^|[\s:])(IP4\s+)(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/g,
                             '$1$20.0.0.0'
                         );
-                        updated = nativeStrReplace.call(updated, /(^|[\s:])(IP6\s+)(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+/ig, '$1$2::');
-                        updated = nativeStrReplace.call(updated, /(^|[\s:])(IP6\s+)::1(?=$|[\s:])/ig, '$1$2::');
+                        updated = nativeStrReplace.call(updated, /(^|[\s:])(IP6\s+)(?!::(?:\s|$))[0-9a-f:]+/ig, '$1$2::');
                         updated = nativeStrReplace.call(updated, /[a-z0-9-]+\.local\b/ig, '0.0.0.0');
                         if (updated !== line) changed = true;
                         kept.push(updated);
@@ -439,7 +438,7 @@
                             const currentOrigin = window.location.origin;
                             const parsed = new URL(rawRef);
                             if (parsed.origin && parsed.origin !== 'null' && parsed.origin !== currentOrigin) {
-                                return parsed.origin + '/';
+                                return STRICT_FP_MODE ? '' : (parsed.origin + '/');
                             }
                         } catch (_) {}
                         return rawRef;
