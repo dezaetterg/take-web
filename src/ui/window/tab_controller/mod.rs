@@ -175,6 +175,7 @@ impl Inner {
 
             // Smoothly exit private mode FIRST so overview and tab bar reparent to normal_tab_view
             self.exit_private_browsing();
+            self.sync_downloads_ui_for_mode();
             self.private_tab_view.close_page_finish(page, true);
             if let Some(view) = maybe_view {
                 self.schedule_view_process_cleanup(view, true);

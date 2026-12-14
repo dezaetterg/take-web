@@ -137,6 +137,19 @@ impl FindBar {
         }
     }
 
+    /// Stops searching, clears query text, detaches the active WebView controller, and hides the bar.
+    pub fn clear_and_close(&self) {
+        if let Some(ctrl) = self.current_controller.borrow_mut().take() {
+            ctrl.search_finish();
+        }
+        *self.active_view.borrow_mut() = None;
+        self.entry.set_text("");
+        self.counter_label.set_text("");
+        self.current_match.set(0);
+        self.total_matches.set(0);
+        self.container.set_visible(false);
+    }
+
     fn attach_controller(self: &Rc<Self>, view: &WebView) {
         *self.active_view.borrow_mut() = Some(view.downgrade());
 

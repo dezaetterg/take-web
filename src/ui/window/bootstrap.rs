@@ -92,9 +92,11 @@ pub(super) fn wire_download_sessions(
         .network_manager()
         .session()
         .connect_download_started(move |_session, download| {
-            dl_header.downloads_button.set_visible(true);
             dl_mgr.handle_download(download, false);
-            dl_popover.popup();
+            if !dl_popover.current_private_mode() {
+                dl_header.downloads_button.set_visible(true);
+                dl_popover.popup();
+            }
         });
 
     let dl_mgr_eph = Rc::clone(download_manager);
@@ -105,9 +107,11 @@ pub(super) fn wire_download_sessions(
         let popover = Rc::clone(&dl_popover_eph);
         let hdr = dl_header_eph.clone();
         session.connect_download_started(move |_session, download| {
-            hdr.downloads_button.set_visible(true);
             mgr.handle_download(download, true);
-            popover.popup();
+            if popover.current_private_mode() {
+                hdr.downloads_button.set_visible(true);
+                popover.popup();
+            }
         });
     });
 }

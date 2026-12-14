@@ -8,10 +8,15 @@ use gtk4::{
 
 use crate::browser::download_manager::{DownloadManager, DownloadStatus};
 
+pub fn should_show_download_in_mode(item_is_private: bool, active_mode_is_private: bool) -> bool {
+    item_is_private == active_mode_is_private
+}
+
 pub struct DownloadsPopover {
     popover: Popover,
     list_box: GtkBox,
     manager: Rc<DownloadManager>,
+    is_private_mode: std::cell::Cell<bool>,
 }
 
 impl DownloadsPopover {
@@ -91,6 +96,7 @@ impl DownloadsPopover {
             popover,
             list_box,
             manager,
+            is_private_mode: std::cell::Cell::new(false),
         });
 
         popover_rc.refresh();
@@ -118,14 +124,30 @@ impl DownloadsPopover {
         self.popover.popdown();
     }
 
+    pub fn set_private_mode(&self, is_private: bool) {
+        if self.is_private_mode.get() != is_private {
+            self.is_private_mode.set(is_private);
+            self.refresh();
+        }
+    }
+
+    pub fn current_private_mode(&self) -> bool {
+        self.is_private_mode.get()
+    }
+
     pub fn refresh(&self) {
         // Clear existing rows
         while let Some(child) = self.list_box.first_child() {
             self.list_box.remove(&child);
         }
 
+        let active_is_private = self.is_private_mode.get();
         let items = self.manager.items();
-        if items.is_empty() {
+        let visible_items: Vec<_> = items
+            .iter()
+            .filter(|it| should_show_download_in_mode(it.borrow().is_private, active_is_private))
+            .collect();
+        if visible_items.is_empty() {
             let empty_box = GtkBox::new(Orientation::Vertical, 8);
             empty_box.set_halign(gtk4::Align::Center);
             empty_box.set_margin_top(24);
@@ -145,7 +167,7 @@ impl DownloadsPopover {
         }
 
         // Render each download card (newest first)
-        for item_rc in items.iter().rev() {
+        for item_rc in visible_items.into_iter().rev() {
             let item = item_rc.borrow();
             let card = GtkBox::new(Orientation::Horizontal, 8);
             card.add_css_class("take-download-card");
@@ -286,5 +308,18 @@ impl DownloadsPopover {
         } else {
             format!("{bytes} {}", crate::i18n::tr("app.unit_b"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_show_download_in_mode;
+
+    #[test]
+    fn downloads_popover_filters_items_by_active_mode() {
+        assert!(should_show_download_in_mode(false, false));
+        assert!(should_show_download_in_mode(true, true));
+        assert!(!should_show_download_in_mode(true, false));
+        assert!(!should_show_download_in_mode(false, true));
     }
 }

@@ -379,6 +379,7 @@ impl BrowserWindow {
             &layout.downloads_popover,
             &layout.header,
         );
+        layout.downloads_popover.set_private_mode(start_private);
 
         let memory_manager = MemoryManager::new();
         let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();

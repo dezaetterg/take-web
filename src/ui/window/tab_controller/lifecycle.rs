@@ -343,15 +343,38 @@ impl Inner {
         self.do_enter_private_browsing();
     }
 
+    pub(crate) fn sync_downloads_ui_for_mode(&self) {
+        let is_priv = self.is_private_mode.get();
+        self.downloads_popover.set_private_mode(is_priv);
+        self.header
+            .downloads_button
+            .set_visible(self.download_manager.has_items_for_mode(is_priv));
+    }
+
+    pub(crate) fn reset_transient_ui_for_mode_switch(&self) {
+        self.find_bar.clear_and_close();
+        self.permission_bar.dismiss_all();
+        self.close_all_popovers();
+        self.status_label.set_text("");
+        self.status_label.set_visible(false);
+        self.is_reader_active.set(false);
+        self.header
+            .reader_button
+            .remove_css_class("suggested-action");
+        self.header.reader_button.remove_css_class("active");
+    }
+
     pub(crate) fn do_enter_private_browsing(self: &Rc<Self>) {
         if self.is_private_mode.get() {
             return;
         }
+        self.reset_transient_ui_for_mode_switch();
         if self.split.active.get() {
             self.close_split_view();
         }
         let was_open = self.detach_tab_overview_for_view_switch();
         self.is_private_mode.set(true);
+        self.sync_downloads_ui_for_mode();
         self.tab_bar.set_view(Some(&self.private_tab_view));
         self.split
             .paned
@@ -401,12 +424,14 @@ impl Inner {
         if !self.is_private_mode.get() {
             return;
         }
+        self.reset_transient_ui_for_mode_switch();
         if self.split.active.get() {
             self.close_split_view();
         }
         self.session_guard.set_locked(true);
         let was_open = self.detach_tab_overview_for_view_switch();
         self.is_private_mode.set(false);
+        self.sync_downloads_ui_for_mode();
 
         self.tab_bar.set_view(Some(&self.normal_tab_view));
         self.split
@@ -451,6 +476,7 @@ impl Inner {
     pub(crate) fn wipe_private_session(self: &Rc<Self>) {
         self.pending_private_urls.borrow_mut().clear();
         self.session_guard.reset();
+        self.reset_transient_ui_for_mode_switch();
         if self.split.active.get() {
             self.close_split_view();
         }
@@ -497,6 +523,7 @@ impl Inner {
             translator_view.terminate_web_process();
         }
         self.download_manager.clear_private_downloads();
+        self.sync_downloads_ui_for_mode();
 
         self.toast(crate::i18n::tr("app.private_session_ended"));
     }

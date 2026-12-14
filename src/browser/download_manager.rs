@@ -168,6 +168,13 @@ impl DownloadManager {
         self.notify_listeners();
     }
 
+    pub fn has_items_for_mode(&self, is_private: bool) -> bool {
+        self.items
+            .borrow()
+            .iter()
+            .any(|it| it.borrow().is_private == is_private)
+    }
+
     /// Returns active download directory (custom or ~/Downloads fallback).
     pub fn active_download_dir(&self) -> PathBuf {
         self.custom_download_dir
