@@ -433,6 +433,25 @@ pub const MEDIA_LISTENER_SCRIPT: &str = r#"
 })();
 "#;
 
+pub fn should_publish_mpris(tab_is_private: bool, window_is_private: bool) -> bool {
+    !tab_is_private && !window_is_private
+}
+
+pub fn sanitize_mpris_url(uri: &str) -> &str {
+    let trimmed = uri.trim();
+    let is_http = trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+        || trimmed
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+    if is_http {
+        trimmed.split(['?', '#']).next().unwrap_or("")
+    } else {
+        ""
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,5 +490,24 @@ mod tests {
             read_player_property("PlaybackStatus", &state).str(),
             Some("Playing")
         );
+    }
+
+    #[test]
+    fn mpris_helpers_suppress_private_and_sanitize_urls() {
+        assert!(should_publish_mpris(false, false));
+        assert!(!should_publish_mpris(true, false));
+        assert!(!should_publish_mpris(false, true));
+        assert!(!should_publish_mpris(true, true));
+
+        assert_eq!(
+            sanitize_mpris_url("https://video.example/watch?v=secret#t=42"),
+            "https://video.example/watch"
+        );
+        assert_eq!(
+            sanitize_mpris_url("http://media.example/play?token=abc"),
+            "http://media.example/play"
+        );
+        assert_eq!(sanitize_mpris_url("file:///home/user/private.mp4"), "");
+        assert_eq!(sanitize_mpris_url("take://start/"), "");
     }
 }

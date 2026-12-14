@@ -101,23 +101,27 @@ impl Inner {
         let weak_audio = Rc::downgrade(self);
         let tab_audio_private = tab.is_private;
         view.connect_is_playing_audio_notify(move |v| {
-            if let Some(this) = weak_audio.upgrade() {
-                if let Some(ref mpris) = *this.mpris_controller.borrow() {
-                    let is_playing = v.is_playing_audio();
-                    let status = if is_playing {
-                        crate::browser::mpris::PlaybackStatus::Playing
-                    } else {
-                        crate::browser::mpris::PlaybackStatus::Paused
-                    };
-                    if tab_audio_private || this.is_private_mode.get() {
-                        mpris.update_playback(status, "Private Media", "", "");
-                    } else {
-                        let title = v.title().map(|t| t.to_string()).unwrap_or_default();
-                        let url = v.uri().map(|u| u.to_string()).unwrap_or_default();
-                        mpris.update_playback(status, &title, "", &url);
-                    }
-                }
+            let Some(this) = weak_audio.upgrade() else {
+                return;
+            };
+            if !crate::browser::mpris::should_publish_mpris(
+                tab_audio_private,
+                this.is_private_mode.get(),
+            ) {
+                return;
             }
+            if let Some(ref mpris) = *this.mpris_controller.borrow() {
+                let is_playing = v.is_playing_audio();
+                let status = if is_playing {
+                    crate::browser::mpris::PlaybackStatus::Playing
+                } else {
+                    crate::browser::mpris::PlaybackStatus::Paused
+                };
+                let title = v.title().map(|t| t.to_string()).unwrap_or_default();
+                let raw_url = v.uri().map(|u| u.to_string()).unwrap_or_default();
+                let clean_url = crate::browser::mpris::sanitize_mpris_url(&raw_url);
+                mpris.update_playback(status, &title, "", clean_url);
+            };
         });
 
         let weak_progress = Rc::downgrade(self);

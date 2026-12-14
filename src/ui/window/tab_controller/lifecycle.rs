@@ -343,6 +343,29 @@ impl Inner {
         self.do_enter_private_browsing();
     }
 
+    pub(crate) fn reset_mpris_playback(&self) {
+        if let Some(ref mpris) = *self.mpris_controller.borrow() {
+            mpris.update_playback(crate::browser::mpris::PlaybackStatus::Stopped, "", "", "");
+        }
+    }
+
+    pub(crate) fn pause_private_tabs_media(&self) {
+        for tab in self.tabs.borrow().iter() {
+            if !tab.is_private {
+                continue;
+            }
+            if let Some(view) = tab.view() {
+                view.evaluate_javascript(
+                    "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(_){}});",
+                    Some(crate::browser::engine::IPC_WORLD),
+                    None,
+                    None::<&gio::Cancellable>,
+                    |_| {},
+                );
+            }
+        }
+    }
+
     pub(crate) fn sync_downloads_ui_for_mode(&self) {
         let is_priv = self.is_private_mode.get();
         self.downloads_popover.set_private_mode(is_priv);
@@ -369,6 +392,7 @@ impl Inner {
             return;
         }
         self.reset_transient_ui_for_mode_switch();
+        self.reset_mpris_playback();
         if self.split.active.get() {
             self.close_split_view();
         }
@@ -425,6 +449,8 @@ impl Inner {
             return;
         }
         self.reset_transient_ui_for_mode_switch();
+        self.pause_private_tabs_media();
+        self.reset_mpris_playback();
         if self.split.active.get() {
             self.close_split_view();
         }
@@ -477,6 +503,7 @@ impl Inner {
         self.pending_private_urls.borrow_mut().clear();
         self.session_guard.reset();
         self.reset_transient_ui_for_mode_switch();
+        self.reset_mpris_playback();
         if self.split.active.get() {
             self.close_split_view();
         }

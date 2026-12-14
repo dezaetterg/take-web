@@ -413,9 +413,15 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                         let tabs = this.tabs.borrow();
                         for tab in tabs.iter() {
                             let tab_url = tab.logical_url();
-                            if tab_url == logical_target
-                                || tab.view().and_then(|v| v.uri()).as_deref() == Some(url)
-                            {
+                            let view_uri = tab.view().and_then(|v| v.uri());
+                            if matches_media_tab(
+                                tab.is_private,
+                                is_private,
+                                &tab_url,
+                                view_uri.as_deref(),
+                                url,
+                                &logical_target,
+                            ) {
                                 tab.has_dirty_form.set(is_dirty);
                                 break;
                             }
@@ -424,19 +430,21 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                     return;
                 }
 
-                let clean_url = url.split(['?', '#']).next().unwrap_or("");
                 if let Some(pos) = position {
                     if pos > 0.0 {
                         let logical_target = BrowserEngine::logical_url(url);
-                        let clean_target = logical_target.split(['?', '#']).next().unwrap_or("");
                         let tabs = this.tabs.borrow();
                         for tab in tabs.iter() {
                             let tab_url = tab.logical_url();
-                            let clean_tab = tab_url.split(['?', '#']).next().unwrap_or("");
-                            if tab_url == logical_target
-                                || (!clean_target.is_empty() && clean_tab == clean_target)
-                                || tab.view().and_then(|v| v.uri()).as_deref() == Some(url)
-                            {
+                            let view_uri = tab.view().and_then(|v| v.uri());
+                            if matches_media_tab(
+                                tab.is_private,
+                                is_private,
+                                &tab_url,
+                                view_uri.as_deref(),
+                                url,
+                                &logical_target,
+                            ) {
                                 tab.last_media_position.set(Some(pos));
                                 break;
                             }
@@ -444,19 +452,69 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                     }
                 }
 
+                if !crate::browser::mpris::should_publish_mpris(
+                    is_private,
+                    this.is_private_mode.get(),
+                ) {
+                    return;
+                }
                 if let Some(ref mpris) = *this.mpris_controller.borrow() {
                     let status = match event {
                         "play" | "timeupdate" => crate::browser::mpris::PlaybackStatus::Playing,
                         "pause" => crate::browser::mpris::PlaybackStatus::Paused,
                         _ => crate::browser::mpris::PlaybackStatus::Stopped,
                     };
-                    if is_private || this.is_private_mode.get() {
-                        mpris.update_playback(status, "Private Media", "", "");
-                    } else {
-                        mpris.update_playback(status, title, artist, clean_url);
-                    }
+                    let clean_url = crate::browser::mpris::sanitize_mpris_url(url);
+                    mpris.update_playback(status, title, artist, clean_url);
                 }
             }
         },
     );
+}
+
+pub(crate) fn matches_media_tab(
+    tab_is_private: bool,
+    msg_is_private: bool,
+    tab_logical: &str,
+    tab_view_uri: Option<&str>,
+    msg_url: &str,
+    logical_target: &str,
+) -> bool {
+    if tab_is_private != msg_is_private {
+        return false;
+    }
+    tab_logical == logical_target || tab_view_uri == Some(msg_url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_media_tab;
+
+    #[test]
+    fn media_tab_matching_isolates_private_mode_and_query_urls() {
+        assert!(!matches_media_tab(
+            false,
+            true,
+            "https://video.example/watch?v=1",
+            Some("https://video.example/watch?v=1"),
+            "https://video.example/watch?v=1",
+            "https://video.example/watch?v=1",
+        ));
+        assert!(!matches_media_tab(
+            false,
+            false,
+            "https://video.example/watch?v=public",
+            Some("https://video.example/watch?v=public"),
+            "https://video.example/watch?v=secret",
+            "https://video.example/watch?v=secret",
+        ));
+        assert!(matches_media_tab(
+            true,
+            true,
+            "https://video.example/watch?v=secret",
+            Some("https://video.example/watch?v=secret"),
+            "https://video.example/watch?v=secret",
+            "https://video.example/watch?v=secret",
+        ));
+    }
 }

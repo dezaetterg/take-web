@@ -220,6 +220,9 @@ impl Inner {
         cmd: crate::browser::mpris::MediaCommand,
     ) {
         use crate::browser::mpris::MediaCommand;
+        if !matches!(cmd, MediaCommand::Raise | MediaCommand::Quit) && self.is_private_mode.get() {
+            return;
+        }
         match cmd {
             MediaCommand::Raise => {
                 self.window.present();
