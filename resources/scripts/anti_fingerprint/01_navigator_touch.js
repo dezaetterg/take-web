@@ -516,6 +516,7 @@
     }
 
     function applyNavigatorPatch(win) {
+        const navInst = win && win.navigator;
         const NavCtor = win && win.Navigator;
         const navProto = NavCtor && NavCtor.prototype;
         if (navProto) {
@@ -532,7 +533,6 @@
             definePropertyStealth(navProto, 'language', TARGET_NAV_LANG, NavCtor);
             definePropertyStealth(navProto, 'languages', TARGET_NAV_LANGS, NavCtor);
         }
-        const navInst = win && win.navigator;
         if (navInst) {
             try { delete navInst.deviceMemory; } catch (_) {}
             if (nativeHasOwn.call(navInst, 'hardwareConcurrency')) {

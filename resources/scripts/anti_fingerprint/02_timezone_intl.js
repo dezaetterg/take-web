@@ -61,13 +61,13 @@
                         return Reflect.apply(target, thisArg, pair);
                     }
                 }), 'DateTimeFormat');
-                Object.defineProperty(OrigDTF.prototype, 'constructor', {
+                nativeDefineProperty(OrigDTF.prototype, 'constructor', {
                     value: dtfProxy,
                     writable: true,
                     configurable: true,
                     enumerable: false
                 });
-                Object.defineProperty(scope.Intl, 'DateTimeFormat', {
+                nativeDefineProperty(scope.Intl, 'DateTimeFormat', {
                     value: dtfProxy,
                     writable: true,
                     configurable: true,
@@ -101,14 +101,14 @@
                     }
                 }), ctorName);
                 if (OrigCtor.prototype) {
-                    Object.defineProperty(OrigCtor.prototype, 'constructor', {
+                    nativeDefineProperty(OrigCtor.prototype, 'constructor', {
                         value: ctorProxy,
                         writable: true,
                         configurable: true,
                         enumerable: false
                     });
                 }
-                Object.defineProperty(scope.Intl, ctorName, {
+                nativeDefineProperty(scope.Intl, ctorName, {
                     value: ctorProxy,
                     writable: true,
                     configurable: true,
@@ -325,13 +325,13 @@
                         return new OrigDate().toString();
                     }
                 }), 'Date');
-                Object.defineProperty(OrigDate.prototype, 'constructor', {
+                nativeDefineProperty(OrigDate.prototype, 'constructor', {
                     value: dateProxy,
                     writable: true,
                     configurable: true,
                     enumerable: false
                 });
-                Object.defineProperty(scope, 'Date', {
+                nativeDefineProperty(scope, 'Date', {
                     value: dateProxy,
                     writable: true,
                     configurable: true,

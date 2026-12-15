@@ -73,14 +73,27 @@
         return '__take_r_' + (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
     }
 
+    const nativeCreate = Object.create;
+    const nativeHasOwn = Object.prototype.hasOwnProperty;
+    const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+    const nativeCustomEventDetailGet = (NativeRealmCustomEvent && NativeRealmCustomEvent.prototype)
+        ? (nativeGetOwnPropertyDescriptor(NativeRealmCustomEvent.prototype, 'detail') || {}).get
+        : null;
     const REALM_PING_CH = computeRealmPingChannel(getEffectiveHostname());
     if (typeof window !== 'undefined' && nativeRealmAddEventListener) {
         try {
+            const pingOpts = nativeCreate(null);
+            pingOpts.capture = true;
             nativeRealmAddEventListener.call(window, REALM_PING_CH, function(ev) {
-                if (ev && ev.detail && typeof ev.detail === 'object') {
-                    ev.detail.installed = true;
-                }
-            }, { capture: true });
+                try {
+                    const det = (typeof nativeCustomEventDetailGet === 'function')
+                        ? nativeCustomEventDetailGet.call(ev)
+                        : (ev && ev.detail);
+                    if (det && typeof det === 'object') {
+                        det.installed = true;
+                    }
+                } catch (_) {}
+            }, pingOpts);
         } catch (_) {}
     }
 
@@ -145,20 +158,75 @@
     const NativeFloat32Array = Float32Array;
     const NativeUint8Array = Uint8Array;
     const NativeInt32Array = Int32Array;
-    const nativeDefineProperty = Object.defineProperty;
-    const nativeDefineProperties = Object.defineProperties;
-    const nativeGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+    const rawDefineProperty = Object.defineProperty;
+    const rawDefineProperties = Object.defineProperties;
+    const nativeGetOwnPropertyNames = Object.getOwnPropertyNames;
     const nativeGetPrototypeOf = Object.getPrototypeOf;
-    const nativeCreate = Object.create;
     const nativeAssign = Object.assign;
     const nativeEntries = Object.entries;
-    const nativeHasOwn = Object.prototype.hasOwnProperty;
     const nativeReflectApply = Reflect.apply;
     const nativeReflectConstruct = Reflect.construct;
     const nativeRegExpTest = RegExp.prototype.test;
+    const nativeRegExpExec = RegExp.prototype.exec;
     const nativeStrReplace = String.prototype.replace;
+    const nativeStrSlice = String.prototype.slice;
     const nativeStrSplit = String.prototype.split;
     const nativeStrToLower = String.prototype.toLowerCase;
+
+    function toNullDesc(desc) {
+        if (!desc || typeof desc !== 'object') return desc;
+        const clean = nativeCreate(null);
+        if (nativeHasOwn.call(desc, 'get')) clean.get = desc.get;
+        if (nativeHasOwn.call(desc, 'set')) clean.set = desc.set;
+        if (nativeHasOwn.call(desc, 'value')) clean.value = desc.value;
+        if (nativeHasOwn.call(desc, 'writable')) clean.writable = desc.writable;
+        if (nativeHasOwn.call(desc, 'enumerable')) clean.enumerable = desc.enumerable;
+        if (nativeHasOwn.call(desc, 'configurable')) clean.configurable = desc.configurable;
+        return clean;
+    }
+
+    function nativeDefineProperty(target, prop, desc) {
+        return rawDefineProperty(target, prop, toNullDesc(desc));
+    }
+
+    function nativeDefineProperties(target, props) {
+        if (!props || typeof props !== 'object') {
+            return rawDefineProperties(target, props);
+        }
+        const cleanMap = nativeCreate(null);
+        const keys = nativeGetOwnPropertyNames(props);
+        for (let i = 0; i < keys.length; i++) {
+            const k = keys[i];
+            cleanMap[k] = toNullDesc(props[k]);
+        }
+        return rawDefineProperties(target, cleanMap);
+    }
+
+    function safeRegexTest(re, str) {
+        if (typeof str !== 'string') return false;
+        re.lastIndex = 0;
+        return nativeRegExpExec.call(re, str) !== null;
+    }
+
+    function safeRegexReplace(str, re, repl) {
+        if (typeof str !== 'string') return str;
+        re.lastIndex = 0;
+        let out = '';
+        let lastIdx = 0;
+        let m;
+        while ((m = nativeRegExpExec.call(re, str)) !== null) {
+            out += nativeStrSlice.call(str, lastIdx, m.index);
+            out += (typeof repl === 'function') ? repl(m) : repl;
+            lastIdx = re.lastIndex;
+            if (m[0].length === 0) {
+                re.lastIndex++;
+                if (re.lastIndex > str.length) break;
+            }
+            if (!re.global) break;
+        }
+        out += nativeStrSlice.call(str, lastIdx);
+        return out;
+    }
     const nativeCreateElement = typeof Document !== 'undefined' && Document.prototype ? Document.prototype.createElement : null;
     const nativeCanvasGetContext = typeof HTMLCanvasElement !== 'undefined' && HTMLCanvasElement.prototype ? HTMLCanvasElement.prototype.getContext : null;
     const nativeDrawImage = typeof CanvasRenderingContext2D !== 'undefined' && CanvasRenderingContext2D.prototype ? CanvasRenderingContext2D.prototype.drawImage : null;
@@ -399,6 +467,23 @@
                 return ret;
             }, prop, orig);
         };
+        const wrapSetter = (proto, prop) => {
+            if (!proto) return;
+            const desc = nativeGetOwnPropertyDescriptor(proto, prop);
+            if (desc && desc.set && desc.configurable) {
+                const origSet = desc.set;
+                nativeDefineProperty(proto, prop, {
+                    get: desc.get,
+                    set: registerNative(function(val) {
+                        const ret = origSet.call(this, val);
+                        afterMutate();
+                        return ret;
+                    }, 'set ' + prop, origSet),
+                    enumerable: desc.enumerable,
+                    configurable: desc.configurable
+                });
+            }
+        };
         if (targetWin.Node && targetWin.Node.prototype) {
             wrapMethod(targetWin.Node.prototype, 'appendChild');
             wrapMethod(targetWin.Node.prototype, 'insertBefore');
@@ -408,20 +493,15 @@
             for (const m of ['append', 'prepend', 'after', 'before', 'replaceWith', 'insertAdjacentElement', 'insertAdjacentHTML']) {
                 wrapMethod(targetWin.Element.prototype, m);
             }
-            const ihDesc = nativeGetOwnPropertyDescriptor(targetWin.Element.prototype, 'innerHTML');
-            if (ihDesc && ihDesc.set && ihDesc.configurable) {
-                const origSet = ihDesc.set;
-                nativeDefineProperty(targetWin.Element.prototype, 'innerHTML', {
-                    get: ihDesc.get,
-                    set: registerNative(function(val) {
-                        const ret = origSet.call(this, val);
-                        afterMutate();
-                        return ret;
-                    }, 'set innerHTML', origSet),
-                    enumerable: ihDesc.enumerable,
-                    configurable: ihDesc.configurable
-                });
-            }
+            wrapSetter(targetWin.Element.prototype, 'innerHTML');
+            wrapSetter(targetWin.Element.prototype, 'outerHTML');
+        }
+        if (targetWin.ShadowRoot && targetWin.ShadowRoot.prototype) {
+            wrapSetter(targetWin.ShadowRoot.prototype, 'innerHTML');
+        }
+        if (targetWin.Range && targetWin.Range.prototype) {
+            wrapMethod(targetWin.Range.prototype, 'insertNode');
+            wrapMethod(targetWin.Range.prototype, 'surroundContents');
         }
         if (targetWin.Document && targetWin.Document.prototype) {
             wrapMethod(targetWin.Document.prototype, 'write');

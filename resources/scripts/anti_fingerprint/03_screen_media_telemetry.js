@@ -1,10 +1,10 @@
     try {
-        Object.defineProperty(window, 'outerWidth', {
+        nativeDefineProperty(window, 'outerWidth', {
             get: registerNative(function() { return window.innerWidth || 1920; }, 'get outerWidth'),
             enumerable: true,
             configurable: true
         });
-        Object.defineProperty(window, 'outerHeight', {
+        nativeDefineProperty(window, 'outerHeight', {
             get: registerNative(function() { return window.innerHeight || 1080; }, 'get outerHeight'),
             enumerable: true,
             configurable: true

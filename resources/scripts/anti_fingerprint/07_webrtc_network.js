@@ -4,18 +4,18 @@
         try {
             if (w.RTCPeerConnection && w.RTCPeerConnection.prototype) {
                 const PRIV_V4_RE = /(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/;
-                const PRIV_V6_RE = /(?:^|[\s:])(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+|(?:^|[\s:])::1(?=$|[\s:])/i;
+                const PRIV_V6_RE = /(?:^|[\s:])(?:fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:)[0-9a-f:]+|(?:^|[\s:])::1(?=$|[\s:%])|::ffff:(?:7f[0-9a-f]{2}|0?a[0-9a-f]{2}|a9fe|c0a8|ac1[0-9a-f]|64[4-7][0-9a-f]):[0-9a-f]{1,4}(?=$|[\s:%])/i;
                 const MDNS_RE = /[a-z0-9-]+\.local\b/i;
                 const HOST_TYP_RE = /\btyp\s+host\b/i;
 
                 function isSensitiveIceText(str) {
                     if (!str || typeof str !== 'string') return false;
-                    return nativeRegExpTest.call(PRIV_V4_RE, str) || nativeRegExpTest.call(PRIV_V6_RE, str) || nativeRegExpTest.call(MDNS_RE, str);
+                    return safeRegexTest(PRIV_V4_RE, str) || safeRegexTest(PRIV_V6_RE, str) || safeRegexTest(MDNS_RE, str);
                 }
 
                 function isHostIceCandidateObj(c) {
                     if (!c) return false;
-                    return c.type === 'host' || (typeof c.candidate === 'string' && nativeRegExpTest.call(HOST_TYP_RE, c.candidate));
+                    return c.type === 'host' || (typeof c.candidate === 'string' && safeRegexTest(HOST_TYP_RE, c.candidate));
                 }
 
                 function shouldDropIceEvent(event) {
@@ -37,17 +37,21 @@
 
                     for (let i = 0; i < lines.length; i++) {
                         const line = lines[i];
-                        if (nativeRegExpTest.call(/^a=candidate:/i, line) && (isSensitiveIceText(line) || nativeRegExpTest.call(HOST_TYP_RE, line))) {
+                        if (safeRegexTest(/^a=candidate:/i, line) && (isSensitiveIceText(line) || safeRegexTest(HOST_TYP_RE, line))) {
                             changed = true;
                             continue;
                         }
-                        let updated = nativeStrReplace.call(
+                        let updated = safeRegexReplace(
                             line,
                             /(^|[\s:])(IP4\s+)(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|127\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)/g,
-                            '$1$20.0.0.0'
+                            (m) => m[1] + m[2] + '0.0.0.0'
                         );
-                        updated = nativeStrReplace.call(updated, /(^|[\s:])(IP6\s+)(?!::(?:\s|$))[0-9a-f:.]+(?:%[^\s]+)?/ig, '$1$2::');
-                        updated = nativeStrReplace.call(updated, /[a-z0-9-]+\.local\b/ig, '0.0.0.0');
+                        updated = safeRegexReplace(
+                            updated,
+                            /(^|[\s:])(IP6\s+)(?!::(?:\s|$))[0-9a-f:.]+(?:%[^\s]+)?/ig,
+                            (m) => m[1] + m[2] + '::'
+                        );
+                        updated = safeRegexReplace(updated, /[a-z0-9-]+\.local\b/ig, '0.0.0.0');
                         if (updated !== line) changed = true;
                         kept.push(updated);
                     }
@@ -151,7 +155,8 @@
 
                 if (origTargetAddEventListener) {
                     listenerTargetProto.addEventListener = registerNative(function(type, listener, options) {
-                        if (type === 'icecandidate' && isRtcInst(this) && listener && (typeof listener === 'function' || typeof listener.handleEvent === 'function')) {
+                        const typeStr = String(type);
+                        if (typeStr === 'icecandidate' && isRtcInst(this) && listener && (typeof listener === 'function' || typeof listener.handleEvent === 'function')) {
                             let wrapped = iceListenerWrappers.get(listener);
                             if (!wrapped) {
                                 wrapped = typeof listener === 'function'
@@ -167,7 +172,7 @@
                                     };
                                 iceListenerWrappers.set(listener, wrapped);
                             }
-                            return origTargetAddEventListener.call(this, type, wrapped, options);
+                            return origTargetAddEventListener.call(this, typeStr, wrapped, options);
                         }
                         return origTargetAddEventListener.apply(this, arguments);
                     }, 'addEventListener', origTargetAddEventListener);
@@ -175,10 +180,11 @@
 
                 if (origTargetRemoveEventListener) {
                     listenerTargetProto.removeEventListener = registerNative(function(type, listener, options) {
-                        if (type === 'icecandidate' && isRtcInst(this) && listener) {
+                        const typeStr = String(type);
+                        if (typeStr === 'icecandidate' && isRtcInst(this) && listener) {
                             const wrapped = iceListenerWrappers.get(listener);
                             if (wrapped) {
-                                return origTargetRemoveEventListener.call(this, type, wrapped, options);
+                                return origTargetRemoveEventListener.call(this, typeStr, wrapped, options);
                             }
                         }
                         return origTargetRemoveEventListener.apply(this, arguments);
@@ -230,40 +236,59 @@
                     }
                 };
 
+                const sanitizeStatsPromise = (ret, statsProto) => {
+                    if (!ret || typeof ret.then !== 'function') return ret;
+                    return ret.then(function(report) {
+                        if (!report || typeof report.forEach !== 'function') return report;
+                        let redacted = false;
+                        const sanitized = new Map();
+                        report.forEach(function(stat, id) {
+                            if (stat && (stat.type === 'local-candidate' || stat.type === 'remote-candidate')) {
+                                if (stat.candidateType === 'host' || isSensitiveIceText(stat.ip) || isSensitiveIceText(stat.address) || isSensitiveIceText(stat.url)) {
+                                    redacted = true;
+                                    return;
+                                }
+                                if (nativeHasOwn.call(stat, 'relatedAddress') || stat.relatedAddress !== undefined) {
+                                    redacted = true;
+                                    const cleanStat = nativeAssign(nativeCreate(nativeGetPrototypeOf(stat) || Object.prototype), stat);
+                                    delete cleanStat.relatedAddress;
+                                    delete cleanStat.relatedPort;
+                                    sanitized.set(id, cleanStat);
+                                    return;
+                                }
+                            }
+                            sanitized.set(id, stat);
+                        });
+                        if (redacted) {
+                            recordDefense('webrtc', 1);
+                            if (statsProto) {
+                                const wrappedReport = nativeCreate(statsProto);
+                                sanitizedStatsMaps.set(wrappedReport, sanitized);
+                                return wrappedReport;
+                            }
+                            return sanitized;
+                        }
+                        return report;
+                    });
+                };
+
                 if (rpcProto.getStats) {
                     const statsProto = w.RTCStatsReport && w.RTCStatsReport.prototype ? w.RTCStatsReport.prototype : null;
                     patchRTCStatsReportProto(statsProto);
                     const origGetStats = rpcProto.getStats;
                     rpcProto.getStats = registerNative(function() {
-                        const ret = origGetStats.apply(this, arguments);
-                        if (ret && typeof ret.then === 'function') {
-                            return ret.then(function(report) {
-                                if (!report || typeof report.forEach !== 'function') return report;
-                                let redacted = false;
-                                const sanitized = new Map();
-                                report.forEach(function(stat, id) {
-                                    if (stat && (stat.type === 'local-candidate' || stat.type === 'remote-candidate')) {
-                                        if (stat.candidateType === 'host' || isSensitiveIceText(stat.ip) || isSensitiveIceText(stat.address) || isSensitiveIceText(stat.url)) {
-                                            redacted = true;
-                                            return;
-                                        }
-                                    }
-                                    sanitized.set(id, stat);
-                                });
-                                if (redacted) {
-                                    recordDefense('webrtc', 1);
-                                    if (statsProto) {
-                                        const wrappedReport = nativeCreate(statsProto);
-                                        sanitizedStatsMaps.set(wrappedReport, sanitized);
-                                        return wrappedReport;
-                                    }
-                                    return sanitized;
-                                }
-                                return report;
-                            });
-                        }
-                        return ret;
+                        return sanitizeStatsPromise(origGetStats.apply(this, arguments), statsProto);
                     }, 'getStats', origGetStats);
+
+                    for (const statsCtorName of ['RTCRtpSender', 'RTCRtpReceiver']) {
+                        const ctor = w[statsCtorName];
+                        if (ctor && ctor.prototype && ctor.prototype.getStats) {
+                            const origPeerStats = ctor.prototype.getStats;
+                            ctor.prototype.getStats = registerNative(function() {
+                                return sanitizeStatsPromise(origPeerStats.apply(this, arguments), statsProto);
+                            }, 'getStats', origPeerStats);
+                        }
+                    }
                 }
             }
 

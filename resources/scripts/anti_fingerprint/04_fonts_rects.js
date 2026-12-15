@@ -211,7 +211,7 @@
                     return origSet.call(this, val);
                 };
                 try {
-                    Object.defineProperty(styleProto, propName, {
+                    nativeDefineProperty(styleProto, propName, {
                         get: desc.get,
                         set: registerNative(hookedSet, 'set ' + propName, origSet),
                         enumerable: desc.enumerable,
@@ -239,7 +239,7 @@
                     return origCssTextSet.call(this, val);
                 };
                 try {
-                    Object.defineProperty(styleProto, 'cssText', {
+                    nativeDefineProperty(styleProto, 'cssText', {
                         get: cssTextDesc.get,
                         set: registerNative(hookedCssTextSet, 'set cssText', origCssTextSet),
                         enumerable: cssTextDesc.enumerable,
