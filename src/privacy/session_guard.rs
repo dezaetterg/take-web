@@ -89,11 +89,11 @@ impl PrivateSessionGuard {
     }
 
     pub fn is_locked(&self) -> bool {
-        self.is_locked.get()
+        self.has_password() && self.is_locked.get()
     }
 
     pub fn set_locked(&self, locked: bool) {
-        self.is_locked.set(locked);
+        self.is_locked.set(locked && self.has_password());
     }
 
     pub fn has_prompted(&self) -> bool {
@@ -470,6 +470,25 @@ mod tests {
         guard.reset();
         assert!(!guard.is_rate_limited());
         assert!(!guard.has_password());
+    }
+
+    #[test]
+    fn test_passwordless_guard_never_locks() {
+        let guard = PrivateSessionGuard::new();
+        assert!(!guard.has_password());
+        assert!(!guard.is_locked());
+
+        guard.set_locked(true);
+        assert!(!guard.is_locked());
+
+        guard.set_password("pw");
+        guard.set_locked(true);
+        assert!(guard.is_locked());
+
+        guard.clear_password();
+        assert!(!guard.is_locked());
+        guard.set_locked(true);
+        assert!(!guard.is_locked());
     }
 
     #[test]

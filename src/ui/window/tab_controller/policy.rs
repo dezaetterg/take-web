@@ -327,20 +327,11 @@ impl Inner {
                     let web_ext_loaded = weak_policy
                         .upgrade()
                         .is_some_and(|this| this.engine.borrow().is_web_extension_loaded());
-                    let is_confirmed_main_frame = frame_target_top
+                    let is_main_frame = frame_target_top
                         && (current_view_uri.is_empty()
-                            || current_view_uri == "about:blank"
+                            || (current_view_uri == "about:blank" && !tab_opened_by_web)
                             || is_from_internal_page
                             || is_explicit_tab_request);
-                    let is_main_frame = if web_ext_loaded {
-                        is_confirmed_main_frame
-                    } else {
-                        frame_target_top
-                            && (is_confirmed_main_frame
-                                || nav_type == Some(webkit6::NavigationType::LinkClicked)
-                                || nav_type == Some(webkit6::NavigationType::BackForward)
-                                || nav_type == Some(webkit6::NavigationType::Reload))
-                    };
                     let is_get_method = req
                         .http_method()
                         .as_deref()
