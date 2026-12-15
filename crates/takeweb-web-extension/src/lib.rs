@@ -53,7 +53,7 @@ pub(crate) fn reload_engine_if_needed(st: &mut ExtensionState) {
     };
     let same_path = st.loaded_dat_path.as_deref() == Some(path_str.as_str());
     let same_ver = st.loaded_dat_version == st.config.adblock_dat_version;
-    if st.engine.is_some() && same_path && same_ver {
+    if same_path && same_ver {
         return;
     }
     let path = Path::new(path_str);

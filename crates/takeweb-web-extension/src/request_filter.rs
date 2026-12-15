@@ -228,19 +228,15 @@ pub(crate) unsafe extern "C" fn on_send_request(
             // so prewarmed WebProcesses and take:// views consume 0 adblock RAM.
             reload_engine_if_needed(&mut guard);
             guard.engine.as_ref().map(|eng| {
-                let (req_type, check_source) = if ambiguous_http_cross_origin {
-                    ("subdocument", page_uri.as_str())
-                } else {
-                    (
-                        infer_request_type(
-                            sec_fetch_dest.as_deref(),
-                            accept_hdr.as_deref(),
-                            eval_uri,
-                            is_doc_nav,
-                        ),
-                        effective_source_url.as_str(),
-                    )
-                };
+                let (req_type, check_source) = resolve_adblock_check_params(
+                    ambiguous_http_cross_origin,
+                    is_doc_nav,
+                    sec_fetch_dest.as_deref(),
+                    accept_hdr.as_deref(),
+                    eval_uri,
+                    &page_uri,
+                    &effective_source_url,
+                );
                 eng.check_request(eval_uri, check_source, req_type, &method)
             })
         } else {
@@ -482,6 +478,31 @@ fn evaluate_fp_header_exceptions(
                 )
             }));
     (fp_exc, referer_fp_exc)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_adblock_check_params<'a>(
+    ambiguous_http_cross_origin: bool,
+    is_doc_nav: bool,
+    sec_fetch_dest: Option<&'a str>,
+    accept_hdr: Option<&'a str>,
+    eval_uri: &'a str,
+    page_uri: &'a str,
+    effective_source_url: &'a str,
+) -> (&'static str, &'a str) {
+    if ambiguous_http_cross_origin {
+        let req_type = if is_doc_nav {
+            "subdocument"
+        } else {
+            infer_request_type(sec_fetch_dest, accept_hdr, eval_uri, false)
+        };
+        (req_type, page_uri)
+    } else {
+        (
+            infer_request_type(sec_fetch_dest, accept_hdr, eval_uri, is_doc_nav),
+            effective_source_url,
+        )
+    }
 }
 
 #[cfg(test)]
@@ -785,6 +806,31 @@ mod tests {
         );
         priv_cfg.is_private_context = false;
         assert!(!(priv_cfg.is_private_context || priv_cfg.private_page_ids.contains(&999)));
+
+        assert_eq!(
+            resolve_adblock_check_params(
+                true,
+                true,
+                None,
+                Some("text/html"),
+                "http://trusted.example/embed",
+                "http://untrusted.example/article",
+                "http://trusted.example/embed",
+            ),
+            ("subdocument", "http://untrusted.example/article")
+        );
+        assert_eq!(
+            resolve_adblock_check_params(
+                true,
+                false,
+                None,
+                Some("*/*"),
+                "http://cdn.example/tracker.js",
+                "http://untrusted.example/article",
+                "http://untrusted.example/article",
+            ),
+            ("script", "http://untrusted.example/article")
+        );
 
         assert_eq!(CLIENT_HINTS_CSTR.len(), 15);
         assert!(CLIENT_HINTS_CSTR.contains(&c"Sec-CH-UA-Form-Factors"));

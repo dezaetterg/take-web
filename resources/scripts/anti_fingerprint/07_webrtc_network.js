@@ -156,7 +156,7 @@
                 if (origTargetAddEventListener) {
                     listenerTargetProto.addEventListener = registerNative(function(type, listener, options) {
                         const typeStr = String(type);
-                        if (typeStr === 'icecandidate' && isRtcInst(this) && listener && (typeof listener === 'function' || typeof listener.handleEvent === 'function')) {
+                        if (typeStr === 'icecandidate' && isRtcInst(this) && listener && (typeof listener === 'function' || typeof listener === 'object')) {
                             let wrapped = iceListenerWrappers.get(listener);
                             if (!wrapped) {
                                 wrapped = typeof listener === 'function'
@@ -167,14 +167,16 @@
                                     : {
                                         handleEvent: function(event) {
                                             if (shouldDropIceEvent(event)) return;
-                                            return listener.handleEvent(event);
+                                            if (typeof listener.handleEvent === 'function') {
+                                                return listener.handleEvent(event);
+                                            }
                                         }
                                     };
                                 iceListenerWrappers.set(listener, wrapped);
                             }
                             return origTargetAddEventListener.call(this, typeStr, wrapped, options);
                         }
-                        return origTargetAddEventListener.apply(this, arguments);
+                        return origTargetAddEventListener.call(this, typeStr, listener, options);
                     }, 'addEventListener', origTargetAddEventListener);
                 }
 
@@ -187,7 +189,7 @@
                                 return origTargetRemoveEventListener.call(this, typeStr, wrapped, options);
                             }
                         }
-                        return origTargetRemoveEventListener.apply(this, arguments);
+                        return origTargetRemoveEventListener.call(this, typeStr, listener, options);
                     }, 'removeEventListener', origTargetRemoveEventListener);
                 }
 

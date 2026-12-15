@@ -452,8 +452,9 @@
         let knownLen = targetWin === window ? lastKnownFrameCount : 0;
         const afterMutate = () => {
             try {
-                if (targetWin.length !== knownLen) {
-                    knownLen = syncWinFrames(targetWin);
+                const curLen = targetWin.length;
+                if (curLen !== knownLen) {
+                    knownLen = curLen > knownLen ? syncWinFrames(targetWin) : curLen;
                     if (targetWin === window) lastKnownFrameCount = knownLen;
                 }
             } catch (_) {}
@@ -488,24 +489,31 @@
             wrapMethod(targetWin.Node.prototype, 'appendChild');
             wrapMethod(targetWin.Node.prototype, 'insertBefore');
             wrapMethod(targetWin.Node.prototype, 'replaceChild');
+            wrapMethod(targetWin.Node.prototype, 'removeChild');
+            wrapSetter(targetWin.Node.prototype, 'textContent');
         }
         if (targetWin.Element && targetWin.Element.prototype) {
-            for (const m of ['append', 'prepend', 'after', 'before', 'replaceWith', 'insertAdjacentElement', 'insertAdjacentHTML']) {
+            for (const m of ['append', 'prepend', 'after', 'before', 'replaceWith', 'replaceChildren', 'remove', 'insertAdjacentElement', 'insertAdjacentHTML']) {
                 wrapMethod(targetWin.Element.prototype, m);
             }
             wrapSetter(targetWin.Element.prototype, 'innerHTML');
             wrapSetter(targetWin.Element.prototype, 'outerHTML');
         }
         if (targetWin.ShadowRoot && targetWin.ShadowRoot.prototype) {
+            for (const m of ['append', 'prepend', 'replaceChildren']) {
+                wrapMethod(targetWin.ShadowRoot.prototype, m);
+            }
             wrapSetter(targetWin.ShadowRoot.prototype, 'innerHTML');
         }
         if (targetWin.Range && targetWin.Range.prototype) {
-            wrapMethod(targetWin.Range.prototype, 'insertNode');
-            wrapMethod(targetWin.Range.prototype, 'surroundContents');
+            for (const m of ['insertNode', 'surroundContents', 'deleteContents', 'extractContents']) {
+                wrapMethod(targetWin.Range.prototype, m);
+            }
         }
         if (targetWin.Document && targetWin.Document.prototype) {
-            wrapMethod(targetWin.Document.prototype, 'write');
-            wrapMethod(targetWin.Document.prototype, 'writeln');
+            for (const m of ['write', 'writeln', 'append', 'prepend', 'replaceChildren']) {
+                wrapMethod(targetWin.Document.prototype, m);
+            }
         }
     }
 
