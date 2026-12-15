@@ -35,7 +35,7 @@ pub type TrackerCallback = Rc<dyn Fn(&str, &str, bool, Option<u64>)>;
 pub type FingerprintCallback = Rc<dyn Fn(&str, u64, bool)>;
 pub type SettingsChangeCallback = Rc<dyn Fn(&str, &str)>;
 pub type TranslateIpcCallback = Rc<dyn Fn(&str)>;
-pub type TranslatorHostCallback = Rc<dyn Fn(&str, bool)>;
+pub type TranslatorHostCallback = Rc<dyn Fn(&str, bool, u64)>;
 pub type ReaderModeCallback = Rc<dyn Fn(bool, &str, Option<&str>, Option<u32>, bool)>;
 pub type ActionCallback = Rc<dyn Fn(&str, bool)>;
 pub type MediaIpcCallback = Rc<dyn Fn(&str, &str, &str, &str, Option<f64>, Option<bool>, bool)>;
@@ -692,12 +692,18 @@ impl BrowserEngine {
         let ucm = UserContentManager::new();
         ucm.register_script_message_handler("takeTranslatorHost", None);
         let host_cb_slot = self.translator_host_callback.clone();
+        let host_page_id = Rc::new(std::cell::Cell::new(0u64));
+        let host_page_id_cb = host_page_id.clone();
         ucm.connect_script_message_received(Some("takeTranslatorHost"), move |_, val| {
+            let pid = host_page_id_cb.get();
+            if pid == 0 {
+                return;
+            }
             let raw = val.to_str();
             let json_str = raw.as_str();
             if json_str.len() <= 262_144 {
                 if let Some(ref cb) = *host_cb_slot.borrow() {
-                    cb(json_str, is_private);
+                    cb(json_str, is_private, pid);
                 }
             }
         });
@@ -724,6 +730,7 @@ impl BrowserEngine {
             .settings(&self.internal_settings)
             .user_content_manager(&ucm)
             .build();
+        host_page_id.set(view.page_id());
 
         if is_private {
             let page_id = view.page_id();

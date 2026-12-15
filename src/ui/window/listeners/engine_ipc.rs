@@ -226,13 +226,21 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
         });
 
     let weak_host_ipc = Rc::downgrade(inner);
-    inner
-        .engine
-        .borrow()
-        .setup_translator_host_listener(move |json_str, host_is_private| {
+    inner.engine.borrow().setup_translator_host_listener(
+        move |json_str, host_is_private, host_page_id| {
             let Some(this) = weak_host_ipc.upgrade() else {
                 return;
             };
+            let active_host_view = {
+                let slot = this.host_slot(host_is_private);
+                slot.view.borrow().clone()
+            };
+            let Some(active_view) = active_host_view else {
+                return;
+            };
+            if active_view.page_id() != host_page_id {
+                return;
+            }
             let Ok(payload) = serde_json::from_str::<serde_json::Value>(json_str) else {
                 return;
             };
@@ -242,16 +250,14 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                     let slot = this.host_slot(host_is_private);
                     slot.host_ready.set(true);
                     let jobs: Vec<String> = slot.pending_jobs.borrow_mut().drain(..).collect();
-                    if let Some(ref view) = *slot.view.borrow() {
-                        for js in jobs {
-                            view.evaluate_javascript(
-                                &js,
-                                None,
-                                None,
-                                None::<&gio::Cancellable>,
-                                |_| {},
-                            );
-                        }
+                    for js in jobs {
+                        active_view.evaluate_javascript(
+                            &js,
+                            None,
+                            None,
+                            None::<&gio::Cancellable>,
+                            |_| {},
+                        );
                     }
                 }
                 "jobDone" => {
@@ -344,7 +350,8 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                 }
                 _ => {}
             }
-        });
+        },
+    );
 
     let weak_reader_ipc = Rc::downgrade(inner);
     inner.engine.borrow().setup_reader_mode_listener(

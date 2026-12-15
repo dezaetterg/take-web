@@ -172,7 +172,13 @@ pub(super) fn connect_popovers(inner: &Rc<Inner>) {
                 if let Some(this) = weak_tr.upgrade() {
                     if let Some(tab) = this.current_tab() {
                         let url = tab.logical_url();
-                        if !is_web_url(&url) {
+                        let view_opt = tab.view();
+                        let has_http_view = view_opt.as_ref().is_some_and(|v| {
+                            v.uri().as_deref().is_some_and(|u| {
+                                !takeweb_privacy::ext_protocol::extract_http_origin(u).is_empty()
+                            })
+                        });
+                        if !is_web_url(&url) || !has_http_view {
                             this.toast(crate::i18n::tr("translate_status_internal_disabled"));
                             return;
                         }
@@ -181,7 +187,7 @@ pub(super) fn connect_popovers(inner: &Rc<Inner>) {
                             target_lang,
                             true,
                         );
-                        if let Some(view) = tab.view() {
+                        if let Some(view) = view_opt {
                             tab.translator_user_initiated.set(true);
                             this.ensure_translator_injected(&tab, &view);
                             view.evaluate_javascript(

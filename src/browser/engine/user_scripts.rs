@@ -496,7 +496,7 @@ impl BrowserEngine {
     }
 
     /// Registers the `takeTranslatorHost` IPC handler for the internal Bergamot WASM host WebView.
-    pub fn setup_translator_host_listener<F: Fn(&str, bool) + 'static>(&self, callback: F) {
+    pub fn setup_translator_host_listener<F: Fn(&str, bool, u64) + 'static>(&self, callback: F) {
         let callback = Rc::new(callback);
         *self.translator_host_callback.borrow_mut() = Some(callback);
     }

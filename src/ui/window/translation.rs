@@ -23,7 +23,7 @@ pub(super) fn is_translate_callback_state_valid(
         return false;
     }
     if expected_origin.is_empty() {
-        return true;
+        return false;
     }
     let current_origin = takeweb_privacy::ext_protocol::extract_http_origin(current_uri);
     current_origin == expected_origin
@@ -71,6 +71,35 @@ impl Inner {
                 view.terminate_web_process();
             }
         }
+        let drained: Vec<super::InflightTranslateRequest> = {
+            let mut inflight = self.translator.inflight_requests.borrow_mut();
+            let keys: Vec<String> = inflight
+                .iter()
+                .filter(|(_, req)| req.is_private == is_private)
+                .map(|(k, _)| k.clone())
+                .collect();
+            keys.into_iter()
+                .filter_map(|k| inflight.remove(&k))
+                .collect()
+        };
+        for req in drained {
+            if req.tab.upgrade().is_some_and(|t| {
+                is_translate_callback_valid(&t, req.nav_id, &req.view, &req.expected_origin)
+            }) {
+                let js = crate::browser::translator::build_batch_result_js(
+                    &req.orig_request_id,
+                    None,
+                    Some("Translator process restarted"),
+                );
+                req.view.evaluate_javascript(
+                    &js,
+                    Some(crate::browser::engine::IPC_WORLD),
+                    None,
+                    None::<&gio::Cancellable>,
+                    |_| {},
+                );
+            }
+        }
     }
 
     pub(super) fn ensure_translator_view(self: &Rc<Self>, is_private: bool) {
@@ -78,6 +107,7 @@ impl Inner {
         if slot.view.borrow().is_some() {
             return;
         }
+        slot.host_ready.set(false);
         let view = self.engine.borrow().create_translator_view(is_private);
         view.set_size_request(1, 1);
         view.set_halign(gtk4::Align::Start);
@@ -285,6 +315,9 @@ impl Inner {
         let expected_nav_id = tab.navigation_id.get();
         let current_uri = web_view.uri().map(|u| u.to_string()).unwrap_or_default();
         let expected_origin = takeweb_privacy::ext_protocol::extract_http_origin(&current_uri);
+        if expected_origin.is_empty() {
+            return;
+        }
         let action_owned = action.to_string();
         let request_id_owned = request_id.to_string();
 
@@ -418,6 +451,13 @@ mod tests {
             false,
             "https://example.com",
             "https://example.com/article"
+        ));
+        assert!(!is_translate_callback_state_valid(
+            3,
+            3,
+            true,
+            "",
+            "take://start/"
         ));
     }
 }
