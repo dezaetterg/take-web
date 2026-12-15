@@ -525,6 +525,9 @@ impl Inner {
             if !opener_lower.starts_with("take://") && !opener_lower.starts_with("file://") {
                 tab.opened_by_web.set(true);
             }
+            if !target_uri.is_empty() && !target_lower.eq_ignore_ascii_case("about:blank") {
+                tab.set_requested_url(&target_uri);
+            }
             if let Some(parent_tab) = parent.as_ref().and_then(|p| this.tab_for_page(p)) {
                 tab.web_process_group
                     .set(parent_tab.web_process_group.get());

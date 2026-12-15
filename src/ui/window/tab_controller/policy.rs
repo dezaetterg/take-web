@@ -328,8 +328,8 @@ impl Inner {
                         .upgrade()
                         .is_some_and(|this| this.engine.borrow().is_web_extension_loaded());
                     let is_main_frame = frame_target_top
-                        && (current_view_uri.is_empty()
-                            || (current_view_uri == "about:blank" && !tab_opened_by_web)
+                        && (((current_view_uri.is_empty() || current_view_uri == "about:blank")
+                            && !tab_opened_by_web)
                             || is_from_internal_page
                             || is_explicit_tab_request);
                     let is_get_method = req

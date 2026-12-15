@@ -42,6 +42,7 @@ pub struct DownloadManager {
     ask_destination: Cell<bool>,
     parent_window: RefCell<Option<gtk4::Window>>,
     can_prompt_cb: RefCell<Option<DownloadPromptPredicate>>,
+    active_dialog_cancellables: RefCell<Vec<gtk4::gio::Cancellable>>,
 }
 
 impl DownloadManager {
@@ -54,6 +55,7 @@ impl DownloadManager {
             ask_destination: Cell::new(false),
             parent_window: RefCell::new(None),
             can_prompt_cb: RefCell::new(None),
+            active_dialog_cancellables: RefCell::new(Vec::new()),
         })
     }
 
@@ -65,6 +67,18 @@ impl DownloadManager {
     /// Controls whether an interactive Save-As dialog may prompt for `is_private`.
     pub fn set_can_prompt_callback(&self, cb: impl Fn(bool) -> bool + 'static) {
         *self.can_prompt_cb.borrow_mut() = Some(Box::new(cb));
+    }
+
+    /// Cancels any open interactive Save-As dialogs across mode transitions.
+    pub fn cancel_active_dialogs(&self) {
+        let cancels: Vec<gtk4::gio::Cancellable> = self
+            .active_dialog_cancellables
+            .borrow_mut()
+            .drain(..)
+            .collect();
+        for c in cancels {
+            c.cancel();
+        }
     }
 
     /// Returns true if `path` points to a sensitive system root or a directory inside one.
@@ -304,12 +318,37 @@ impl DownloadManager {
                 let item_w = item_weak.clone();
                 let mgr_w = mgr_weak.clone();
                 let fname_clone = final_filename.clone();
+                let dialog_cancel = gtk4::gio::Cancellable::new();
+                mgr.active_dialog_cancellables
+                    .borrow_mut()
+                    .push(dialog_cancel.clone());
+                let cancel_cb = dialog_cancel.clone();
 
-                file_dialog.save(
-                    parent_win.as_ref(),
-                    None::<&gtk4::gio::Cancellable>,
-                    move |result| match result {
+                file_dialog.save(parent_win.as_ref(), Some(&dialog_cancel), move |result| {
+                    if let Some(m) = mgr_w.upgrade() {
+                        m.active_dialog_cancellables
+                            .borrow_mut()
+                            .retain(|c| c != &cancel_cb);
+                    }
+                    match result {
                         Ok(file) => {
+                            let still_allowed = !cancel_cb.is_cancelled()
+                                && mgr_w.upgrade().is_some_and(|m| {
+                                    m.can_prompt_cb
+                                        .borrow()
+                                        .as_ref()
+                                        .is_none_or(|cb| cb(is_private))
+                                });
+                            if !still_allowed {
+                                if let Some(it) = item_w.upgrade() {
+                                    it.borrow_mut().status = DownloadStatus::Cancelled;
+                                }
+                                if let Some(m) = mgr_w.upgrade() {
+                                    m.notify_listeners();
+                                }
+                                dl_clone.cancel();
+                                return;
+                            }
                             if let Some(path) = file.path() {
                                 let dest_str = path.to_string_lossy().to_string();
                                 let chosen_name = path
@@ -347,8 +386,8 @@ impl DownloadManager {
                                 m.notify_listeners();
                             }
                         }
-                    },
-                );
+                    }
+                });
 
                 return true;
             }

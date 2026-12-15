@@ -449,14 +449,13 @@
 
     function hookDomFrameMutators(targetWin) {
         if (!targetWin) return;
-        let knownLen = targetWin === window ? lastKnownFrameCount : 0;
         const afterMutate = () => {
             try {
                 const curLen = targetWin.length;
-                if (curLen !== knownLen) {
-                    knownLen = curLen > knownLen ? syncWinFrames(targetWin) : curLen;
-                    if (targetWin === window) lastKnownFrameCount = knownLen;
+                if (curLen > 0) {
+                    syncWinFrames(targetWin);
                 }
+                if (targetWin === window) lastKnownFrameCount = curLen;
             } catch (_) {}
         };
         const wrapMethod = (proto, prop) => {

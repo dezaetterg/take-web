@@ -380,6 +380,7 @@ impl Inner {
     }
 
     pub(crate) fn reset_transient_ui_for_mode_switch(&self) {
+        self.download_manager.cancel_active_dialogs();
         if let Some(weak_dlg) = self.banners.active_tls_dialog.borrow_mut().take() {
             if let Some(dlg) = weak_dlg.upgrade() {
                 libadwaita::prelude::AdwDialogExt::force_close(&dlg);
