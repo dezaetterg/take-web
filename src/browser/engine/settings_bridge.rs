@@ -133,6 +133,9 @@ impl BrowserEngine {
         } else {
             self.adblock_reload_gen
                 .set(self.adblock_reload_gen.get().wrapping_add(1));
+            self.filter_gen.set(self.filter_gen.get().wrapping_add(1));
+            self.private_filter_gen
+                .set(self.private_filter_gen.get().wrapping_add(1));
             if let Some(prev) = self.filter_cancellable.borrow_mut().take() {
                 prev.cancel();
             }

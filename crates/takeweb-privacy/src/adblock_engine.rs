@@ -226,7 +226,9 @@ impl AdblockEngine {
         let serialized = eng.serialize();
         let tmp_dat = cache_dir.join(format!("engine-{key}.dat.{}", unique_tmp_suffix()));
         write_private_file_atomic(&tmp_dat, &dat_path, &serialized)?;
-        let _ = std::fs::write(&count_path, rule_count.to_string());
+        let tmp_count = cache_dir.join(format!("engine-{key}.count.{}", unique_tmp_suffix()));
+        let _ =
+            write_private_file_atomic(&tmp_count, &count_path, rule_count.to_string().as_bytes());
         prune_stale_dat_files(cache_dir, &key);
         Ok((eng, dat_path, rule_count))
     }
@@ -263,8 +265,11 @@ impl AdblockEngine {
         let count_path = cache_dir.join(format!("engine-{key}.count"));
 
         if cosmetic_dat.exists() && network_dat.exists() {
-            match Self::from_dat_file(&cosmetic_dat) {
-                Ok(mut eng) => {
+            match (
+                Self::from_dat_file(&cosmetic_dat),
+                Self::from_dat_file(&network_dat),
+            ) {
+                (Ok(mut eng), Ok(_)) => {
                     let rule_count = std::fs::read_to_string(&count_path)
                         .ok()
                         .and_then(|s| s.trim().parse::<usize>().ok())
@@ -272,10 +277,8 @@ impl AdblockEngine {
                     eng.rule_count = rule_count;
                     return Ok((eng, network_dat, rule_count));
                 }
-                Err(err) => {
-                    log::warn!(
-                        "adblock: cached split cosmetic .dat load failed ({err}), recompiling"
-                    );
+                (Err(err), _) | (_, Err(err)) => {
+                    log::warn!("adblock: cached split .dat validation failed ({err}), recompiling");
                 }
             }
         }
@@ -295,11 +298,13 @@ impl AdblockEngine {
         let tmp_suffix = unique_tmp_suffix();
         let tmp_cos = cache_dir.join(format!("engine-{key}-cosmetic.dat.{tmp_suffix}"));
         let tmp_net = net_dir.join(format!("engine-{key}-network.dat.{tmp_suffix}"));
+        let tmp_count = cache_dir.join(format!("engine-{key}.count.{tmp_suffix}"));
         if let Err(err) = write_private_file_atomic(&tmp_cos, &cosmetic_dat, &cosmetic_bytes) {
             log::warn!("adblock: failed to persist cosmetic .dat cache: {err}");
         }
         write_private_file_atomic(&tmp_net, &network_dat, &network_bytes)?;
-        let _ = std::fs::write(&count_path, rule_count.to_string());
+        let _ =
+            write_private_file_atomic(&tmp_count, &count_path, rule_count.to_string().as_bytes());
         prune_stale_dat_files(cache_dir, &key);
         Ok((cosmetic_eng, network_dat, rule_count))
     }

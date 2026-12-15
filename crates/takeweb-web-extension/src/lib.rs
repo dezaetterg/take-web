@@ -64,6 +64,8 @@ pub(crate) fn reload_engine_if_needed(st: &mut ExtensionState) {
             st.loaded_dat_version = st.config.adblock_dat_version;
         }
         Err(err) => {
+            st.loaded_dat_path = Some(path_str.clone());
+            st.loaded_dat_version = st.config.adblock_dat_version;
             eprintln!(
                 "takeweb-web-extension: failed to load {}: {err}",
                 path.display()

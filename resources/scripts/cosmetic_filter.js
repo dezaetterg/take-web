@@ -63,20 +63,26 @@
 
     function collectElementTokens(el) {
         if (!el || el.nodeType !== 1) return;
-        if (el.id && !seenIds.has(el.id) && pendingIds.size < MAX_PENDING_IDS) {
-            if (seenIds.size < MAX_SEEN_IDS) {
-                seenIds.add(el.id);
-            }
+        if (
+            el.id
+            && !seenIds.has(el.id)
+            && seenIds.size < MAX_SEEN_IDS
+            && pendingIds.size < MAX_PENDING_IDS
+        ) {
+            seenIds.add(el.id);
             pendingIds.add(el.id);
         }
         const cls = el.classList;
         if (cls && cls.length > 0) {
             for (let i = 0; i < cls.length; i++) {
                 const c = cls[i];
-                if (c && !seenClasses.has(c) && pendingClasses.size < MAX_PENDING_CLASSES) {
-                    if (seenClasses.size < MAX_SEEN_CLASSES) {
-                        seenClasses.add(c);
-                    }
+                if (
+                    c
+                    && !seenClasses.has(c)
+                    && seenClasses.size < MAX_SEEN_CLASSES
+                    && pendingClasses.size < MAX_PENDING_CLASSES
+                ) {
+                    seenClasses.add(c);
                     pendingClasses.add(c);
                 }
             }

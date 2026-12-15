@@ -15,19 +15,35 @@ pub(super) struct FilterTarget {
     pub(super) ucms: Vec<UserContentManager>,
     pub(super) adblock_on: Rc<std::cell::Cell<bool>>,
     pub(super) pending: Rc<std::cell::Cell<usize>>,
+    pub(super) cancellable: gio::Cancellable,
+    pub(super) gen_slot: Rc<std::cell::Cell<u64>>,
+    pub(super) expected_gen: u64,
+    pub(super) web_ext_loaded: bool,
+    pub(super) adblock_dat_path: Rc<RefCell<Option<String>>>,
 }
 
 impl FilterTarget {
+    pub(super) fn is_current(&self) -> bool {
+        !self.cancellable.is_cancelled()
+            && self.gen_slot.get() == self.expected_gen
+            && self.adblock_on.get()
+            && BrowserEngine::should_keep_fallback_content_filter(
+                self.web_ext_loaded,
+                self.adblock_dat_path.borrow().is_some(),
+            )
+    }
+
     pub(super) fn attach(&self, filter: UserContentFilter) {
+        if !self.is_current() {
+            return;
+        }
         if let Some(old_filter) = self.slot.borrow().as_ref() {
             for ucm in &self.ucms {
                 ucm.remove_filter(old_filter);
             }
         }
-        if self.adblock_on.get() {
-            for ucm in &self.ucms {
-                ucm.add_filter(&filter);
-            }
+        for ucm in &self.ucms {
+            ucm.add_filter(&filter);
         }
         *self.slot.borrow_mut() = Some(filter);
     }
@@ -124,9 +140,11 @@ impl BrowserEngine {
                 target.pending.set(target.pending.get().saturating_sub(1));
                 match result {
                     Ok(filter) => {
-                        let _ = std::fs::write(&sig_path, &rules_sig);
-                        target.attach(filter);
-                        log::info!("Compiled and loaded WebKit content blocker rules");
+                        if target.is_current() {
+                            let _ = std::fs::write(&sig_path, &rules_sig);
+                            target.attach(filter);
+                            log::info!("Compiled and loaded WebKit content blocker rules");
+                        }
                     }
                     Err(err) => {
                         log::warn!("Could not compile WebKit content blocker rules: {err}");
@@ -181,6 +199,8 @@ impl BrowserEngine {
         let private_hardened_ucm = self.private_hardened_user_content_manager.clone();
         let filter_cancellable_slot = self.filter_cancellable.clone();
         let private_filter_cancellable_slot = self.private_filter_cancellable.clone();
+        let filter_gen_slot = self.filter_gen.clone();
+        let private_filter_gen_slot = self.private_filter_gen.clone();
         let (tx, rx) = crate::browser::async_util::oneshot::channel();
         std::thread::spawn(move || {
             let lists_dir = lists_subdir(&cache_dir);
@@ -216,6 +236,8 @@ impl BrowserEngine {
                         .set(ctx.adblock_dat_version.get() + 1);
                     ctx.broadcast();
                     if web_ext_loaded {
+                        filter_gen_slot.set(filter_gen_slot.get().wrapping_add(1));
+                        private_filter_gen_slot.set(private_filter_gen_slot.get().wrapping_add(1));
                         if let Some(prev) = filter_cancellable_slot.borrow_mut().take() {
                             prev.cancel();
                         }
@@ -240,6 +262,8 @@ impl BrowserEngine {
     }
 
     pub fn rebuild_content_filter<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
+        let filter_gen = self.filter_gen.get().wrapping_add(1);
+        self.filter_gen.set(filter_gen);
         if !Self::should_keep_fallback_content_filter(
             self.web_extension_loaded,
             self.adblock_dat_path.borrow().is_some(),
@@ -306,6 +330,11 @@ impl BrowserEngine {
             ucms: target_ucms,
             adblock_on: self.adblock_enabled.clone(),
             pending: self.filter_saves_pending.clone(),
+            cancellable: cancellable.clone(),
+            gen_slot: self.filter_gen.clone(),
+            expected_gen: filter_gen,
+            web_ext_loaded: self.web_extension_loaded,
+            adblock_dat_path: self.adblock_dat_path.clone(),
         };
 
         if sig_matches {
@@ -319,13 +348,20 @@ impl BrowserEngine {
                     .set(target_load.pending.get().saturating_sub(1));
                 match result {
                     Ok(filter) => {
-                        target_load.attach(filter);
-                        log::info!("Loaded precompiled WebKit content blocker rules from cache");
+                        if target_load.is_current() {
+                            target_load.attach(filter);
+                            log::info!(
+                                "Loaded precompiled WebKit content blocker rules from cache"
+                            );
+                        }
                         if let Some(done) = on_done {
                             done();
                         }
                     }
-                    Err(err) if !cancel_clone.is_cancelled() => {
+                    Err(err)
+                        if !cancel_clone.is_cancelled()
+                            && target_load.gen_slot.get() == target_load.expected_gen =>
+                    {
                         log::debug!(
                             "Content filter cache miss ({err}); recompiling WebKit filter rules"
                         );
@@ -546,6 +582,8 @@ impl BrowserEngine {
     /// Compiles and attaches a private-session-only content filter in a temporary directory
     /// so private site exceptions never leak to normal browsing or persist on disk.
     pub fn rebuild_private_content_filter<F: FnOnce() + 'static>(&self, on_done: Option<F>) {
+        let private_gen = self.private_filter_gen.get().wrapping_add(1);
+        self.private_filter_gen.set(private_gen);
         if !Self::should_keep_fallback_content_filter(
             self.web_extension_loaded,
             self.adblock_dat_path.borrow().is_some(),
@@ -600,6 +638,11 @@ impl BrowserEngine {
             ucms: vec![self.private_hardened_user_content_manager.clone()],
             adblock_on: self.adblock_enabled.clone(),
             pending: self.filter_saves_pending.clone(),
+            cancellable: cancellable.clone(),
+            gen_slot: self.private_filter_gen.clone(),
+            expected_gen: private_gen,
+            web_ext_loaded: self.web_extension_loaded,
+            adblock_dat_path: self.adblock_dat_path.clone(),
         };
 
         target.pending.set(target.pending.get() + 1);
@@ -611,7 +654,9 @@ impl BrowserEngine {
                 target.pending.set(target.pending.get().saturating_sub(1));
                 match result {
                     Ok(filter) => {
-                        target.attach(filter);
+                        if target.is_current() {
+                            target.attach(filter);
+                        }
                     }
                     Err(err) => {
                         log::warn!("Could not compile private content blocker rules: {err}");
@@ -625,6 +670,8 @@ impl BrowserEngine {
     }
 
     pub(super) fn reset_private_content_filter(&self) {
+        self.private_filter_gen
+            .set(self.private_filter_gen.get().wrapping_add(1));
         if let Some(prev) = self.private_filter_cancellable.borrow_mut().take() {
             prev.cancel();
         }

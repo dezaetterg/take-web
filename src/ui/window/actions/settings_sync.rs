@@ -115,6 +115,22 @@ impl Inner {
             .collect()
     }
 
+    pub(crate) fn sync_enabled_filter_lists(self: &Rc<Self>, only_if_changed: bool) {
+        let lists = self.collect_enabled_filter_lists();
+        if only_if_changed && lists == self.engine.borrow().enabled_filter_lists() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        self.engine.borrow().set_enabled_filter_lists(
+            lists,
+            Some(move || {
+                if let Some(this) = weak.upgrade() {
+                    this.refresh_settings_pages();
+                }
+            }),
+        );
+    }
+
     fn toast_settings_or_window(&self, message: &str) {
         if let Some(ref sw) = *self.settings_window.borrow() {
             sw.show_toast(message);
@@ -324,6 +340,7 @@ impl Inner {
         self.prefs
             .letterboxing_enabled
             .set(state.shield_letterboxing);
+        self.sync_enabled_filter_lists(true);
         self.reapply_tab_settings();
         if self.shield_popover.popover().is_visible() {
             self.refresh_shield_popover();
@@ -762,6 +779,7 @@ impl Inner {
                 self.engine
                     .borrow()
                     .set_standardize_language(value == "true");
+                self.sync_enabled_filter_lists(true);
             }
             "shield_itp" => {
                 self.engine.borrow().set_itp_enabled(value != "false");
@@ -774,16 +792,7 @@ impl Inner {
             | "adblock_list_peterlowe"
             | "adblock_list_ublock"
             | "adblock_list_ruadlist" => {
-                let lists = self.collect_enabled_filter_lists();
-                let weak = Rc::downgrade(self);
-                self.engine.borrow().set_enabled_filter_lists(
-                    lists,
-                    Some(move || {
-                        if let Some(this) = weak.upgrade() {
-                            this.refresh_settings_pages();
-                        }
-                    }),
-                );
+                self.sync_enabled_filter_lists(false);
             }
             "cookie_policy" => {
                 self.engine.borrow().set_cookie_policy(value);
