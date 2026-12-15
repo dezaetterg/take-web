@@ -380,6 +380,11 @@ impl Inner {
     }
 
     pub(crate) fn reset_transient_ui_for_mode_switch(&self) {
+        if let Some(weak_dlg) = self.banners.active_tls_dialog.borrow_mut().take() {
+            if let Some(dlg) = weak_dlg.upgrade() {
+                libadwaita::prelude::AdwDialogExt::force_close(&dlg);
+            }
+        }
         self.find_bar.clear_and_close();
         self.permission_bar.dismiss_all();
         self.close_all_popovers();
@@ -642,6 +647,7 @@ impl Inner {
         // 2. Capture session state (history, form inputs, scroll) before detaching
         let session_state = view.session_state();
         let media_progress = tab.last_media_position.get();
+        let media_url = tab.last_media_url.borrow().clone();
 
         self.memory_manager.unregister_tab(tab.id);
         tab.container.remove(&view);
@@ -657,6 +663,7 @@ impl Inner {
             scroll_y: 0,
             session_state,
             media_progress_secs: media_progress,
+            media_url,
         });
 
         let domain = FaviconManager::extract_domain(&url);
@@ -708,10 +715,22 @@ impl Inner {
         }
 
         let state = tab.discarded_state.borrow_mut().take();
-        let (url, title, session_state, media_progress) = if let Some(s) = state {
-            (s.url, s.title, s.session_state, s.media_progress_secs)
+        let (url, title, session_state, media_progress, media_url) = if let Some(s) = state {
+            (
+                s.url,
+                s.title,
+                s.session_state,
+                s.media_progress_secs,
+                s.media_url,
+            )
         } else {
-            (tab.logical_url(), tab.page.title().to_string(), None, None)
+            (
+                tab.logical_url(),
+                tab.page.title().to_string(),
+                None,
+                None,
+                String::new(),
+            )
         };
 
         if !title.is_empty() {
@@ -771,6 +790,7 @@ impl Inner {
         tab.last_active.set(std::time::Instant::now());
         if let Some(pos) = media_progress {
             tab.last_media_position.set(Some(pos));
+            *tab.last_media_url.borrow_mut() = media_url;
         }
         if is_priv {
             log::debug!("Private tab #{} restored from discard", tab.id);

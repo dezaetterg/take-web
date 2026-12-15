@@ -31,6 +31,7 @@ pub struct DiscardedTabState {
     pub scroll_y: i64,
     pub session_state: Option<WebViewSessionState>,
     pub media_progress_secs: Option<f64>,
+    pub media_url: String,
 }
 
 pub struct BrowserTab {
@@ -50,6 +51,7 @@ pub struct BrowserTab {
     pub last_active: Cell<Instant>,
     pub has_dirty_form: Cell<bool>,
     pub last_media_position: Cell<Option<f64>>,
+    pub last_media_url: RefCell<String>,
     crash_retry: RefCell<Option<(String, Instant)>>,
     pub web_process_group: Cell<u64>,
     pub is_error_page: Rc<Cell<bool>>,
@@ -176,6 +178,7 @@ impl BrowserTab {
             last_active: Cell::new(Instant::now()),
             has_dirty_form: Cell::new(false),
             last_media_position: Cell::new(None),
+            last_media_url: RefCell::new(String::new()),
             crash_retry: RefCell::new(None),
             web_process_group: Cell::new(Self::next_web_process_group()),
             is_error_page,
@@ -237,6 +240,7 @@ impl BrowserTab {
             scroll_y: 0,
             session_state: None,
             media_progress_secs: None,
+            media_url: String::new(),
         };
 
         let requested_url = Rc::new(RefCell::new(url.to_string()));
@@ -257,6 +261,7 @@ impl BrowserTab {
             last_active: Cell::new(Instant::now()),
             has_dirty_form: Cell::new(false),
             last_media_position: Cell::new(None),
+            last_media_url: RefCell::new(String::new()),
             crash_retry: RefCell::new(None),
             web_process_group: Cell::new(Self::next_web_process_group()),
             is_error_page: Rc::new(Cell::new(false)),
@@ -355,6 +360,7 @@ impl BrowserTab {
             last_active: Cell::new(Instant::now()),
             has_dirty_form: Cell::new(false),
             last_media_position: Cell::new(None),
+            last_media_url: RefCell::new(String::new()),
             crash_retry: RefCell::new(None),
             web_process_group: Cell::new(Self::next_web_process_group()),
             is_error_page,
@@ -521,6 +527,7 @@ mod tests {
             scroll_y: 150,
             session_state: None,
             media_progress_secs: Some(42.5),
+            media_url: "https://example.com/form".to_string(),
         };
         let cloned = state.clone();
         assert_eq!(cloned.url, "https://example.com/form");

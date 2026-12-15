@@ -127,6 +127,7 @@ impl Inner {
         self.permission_bar.dismiss_all();
         self.split.active.set(false);
         self.split.focused.set(false);
+        self.split.picker_open.set(false);
         if let Some(start_widget) = self.split.paned.start_child() {
             start_widget.remove_css_class("take-split-active-pane");
             start_widget.remove_css_class("take-split-left-pane");
@@ -140,6 +141,12 @@ impl Inner {
         }
         self.update_tls_banner();
         self.sync_letterboxing_for_all_tabs();
+        let weak_close = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = weak_close.upgrade() {
+                this.sync_letterboxing_for_all_tabs();
+            }
+        });
         self.sync_chrome();
     }
 
@@ -358,10 +365,12 @@ impl Inner {
             let weak_self = Rc::downgrade(self);
             row_btn.connect_clicked(move |_| {
                 if let Some(this) = weak_self.upgrade() {
+                    this.split.picker_open.set(false);
                     this.navigate_split_view(&view_clone, &url_for_click);
                     stack_clone.set_visible_child_name("webview");
                     sw_btn_clone.set_visible(true);
                     this.set_split_pane_focused(true);
+                    this.update_tls_banner();
                 }
             });
 
@@ -419,6 +428,7 @@ impl Inner {
                     }
                 }
                 if let Some(this) = weak_self.upgrade() {
+                    this.split.picker_open.set(false);
                     let search_engine = this.current_search_engine();
                     let target = this
                         .engine
@@ -428,6 +438,7 @@ impl Inner {
                     stack_clone.set_visible_child_name("webview");
                     sw_btn_clone.set_visible(true);
                     this.set_split_pane_focused(true);
+                    this.update_tls_banner();
                 }
             });
         }
@@ -436,9 +447,11 @@ impl Inner {
         split_stack.add_named(&web_view, Some("webview"));
 
         if let Some(initial_url) = url_opt {
+            self.split.picker_open.set(false);
             self.navigate_split_view(&web_view, initial_url);
             split_stack.set_visible_child_name("webview");
         } else {
+            self.split.picker_open.set(true);
             split_stack.set_visible_child_name("picker");
         }
 
@@ -447,7 +460,13 @@ impl Inner {
             let stack_clone = split_stack.clone();
             let sw_btn_clone = switch_tab_btn.clone();
             let search_clone = search_entry.clone();
+            let weak_self = Rc::downgrade(self);
             switch_tab_btn.connect_clicked(move |_| {
+                if let Some(this) = weak_self.upgrade() {
+                    this.split.picker_open.set(true);
+                    this.permission_bar.dismiss_all();
+                    this.update_tls_banner();
+                }
                 stack_clone.set_visible_child_name("picker");
                 sw_btn_clone.set_visible(false);
                 search_clone.set_text("");
@@ -482,6 +501,12 @@ impl Inner {
                     event,
                     webkit6::LoadEvent::Committed | webkit6::LoadEvent::Finished
                 ) {
+                    if let Some(uri) = view.uri() {
+                        let logical = crate::browser::BrowserEngine::logical_url(&uri);
+                        if !logical.is_empty() && logical != "about:blank" {
+                            *this.split.requested_url.borrow_mut() = logical;
+                        }
+                    }
                     this.sync_letterboxing_for_split_view(None);
                 }
                 if matches!(
@@ -590,6 +615,12 @@ impl Inner {
         self.split.active.set(true);
         self.split.focused.set(true);
         self.sync_letterboxing_for_all_tabs();
+        let weak_open = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = weak_open.upgrade() {
+                this.sync_letterboxing_for_all_tabs();
+            }
+        });
     }
 
     fn attach_split_view_security_signals(

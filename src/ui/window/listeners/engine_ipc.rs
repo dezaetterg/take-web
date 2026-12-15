@@ -520,7 +520,26 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                     return;
                 }
 
-                if let Some(pos) = position {
+                if event == "ended" {
+                    let logical_target = BrowserEngine::logical_url(url);
+                    let tabs = this.tabs.borrow();
+                    for tab in tabs.iter() {
+                        let tab_url = tab.logical_url();
+                        let view_uri = tab.view().and_then(|v| v.uri());
+                        if matches_media_tab(
+                            tab.is_private,
+                            is_private,
+                            &tab_url,
+                            view_uri.as_deref(),
+                            url,
+                            &logical_target,
+                        ) {
+                            tab.last_media_position.set(None);
+                            tab.last_media_url.borrow_mut().clear();
+                            break;
+                        }
+                    }
+                } else if let Some(pos) = position {
                     if pos > 0.0 {
                         let logical_target = BrowserEngine::logical_url(url);
                         let tabs = this.tabs.borrow();
@@ -536,6 +555,7 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                                 &logical_target,
                             ) {
                                 tab.last_media_position.set(Some(pos));
+                                *tab.last_media_url.borrow_mut() = url.to_string();
                                 break;
                             }
                         }
@@ -555,7 +575,7 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                         _ => crate::browser::mpris::PlaybackStatus::Stopped,
                     };
                     let clean_url = crate::browser::mpris::sanitize_mpris_url(url);
-                    mpris.update_playback(status, title, artist, clean_url);
+                    mpris.update_playback(status, title, artist, &clean_url);
                 }
             }
         },

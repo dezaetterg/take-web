@@ -436,19 +436,26 @@ pub fn should_publish_mpris(tab_is_private: bool, window_is_private: bool) -> bo
     !tab_is_private && !window_is_private
 }
 
-pub fn sanitize_mpris_url(uri: &str) -> &str {
+pub fn sanitize_mpris_url(uri: &str) -> String {
     let trimmed = uri.trim();
-    let is_http = trimmed
-        .get(..7)
-        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
-        || trimmed
-            .get(..8)
-            .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
-    if is_http {
-        trimmed.split(['?', '#']).next().unwrap_or("")
-    } else {
-        ""
+    let Ok(mut parsed) = url::Url::parse(trimmed) else {
+        return String::new();
+    };
+    let scheme = parsed.scheme();
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return String::new();
     }
+    let _ = parsed.set_username("");
+    let _ = parsed.set_password(None);
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    parsed.to_string()
+}
+
+pub fn media_urls_match(a: &str, b: &str) -> bool {
+    let a_base = a.split('#').next().unwrap_or("");
+    let b_base = b.split('#').next().unwrap_or("");
+    !a_base.is_empty() && a_base == b_base
 }
 
 #[cfg(test)]
@@ -506,7 +513,19 @@ mod tests {
             sanitize_mpris_url("http://media.example/play?token=abc"),
             "http://media.example/play"
         );
+        assert_eq!(
+            sanitize_mpris_url("https://user:secret@media.example/play?v=1"),
+            "https://media.example/play"
+        );
         assert_eq!(sanitize_mpris_url("file:///home/user/private.mp4"), "");
         assert_eq!(sanitize_mpris_url("take://start/"), "");
+        assert!(media_urls_match(
+            "https://video.example/watch?v=1#t=10",
+            "https://video.example/watch?v=1"
+        ));
+        assert!(!media_urls_match(
+            "https://site-a.example/",
+            "https://site-b.example/"
+        ));
     }
 }

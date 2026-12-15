@@ -120,7 +120,7 @@ impl Inner {
                 let title = v.title().map(|t| t.to_string()).unwrap_or_default();
                 let raw_url = v.uri().map(|u| u.to_string()).unwrap_or_default();
                 let clean_url = crate::browser::mpris::sanitize_mpris_url(&raw_url);
-                mpris.update_playback(status, &title, "", clean_url);
+                mpris.update_playback(status, &title, "", &clean_url);
             };
         });
 
@@ -223,6 +223,16 @@ impl Inner {
                     tab_load.translator_injected.set(false);
                 }
                 if let Some(uri) = view.uri() {
+                    {
+                        let stored_url = tab_load.last_media_url.borrow();
+                        if !stored_url.is_empty()
+                            && !crate::browser::mpris::media_urls_match(&uri, &stored_url)
+                        {
+                            drop(stored_url);
+                            tab_load.last_media_position.set(None);
+                            tab_load.last_media_url.borrow_mut().clear();
+                        }
+                    }
                     let logical = BrowserEngine::logical_url(&uri);
                     let prev_req = tab_load.logical_url();
                     if !logical.is_empty()
@@ -326,8 +336,11 @@ impl Inner {
                         }
                     }
 
-                    if let Some(pos) = tab_load.last_media_position.get() {
-                        if pos > 1.0 {
+                    if let Some(pos) = tab_load.last_media_position.take() {
+                        let cur_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+                        let media_url = tab_load.last_media_url.borrow();
+                        if pos > 1.0 && crate::browser::mpris::media_urls_match(&cur_uri, &media_url)
+                        {
                             let js = format!(
                                 r#"(function() {{
                                     const m = document.querySelector('video, audio');

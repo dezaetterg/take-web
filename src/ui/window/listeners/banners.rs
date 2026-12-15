@@ -233,26 +233,40 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
                                 let weak_view = view.downgrade();
                                 let expected_host = pending.host.clone();
                                 let expected_uri = pending.failing_uri.clone();
+                                *this.banners.active_tls_dialog.borrow_mut() =
+                                    Some(dialog.downgrade());
                                 dialog.connect_response(None, move |_, response| {
-                                    if response == "confirm" {
-                                        if let (Some(inner), Some(live_view)) =
-                                            (weak_inner.upgrade(), weak_view.upgrade())
-                                        {
-                                            if let Some(taken) =
-                                                inner.take_pending_tls_error(&live_view)
-                                            {
-                                                if taken.host == expected_host
-                                                    && taken.failing_uri == expected_uri
-                                                {
-                                                    if let Some(session) =
-                                                        live_view.network_session()
+                                    if let Some(inner) = weak_inner.upgrade() {
+                                        *inner.banners.active_tls_dialog.borrow_mut() = None;
+                                        if response == "confirm" {
+                                            if let Some(live_view) = weak_view.upgrade() {
+                                                let view_is_private = live_view
+                                                    .network_session()
+                                                    .is_some_and(|s| s.is_ephemeral());
+                                                let mode_ok = view_is_private
+                                                    == inner.is_private_mode.get()
+                                                    && !(view_is_private
+                                                        && inner.session_guard.is_locked());
+                                                let matches_pending = inner
+                                                    .peek_pending_tls_error(&live_view)
+                                                    .is_some_and(|cur| {
+                                                        cur.host == expected_host
+                                                            && cur.failing_uri == expected_uri
+                                                    });
+                                                if mode_ok && matches_pending {
+                                                    if let Some(taken) =
+                                                        inner.take_pending_tls_error(&live_view)
                                                     {
-                                                        session.allow_tls_certificate_for_host(
-                                                            &taken.certificate,
-                                                            &taken.host,
-                                                        );
+                                                        if let Some(session) =
+                                                            live_view.network_session()
+                                                        {
+                                                            session.allow_tls_certificate_for_host(
+                                                                &taken.certificate,
+                                                                &taken.host,
+                                                            );
+                                                        }
+                                                        live_view.load_uri(&taken.failing_uri);
                                                     }
-                                                    live_view.load_uri(&taken.failing_uri);
                                                 }
                                             }
                                         }

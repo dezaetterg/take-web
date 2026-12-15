@@ -322,13 +322,15 @@ impl Inner {
                     } else {
                         this.open_tab(START_URL, None, true);
                     }
-                } else if is_priv
-                    && this.private_tab_view.n_pages() == 0
-                    && this.is_private_mode.get()
-                {
-                    this.exit_private_browsing();
                 } else if is_priv && this.private_tab_view.n_pages() == 0 {
+                    this.engine.borrow().wipe_ephemeral_network();
+                    this.maybe_clear_private_custom_wallpaper();
                     this.purge_private_translator_state();
+                    this.download_manager.clear_private_downloads();
+                    if this.is_private_mode.get() {
+                        this.exit_private_browsing();
+                    }
+                    this.sync_downloads_ui_for_mode();
                 }
                 this.schedule_refresh();
             }

@@ -90,8 +90,9 @@ impl Inner {
         let is_active_tab = self.current_tab().is_some_and(|t| {
             t.is_private == self.is_private_mode.get() && t.view().as_ref() == Some(view)
         });
-        let is_active_split =
-            self.split.active.get() && self.split.web_view.borrow().as_ref() == Some(view);
+        let is_active_split = self.split.active.get()
+            && !self.split.picker_open.get()
+            && self.split.web_view.borrow().as_ref() == Some(view);
         is_active_tab || is_active_split
     }
 
@@ -323,13 +324,23 @@ impl Inner {
                         false
                     };
 
-                    let is_main_frame = frame_target_top
+                    let web_ext_loaded = weak_policy
+                        .upgrade()
+                        .is_some_and(|this| this.engine.borrow().is_web_extension_loaded());
+                    let is_confirmed_main_frame = frame_target_top
                         && (current_view_uri.is_empty()
                             || current_view_uri == "about:blank"
                             || is_from_internal_page
-                            || is_explicit_tab_request
-                            || nav_type == Some(webkit6::NavigationType::BackForward)
-                            || nav_type == Some(webkit6::NavigationType::Reload));
+                            || is_explicit_tab_request);
+                    let is_main_frame = if web_ext_loaded {
+                        is_confirmed_main_frame
+                    } else {
+                        frame_target_top
+                            && (is_confirmed_main_frame
+                                || nav_type == Some(webkit6::NavigationType::LinkClicked)
+                                || nav_type == Some(webkit6::NavigationType::BackForward)
+                                || nav_type == Some(webkit6::NavigationType::Reload))
+                    };
                     let is_get_method = req
                         .http_method()
                         .as_deref()
@@ -395,9 +406,6 @@ impl Inner {
                     } else {
                         None
                     };
-                    let web_ext_loaded = weak_policy
-                        .upgrade()
-                        .is_some_and(|this| this.engine.borrow().is_web_extension_loaded());
                     let tab_requested_is_https = tab_ref.as_ref().is_some_and(|t| {
                         t.requested_url()
                             .get(..8)
@@ -474,6 +482,7 @@ impl Inner {
                             && !is_oauth_or_auth
                             && can_rewrite_navigation
                             && is_get_method
+                            && (is_main_frame || is_from_internal_page)
                         {
                             let cleaned = UrlCleaner::clean_url(&effective_uri);
                             if cleaned.is_some() {

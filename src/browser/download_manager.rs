@@ -252,6 +252,20 @@ impl DownloadManager {
             let final_filename =
                 Self::resolve_suggested_filename(suggested, req_uri.as_deref(), mime.as_deref());
 
+            let is_allowed = mgr
+                .can_prompt_cb
+                .borrow()
+                .as_ref()
+                .is_none_or(|cb| cb(is_private));
+            if (is_private || mgr.ask_destination.get()) && !is_allowed {
+                if let Some(it) = item_weak.upgrade() {
+                    it.borrow_mut().status = DownloadStatus::Cancelled;
+                }
+                mgr.notify_listeners();
+                dl.cancel();
+                return true;
+            }
+
             let candidate_dir = mgr.active_download_dir();
             let target_dir = if Self::is_safe_download_dir(&candidate_dir) {
                 candidate_dir
@@ -402,17 +416,19 @@ impl DownloadManager {
             let mut finished_dest = None;
             if let Some(item) = item_weak.upgrade() {
                 let mut guard = item.borrow_mut();
-                guard.status = DownloadStatus::Finished;
-                guard.progress = 1.0;
-                if !guard.destination.as_os_str().is_empty() {
-                    finished_dest = Some(guard.destination.clone());
-                }
-                if !guard.is_private {
-                    log::info!(
-                        "Download id={} finished: {}",
-                        guard.id,
-                        guard.destination.display()
-                    );
+                if guard.status == DownloadStatus::Downloading {
+                    guard.status = DownloadStatus::Finished;
+                    guard.progress = 1.0;
+                    if !guard.destination.as_os_str().is_empty() {
+                        finished_dest = Some(guard.destination.clone());
+                    }
+                    if !guard.is_private {
+                        log::info!(
+                            "Download id={} finished: {}",
+                            guard.id,
+                            guard.destination.display()
+                        );
+                    }
                 }
             }
             if let Some(mgr) = mgr_weak.upgrade() {

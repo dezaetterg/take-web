@@ -62,6 +62,7 @@ pub(super) const PREVIEW_SCRIPT: &str = r#"
 pub(super) struct SplitPaneState {
     pub(super) active: Cell<bool>,
     pub(super) focused: Cell<bool>,
+    pub(super) picker_open: Cell<bool>,
     pub(super) paned: Paned,
     pub(super) container: RefCell<Option<GtkBox>>,
     pub(super) web_view: RefCell<Option<webkit6::WebView>>,
@@ -187,6 +188,7 @@ pub(super) struct WindowBanners {
     pub(super) fb_compat_dismissed: Cell<bool>,
     pub(super) tls_error: ActionBanner,
     pub(super) pending_tls_errors: RefCell<Vec<(glib::WeakRef<webkit6::WebView>, PendingTlsError)>>,
+    pub(super) active_tls_dialog: RefCell<Option<glib::WeakRef<adw::AlertDialog>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -546,6 +548,7 @@ impl BrowserWindow {
             split: SplitPaneState {
                 active: Cell::new(false),
                 focused: Cell::new(false),
+                picker_open: Cell::new(false),
                 paned: layout.view_paned,
                 container: RefCell::new(None),
                 web_view: RefCell::new(None),
@@ -889,7 +892,7 @@ impl Inner {
         list.retain(|(weak_v, _)| weak_v.upgrade().is_some());
 
         let tab_view = self.current_tab().and_then(|t| t.view());
-        let split_view = if self.split.active.get() {
+        let split_view = if self.split.active.get() && !self.split.picker_open.get() {
             self.split.web_view.borrow().clone()
         } else {
             None

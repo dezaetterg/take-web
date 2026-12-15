@@ -68,9 +68,10 @@ pub(super) fn setup_window_listeners(
     inner
         .download_manager
         .set_can_prompt_callback(move |item_is_private| {
-            weak_dl
-                .upgrade()
-                .is_some_and(|this| this.is_private_mode.get() == item_is_private)
+            weak_dl.upgrade().is_some_and(|this| {
+                this.is_private_mode.get() == item_is_private
+                    && !(item_is_private && this.session_guard.is_locked())
+            })
         });
 
     engine_ipc::connect_engine_ipc(inner);
