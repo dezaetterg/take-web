@@ -4,6 +4,7 @@ pub mod download_manager;
 pub mod engine;
 pub mod error_page;
 pub mod favicon;
+pub mod fs_util;
 pub mod memory_manager;
 pub mod mpris;
 pub mod network;

@@ -163,7 +163,7 @@ fn main() -> glib::ExitCode {
             return glib::ExitCode::FAILURE;
         };
         if let Some(parent) = db_path.parent() {
-            if let Err(err) = std::fs::create_dir_all(parent) {
+            if let Err(err) = crate::browser::fs_util::ensure_private_dir(parent) {
                 eprintln!(
                     "Failed to create data directory {}: {err}",
                     parent.display()

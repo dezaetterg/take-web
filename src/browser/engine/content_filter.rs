@@ -141,7 +141,9 @@ impl BrowserEngine {
                 match result {
                     Ok(filter) => {
                         if target.is_current() {
-                            let _ = std::fs::write(&sig_path, &rules_sig);
+                            if std::fs::write(&sig_path, &rules_sig).is_ok() {
+                                crate::browser::fs_util::set_private_file_mode(&sig_path);
+                            }
                             target.attach(filter);
                             log::info!("Compiled and loaded WebKit content blocker rules");
                         }
@@ -287,7 +289,7 @@ impl BrowserEngine {
         let mut filter_dir = glib::user_cache_dir();
         filter_dir.push("takeweb");
         filter_dir.push("filters");
-        if let Err(err) = std::fs::create_dir_all(&filter_dir) {
+        if let Err(err) = crate::browser::fs_util::ensure_private_dir(&filter_dir) {
             log::warn!("could not create filter cache dir: {err}");
         }
 

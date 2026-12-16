@@ -37,7 +37,7 @@ impl FaviconManager {
     pub fn global() -> &'static Self {
         INSTANCE.get_or_init(|| {
             let dir = glib::user_data_dir().join("takeweb").join("favicons");
-            let _ = fs::create_dir_all(&dir);
+            let _ = crate::browser::fs_util::ensure_private_dir(&dir);
             Self {
                 cache: Arc::new(Mutex::new(HashMap::new())),
                 saving: Arc::new(Mutex::new(HashSet::new())),
@@ -69,6 +69,7 @@ impl FaviconManager {
                         );
                         let mut saved_ok = false;
                         if mem_tex.save_to_png(&tmp_path).is_ok() {
+                            crate::browser::fs_util::set_private_file_mode(&tmp_path);
                             if fs::rename(&tmp_path, &job.file_path).is_ok() {
                                 saved_ok = true;
                             } else {

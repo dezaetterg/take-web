@@ -119,23 +119,26 @@ impl NetworkManager {
         // 3. Persistent SQLite cookie jar (normal session only), ITP, and third-party cookie isolation
         session.set_itp_enabled(true);
         let cookie_db = Self::persistent_cookie_storage_path(&data_dir);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let p600 = std::fs::Permissions::from_mode(0o600);
+        let restrict_cookie_files = |base: &Path| {
             for suffix in ["", "-wal", "-shm"] {
-                let candidate = PathBuf::from(format!("{}{suffix}", cookie_db.display()));
+                let candidate = PathBuf::from(format!("{}{suffix}", base.display()));
                 if candidate.exists() {
-                    let _ = std::fs::set_permissions(&candidate, p600.clone());
+                    crate::browser::fs_util::set_private_file_mode(&candidate);
                 }
             }
-        }
+        };
+        restrict_cookie_files(&cookie_db);
         if let Some(cm) = session.cookie_manager() {
             if let Some(cookie_str) = cookie_db.to_str() {
                 cm.set_persistent_storage(cookie_str, CookiePersistentStorage::Sqlite);
             }
             cm.set_accept_policy(CookieAcceptPolicy::NoThirdParty);
         }
+        restrict_cookie_files(&cookie_db);
+        let cookie_db_deferred = cookie_db.clone();
+        glib::timeout_add_seconds_local_once(2, move || {
+            restrict_cookie_files(&cookie_db_deferred);
+        });
 
         // 4. Enable favicon database
         if let Some(dm) = session.website_data_manager() {

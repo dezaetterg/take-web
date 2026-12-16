@@ -141,15 +141,13 @@ fn spawn_asset_writer(
     std::thread::Builder::new()
         .name("takeweb-model-writer".into())
         .spawn(move || {
+            let _ = crate::browser::fs_util::ensure_private_dir(
+                &crate::browser::translator::bergamot_models_dir(),
+            );
             if let Some(parent) = dest_path.parent() {
-                if let Err(e) = fs::create_dir_all(parent) {
+                if let Err(e) = crate::browser::fs_util::ensure_private_dir(parent) {
                     let _ = init_tx.send(Err(TranslateDownloadError::IoError(e.to_string())));
                     return;
-                }
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
                 }
             }
             let mut part_file = match open_private_part_file(&part_path) {

@@ -74,15 +74,13 @@ const ISOLATED_FONTCONFIG_XML: &str = r#"<?xml version="1.0"?>
 pub fn ensure_isolated_fontconfig_file() -> Option<std::path::PathBuf> {
     let fc_dir = glib::user_cache_dir().join("takeweb").join("fontconfig");
     let fc_cache_dir = fc_dir.join("cache");
-    if let Err(err) = std::fs::create_dir_all(&fc_cache_dir) {
-        log::warn!("fontconfig: failed to create cache dir: {err}");
+    if let Err(err) = crate::browser::fs_util::ensure_private_dir(&fc_dir) {
+        log::warn!("fontconfig: failed to create dir: {err}");
         return None;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&fc_dir, std::fs::Permissions::from_mode(0o700));
-        let _ = std::fs::set_permissions(&fc_cache_dir, std::fs::Permissions::from_mode(0o700));
+    if let Err(err) = crate::browser::fs_util::ensure_private_dir(&fc_cache_dir) {
+        log::warn!("fontconfig: failed to create cache dir: {err}");
+        return None;
     }
     let conf_path = fc_dir.join("takeweb-fonts.conf");
     let needs_write = std::fs::read_to_string(&conf_path)
@@ -94,5 +92,6 @@ pub fn ensure_isolated_fontconfig_file() -> Option<std::path::PathBuf> {
             return None;
         }
     }
+    crate::browser::fs_util::set_private_file_mode(&conf_path);
     Some(conf_path)
 }
