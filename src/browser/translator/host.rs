@@ -106,7 +106,10 @@ pub const TRANSLATOR_HOST_HTML: &str = r#"<!DOCTYPE html>
                             const wasmGemm = Object.fromEntries(
                                 Object.entries(GEMM_TO_FALLBACK_FUNCTIONS_MAP).map(([key, name]) => [
                                     key,
-                                    (...args) => Module.asm[name](...args)
+                                    function () {
+                                        const result = Module.asm[name].apply(null, arguments);
+                                        return result;
+                                    }
                                 ])
                             );
                             WebAssembly.instantiate(wasmBytes, {
@@ -155,7 +158,7 @@ pub const TRANSLATOR_HOST_HTML: &str = r#"<!DOCTYPE html>
         }
         const p = (async () => {
             await ensureRuntime();
-            const manifestResp = await fetch('take://translator/models/' + encodeURIComponent(pair) + '/manifest.json');
+            const manifestResp = await fetch('take-bergamot://models/' + encodeURIComponent(pair) + '/manifest.json');
             if (!manifestResp.ok) {
                 throw new Error('Model manifest missing for ' + pair + ': HTTP ' + manifestResp.status);
             }

@@ -658,6 +658,28 @@ pub fn resolve_bergamot_file(uri: &str) -> Option<(std::path::PathBuf, &'static 
     }
 }
 
+pub fn resolve_bergamot_manifest_pair(uri: &str) -> Option<String> {
+    let url = url::Url::parse(uri).ok()?;
+    if url.scheme() != crate::browser::translator::BERGAMOT_SCHEME {
+        return None;
+    }
+    if url
+        .host_str()
+        .is_none_or(|h| !h.eq_ignore_ascii_case("models"))
+    {
+        return None;
+    }
+    let path = url.path().trim_start_matches('/');
+    if path.is_empty() || path.contains("..") || path.contains('\\') {
+        return None;
+    }
+    let pair = path.strip_suffix("/manifest.json")?;
+    if pair.is_empty() || pair.contains('/') {
+        return None;
+    }
+    crate::browser::translator::find_model_spec(pair).map(|spec| spec.pair.to_string())
+}
+
 fn is_translator_url(raw: &str) -> bool {
     url::Url::parse(raw).is_ok_and(|u| {
         u.scheme() == SCHEME
@@ -720,6 +742,36 @@ fn handle_bergamot(request: &URISchemeRequest) {
             INTERNAL_CSP,
             b"405",
         );
+        return;
+    }
+
+    if let Some(pair) = resolve_bergamot_manifest_pair(&uri) {
+        if let Some(bytes) = crate::browser::translator::build_model_manifest_json(&pair) {
+            let len = bytes.len() as i64;
+            let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(bytes));
+            let response = URISchemeResponse::new(&stream, len);
+            response.set_status(200, Some("OK"));
+            response.set_content_type(JSON);
+
+            let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
+            headers.append("Content-Type", JSON);
+            headers.append("Access-Control-Allow-Origin", "take://translator");
+            headers.append("Cross-Origin-Resource-Policy", "same-site");
+            headers.append("X-Content-Type-Options", "nosniff");
+            headers.append("Cache-Control", "no-store");
+            response.set_http_headers(headers);
+
+            request.finish_with_response(&response);
+        } else {
+            respond(
+                request,
+                404,
+                "Not Found",
+                "text/plain; charset=utf-8",
+                INTERNAL_CSP,
+                b"404 Not Found",
+            );
+        }
         return;
     }
 
@@ -908,6 +960,26 @@ mod tests {
         assert!(resolve_bergamot_file("take-bergamot://wasm/../../etc/passwd").is_none());
         assert!(resolve_bergamot_file("take-bergamot://models/en-ru/evil.bin").is_none());
         assert!(resolve_bergamot_file("take-bergamot://models/xx-yy/vocab.spm").is_none());
+    }
+
+    #[test]
+    fn bergamot_manifest_pair_validates_known_pairs() {
+        assert_eq!(
+            resolve_bergamot_manifest_pair("take-bergamot://models/en-ru/manifest.json").as_deref(),
+            Some("en-ru")
+        );
+        assert!(
+            resolve_bergamot_manifest_pair("take-bergamot://models/xx-yy/manifest.json").is_none()
+        );
+        assert!(
+            resolve_bergamot_manifest_pair("take-bergamot://models/../../etc/manifest.json")
+                .is_none()
+        );
+        assert!(resolve_bergamot_manifest_pair("take-bergamot://wasm/manifest.json").is_none());
+        assert!(resolve_bergamot_manifest_pair("take://models/en-ru/manifest.json").is_none());
+        assert!(
+            resolve_bergamot_manifest_pair("take-bergamot://models/en-ru/other.json").is_none()
+        );
     }
 
     #[test]

@@ -331,6 +331,9 @@ mod tests {
         assert!(PAGE_TRANSLATOR_SCRIPT.contains("onBatchResult"));
         assert!(TRANSLATOR_HOST_HTML.contains("BlockingService"));
         assert!(TRANSLATOR_HOST_HTML.contains("GEMM_TO_FALLBACK_FUNCTIONS_MAP"));
+        assert!(TRANSLATOR_HOST_HTML.contains("take-bergamot://models/"));
+        assert!(!TRANSLATOR_HOST_HTML.contains("take://translator/models/"));
+        assert!(!TRANSLATOR_HOST_HTML.contains("(...args) => Module.asm[name](...args)"));
         assert!(!PAGE_TRANSLATOR_SCRIPT.contains("translate.googleapis.com"));
         assert!(!PAGE_TRANSLATOR_SCRIPT.contains("translate.yandex.net"));
         assert!(!PAGE_TRANSLATOR_SCRIPT.contains("api-free.deepl.com"));

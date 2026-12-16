@@ -343,6 +343,9 @@
         const tgt = state.targetLang;
         const pairs = state.activePairs;
         const isPivot = state.isPivot;
+        let translatedInRun = 0;
+        let batchErrors = 0;
+        let lastBatchError = null;
 
         for (let b = 0; b < batches.length; b++) {
             if (!state.isPageTranslated) {
@@ -367,6 +370,7 @@
                     }
                     translatedNodes.add(textNode);
                     state.translatedCount++;
+                    translatedInRun++;
                 } else {
                     uncachedNodes.push({ textNode, orig, trimmed });
                     uncachedStrings.push(trimmed);
@@ -400,22 +404,29 @@
                                     }
                                     translatedNodes.add(item.textNode);
                                     state.translatedCount++;
+                                    translatedInRun++;
                                 }
                             }
                             resolve();
                         });
                     });
                 } catch (err) {
+                    batchErrors++;
+                    lastBatchError = err;
                     console.warn('[TakeTranslator] Batch translation error:', err);
                 }
             }
 
             state.batchesProcessed++;
-            updatePageStatusPill();
+            if (translatedInRun === 0 && batchErrors > 0 && lastBatchError) {
+                updatePageStatusPill(String(lastBatchError.message || lastBatchError));
+            } else {
+                updatePageStatusPill();
+            }
         }
 
         if (typeof onComplete === 'function') {
-            onComplete();
+            onComplete(!(translatedInRun === 0 && batchErrors > 0));
         }
     }
 
@@ -441,14 +452,16 @@
             }
         });
 
-        processNodeQueue(viewportNodes, () => {
-            postTranslateIpc({
-                type: 'translationFinished',
-                translatedCount: state.translatedCount,
-                sourceLang: state.effectiveSourceLang,
-                targetLang: state.targetLang,
-                isPivot: state.isPivot
-            });
+        processNodeQueue(viewportNodes, (ok) => {
+            if (ok !== false) {
+                postTranslateIpc({
+                    type: 'translationFinished',
+                    translatedCount: state.translatedCount,
+                    sourceLang: state.effectiveSourceLang,
+                    targetLang: state.targetLang,
+                    isPivot: state.isPivot
+                });
+            }
 
             if (state.intersectionObserver) {
                 state.intersectionObserver.disconnect();

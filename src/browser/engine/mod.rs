@@ -694,10 +694,15 @@ impl BrowserEngine {
         let ucm = UserContentManager::new();
         ucm.register_script_message_handler("takeTranslatorHost", None);
         let host_cb_slot = self.translator_host_callback.clone();
-        let host_page_id = Rc::new(std::cell::Cell::new(0u64));
-        let host_page_id_cb = host_page_id.clone();
+        let host_view_weak: Rc<RefCell<glib::WeakRef<WebView>>> =
+            Rc::new(RefCell::new(glib::WeakRef::new()));
+        let host_view_weak_cb = host_view_weak.clone();
         ucm.connect_script_message_received(Some("takeTranslatorHost"), move |_, val| {
-            let pid = host_page_id_cb.get();
+            let pid = host_view_weak_cb
+                .borrow()
+                .upgrade()
+                .map(|v| v.page_id())
+                .unwrap_or(0);
             if pid == 0 {
                 return;
             }
@@ -732,10 +737,11 @@ impl BrowserEngine {
             .settings(&self.internal_settings)
             .user_content_manager(&ucm)
             .build();
-        host_page_id.set(view.page_id());
+        *host_view_weak.borrow_mut() = view.downgrade();
 
         if is_private {
             let page_id = view.page_id();
+            let tracked_page_id = Rc::new(std::cell::Cell::new(page_id));
             {
                 let mut ids = self.private_page_ids.borrow_mut();
                 if !ids.contains(&page_id) {
@@ -743,11 +749,29 @@ impl BrowserEngine {
                 }
             }
             self.broadcast_extension_config();
+            let priv_ids_nav = self.private_page_ids.clone();
+            let tracked_nav = tracked_page_id.clone();
+            view.connect_load_changed(move |v, event| {
+                if event != LoadEvent::Committed {
+                    return;
+                }
+                let current_id = v.page_id();
+                let prev_id = tracked_nav.get();
+                if current_id != prev_id {
+                    let mut ids = priv_ids_nav.borrow_mut();
+                    ids.retain(|&id| id != prev_id);
+                    if !ids.contains(&current_id) {
+                        ids.push(current_id);
+                    }
+                    tracked_nav.set(current_id);
+                }
+            });
             let ctx = self.shared_extension_ctx();
             view.connect_destroy(move |_| {
+                let id_to_remove = tracked_page_id.get();
                 ctx.private_page_ids
                     .borrow_mut()
-                    .retain(|&id| id != page_id);
+                    .retain(|&id| id != id_to_remove);
                 ctx.broadcast();
             });
         }
