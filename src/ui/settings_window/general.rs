@@ -30,6 +30,7 @@ const STARTUP_VALUES: [(&str, &str); 3] = [
     ("restore", "settings.startup_restore"),
     ("blank", "settings.startup_blank"),
 ];
+const TAB_SLEEP_TIMEOUT_VALUES: [&str; 4] = ["5", "15", "30", "60"];
 
 pub(super) fn build_page(
     ctx: &mut SectionBuildContext<'_>,
@@ -128,6 +129,28 @@ pub(super) fn build_page(
     close_last_row.set_subtitle(tr("settings.close_last_tab_desc"));
     startup_group.add(&close_last_row);
     page.add(&startup_group);
+
+    // Performance & Memory group
+    let perf_group = make_group(tr("settings.performance_card_title"));
+
+    let sleep_enabled_row = adw::SwitchRow::new();
+    sleep_enabled_row.set_use_markup(false);
+    sleep_enabled_row.set_title(tr("settings.tab_sleep_enabled_title"));
+    sleep_enabled_row.set_subtitle(tr("settings.tab_sleep_enabled_desc"));
+    perf_group.add(&sleep_enabled_row);
+
+    let sleep_timeout_row = adw::ComboRow::new();
+    sleep_timeout_row.set_use_markup(false);
+    sleep_timeout_row.set_title(tr("settings.tab_sleep_timeout_title"));
+    sleep_timeout_row.set_subtitle(tr("settings.tab_sleep_timeout_desc"));
+    sleep_timeout_row.set_model(Some(&StringList::new(&[
+        tr("settings.tab_sleep_timeout_5m"),
+        tr("settings.tab_sleep_timeout_15m"),
+        tr("settings.tab_sleep_timeout_30m"),
+        tr("settings.tab_sleep_timeout_60m"),
+    ])));
+    perf_group.add(&sleep_timeout_row);
+    page.add(&perf_group);
 
     // Downloads & Bergamot group
     let dl_group = downloads::build_group(ctx);
@@ -293,6 +316,38 @@ pub(super) fn build_page(
         });
     }
 
+    {
+        let inner_w = Rc::downgrade(ctx.inner);
+        let hyd = Rc::clone(&is_hydrating);
+        let timeout_row_c = sleep_timeout_row.clone();
+        sleep_enabled_row.connect_active_notify(move |row| {
+            let active = row.is_active();
+            timeout_row_c.set_sensitive(active);
+            if hyd.get() {
+                return;
+            }
+            if let Some(inner) = inner_w.upgrade() {
+                let _ =
+                    inner.apply_setting("tab_sleep_enabled", if active { "true" } else { "false" });
+            }
+        });
+    }
+
+    {
+        let inner_w = Rc::downgrade(ctx.inner);
+        let hyd = Rc::clone(&is_hydrating);
+        sleep_timeout_row.connect_selected_notify(move |row| {
+            if hyd.get() {
+                return;
+            }
+            if let Some(val) = TAB_SLEEP_TIMEOUT_VALUES.get(row.selected() as usize) {
+                if let Some(inner) = inner_w.upgrade() {
+                    let _ = inner.apply_setting("tab_sleep_timeout_mins", val);
+                }
+            }
+        });
+    }
+
     ctx.hydrators.push(Box::new(move |snap: &SettingsSnapshot| {
         is_hydrating.set(true);
 
@@ -327,6 +382,15 @@ pub(super) fn build_page(
         custom_start_row.set_text(snap.raw_str("custom_start_page_url"));
         related_tabs_row.set_active(snap.bool_or("open_tabs_related", true));
         close_last_row.set_active(snap.bool_or("close_window_with_last_tab", true));
+
+        let sleep_enabled = snap.bool_or("tab_sleep_enabled", true);
+        sleep_enabled_row.set_active(sleep_enabled);
+        sleep_timeout_row.set_sensitive(sleep_enabled);
+        let timeout_idx = TAB_SLEEP_TIMEOUT_VALUES
+            .iter()
+            .position(|&v| v == snap.str_or("tab_sleep_timeout_mins", "15"))
+            .unwrap_or(1) as u32;
+        sleep_timeout_row.set_selected(timeout_idx);
 
         is_hydrating.set(false);
     }));

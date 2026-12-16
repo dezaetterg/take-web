@@ -205,6 +205,7 @@ impl Inner {
                     this.sync_letterboxing_for_tab(&tab_load, Some(&effective));
                     this.refresh_shield_popover();
                 }
+                tab_load.has_dirty_form.set(false);
                 *tab_load.detected_lang.borrow_mut() = None;
                 *tab_load.auto_translated_for_uri.borrow_mut() = None;
                 if let Some(this) = if_selected(&weak, &page_load) {

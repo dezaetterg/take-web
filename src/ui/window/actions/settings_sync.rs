@@ -38,6 +38,7 @@ pub(crate) fn validate_enum_setting(key: &str, value: &str) -> Result<(), &'stat
         "gtk_theme_mode" => Some(&["takeweb", "system"]),
         "cookie_policy" => Some(&["always", "no_third_party", "never"]),
         "startup_action" => Some(&["startpage", "restore", "blank"]),
+        "tab_sleep_timeout_mins" => Some(&["5", "15", "30", "60"]),
         "privacy_level" => Some(&["1", "2", "3", "4", "custom"]),
         "default_search_engine" => Some(&[
             "duckduckgo",
@@ -369,6 +370,8 @@ impl Inner {
                 | "omnibox_suggestions"
                 | "open_tabs_related"
                 | "close_window_with_last_tab"
+                | "tab_sleep_enabled"
+                | "tab_sleep_timeout_mins"
                 | "sidebar_default_visible"
                 | "tab_bar_mode"
                 | "download_dir"
@@ -732,6 +735,14 @@ impl Inner {
             "close_window_with_last_tab" => {
                 self.prefs.close_window_with_last_tab.set(value != "false");
             }
+            "tab_sleep_enabled" => {
+                self.memory_manager.set_sleep_enabled(value != "false");
+            }
+            "tab_sleep_timeout_mins" => {
+                if let Ok(mins) = value.parse::<u64>() {
+                    self.memory_manager.set_sleep_timeout_secs(mins * 60);
+                }
+            }
             "sidebar_default_visible" => {
                 let show = value != "false";
                 self.prefs.sidebar_default_visible.set(show);
@@ -950,5 +961,11 @@ mod tests {
         assert!(validate_enum_setting("privacy_level", "99").is_err());
         assert!(validate_enum_setting("default_search_engine", "duckduckgo").is_ok());
         assert!(validate_enum_setting("default_search_engine", "evil").is_err());
+        for valid in ["5", "15", "30", "60"] {
+            assert!(validate_enum_setting("tab_sleep_timeout_mins", valid).is_ok());
+        }
+        for invalid in ["0", "999", "abc"] {
+            assert!(validate_enum_setting("tab_sleep_timeout_mins", invalid).is_err());
+        }
     }
 }

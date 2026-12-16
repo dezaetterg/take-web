@@ -126,6 +126,16 @@ fn apply_initial_settings(inner: &Rc<Inner>) {
     if let Some(v) = get_s("close_window_with_last_tab") {
         inner.prefs.close_window_with_last_tab.set(v != "false");
     }
+    if let Some(v) = get_s("tab_sleep_enabled") {
+        inner.memory_manager.set_sleep_enabled(v != "false");
+    }
+    if let Some(v) = get_s("tab_sleep_timeout_mins") {
+        if matches!(v, "5" | "15" | "30" | "60") {
+            if let Ok(mins) = v.parse::<u64>() {
+                inner.memory_manager.set_sleep_timeout_secs(mins * 60);
+            }
+        }
+    }
     if let Some(dir) = get_s("download_dir") {
         inner
             .download_manager

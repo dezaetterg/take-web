@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -7,11 +7,9 @@ use gtk4::prelude::*;
 use webkit6::prelude::*;
 use webkit6::WebView;
 
-/// Duration of inactivity before a background tab enters Light/Warm Suspend (3 minutes).
-pub const INACTIVE_TIMEOUT: Duration = Duration::from_secs(180);
-/// Duration after entering Suspend before a background tab enters Deep Hibernation / Discard (15 minutes).
+/// Default duration of background inactivity before a tab is hibernated (15 minutes).
 pub const HIBERNATION_TIMEOUT: Duration = Duration::from_secs(900);
-/// Accelerated hibernation timeout under low memory or with many background tabs (5 minutes).
+/// Accelerated hibernation timeout cap under low memory or with many background tabs (5 minutes).
 pub const FAST_HIBERNATION_TIMEOUT: Duration = Duration::from_secs(300);
 /// Periodic interval for checking tab activity and host memory.
 pub const POLL_INTERVAL_SECONDS: u32 = 5;
@@ -19,21 +17,12 @@ pub const POLL_INTERVAL_SECONDS: u32 = 5;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabSuspensionState {
     Active,
-    LightSuspended,
-    ParkedInPageCache {
-        saved_url: String,
-    },
-    Hibernated {
-        saved_url: String,
-        scroll_x: i64,
-        scroll_y: i64,
-    },
+    Hibernated { saved_url: String },
 }
 
 struct TrackedTab {
     view: glib::WeakRef<WebView>,
     last_active: Instant,
-    last_suspended: Option<Instant>,
     discard_cooldown_until: Option<Instant>,
     is_background: bool,
     state: TabSuspensionState,
@@ -41,21 +30,9 @@ struct TrackedTab {
 }
 
 impl TrackedTab {
-    pub fn is_suspended(&self) -> bool {
-        matches!(
-            self.state,
-            TabSuspensionState::LightSuspended
-                | TabSuspensionState::ParkedInPageCache { .. }
-                | TabSuspensionState::Hibernated { .. }
-        )
-    }
-
     #[allow(dead_code)]
     pub fn is_hibernated(&self) -> bool {
-        matches!(
-            self.state,
-            TabSuspensionState::ParkedInPageCache { .. } | TabSuspensionState::Hibernated { .. }
-        )
+        matches!(self.state, TabSuspensionState::Hibernated { .. })
     }
 }
 
@@ -67,8 +44,10 @@ pub struct MemoryManager {
     tabs: Rc<RefCell<HashMap<u64, TrackedTab>>>,
     active_tab: Rc<RefCell<Option<u64>>>,
     timer_source: RefCell<Option<glib::SourceId>>,
-    low_memory_mode: std::cell::Cell<bool>,
-    proc_poll_inflight: std::cell::Cell<bool>,
+    low_memory_mode: Cell<bool>,
+    sleep_enabled: Cell<bool>,
+    sleep_timeout_secs: Cell<u64>,
+    proc_poll_inflight: Cell<bool>,
     low_mem_callback: RefCell<Option<LowMemoryCallback>>,
     discard_callback: RefCell<Option<DiscardTabCallback>>,
     tick_callback: RefCell<Option<TickCallback>>,
@@ -84,8 +63,10 @@ impl MemoryManager {
             tabs,
             active_tab,
             timer_source: RefCell::new(None),
-            low_memory_mode: std::cell::Cell::new(false),
-            proc_poll_inflight: std::cell::Cell::new(false),
+            low_memory_mode: Cell::new(false),
+            sleep_enabled: Cell::new(true),
+            sleep_timeout_secs: Cell::new(HIBERNATION_TIMEOUT.as_secs()),
+            proc_poll_inflight: Cell::new(false),
             low_mem_callback: RefCell::new(None),
             discard_callback: RefCell::new(None),
             tick_callback: RefCell::new(None),
@@ -95,7 +76,6 @@ impl MemoryManager {
         mgr
     }
 
-    /// Starts the GLib periodic timer on the main loop.
     fn start_timer(self: &Rc<Self>) {
         let weak_mgr = Rc::downgrade(self);
         let source_id = glib::timeout_add_seconds_local(POLL_INTERVAL_SECONDS, move || {
@@ -109,8 +89,6 @@ impl MemoryManager {
         *self.timer_source.borrow_mut() = Some(source_id);
     }
 
-    /// Marks the previous active tab as background if it differs from `new_active_id`,
-    /// keeping `active_tab` synchronized across both registration and tab switches.
     fn transition_previous_active_to_background(
         tabs: &mut HashMap<u64, TrackedTab>,
         active_tab: &RefCell<Option<u64>>,
@@ -129,7 +107,6 @@ impl MemoryManager {
         *active = Some(new_active_id);
     }
 
-    /// Registers a newly opened tab.
     pub fn register_tab(&self, id: u64, view: &WebView, is_active: bool) {
         let now = Instant::now();
         let mut tabs = self.tabs.borrow_mut();
@@ -138,7 +115,6 @@ impl MemoryManager {
             TrackedTab {
                 view: view.downgrade(),
                 last_active: now,
-                last_suspended: None,
                 is_background: !is_active,
                 state: TabSuspensionState::Active,
                 was_muted_by_manager: false,
@@ -157,7 +133,6 @@ impl MemoryManager {
         );
     }
 
-    /// Unregisters a closed tab.
     pub fn unregister_tab(&self, id: u64) {
         let mut tabs = self.tabs.borrow_mut();
         tabs.remove(&id);
@@ -168,27 +143,23 @@ impl MemoryManager {
         log::debug!("MemoryManager: Unregistered tab id={}", id);
     }
 
-    /// Called when the user switches to tab `id`.
     pub fn switch_to_tab(&self, id: u64) {
         let now = Instant::now();
 
-        // 1. Mark previous active tab as background and extract resume state if needed
         let to_resume = {
             let mut tabs = self.tabs.borrow_mut();
             Self::transition_previous_active_to_background(&mut tabs, &self.active_tab, id, now);
 
-            // 2. Wake up new active tab
             if let Some(current_tab) = tabs.get_mut(&id) {
                 current_tab.is_background = false;
                 current_tab.last_active = now;
                 current_tab.discard_cooldown_until = None;
 
-                if current_tab.is_suspended() {
+                let was_muted = std::mem::take(&mut current_tab.was_muted_by_manager);
+                if current_tab.is_hibernated() || was_muted {
                     let view = current_tab.view.upgrade();
                     let prev_state =
                         std::mem::replace(&mut current_tab.state, TabSuspensionState::Active);
-                    let was_muted = std::mem::take(&mut current_tab.was_muted_by_manager);
-                    current_tab.last_suspended = None;
                     Some((view, prev_state, was_muted))
                 } else {
                     None
@@ -198,7 +169,6 @@ impl MemoryManager {
             }
         };
 
-        // Perform GTK and WebKit operations strictly outside self.tabs.borrow_mut().
         if let Some((Some(view), prev_state, was_muted)) = to_resume {
             Self::apply_resume(&view, id, prev_state, was_muted);
         }
@@ -228,17 +198,21 @@ impl MemoryManager {
         self.low_memory_mode.get()
     }
 
-    pub fn effective_timeout(&self, bg_count: usize) -> Duration {
-        if let Ok(s) = std::env::var("TAKEWEB_SUSPEND_TIMEOUT_SECS") {
-            if let Ok(secs) = s.parse::<u64>() {
-                return Duration::from_secs(secs);
-            }
-        }
-        if self.low_memory_mode.get() || bg_count > 6 {
-            Duration::from_secs(60)
-        } else {
-            INACTIVE_TIMEOUT
-        }
+    pub fn set_sleep_enabled(&self, enabled: bool) {
+        self.sleep_enabled.set(enabled);
+    }
+
+    pub fn is_sleep_enabled(&self) -> bool {
+        self.sleep_enabled.get()
+    }
+
+    pub fn set_sleep_timeout_secs(&self, secs: u64) {
+        self.sleep_timeout_secs.set(secs.clamp(60, 86_400));
+    }
+
+    #[allow(dead_code)]
+    pub fn sleep_timeout_secs(&self) -> u64 {
+        self.sleep_timeout_secs.get()
     }
 
     pub fn effective_hibernation_timeout(&self, bg_count: usize) -> Duration {
@@ -247,17 +221,17 @@ impl MemoryManager {
                 return Duration::from_secs(secs);
             }
         }
+        let base = Duration::from_secs(self.sleep_timeout_secs.get().max(60));
         if self.low_memory_mode.get() || bg_count > 6 {
-            FAST_HIBERNATION_TIMEOUT
+            base.min(FAST_HIBERNATION_TIMEOUT)
         } else {
-            HIBERNATION_TIMEOUT
+            base
         }
     }
 
-    /// Checks all background tabs and advances them through the lifecycle:
-    /// Active -> Light Suspended -> Deep Hibernation (Tab Discarded).
+    /// Polls host memory pressure off-thread and hibernates inactive background tabs
+    /// directly via tab discarding.
     pub fn check_inactive_tabs(self: &Rc<Self>) {
-        // Offload /proc tree & meminfo scanning off the GTK main thread.
         if !self.proc_poll_inflight.replace(true) {
             let live_tabs = self
                 .tabs
@@ -297,167 +271,57 @@ impl MemoryManager {
             });
         }
 
-        let mut to_suspend: Vec<u64> = Vec::new();
-        let mut to_park: Vec<u64> = Vec::new();
-        let mut to_deep_discard: Vec<u64> = Vec::new();
+        if self.sleep_enabled.get() {
+            let mut to_deep_discard: Vec<u64> = Vec::new();
+            {
+                let mut tabs = self.tabs.borrow_mut();
+                let now = Instant::now();
+                tabs.retain(|_, tab| tab.view.upgrade().is_some());
 
-        {
-            let mut tabs = self.tabs.borrow_mut();
-            let now = Instant::now();
+                let bg_count = tabs.values().filter(|t| t.is_background).count();
+                let hibernate_timeout = self.effective_hibernation_timeout(bg_count);
 
-            // Remove dead weak refs if any
-            tabs.retain(|_, tab| tab.view.upgrade().is_some());
-
-            let bg_count = tabs.values().filter(|t| t.is_background).count();
-            let light_timeout = self.effective_timeout(bg_count);
-            let hibernate_timeout = self.effective_hibernation_timeout(bg_count);
-
-            for (id, tab) in tabs.iter_mut() {
-                if !tab.is_background {
-                    continue;
-                }
-
-                match tab.state {
-                    TabSuspensionState::Active => {
-                        if now.duration_since(tab.last_active) >= light_timeout {
-                            to_suspend.push(*id);
-                        }
+                for (id, tab) in tabs.iter() {
+                    if !tab.is_background || tab.state != TabSuspensionState::Active {
+                        continue;
                     }
-                    TabSuspensionState::LightSuspended => {
-                        let cooldown_ok =
-                            tab.discard_cooldown_until.is_none_or(|until| now >= until);
-                        let suspended_time = tab.last_suspended.unwrap_or(tab.last_active);
-                        if self.low_memory_mode.get() {
-                            if cooldown_ok
-                                && now.duration_since(suspended_time) >= hibernate_timeout
-                            {
-                                to_deep_discard.push(*id);
-                            }
+                    let cooldown_ok = tab.discard_cooldown_until.is_none_or(|until| now >= until);
+                    if cooldown_ok && now.duration_since(tab.last_active) >= hibernate_timeout {
+                        to_deep_discard.push(*id);
+                    }
+                }
+            }
+
+            for id in to_deep_discard {
+                let view_and_uri = {
+                    let tabs = self.tabs.borrow();
+                    tabs.get(&id).and_then(|t| {
+                        let view = t.view.upgrade()?;
+                        let uri = view.uri()?.to_string();
+                        if uri.starts_with("take://")
+                            || uri == "about:blank"
+                            || uri.is_empty()
+                            || view.is_playing_audio()
+                        {
+                            None
                         } else {
-                            let park_delay = (hibernate_timeout / 3).max(Duration::from_secs(1));
-                            if now.duration_since(suspended_time) >= park_delay {
-                                to_park.push(*id);
-                            }
+                            Some((view, uri))
                         }
-                    }
-                    TabSuspensionState::ParkedInPageCache { .. } => {
-                        let cooldown_ok =
-                            tab.discard_cooldown_until.is_none_or(|until| now >= until);
-                        if !cooldown_ok {
-                            continue;
-                        }
-                        if self.low_memory_mode.get() {
-                            to_deep_discard.push(*id);
-                        } else {
-                            let parked_time = tab.last_suspended.unwrap_or(tab.last_active);
-                            let park_delay = (hibernate_timeout / 3).max(Duration::from_secs(1));
-                            let discard_delay = hibernate_timeout
-                                .saturating_sub(park_delay)
-                                .max(Duration::from_secs(1));
-                            if now.duration_since(parked_time) >= discard_delay {
-                                to_deep_discard.push(*id);
-                            }
-                        }
-                    }
-                    TabSuspensionState::Hibernated { .. } => {}
-                }
-            }
-        }
+                    })
+                };
 
-        // Process suspensions (LightSuspended)
-        let mut suspend_ids = Vec::new();
-        {
-            let now = Instant::now();
-            let mut tabs = self.tabs.borrow_mut();
-            for id in to_suspend {
-                if let Some(tab) = tabs.get_mut(&id) {
-                    if let Some(view) = tab.view.upgrade() {
-                        if !view.is_playing_audio() {
-                            Self::apply_light_suspend_state(tab, false, false, now);
-                            suspend_ids.push(id);
-                        }
-                    }
-                }
-            }
-        }
-        if !suspend_ids.is_empty() {
-            crate::browser::performance::trim_process_memory();
-            for id in suspend_ids {
-                log::info!("MemoryManager: Tab id={id} inactive -> Light Suspended");
-            }
-        }
-
-        // Process warm hibernation into WebKit PageCache
-        let mut park_ids = Vec::new();
-        for id in to_park {
-            let view_and_uri = {
-                let tabs = self.tabs.borrow();
-                tabs.get(&id).and_then(|t| {
-                    let view = t.view.upgrade()?;
-                    let uri = view.uri()?.to_string();
-                    if uri.starts_with("take://")
-                        || uri == "about:blank"
-                        || uri.is_empty()
-                        || view.is_playing_audio()
-                    {
-                        None
-                    } else {
-                        Some(uri)
-                    }
-                })
-            };
-
-            if let Some(uri_str) = view_and_uri {
-                {
+                if let Some((view, uri_str)) = view_and_uri {
+                    let discarded =
+                        Self::hibernate_tab_internal(id, &view, &uri_str, &self.discard_callback);
                     let mut tabs = self.tabs.borrow_mut();
                     if let Some(tab) = tabs.get_mut(&id) {
-                        tab.state = TabSuspensionState::ParkedInPageCache { saved_url: uri_str };
-                        tab.last_suspended = Some(Instant::now());
-                    }
-                }
-                park_ids.push(id);
-            }
-        }
-        if !park_ids.is_empty() {
-            crate::browser::performance::trim_process_memory();
-            for id in park_ids {
-                log::debug!("MemoryManager: Tab id={id} staged for deep hibernation");
-            }
-        }
-
-        // Process deep discards under memory pressure
-        for id in to_deep_discard {
-            let view_and_uri = {
-                let tabs = self.tabs.borrow();
-                tabs.get(&id).and_then(|t| {
-                    let view = t.view.upgrade()?;
-                    let uri = view.uri()?.to_string();
-                    if uri.starts_with("take://")
-                        || uri == "about:blank"
-                        || uri.is_empty()
-                        || view.is_playing_audio()
-                    {
-                        None
-                    } else {
-                        Some((view, uri))
-                    }
-                })
-            };
-
-            if let Some((view, uri_str)) = view_and_uri {
-                let discarded =
-                    Self::hibernate_tab_internal(id, &view, &uri_str, &self.discard_callback);
-                let mut tabs = self.tabs.borrow_mut();
-                if let Some(tab) = tabs.get_mut(&id) {
-                    if discarded {
-                        tab.discard_cooldown_until = None;
-                        tab.state = TabSuspensionState::Hibernated {
-                            saved_url: uri_str.clone(),
-                            scroll_x: 0,
-                            scroll_y: 0,
-                        };
-                    } else {
-                        tab.discard_cooldown_until = Some(Instant::now() + Duration::from_secs(60));
+                        if discarded {
+                            tab.discard_cooldown_until = None;
+                            tab.state = TabSuspensionState::Hibernated { saved_url: uri_str };
+                        } else {
+                            tab.discard_cooldown_until =
+                                Some(Instant::now() + Duration::from_secs(60));
+                        }
                     }
                 }
             }
@@ -468,63 +332,47 @@ impl MemoryManager {
         }
     }
 
-    fn apply_light_suspend_state(
+    fn apply_background_mute_policy(
         tab: &mut TrackedTab,
         mute_audio: bool,
         already_muted: bool,
-        now: Instant,
     ) -> bool {
         let should_mute = mute_audio && !already_muted;
         if should_mute {
             tab.was_muted_by_manager = true;
         }
-        tab.state = TabSuspensionState::LightSuspended;
-        tab.last_suspended = Some(now);
         should_mute
     }
 
-    /// Suspends a list of specific tab IDs (e.g. when switching between private and normal browsing modes).
-    /// Marks them as background tabs and applies Warm Sleep (LightSuspended) immediately,
-    /// optionally muting audio when hiding private tabs, and reclaiming heap memory.
-    pub fn suspend_tabs_by_ids(&self, ids: &[u64], mute_audio: bool) {
-        let mut to_suspend_views = Vec::new();
+    /// Marks specific tabs as background (preserving original timestamps if already in the
+    /// background) and optionally mutes audio when switching away from private mode.
+    pub fn mark_tabs_background(&self, ids: &[u64], mute_audio: bool) {
+        let mut to_mute_views = Vec::new();
         {
             let now = Instant::now();
             let mut tabs = self.tabs.borrow_mut();
             for &id in ids {
                 if let Some(tab) = tabs.get_mut(&id) {
-                    tab.is_background = true;
-                    if tab.state == TabSuspensionState::Active {
+                    if !tab.is_background {
+                        tab.is_background = true;
+                        tab.last_active = now;
+                    }
+                    if mute_audio {
                         if let Some(view) = tab.view.upgrade() {
-                            let mute = Self::apply_light_suspend_state(
-                                tab,
-                                mute_audio,
-                                view.is_muted(),
-                                now,
-                            );
-                            to_suspend_views.push((id, view, mute));
+                            if Self::apply_background_mute_policy(tab, true, view.is_muted()) {
+                                to_mute_views.push(view);
+                            }
                         }
                     }
                 }
             }
         }
 
-        for (id, view, mute) in to_suspend_views {
-            if mute {
-                view.set_is_muted(true);
-            }
-            log::info!("MemoryManager: Tab id={id} inactive -> Light Suspended");
+        for view in to_mute_views {
+            view.set_is_muted(true);
         }
-
-        // Defer memory trimming so it doesn't block UI animations
-        glib::timeout_add_once(std::time::Duration::from_millis(800), move || {
-            crate::browser::performance::trim_process_memory();
-        });
     }
 
-    /// Deep Hibernation: triggers complete Tab Discarding (unparenting and dropping the WebView).
-    /// This causes the corresponding WebKitWebProcess child process to terminate, reducing RAM to 0 MB.
-    /// Immediately calls glibc malloc_trim to return free memory arenas back to Linux.
     fn hibernate_tab_internal(
         id: u64,
         view: &WebView,
@@ -541,13 +389,11 @@ impl MemoryManager {
         };
         if ok {
             crate::browser::performance::trim_process_memory();
-            log::debug!("MemoryManager: Tab id={id} -> Deep Hibernation (Tab Discarded)");
+            log::debug!("MemoryManager: Tab id={id} -> Hibernated (Tab Discarded)");
         }
         ok
     }
 
-    /// Resumes rendering and restores hibernated content or unfreezes light-suspended state.
-    /// Runs strictly outside self.tabs.borrow_mut() to prevent reentrancy panics.
     fn apply_resume(view: &WebView, id: u64, prev_state: TabSuspensionState, was_muted: bool) {
         view.set_visible(true);
         view.queue_draw();
@@ -556,103 +402,10 @@ impl MemoryManager {
             view.set_is_muted(false);
         }
 
-        match prev_state {
-            TabSuspensionState::ParkedInPageCache { .. } => {
-                log::debug!(
-                    "MemoryManager: Instantly resuming tab id={id} from sleep without reload"
-                );
-            }
-            TabSuspensionState::Hibernated {
-                saved_url,
-                scroll_x,
-                scroll_y,
-            } => {
-                log::debug!("MemoryManager: Restoring hibernated tab id={id}");
-                view.load_uri(&saved_url);
-                if scroll_x > 0 || scroll_y > 0 {
-                    let js = format!("window.scrollTo({scroll_x}, {scroll_y});");
-                    let sig_id: Rc<std::cell::Cell<Option<glib::SignalHandlerId>>> =
-                        Rc::new(std::cell::Cell::new(None));
-                    let sig_id_cb = sig_id.clone();
-                    let handler = view.connect_load_changed(move |v, event| {
-                        if event == webkit6::LoadEvent::Finished {
-                            v.evaluate_javascript(
-                                &js,
-                                None,
-                                None,
-                                None::<&gtk4::gio::Cancellable>,
-                                |_| {},
-                            );
-                            if let Some(id) = sig_id_cb.take() {
-                                v.disconnect(id);
-                            }
-                        }
-                    });
-                    sig_id.set(Some(handler));
-                }
-            }
-            TabSuspensionState::LightSuspended => {
-                log::debug!("MemoryManager: Tab id={id} resumed from Light Suspend");
-            }
-            TabSuspensionState::Active => {}
+        if let TabSuspensionState::Hibernated { saved_url } = prev_state {
+            log::debug!("MemoryManager: Restoring hibernated tab id={id}");
+            view.load_uri(&saved_url);
         }
-    }
-
-    /// Suspends all background tabs immediately.
-    #[allow(dead_code)]
-    pub fn suspend_all_background(&self) {
-        let bg_ids: Vec<u64> = {
-            let tabs = self.tabs.borrow();
-            tabs.iter()
-                .filter(|(_, t)| t.is_background && t.state == TabSuspensionState::Active)
-                .map(|(&id, _)| id)
-                .collect()
-        };
-        self.suspend_tabs_by_ids(&bg_ids, false);
-    }
-
-    /// Resumes all suspended and hibernated tabs.
-    #[allow(dead_code)]
-    pub fn resume_all(&self) {
-        let to_resume: Vec<(u64, glib::WeakRef<WebView>, TabSuspensionState, bool)> = {
-            let mut tabs = self.tabs.borrow_mut();
-            tabs.iter_mut()
-                .filter(|(_, tab)| tab.is_suspended())
-                .map(|(&id, tab)| {
-                    let view = tab.view.clone();
-                    let prev_state = std::mem::replace(&mut tab.state, TabSuspensionState::Active);
-                    let was_muted = std::mem::take(&mut tab.was_muted_by_manager);
-                    tab.last_suspended = None;
-                    (id, view, prev_state, was_muted)
-                })
-                .collect()
-        };
-
-        for (id, view_weak, prev_state, was_muted) in to_resume {
-            if let Some(view) = view_weak.upgrade() {
-                Self::apply_resume(&view, id, prev_state, was_muted);
-            }
-        }
-    }
-
-    /// Returns list of tab IDs that are currently suspended or hibernated.
-    #[allow(dead_code)]
-    pub fn suspended_tab_ids(&self) -> Vec<u64> {
-        self.tabs
-            .borrow()
-            .iter()
-            .filter(|(_, tab)| tab.is_suspended())
-            .map(|(id, _)| *id)
-            .collect()
-    }
-
-    #[allow(dead_code)]
-    pub fn is_tab_suspended(&self, id: u64) -> bool {
-        self.tabs
-            .borrow()
-            .get(&id)
-            .map(|t| t.is_suspended())
-            .unwrap_or(false)
     }
 
     #[allow(dead_code)]
@@ -670,15 +423,6 @@ impl MemoryManager {
     }
 
     #[allow(dead_code)]
-    pub fn suspended_count(&self) -> usize {
-        self.tabs
-            .borrow()
-            .values()
-            .filter(|t| t.is_suspended())
-            .count()
-    }
-
-    #[allow(dead_code)]
     pub fn hibernated_count(&self) -> usize {
         self.tabs
             .borrow()
@@ -692,7 +436,6 @@ impl MemoryManager {
         *self.active_tab.borrow()
     }
 
-    /// Reset auto-mute state if user explicitly mutes/unmutes tab.
     pub fn on_user_muted_toggle(&self, id: u64) {
         let mut tabs = self.tabs.borrow_mut();
         if let Some(tab) = tabs.get_mut(&id) {
@@ -713,58 +456,33 @@ impl Drop for MemoryManager {
 mod tests {
     use super::*;
 
+    fn test_manager() -> MemoryManager {
+        MemoryManager {
+            tabs: Rc::new(RefCell::new(HashMap::new())),
+            active_tab: Rc::new(RefCell::new(None)),
+            timer_source: RefCell::new(None),
+            low_memory_mode: Cell::new(false),
+            sleep_enabled: Cell::new(true),
+            sleep_timeout_secs: Cell::new(HIBERNATION_TIMEOUT.as_secs()),
+            proc_poll_inflight: Cell::new(false),
+            low_mem_callback: RefCell::new(None),
+            discard_callback: RefCell::new(None),
+            tick_callback: RefCell::new(None),
+        }
+    }
+
     #[test]
     fn test_inactivity_duration_constants() {
-        assert_eq!(INACTIVE_TIMEOUT, Duration::from_secs(180));
         assert_eq!(HIBERNATION_TIMEOUT, Duration::from_secs(900));
         assert_eq!(FAST_HIBERNATION_TIMEOUT, Duration::from_secs(300));
     }
 
     #[test]
-    fn test_effective_timeout() {
-        let tabs = Rc::new(RefCell::new(HashMap::new()));
-        let active_tab = Rc::new(RefCell::new(None));
-        let mgr = MemoryManager {
-            tabs,
-            active_tab,
-            timer_source: RefCell::new(None),
-            low_memory_mode: std::cell::Cell::new(false),
-            proc_poll_inflight: std::cell::Cell::new(false),
-            low_mem_callback: RefCell::new(None),
-            discard_callback: RefCell::new(None),
-            tick_callback: RefCell::new(None),
-        };
+    fn test_sleep_settings_and_effective_hibernation_timeout() {
+        let mgr = test_manager();
+        assert!(mgr.is_sleep_enabled());
+        assert_eq!(mgr.sleep_timeout_secs(), 900);
 
-        // Normal mode with <= 6 tabs: 180s
-        assert_eq!(mgr.effective_timeout(2), Duration::from_secs(180));
-        assert_eq!(mgr.effective_timeout(6), Duration::from_secs(180));
-
-        // Normal mode with > 6 tabs: 60s
-        assert_eq!(mgr.effective_timeout(7), Duration::from_secs(60));
-
-        // Low memory mode: always 60s
-        mgr.set_low_memory_mode(true);
-        assert!(mgr.is_low_memory_mode());
-        assert_eq!(mgr.effective_timeout(1), Duration::from_secs(60));
-        assert_eq!(mgr.effective_timeout(6), Duration::from_secs(60));
-    }
-
-    #[test]
-    fn test_effective_hibernation_timeout() {
-        let tabs = Rc::new(RefCell::new(HashMap::new()));
-        let active_tab = Rc::new(RefCell::new(None));
-        let mgr = MemoryManager {
-            tabs,
-            active_tab,
-            timer_source: RefCell::new(None),
-            low_memory_mode: std::cell::Cell::new(false),
-            proc_poll_inflight: std::cell::Cell::new(false),
-            low_mem_callback: RefCell::new(None),
-            discard_callback: RefCell::new(None),
-            tick_callback: RefCell::new(None),
-        };
-
-        // Normal mode with <= 6 tabs: 900s
         assert_eq!(
             mgr.effective_hibernation_timeout(2),
             Duration::from_secs(900)
@@ -773,23 +491,37 @@ mod tests {
             mgr.effective_hibernation_timeout(6),
             Duration::from_secs(900)
         );
-
-        // Normal mode with > 6 tabs: 300s
         assert_eq!(
             mgr.effective_hibernation_timeout(7),
             Duration::from_secs(300)
         );
 
-        // Low memory mode: always 300s
+        mgr.set_sleep_timeout_secs(3600);
+        assert_eq!(mgr.sleep_timeout_secs(), 3600);
+        assert_eq!(
+            mgr.effective_hibernation_timeout(2),
+            Duration::from_secs(3600)
+        );
+
+        // Low memory or >6 background tabs still cap at FAST_HIBERNATION_TIMEOUT.
+        assert_eq!(
+            mgr.effective_hibernation_timeout(7),
+            Duration::from_secs(300)
+        );
         mgr.set_low_memory_mode(true);
         assert_eq!(
             mgr.effective_hibernation_timeout(1),
             Duration::from_secs(300)
         );
-        assert_eq!(
-            mgr.effective_hibernation_timeout(6),
-            Duration::from_secs(300)
-        );
+
+        // Clamping lower and upper bounds.
+        mgr.set_sleep_timeout_secs(5);
+        assert_eq!(mgr.sleep_timeout_secs(), 60);
+        mgr.set_sleep_timeout_secs(100_000);
+        assert_eq!(mgr.sleep_timeout_secs(), 86_400);
+
+        mgr.set_sleep_enabled(false);
+        assert!(!mgr.is_sleep_enabled());
     }
 
     #[test]
@@ -797,113 +529,80 @@ mod tests {
         let tab_active = TrackedTab {
             view: glib::WeakRef::new(),
             last_active: Instant::now(),
-            last_suspended: None,
             is_background: false,
             state: TabSuspensionState::Active,
             was_muted_by_manager: false,
             discard_cooldown_until: None,
         };
-        assert!(!tab_active.is_suspended());
         assert!(!tab_active.is_hibernated());
-
-        let tab_light = TrackedTab {
-            view: glib::WeakRef::new(),
-            last_active: Instant::now(),
-            last_suspended: Some(Instant::now()),
-            is_background: true,
-            state: TabSuspensionState::LightSuspended,
-            was_muted_by_manager: true,
-            discard_cooldown_until: None,
-        };
-        assert!(tab_light.is_suspended());
-        assert!(!tab_light.is_hibernated());
-
-        let tab_parked = TrackedTab {
-            view: glib::WeakRef::new(),
-            last_active: Instant::now(),
-            last_suspended: Some(Instant::now()),
-            is_background: true,
-            state: TabSuspensionState::ParkedInPageCache {
-                saved_url: "https://example.com".into(),
-            },
-            was_muted_by_manager: true,
-            discard_cooldown_until: None,
-        };
-        assert!(tab_parked.is_suspended());
-        assert!(tab_parked.is_hibernated());
 
         let tab_hibernated = TrackedTab {
             view: glib::WeakRef::new(),
             last_active: Instant::now(),
-            last_suspended: Some(Instant::now()),
             is_background: true,
             state: TabSuspensionState::Hibernated {
                 saved_url: "https://example.com".into(),
-                scroll_x: 0,
-                scroll_y: 100,
             },
             was_muted_by_manager: true,
             discard_cooldown_until: None,
         };
-        assert!(tab_hibernated.is_suspended());
         assert!(tab_hibernated.is_hibernated());
     }
 
     #[test]
-    fn test_suspend_tabs_by_ids() {
-        let tabs = Rc::new(RefCell::new(HashMap::new()));
-        tabs.borrow_mut().insert(
+    fn test_mark_tabs_background() {
+        let earlier = Instant::now() - Duration::from_secs(120);
+        let mgr = test_manager();
+        *mgr.active_tab.borrow_mut() = Some(1);
+        mgr.tabs.borrow_mut().insert(
             1,
             TrackedTab {
                 view: glib::WeakRef::new(),
                 last_active: Instant::now(),
-                last_suspended: None,
                 is_background: false,
                 state: TabSuspensionState::Active,
                 was_muted_by_manager: false,
                 discard_cooldown_until: None,
             },
         );
-        tabs.borrow_mut().insert(
+        mgr.tabs.borrow_mut().insert(
             2,
             TrackedTab {
                 view: glib::WeakRef::new(),
                 last_active: Instant::now(),
-                last_suspended: None,
                 is_background: false,
                 state: TabSuspensionState::Active,
                 was_muted_by_manager: false,
                 discard_cooldown_until: None,
             },
         );
+        mgr.tabs.borrow_mut().insert(
+            3,
+            TrackedTab {
+                view: glib::WeakRef::new(),
+                last_active: earlier,
+                is_background: true,
+                state: TabSuspensionState::Active,
+                was_muted_by_manager: false,
+                discard_cooldown_until: None,
+            },
+        );
 
-        let mgr = MemoryManager {
-            tabs: Rc::clone(&tabs),
-            active_tab: Rc::new(RefCell::new(Some(1))),
-            timer_source: RefCell::new(None),
-            low_memory_mode: std::cell::Cell::new(false),
-            proc_poll_inflight: std::cell::Cell::new(false),
-            low_mem_callback: RefCell::new(None),
-            discard_callback: RefCell::new(None),
-            tick_callback: RefCell::new(None),
-        };
+        mgr.mark_tabs_background(&[2, 3], false);
 
-        // Suspend tab 2 by ID without muting
-        mgr.suspend_tabs_by_ids(&[2], false);
-
-        let locked = tabs.borrow();
+        let locked = mgr.tabs.borrow();
         assert!(!locked.get(&1).unwrap().is_background);
         assert!(locked.get(&2).unwrap().is_background);
+        assert_eq!(locked.get(&3).unwrap().last_active, earlier);
         assert!(!locked.get(&2).unwrap().was_muted_by_manager);
     }
 
     #[test]
-    fn test_apply_light_suspend_state_mute_policy() {
+    fn test_apply_background_mute_policy() {
         let now = Instant::now();
         let make_tab = || TrackedTab {
             view: glib::WeakRef::new(),
             last_active: now,
-            last_suspended: None,
             is_background: true,
             state: TabSuspensionState::Active,
             was_muted_by_manager: false,
@@ -911,49 +610,34 @@ mod tests {
         };
 
         let mut tab_no_mute = make_tab();
-        assert!(!MemoryManager::apply_light_suspend_state(
+        assert!(!MemoryManager::apply_background_mute_policy(
             &mut tab_no_mute,
             false,
             false,
-            now
         ));
         assert!(!tab_no_mute.was_muted_by_manager);
-        assert_eq!(tab_no_mute.state, TabSuspensionState::LightSuspended);
 
         let mut tab_mute = make_tab();
-        assert!(MemoryManager::apply_light_suspend_state(
+        assert!(MemoryManager::apply_background_mute_policy(
             &mut tab_mute,
             true,
             false,
-            now
         ));
         assert!(tab_mute.was_muted_by_manager);
-        assert_eq!(tab_mute.state, TabSuspensionState::LightSuspended);
 
         let mut tab_already_muted = make_tab();
-        assert!(!MemoryManager::apply_light_suspend_state(
+        assert!(!MemoryManager::apply_background_mute_policy(
             &mut tab_already_muted,
             true,
             true,
-            now
         ));
         assert!(!tab_already_muted.was_muted_by_manager);
-        assert_eq!(tab_already_muted.state, TabSuspensionState::LightSuspended);
     }
 
     #[test]
     fn test_discard_tab_callback_contract() {
-        let tabs = Rc::new(RefCell::new(HashMap::new()));
-        let mgr = MemoryManager {
-            tabs,
-            active_tab: Rc::new(RefCell::new(Some(1))),
-            timer_source: RefCell::new(None),
-            low_memory_mode: std::cell::Cell::new(false),
-            proc_poll_inflight: std::cell::Cell::new(false),
-            low_mem_callback: RefCell::new(None),
-            discard_callback: RefCell::new(None),
-            tick_callback: RefCell::new(None),
-        };
+        let mgr = test_manager();
+        *mgr.active_tab.borrow_mut() = Some(1);
 
         let called_ids = Rc::new(RefCell::new(Vec::new()));
         let called_ids_clone = Rc::clone(&called_ids);
@@ -976,7 +660,6 @@ mod tests {
             TrackedTab {
                 view: glib::WeakRef::new(),
                 last_active: Instant::now(),
-                last_suspended: None,
                 is_background: false,
                 state: TabSuspensionState::Active,
                 was_muted_by_manager: false,
@@ -988,7 +671,6 @@ mod tests {
             TrackedTab {
                 view: glib::WeakRef::new(),
                 last_active: Instant::now(),
-                last_suspended: None,
                 is_background: false,
                 state: TabSuspensionState::Active,
                 was_muted_by_manager: false,

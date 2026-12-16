@@ -451,7 +451,7 @@ impl Inner {
 
         self.finish_tab_overview_switch(&self.private_tab_view, was_open);
 
-        // Put all background normal browsing tabs to sleep (Warm Sleep) without muting active alerts/audio
+        // Mark background normal browsing tabs inactive without muting active alerts/audio
         let normal_tab_ids: Vec<u64> = self
             .tabs
             .borrow()
@@ -460,7 +460,7 @@ impl Inner {
             .map(|t| t.id)
             .collect();
         self.memory_manager
-            .suspend_tabs_by_ids(&normal_tab_ids, false);
+            .mark_tabs_background(&normal_tab_ids, false);
 
         // Wake up active private tab
         if let Some(tab) = self.current_tab() {
@@ -508,7 +508,7 @@ impl Inner {
 
         self.finish_tab_overview_switch(&self.normal_tab_view, was_open);
 
-        // Put all background private browsing tabs to sleep and mute audio while private mode is locked
+        // Mark background private browsing tabs inactive and mute audio while private mode is locked
         let private_tab_ids: Vec<u64> = self
             .tabs
             .borrow()
@@ -517,7 +517,7 @@ impl Inner {
             .map(|t| t.id)
             .collect();
         self.memory_manager
-            .suspend_tabs_by_ids(&private_tab_ids, true);
+            .mark_tabs_background(&private_tab_ids, true);
 
         // Wake up active normal tab
         if let Some(tab) = self.current_tab() {
@@ -829,6 +829,9 @@ impl Inner {
         let explicit_cap = std::env::var("TAKEWEB_MAX_LIVE_TABS")
             .ok()
             .and_then(|v| v.parse::<usize>().ok());
+        if !self.memory_manager.is_sleep_enabled() && explicit_cap.is_none() {
+            return;
+        }
         let use_nvidia_cap = explicit_cap.is_none()
             && matches!(
                 performance::detect_hardware_profile(),
