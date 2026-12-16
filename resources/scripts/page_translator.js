@@ -11,6 +11,16 @@
         'IFRAME', 'OBJECT', 'EMBED', 'AUDIO', 'VIDEO', 'HEAD', 'META', 'LINK'
     ]);
 
+    const INLINE_TAGS = new Set([
+        'A', 'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'DATA', 'DEL', 'DFN',
+        'EM', 'FONT', 'I', 'INS', 'MARK', 'Q', 'S', 'SMALL', 'SPAN',
+        'STRONG', 'SUB', 'SUP', 'TIME', 'U', 'WBR'
+    ]);
+
+    const OPAQUE_INLINE_TAGS = new Set([
+        'CODE', 'KBD', 'SAMP', 'VAR', 'IMG', 'SVG', 'MATH', 'WBR'
+    ]);
+
     const BLOCK_TAGS = new Set([
         'P', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TD', 'TH',
         'BLOCKQUOTE', 'ARTICLE', 'SECTION', 'FIGCAPTION', 'DD', 'DT',
@@ -19,13 +29,18 @@
 
     const MAX_BATCH_ITEMS = 24;
     const MAX_BATCH_CHARS = 1800;
+    const MAX_INLINE_SLOTS = 24;
+    const MAX_INLINE_DEPTH = 4;
     const MAX_CACHE_SIZE = 4096;
     const FRAME_BUDGET_MS = 6.0;
 
     const originalTexts = new WeakMap();
     const translatedNodes = new Set();
+    const translatedHtmlBlocks = [];
+    let translatedHtmlNodes = new WeakSet();
     const pendingBlocks = new WeakMap();
     const translationCache = new Map();
+    let isApplyingDomChange = false;
 
     const state = {
         isPageTranslated: false,
@@ -88,8 +103,9 @@
         return (h >>> 0).toString(36);
     }
 
-    function cacheGet(src, tgt, text) {
-        const key = src + ':' + tgt + ':' + fnv1aHash(text) + ':' + text.length;
+    function cacheGet(src, tgt, text, isHtml) {
+        const prefix = isHtml ? 'H:' : 'T:';
+        const key = prefix + src + ':' + tgt + ':' + fnv1aHash(text) + ':' + text.length;
         if (!translationCache.has(key)) {
             return null;
         }
@@ -100,8 +116,9 @@
         return val;
     }
 
-    function cacheSet(src, tgt, text, translated) {
-        const key = src + ':' + tgt + ':' + fnv1aHash(text) + ':' + text.length;
+    function cacheSet(src, tgt, text, translated, isHtml) {
+        const prefix = isHtml ? 'H:' : 'T:';
+        const key = prefix + src + ':' + tgt + ':' + fnv1aHash(text) + ':' + text.length;
         if (translationCache.size >= MAX_CACHE_SIZE) {
             const oldestKey = translationCache.keys().next().value;
             if (oldestKey !== undefined) {
@@ -206,13 +223,13 @@
             }
         },
 
-        async translateBatch(texts, pairs, isPivot) {
+        async translateBatch(texts, pairs, isPivot, isHtml) {
             if (!texts || texts.length === 0) {
                 return [];
             }
 
             if (typeof window.__BERGAMOT_WASM_TRANSLATE__ === 'function') {
-                return texts.map((t) => window.__BERGAMOT_WASM_TRANSLATE__(t, state.effectiveSourceLang, state.targetLang));
+                return texts.map((t) => window.__BERGAMOT_WASM_TRANSLATE__(t, state.effectiveSourceLang, state.targetLang, Boolean(isHtml)));
             }
 
             const requestId = 'batch_' + (this.nextMsgId++) + '_' + Date.now();
@@ -225,6 +242,7 @@
                     targetLang: state.targetLang,
                     pairs,
                     isPivot: Boolean(isPivot),
+                    isHtml: Boolean(isHtml),
                     texts
                 });
                 if (!sent) {
@@ -247,8 +265,8 @@
         return false;
     }
 
-    function findBlockAncestor(node) {
-        let cur = node.parentElement;
+    function findBlockAncestorForElement(el) {
+        let cur = el;
         while (cur && cur !== document.body) {
             if (BLOCK_TAGS.has(cur.tagName)) {
                 return cur;
@@ -267,64 +285,499 @@
         return true;
     }
 
-    function collectTranslatableBlocks(root) {
-        const blockMap = new Map();
-        if (!root) return blockMap;
+    function escapeHtmlText(str) {
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
 
+    function hasBlockDescendant(el) {
+        if (!el || !el.children) return false;
+        for (let i = 0; i < el.children.length; i++) {
+            const child = el.children[i];
+            if (!INLINE_TAGS.has(child.tagName) && !OPAQUE_INLINE_TAGS.has(child.tagName)) {
+                return true;
+            }
+            if (hasBlockDescendant(child)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function isOpaqueInlineElement(el) {
+        if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+        if (OPAQUE_INLINE_TAGS.has(el.tagName)) {
+            return !hasBlockDescendant(el);
+        }
+        if (!INLINE_TAGS.has(el.tagName)) {
+            return false;
+        }
+        if (
+            (el.getAttribute('translate') === 'no' ||
+                (el.classList && el.classList.contains('notranslate')) ||
+                el.isContentEditable) &&
+            !hasBlockDescendant(el)
+        ) {
+            return true;
+        }
+        if ((el.tagName === 'SUP' || el.tagName === 'SUB') && !hasBlockDescendant(el)) {
+            const txt = (el.textContent || '').trim();
+            if (!isValidTranslatableText(txt) || !/[a-zA-Z\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF]/.test(txt)) {
+                return true;
+            }
+        }
+        if (!hasBlockDescendant(el)) {
+            const txt = (el.textContent || '').trim();
+            if (!txt || !isValidTranslatableText(txt)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function canInlineTraverse(el, depth) {
+        if (!el || el.nodeType !== Node.ELEMENT_NODE || depth > MAX_INLINE_DEPTH) {
+            return false;
+        }
+        if (!INLINE_TAGS.has(el.tagName) || el.id === '__take_translate_host__') {
+            return false;
+        }
+        if (isSkippableElement(el)) {
+            return false;
+        }
+        for (let i = 0; i < el.childNodes.length; i++) {
+            const child = el.childNodes[i];
+            if (child.nodeType === Node.TEXT_NODE || child.nodeType === Node.COMMENT_NODE) {
+                continue;
+            }
+            if (child.nodeType === Node.ELEMENT_NODE) {
+                if (isOpaqueInlineElement(child)) {
+                    continue;
+                }
+                if (!canInlineTraverse(child, depth + 1)) {
+                    return false;
+                }
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    function isInlineRunNode(node) {
+        if (!node) return false;
+        if (node.nodeType === Node.TEXT_NODE) return true;
+        if (node.nodeType !== Node.ELEMENT_NODE) return false;
+        if (node.id === '__take_translate_host__') return false;
+        return isOpaqueInlineElement(node) || canInlineTraverse(node, 1);
+    }
+
+    function serializeInlineRun(runNodes) {
+        const slotMap = new Map();
+        const plainParts = [];
+        let nextSlotId = 0;
+        let translatableSlotCount = 0;
+        let hasOpaque = false;
+
+        function nextSiblingStartsWithSpace(nodes, idx) {
+            if (idx + 1 >= nodes.length) return false;
+            const next = nodes[idx + 1];
+            if (next.nodeType === Node.TEXT_NODE) {
+                return /^\s/.test(next.nodeValue || '');
+            }
+            return false;
+        }
+
+        function serializeList(nodes, depth) {
+            const parts = [];
+            for (let i = 0; i < nodes.length; i++) {
+                const node = nodes[i];
+                if (node.nodeType === Node.TEXT_NODE) {
+                    const val = node.nodeValue || '';
+                    plainParts.push(val);
+                    parts.push(escapeHtmlText(val));
+                } else if (node.nodeType === Node.COMMENT_NODE) {
+                    continue;
+                } else if (node.nodeType === Node.ELEMENT_NODE) {
+                    if (isOpaqueInlineElement(node)) {
+                        if (nextSlotId >= MAX_INLINE_SLOTS) return null;
+                        const id = nextSlotId++;
+                        hasOpaque = true;
+                        slotMap.set(id, {
+                            el: node,
+                            opaque: true,
+                            originalChildren: null,
+                            hadTrailingSpace: nextSiblingStartsWithSpace(nodes, i)
+                        });
+                        parts.push('<span data-tw="' + id + '"></span>');
+                    } else if (canInlineTraverse(node, depth)) {
+                        if (nextSlotId >= MAX_INLINE_SLOTS) return null;
+                        const id = nextSlotId++;
+                        const originalChildren = Array.from(node.childNodes);
+                        const innerHtml = serializeList(originalChildren, depth + 1);
+                        if (innerHtml === null) return null;
+                        if (isValidTranslatableText(node.textContent)) {
+                            translatableSlotCount++;
+                        }
+                        slotMap.set(id, {
+                            el: node,
+                            opaque: false,
+                            originalChildren,
+                            hadTrailingSpace: nextSiblingStartsWithSpace(nodes, i)
+                        });
+                        parts.push('<span data-tw="' + id + '">' + innerHtml + '</span>');
+                    } else {
+                        return null;
+                    }
+                } else {
+                    return null;
+                }
+            }
+            return parts.join('');
+        }
+
+        const rawHtml = serializeList(runNodes, 1);
+        if (rawHtml === null || slotMap.size === 0) {
+            return null;
+        }
+        if (translatableSlotCount === 0 && !hasOpaque) {
+            return null;
+        }
+        const plainText = plainParts.join('');
+        if (!isValidTranslatableText(plainText)) {
+            return null;
+        }
+
+        const leadMatch = rawHtml.match(/^(\s+)/);
+        const trailMatch = rawHtml.match(/(\s+)$/);
+        const leadingWs = leadMatch ? leadMatch[1] : '';
+        const trailingWs = trailMatch ? trailMatch[1] : '';
+        const html = rawHtml.slice(leadingWs.length, rawHtml.length - trailingWs.length);
+        if (!html || html.length > MAX_BATCH_CHARS) {
+            return null;
+        }
+
+        return {
+            html,
+            leadingWs,
+            trailingWs,
+            slotMap
+        };
+    }
+
+    function collectPlainTextUnitsFromNode(node, blockEl, blockMap) {
         const walker = document.createTreeWalker(
-            root,
+            node,
             NodeFilter.SHOW_TEXT,
             {
-                acceptNode(node) {
-                    if (!isValidTranslatableText(node.nodeValue)) {
+                acceptNode(tNode) {
+                    if (!isValidTranslatableText(tNode.nodeValue)) {
                         return NodeFilter.FILTER_REJECT;
                     }
-                    if (isSkippableElement(node.parentElement)) {
+                    if (isSkippableElement(tNode.parentElement)) {
                         return NodeFilter.FILTER_REJECT;
                     }
                     return NodeFilter.FILTER_ACCEPT;
                 }
             }
         );
-
         let current;
         while ((current = walker.nextNode())) {
             if (!originalTexts.has(current)) {
                 originalTexts.set(current, current.nodeValue);
             }
-            const block = findBlockAncestor(current);
-            let list = blockMap.get(block);
+            let list = blockMap.get(blockEl);
             if (!list) {
                 list = [];
-                blockMap.set(block, list);
+                blockMap.set(blockEl, list);
             }
-            list.push(current);
+            list.push({
+                kind: 'text',
+                textNode: current
+            });
+        }
+    }
+
+    function pushBlockUnit(blockMap, blockEl, unit) {
+        let list = blockMap.get(blockEl);
+        if (!list) {
+            list = [];
+            blockMap.set(blockEl, list);
+        }
+        list.push(unit);
+    }
+
+    function collectTranslationUnits(root) {
+        const blockMap = new Map();
+        if (!root || isSkippableElement(root) || translatedHtmlNodes.has(root)) {
+            return blockMap;
         }
 
+        function flushInlineRun(parentEl, runNodes, blockEl) {
+            if (runNodes.length === 0) return;
+            let hasElement = false;
+            for (let i = 0; i < runNodes.length; i++) {
+                if (runNodes[i].nodeType === Node.ELEMENT_NODE) {
+                    hasElement = true;
+                    break;
+                }
+            }
+            if (hasElement) {
+                const serialized = serializeInlineRun(runNodes);
+                if (serialized) {
+                    pushBlockUnit(blockMap, blockEl, {
+                        kind: 'html',
+                        parent: parentEl,
+                        runNodes: runNodes.slice(),
+                        html: serialized.html,
+                        leadingWs: serialized.leadingWs,
+                        trailingWs: serialized.trailingWs,
+                        slotMap: serialized.slotMap
+                    });
+                    return;
+                }
+            }
+            for (let i = 0; i < runNodes.length; i++) {
+                const n = runNodes[i];
+                if (n.nodeType === Node.TEXT_NODE) {
+                    if (isValidTranslatableText(n.nodeValue) && !isSkippableElement(n.parentElement)) {
+                        if (!originalTexts.has(n)) {
+                            originalTexts.set(n, n.nodeValue);
+                        }
+                        pushBlockUnit(blockMap, blockEl, {
+                            kind: 'text',
+                            textNode: n
+                        });
+                    }
+                } else if (n.nodeType === Node.ELEMENT_NODE) {
+                    collectPlainTextUnitsFromNode(n, blockEl, blockMap);
+                }
+            }
+        }
+
+        function walkElement(el) {
+            if (!el || el.nodeType !== Node.ELEMENT_NODE) return;
+            if (isSkippableElement(el) || translatedHtmlNodes.has(el)) return;
+
+            const blockEl = findBlockAncestorForElement(el);
+            const children = Array.from(el.childNodes);
+            let runNodes = [];
+
+            for (let i = 0; i < children.length; i++) {
+                const child = children[i];
+                if (child.nodeType === Node.COMMENT_NODE) {
+                    continue;
+                }
+                if (!translatedHtmlNodes.has(child) && isInlineRunNode(child)) {
+                    runNodes.push(child);
+                } else {
+                    flushInlineRun(el, runNodes, blockEl);
+                    runNodes = [];
+                    if (child.nodeType === Node.ELEMENT_NODE) {
+                        walkElement(child);
+                    }
+                }
+            }
+            flushInlineRun(el, runNodes, blockEl);
+        }
+
+        walkElement(root);
         return blockMap;
     }
 
-    function createBatches(nodes) {
+    function applyHtmlUnitTranslation(unit, translatedHtml) {
+        if (!unit || !unit.parent || !unit.parent.isConnected || unit.runNodes.length === 0) {
+            return false;
+        }
+        for (let i = 0; i < unit.runNodes.length; i++) {
+            if (unit.runNodes[i].parentNode !== unit.parent) {
+                return false;
+            }
+        }
+
+        const parsedDoc = new DOMParser().parseFromString('<div>' + translatedHtml + '</div>', 'text/html');
+        const wrapper = parsedDoc.body && parsedDoc.body.firstChild;
+        if (!wrapper) {
+            return false;
+        }
+
+        const SANITIZE_DROP_TAGS = new Set([
+            'SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'NOSCRIPT', 'SVG', 'MATH', 'TEMPLATE'
+        ]);
+        const usedSlots = new Set();
+        const placedOpaque = new Set();
+        const trailingSpaceEls = new WeakSet();
+        const pendingSlotUpdates = [];
+
+        function ensureOpaqueSpacing(nodeArray) {
+            for (let i = 0; i + 1 < nodeArray.length; i++) {
+                const cur = nodeArray[i];
+                const nxt = nodeArray[i + 1];
+                if (trailingSpaceEls.has(cur) && nxt.nodeType === Node.TEXT_NODE) {
+                    const text = nxt.nodeValue || '';
+                    if (text.length > 0 && !/^[\s.,;:!?)\]»"'\u2014\u2013-]/.test(text)) {
+                        nxt.nodeValue = ' ' + text;
+                    }
+                }
+            }
+        }
+
+        function reconcileList(nodeList) {
+            const out = [];
+            for (let i = 0; i < nodeList.length; i++) {
+                const n = nodeList[i];
+                if (n.nodeType === Node.TEXT_NODE) {
+                    out.push(document.createTextNode(n.nodeValue || ''));
+                } else if (n.nodeType === Node.ELEMENT_NODE) {
+                    if (n.tagName === 'SPAN' && n.hasAttribute('data-tw')) {
+                        const rawId = n.getAttribute('data-tw') || '';
+                        const id = /^\d+$/.test(rawId) ? Number(rawId) : -1;
+                        const slot = unit.slotMap.get(id);
+                        if (slot) {
+                            if (slot.opaque) {
+                                if (!placedOpaque.has(id)) {
+                                    placedOpaque.add(id);
+                                    if (slot.hadTrailingSpace) {
+                                        trailingSpaceEls.add(slot.el);
+                                    }
+                                    out.push(slot.el);
+                                }
+                                continue;
+                            }
+                            const innerNodes = reconcileList(n.childNodes);
+                            if (!usedSlots.has(id)) {
+                                usedSlots.add(id);
+                                pendingSlotUpdates.push({
+                                    el: slot.el,
+                                    originalChildren: slot.originalChildren,
+                                    newChildren: innerNodes
+                                });
+                                out.push(slot.el);
+                            } else {
+                                const clone = slot.el.cloneNode(false);
+                                if (clone.removeAttribute) {
+                                    clone.removeAttribute('id');
+                                }
+                                for (let j = 0; j < innerNodes.length; j++) {
+                                    clone.appendChild(innerNodes[j]);
+                                }
+                                out.push(clone);
+                            }
+                            continue;
+                        }
+                    }
+                    if (SANITIZE_DROP_TAGS.has(n.tagName)) {
+                        continue;
+                    }
+                    const fallbackChildren = reconcileList(n.childNodes);
+                    for (let j = 0; j < fallbackChildren.length; j++) {
+                        out.push(fallbackChildren[j]);
+                    }
+                }
+            }
+            ensureOpaqueSpacing(out);
+            return out;
+        }
+
+        const reconciledTop = reconcileList(wrapper.childNodes);
+        let missingOpaque = false;
+        unit.slotMap.forEach((slot, id) => {
+            if (slot.opaque && !placedOpaque.has(id)) {
+                missingOpaque = true;
+            }
+        });
+        if (missingOpaque) {
+            return false;
+        }
+
+        const hasText = reconciledTop.some((n) => (n.textContent || '').trim().length > 0);
+        if (!hasText && placedOpaque.size === 0) {
+            return false;
+        }
+
+        if (unit.leadingWs) {
+            reconciledTop.unshift(document.createTextNode(unit.leadingWs));
+        }
+        if (unit.trailingWs) {
+            reconciledTop.push(document.createTextNode(unit.trailingWs));
+        }
+
+        const originalNodes = unit.runNodes.slice();
+        const anchor = originalNodes[originalNodes.length - 1].nextSibling;
+        const childSnapshots = [];
+
+        isApplyingDomChange = true;
+        try {
+            for (let i = 0; i < pendingSlotUpdates.length; i++) {
+                const upd = pendingSlotUpdates[i];
+                childSnapshots.push({
+                    el: upd.el,
+                    originalChildren: upd.originalChildren
+                });
+                while (upd.el.firstChild) {
+                    upd.el.removeChild(upd.el.firstChild);
+                }
+                for (let j = 0; j < upd.newChildren.length; j++) {
+                    upd.el.appendChild(upd.newChildren[j]);
+                }
+            }
+
+            for (let i = 0; i < originalNodes.length; i++) {
+                if (originalNodes[i].parentNode === unit.parent) {
+                    unit.parent.removeChild(originalNodes[i]);
+                }
+            }
+            const refNode = anchor && anchor.parentNode === unit.parent ? anchor : null;
+            for (let i = 0; i < reconciledTop.length; i++) {
+                const topNode = reconciledTop[i];
+                translatedHtmlNodes.add(topNode);
+                unit.parent.insertBefore(topNode, refNode);
+            }
+
+            translatedHtmlBlocks.push({
+                parent: unit.parent,
+                anchor: refNode,
+                originalNodes,
+                childSnapshots,
+                insertedNodes: reconciledTop
+            });
+        } finally {
+            isApplyingDomChange = false;
+        }
+
+        state.translatedCount += Math.max(1, unit.slotMap.size);
+        return true;
+    }
+
+    function createUnitBatches(units) {
         const batches = [];
         let currentBatch = [];
+        let currentKind = null;
         let currentChars = 0;
 
-        for (let i = 0; i < nodes.length; i++) {
-            const node = nodes[i];
-            const raw = originalTexts.get(node) ?? node.nodeValue ?? '';
+        for (let i = 0; i < units.length; i++) {
+            const unit = units[i];
+            const raw = unit.kind === 'html'
+                ? unit.html
+                : (originalTexts.get(unit.textNode) ?? unit.textNode.nodeValue ?? '');
             if (
-                currentBatch.length >= MAX_BATCH_ITEMS ||
-                (currentBatch.length > 0 && currentChars + raw.length > MAX_BATCH_CHARS)
+                currentBatch.length > 0 &&
+                (currentKind !== unit.kind ||
+                    currentBatch.length >= MAX_BATCH_ITEMS ||
+                    currentChars + raw.length > MAX_BATCH_CHARS)
             ) {
-                batches.push(currentBatch);
+                batches.push({ kind: currentKind, units: currentBatch });
                 currentBatch = [];
                 currentChars = 0;
             }
-            currentBatch.push(node);
+            currentKind = unit.kind;
+            currentBatch.push(unit);
             currentChars += raw.length;
         }
         if (currentBatch.length > 0) {
-            batches.push(currentBatch);
+            batches.push({ kind: currentKind, units: currentBatch });
         }
         return batches;
     }
@@ -337,8 +790,8 @@
         return lead + translatedTrimmed + trail;
     }
 
-    async function processNodeQueue(nodes, onComplete) {
-        const batches = createBatches(nodes);
+    async function processUnitQueue(units, onComplete) {
+        const batches = createUnitBatches(units);
         const src = state.effectiveSourceLang;
         const tgt = state.targetLang;
         const pairs = state.activePairs;
@@ -351,29 +804,44 @@
             if (!state.isPageTranslated) {
                 return;
             }
-            const batch = batches[b];
-            const uncachedNodes = [];
+            const batchInfo = batches[b];
+            const batch = batchInfo.units;
+            const isHtml = batchInfo.kind === 'html';
+            const uncachedItems = [];
             const uncachedStrings = [];
 
             for (let i = 0; i < batch.length; i++) {
-                const textNode = batch[i];
-                const orig = originalTexts.get(textNode) ?? textNode.nodeValue;
-                if (!orig) continue;
-                const trimmed = orig.trim();
-                if (!trimmed) continue;
-
-                const cached = cacheGet(src, tgt, trimmed);
-                if (cached !== null) {
-                    const finalStr = applyLeadingTrailingWhitespace(orig, trimmed, cached);
-                    if (textNode.nodeValue !== finalStr) {
-                        textNode.nodeValue = finalStr;
+                const unit = batch[i];
+                if (isHtml) {
+                    const cached = cacheGet(src, tgt, unit.html, true);
+                    if (cached !== null) {
+                        if (applyHtmlUnitTranslation(unit, cached)) {
+                            translatedInRun++;
+                        }
+                    } else {
+                        uncachedItems.push({ unit, keyText: unit.html });
+                        uncachedStrings.push(unit.html);
                     }
-                    translatedNodes.add(textNode);
-                    state.translatedCount++;
-                    translatedInRun++;
                 } else {
-                    uncachedNodes.push({ textNode, orig, trimmed });
-                    uncachedStrings.push(trimmed);
+                    const textNode = unit.textNode;
+                    const orig = originalTexts.get(textNode) ?? textNode.nodeValue;
+                    if (!orig) continue;
+                    const trimmed = orig.trim();
+                    if (!trimmed) continue;
+
+                    const cached = cacheGet(src, tgt, trimmed, false);
+                    if (cached !== null) {
+                        const finalStr = applyLeadingTrailingWhitespace(orig, trimmed, cached);
+                        if (textNode.nodeValue !== finalStr) {
+                            textNode.nodeValue = finalStr;
+                        }
+                        translatedNodes.add(textNode);
+                        state.translatedCount++;
+                        translatedInRun++;
+                    } else {
+                        uncachedItems.push({ unit, textNode, orig, trimmed });
+                        uncachedStrings.push(trimmed);
+                    }
                 }
             }
 
@@ -382,29 +850,37 @@
                     const translations = await bergamotEngine.translateBatch(
                         uncachedStrings,
                         pairs,
-                        isPivot
+                        isPivot,
+                        isHtml
                     );
                     if (!state.isPageTranslated) {
                         return;
                     }
                     await new Promise((resolve) => {
                         requestAnimationFrame(() => {
-                            for (let i = 0; i < uncachedNodes.length; i++) {
-                                const item = uncachedNodes[i];
+                            for (let i = 0; i < uncachedItems.length; i++) {
+                                const item = uncachedItems[i];
                                 const trText = translations[i];
                                 if (typeof trText === 'string' && trText.length > 0) {
-                                    cacheSet(src, tgt, item.trimmed, trText);
-                                    const finalStr = applyLeadingTrailingWhitespace(
-                                        item.orig,
-                                        item.trimmed,
-                                        trText
-                                    );
-                                    if (item.textNode.nodeValue !== finalStr) {
-                                        item.textNode.nodeValue = finalStr;
+                                    if (isHtml) {
+                                        cacheSet(src, tgt, item.keyText, trText, true);
+                                        if (applyHtmlUnitTranslation(item.unit, trText)) {
+                                            translatedInRun++;
+                                        }
+                                    } else {
+                                        cacheSet(src, tgt, item.trimmed, trText, false);
+                                        const finalStr = applyLeadingTrailingWhitespace(
+                                            item.orig,
+                                            item.trimmed,
+                                            trText
+                                        );
+                                        if (item.textNode.nodeValue !== finalStr) {
+                                            item.textNode.nodeValue = finalStr;
+                                        }
+                                        translatedNodes.add(item.textNode);
+                                        state.translatedCount++;
+                                        translatedInRun++;
                                     }
-                                    translatedNodes.add(item.textNode);
-                                    state.translatedCount++;
-                                    translatedInRun++;
                                 }
                             }
                             resolve();
@@ -433,26 +909,26 @@
     function executeDomPageTranslation() {
         if (!document.body || !state.isPageTranslated) return;
 
-        const blockMap = collectTranslatableBlocks(document.body);
-        const viewportNodes = [];
+        const blockMap = collectTranslationUnits(document.body);
+        const viewportUnits = [];
         const offscreenBlocks = [];
         const viewportH = window.innerHeight || 800;
 
-        blockMap.forEach((nodes, blockEl) => {
+        blockMap.forEach((units, blockEl) => {
             if (!blockEl || typeof blockEl.getBoundingClientRect !== 'function') {
-                viewportNodes.push(...nodes);
+                viewportUnits.push(...units);
                 return;
             }
             const rect = blockEl.getBoundingClientRect();
             const isNearViewport = rect.bottom >= -150 && rect.top <= viewportH + 300;
             if (isNearViewport) {
-                viewportNodes.push(...nodes);
+                viewportUnits.push(...units);
             } else {
-                offscreenBlocks.push({ blockEl, nodes });
+                offscreenBlocks.push({ blockEl, units });
             }
         });
 
-        processNodeQueue(viewportNodes, (ok) => {
+        processUnitQueue(viewportUnits, (ok) => {
             if (ok !== false) {
                 postTranslateIpc({
                     type: 'translationFinished',
@@ -473,30 +949,30 @@
                     for (let i = 0; i < entries.length; i++) {
                         const entry = entries[i];
                         if (entry.isIntersecting) {
-                            const nodes = pendingBlocks.get(entry.target);
-                            if (nodes) {
-                                newlyVisible.push(...nodes);
+                            const units = pendingBlocks.get(entry.target);
+                            if (units) {
+                                newlyVisible.push(...units);
                                 pendingBlocks.delete(entry.target);
                             }
                             state.intersectionObserver.unobserve(entry.target);
                         }
                     }
                     if (newlyVisible.length > 0) {
-                        processNodeQueue(newlyVisible);
+                        processUnitQueue(newlyVisible);
                     }
                 }, { rootMargin: '320px 0px' });
 
                 for (let i = 0; i < offscreenBlocks.length; i++) {
                     const item = offscreenBlocks[i];
-                    pendingBlocks.set(item.blockEl, item.nodes);
+                    pendingBlocks.set(item.blockEl, item.units);
                     state.intersectionObserver.observe(item.blockEl);
                 }
             } else if (offscreenBlocks.length > 0) {
                 const rest = [];
                 for (let i = 0; i < offscreenBlocks.length; i++) {
-                    rest.push(...offscreenBlocks[i].nodes);
+                    rest.push(...offscreenBlocks[i].units);
                 }
-                processNodeQueue(rest);
+                processUnitQueue(rest);
             }
         });
 
@@ -680,6 +1156,10 @@
         state.userRestoredOriginal = true;
         state.isDownloading = false;
         state.isLoadingWasm = false;
+        if (state.mutationTimer) {
+            clearTimeout(state.mutationTimer);
+            state.mutationTimer = null;
+        }
         if (state.intersectionObserver) {
             state.intersectionObserver.disconnect();
             state.intersectionObserver = null;
@@ -689,6 +1169,36 @@
             state.mutationObserver = null;
         }
 
+        isApplyingDomChange = true;
+        try {
+            while (translatedHtmlBlocks.length > 0) {
+                const rec = translatedHtmlBlocks.pop();
+                if (!rec || !rec.parent || !rec.parent.isConnected) continue;
+                for (let i = 0; i < rec.insertedNodes.length; i++) {
+                    const ins = rec.insertedNodes[i];
+                    if (ins && ins.parentNode === rec.parent) {
+                        rec.parent.removeChild(ins);
+                    }
+                }
+                for (let s = rec.childSnapshots.length - 1; s >= 0; s--) {
+                    const snap = rec.childSnapshots[s];
+                    while (snap.el.firstChild) {
+                        snap.el.removeChild(snap.el.firstChild);
+                    }
+                    for (let k = 0; k < snap.originalChildren.length; k++) {
+                        snap.el.appendChild(snap.originalChildren[k]);
+                    }
+                }
+                const refNode = rec.anchor && rec.anchor.parentNode === rec.parent ? rec.anchor : null;
+                for (let i = 0; i < rec.originalNodes.length; i++) {
+                    rec.parent.insertBefore(rec.originalNodes[i], refNode);
+                }
+            }
+        } finally {
+            isApplyingDomChange = false;
+        }
+        translatedHtmlNodes = new WeakSet();
+
         const nodes = Array.from(translatedNodes);
         translatedNodes.clear();
         state.translatedCount = 0;
@@ -696,12 +1206,17 @@
         let idx = 0;
         function restoreStep() {
             const start = performance.now();
-            while (idx < nodes.length && (performance.now() - start) < FRAME_BUDGET_MS * 2) {
-                const node = nodes[idx++];
-                const orig = originalTexts.get(node);
-                if (orig !== undefined && node.nodeValue !== orig) {
-                    node.nodeValue = orig;
+            isApplyingDomChange = true;
+            try {
+                while (idx < nodes.length && (performance.now() - start) < FRAME_BUDGET_MS * 2) {
+                    const node = nodes[idx++];
+                    const orig = originalTexts.get(node);
+                    if (orig !== undefined && node.nodeValue !== orig) {
+                        node.nodeValue = orig;
+                    }
                 }
+            } finally {
+                isApplyingDomChange = false;
             }
             if (idx < nodes.length) {
                 requestAnimationFrame(restoreStep);
@@ -717,17 +1232,21 @@
             return;
         }
         const MAX_PENDING_ROOTS = 256;
-        const MAX_BATCH_NODES = 200;
+        const MAX_BATCH_UNITS = 200;
         const pendingRoots = new Set();
         state.mutationObserver = new MutationObserver((mutations) => {
-            if (!state.isPageTranslated) return;
+            if (isApplyingDomChange || !state.isPageTranslated) return;
             for (let i = 0; i < mutations.length; i++) {
                 if (pendingRoots.size >= MAX_PENDING_ROOTS) break;
                 const added = mutations[i].addedNodes;
                 for (let j = 0; j < added.length; j++) {
                     if (pendingRoots.size >= MAX_PENDING_ROOTS) break;
                     const node = added[j];
-                    if (node.nodeType === Node.ELEMENT_NODE && node.id !== '__take_translate_host__') {
+                    if (
+                        node.nodeType === Node.ELEMENT_NODE &&
+                        node.id !== '__take_translate_host__' &&
+                        !translatedHtmlNodes.has(node)
+                    ) {
                         pendingRoots.add(node);
                     }
                 }
@@ -736,19 +1255,19 @@
                 state.mutationTimer = setTimeout(() => {
                     state.mutationTimer = null;
                     if (!state.isPageTranslated) return;
-                    const batchNodes = [];
+                    const batchUnits = [];
                     pendingRoots.forEach((rootEl) => {
-                        if (batchNodes.length >= MAX_BATCH_NODES) return;
-                        const blocks = collectTranslatableBlocks(rootEl);
-                        for (const nList of blocks.values()) {
-                            if (batchNodes.length >= MAX_BATCH_NODES) break;
-                            const remaining = MAX_BATCH_NODES - batchNodes.length;
-                            batchNodes.push(...nList.slice(0, remaining));
+                        if (batchUnits.length >= MAX_BATCH_UNITS) return;
+                        const blocks = collectTranslationUnits(rootEl);
+                        for (const uList of blocks.values()) {
+                            if (batchUnits.length >= MAX_BATCH_UNITS) break;
+                            const remaining = MAX_BATCH_UNITS - batchUnits.length;
+                            batchUnits.push(...uList.slice(0, remaining));
                         }
                     });
                     pendingRoots.clear();
-                    if (batchNodes.length > 0 && arePairsLoadedInWorker(state.activePairs)) {
-                        processNodeQueue(batchNodes);
+                    if (batchUnits.length > 0 && arePairsLoadedInWorker(state.activePairs)) {
+                        processUnitQueue(batchUnits);
                     }
                 }, 500);
             }

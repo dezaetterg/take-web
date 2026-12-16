@@ -211,9 +211,10 @@ pub const TRANSLATOR_HOST_HTML: &str = r#"<!DOCTYPE html>
 
         const input = new wasmModule.VectorString();
         const options = new wasmModule.VectorResponseOptions();
+        const useHtml = Boolean(job.isHtml);
         for (let i = 0; i < texts.length; i++) {
             input.push_back(String(texts[i]));
-            options.push_back({ alignment: false, html: false, qualityScores: false });
+            options.push_back({ alignment: false, html: useHtml, qualityScores: false });
         }
 
         let responses = null;

@@ -334,6 +334,9 @@ mod tests {
         assert!(TRANSLATOR_HOST_HTML.contains("take-bergamot://models/"));
         assert!(!TRANSLATOR_HOST_HTML.contains("take://translator/models/"));
         assert!(!TRANSLATOR_HOST_HTML.contains("(...args) => Module.asm[name](...args)"));
+        assert!(PAGE_TRANSLATOR_SCRIPT.contains("DOMParser"));
+        assert!(PAGE_TRANSLATOR_SCRIPT.contains("data-tw"));
+        assert!(PAGE_TRANSLATOR_SCRIPT.contains("isHtml"));
         assert!(!PAGE_TRANSLATOR_SCRIPT.contains("translate.googleapis.com"));
         assert!(!PAGE_TRANSLATOR_SCRIPT.contains("translate.yandex.net"));
         assert!(!PAGE_TRANSLATOR_SCRIPT.contains("api-free.deepl.com"));
@@ -428,5 +431,26 @@ mod tests {
     fn test_build_translate_page_js_injects_translate_button_label() {
         let js = build_translate_page_js("en", "ru", false);
         assert!(js.contains("\"translateButton\""));
+    }
+
+    #[test]
+    fn test_build_host_run_job_js_includes_is_html_flag() {
+        let html_js = build_host_run_job_js(
+            "req1",
+            &["en-ru".to_string()],
+            false,
+            true,
+            &["Hello <span data-tw=\"0\">world</span>".to_string()],
+        );
+        assert!(html_js.contains("\"isHtml\":true"));
+
+        let text_js = build_host_run_job_js(
+            "req2",
+            &["en-ru".to_string()],
+            false,
+            false,
+            &["Hello".to_string()],
+        );
+        assert!(text_js.contains("\"isHtml\":false"));
     }
 }

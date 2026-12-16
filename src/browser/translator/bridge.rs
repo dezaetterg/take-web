@@ -193,12 +193,14 @@ pub fn build_host_run_job_js(
     request_id: &str,
     pairs: &[String],
     is_pivot: bool,
+    is_html: bool,
     texts: &[String],
 ) -> String {
     let job = serde_json::json!({
         "requestId": request_id,
         "pairs": pairs,
         "isPivot": is_pivot,
+        "isHtml": is_html,
         "texts": texts,
     });
     format!(

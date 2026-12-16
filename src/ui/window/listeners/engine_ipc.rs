@@ -127,6 +127,10 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                         .get("isPivot")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false);
+                    let is_html = payload
+                        .get("isHtml")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
                     let pairs: Vec<String> = payload
                         .get("pairs")
                         .and_then(|v| v.as_array())
@@ -198,6 +202,7 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                             &composite_id,
                             &pairs,
                             is_pivot,
+                            is_html,
                             &texts,
                         );
                         this.dispatch_to_translator_host(verified_tab.is_private, js);
