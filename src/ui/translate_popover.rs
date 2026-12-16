@@ -19,6 +19,7 @@ type CancelDownloadCallback = Box<dyn Fn()>;
 type DeleteModelCallback = Box<dyn Fn(&str, &str)>;
 type ToggleAutoTranslateCallback = Box<dyn Fn(&str, &str, bool)>;
 type CheckAutoTranslateCallback = Box<dyn Fn(&str) -> bool>;
+type TargetChangedCallback = Box<dyn Fn(&str)>;
 
 pub struct TranslatePopover {
     popover: Popover,
@@ -37,12 +38,14 @@ pub struct TranslatePopover {
     is_downloading: RefCell<bool>,
     detected_source_lang: RefCell<Option<String>>,
     is_updating_auto_switch: Cell<bool>,
+    is_updating_target: Cell<bool>,
     check_auto_translate_fn: RefCell<Option<CheckAutoTranslateCallback>>,
     on_translate: RefCell<Option<TranslateActionCallback>>,
     on_restore: RefCell<Option<RestoreActionCallback>>,
     on_cancel_download: RefCell<Option<CancelDownloadCallback>>,
     on_delete_model: RefCell<Option<DeleteModelCallback>>,
     on_toggle_auto: RefCell<Option<ToggleAutoTranslateCallback>>,
+    on_target_changed: RefCell<Option<TargetChangedCallback>>,
 }
 
 impl TranslatePopover {
@@ -278,12 +281,14 @@ impl TranslatePopover {
             is_downloading: RefCell::new(false),
             detected_source_lang: RefCell::new(None),
             is_updating_auto_switch: Cell::new(false),
+            is_updating_target: Cell::new(false),
             check_auto_translate_fn: RefCell::new(None),
             on_translate: RefCell::new(None),
             on_restore: RefCell::new(None),
             on_cancel_download: RefCell::new(None),
             on_delete_model: RefCell::new(None),
             on_toggle_auto: RefCell::new(None),
+            on_target_changed: RefCell::new(None),
         });
 
         instance.update_model_status_ui();
@@ -301,6 +306,12 @@ impl TranslatePopover {
             let this_weak = Rc::downgrade(&instance);
             instance.target_dropdown.connect_selected_notify(move |_| {
                 if let Some(this) = this_weak.upgrade() {
+                    if !this.is_updating_target.get() {
+                        let tgt = this.selected_target_code();
+                        if let Some(ref cb) = *this.on_target_changed.borrow() {
+                            cb(tgt);
+                        }
+                    }
                     this.update_model_status_ui();
                 }
             });
@@ -433,6 +444,19 @@ impl TranslatePopover {
             .unwrap_or("auto")
     }
 
+    pub fn set_target_code(&self, code: &str) {
+        if let Some(idx) = SUPPORTED_TARGET_LANGS.iter().position(|(c, _)| *c == code) {
+            self.is_updating_target.set(true);
+            self.target_dropdown.set_selected(idx as u32);
+            self.is_updating_target.set(false);
+            self.update_model_status_ui();
+        }
+    }
+
+    pub fn set_auto_switch_sensitive(&self, sensitive: bool) {
+        self.auto_switch.set_sensitive(sensitive);
+    }
+
     pub fn selected_target_code(&self) -> &'static str {
         let idx = self.target_dropdown.selected() as usize;
         SUPPORTED_TARGET_LANGS
@@ -540,5 +564,9 @@ impl TranslatePopover {
 
     pub fn set_on_toggle_auto<F: Fn(&str, &str, bool) + 'static>(&self, f: F) {
         *self.on_toggle_auto.borrow_mut() = Some(Box::new(f));
+    }
+
+    pub fn set_on_target_changed<F: Fn(&str) + 'static>(&self, f: F) {
+        *self.on_target_changed.borrow_mut() = Some(Box::new(f));
     }
 }

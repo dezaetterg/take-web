@@ -285,12 +285,37 @@ pub(super) fn connect_popovers(inner: &Rc<Inner>) {
             .popover
             .set_check_auto_translate_fn(move |src_lang| {
                 if let Some(this) = weak_check_auto.upgrade() {
-                    this.auto_translate_target_for(src_lang).is_some()
-                        || this.has_auto_translate_enabled()
+                    if this.is_private_mode.get() {
+                        return false;
+                    }
+                    this.translator.auto_enabled.get()
+                        || this.auto_translate_target_for(src_lang).is_some()
                 } else {
                     false
                 }
             });
+    }
+    {
+        let saved_target = inner.translator.auto_target.borrow().clone();
+        inner.translator.popover.set_target_code(&saved_target);
+
+        let weak_tgt = Rc::downgrade(inner);
+        inner.translator.popover.set_on_target_changed(move |tgt| {
+            if let Some(this) = weak_tgt.upgrade() {
+                if !this.is_private_mode.get() && this.has_auto_translate_enabled() {
+                    *this.translator.auto_target.borrow_mut() = tgt.to_string();
+                    let json_str = {
+                        let mut langs = this.translator.auto_languages.borrow_mut();
+                        for val in langs.values_mut() {
+                            *val = tgt.to_string();
+                        }
+                        serde_json::to_string(&*langs).unwrap_or_else(|_| "{}".to_string())
+                    };
+                    let _ = this.db.set_setting("translate_auto_target_lang", tgt);
+                    let _ = this.db.set_setting("translate_auto_languages", &json_str);
+                }
+            }
+        });
     }
     {
         let weak_auto_tr = Rc::downgrade(inner);
@@ -299,42 +324,38 @@ pub(super) fn connect_popovers(inner: &Rc<Inner>) {
             .popover
             .set_on_toggle_auto(move |src, tgt, enabled| {
                 if let Some(this) = weak_auto_tr.upgrade() {
-                    if !this.is_private_mode.get() {
-                        let _ = this.db.set_setting(
-                            "translate_auto_enabled",
-                            if enabled { "true" } else { "false" },
-                        );
+                    if this.is_private_mode.get() {
+                        this.translator.popover.sync_auto_switch();
+                        return;
+                    }
+                    let _ = this.db.set_setting(
+                        "translate_auto_enabled",
+                        if enabled { "true" } else { "false" },
+                    );
+                    this.translator.auto_enabled.set(enabled);
+                    if enabled {
                         let _ = this.db.set_setting("translate_auto_target_lang", tgt);
-                        let _ = this.db.set_auto_translate_language(
-                            src,
-                            if enabled { Some(tgt) } else { None },
-                        );
-                        if enabled {
-                            let _ = this.db.set_auto_translate_language("auto", Some(tgt));
-                        } else {
-                            let _ = this.db.set_auto_translate_language("auto", None);
-                        }
-                        this.translator.auto_enabled.set(enabled);
+                        let _ = this.db.set_auto_translate_language(src, Some(tgt));
+                        let _ = this.db.set_auto_translate_language("auto", Some(tgt));
                         *this.translator.auto_target.borrow_mut() = tgt.to_string();
                         let mut langs = this.translator.auto_languages.borrow_mut();
-                        if enabled {
-                            langs.insert(src.to_string(), tgt.to_string());
-                            langs.insert("auto".to_string(), tgt.to_string());
-                        } else {
-                            langs.remove(src);
-                            langs.remove("auto");
-                        }
-                    }
-                    if enabled {
+                        langs.insert(src.to_string(), tgt.to_string());
+                        langs.insert("auto".to_string(), tgt.to_string());
+                        drop(langs);
+
                         if let Some(tab) = this.current_tab() {
                             let url = tab.logical_url();
                             *tab.auto_translated_for_uri.borrow_mut() = None;
-                            this.trigger_auto_translate_if_needed(&tab, &url);
-                            if tab.detected_lang.borrow().is_none() {
-                                let eff = this.translator.popover.effective_source_code();
-                                this.maybe_trigger_auto_translate(&tab, &eff, &url);
+                            let selected_src = this.translator.popover.selected_source_code();
+                            if selected_src != "auto" {
+                                this.maybe_trigger_auto_translate(&tab, selected_src, &url);
+                            } else {
+                                this.trigger_auto_translate_if_needed(&tab, &url);
                             }
                         }
+                    } else {
+                        this.translator.auto_languages.borrow_mut().clear();
+                        let _ = this.db.set_setting("translate_auto_languages", "{}");
                     }
                 }
             });
@@ -343,6 +364,9 @@ pub(super) fn connect_popovers(inner: &Rc<Inner>) {
         let weak_pop = Rc::downgrade(inner);
         inner.translator.popover.popover().connect_show(move |_| {
             if let Some(this) = weak_pop.upgrade() {
+                this.translator
+                    .popover
+                    .set_auto_switch_sensitive(!this.is_private_mode.get());
                 if let Some(tab) = this.current_tab() {
                     let detected = tab.detected_lang.borrow().clone();
                     this.translator

@@ -9,6 +9,28 @@ pub(crate) fn is_reader_toggle_allowed(url: &str, is_error_page: bool) -> bool {
     !is_error_page && (url.starts_with("http://") || url.starts_with("https://"))
 }
 
+pub(crate) fn resolve_auto_translate_target(
+    global_enabled: bool,
+    global_target: &str,
+    per_language: &std::collections::HashMap<String, String>,
+    source_lang: &str,
+) -> Option<String> {
+    if global_enabled && source_lang != global_target {
+        return Some(global_target.to_string());
+    }
+    if let Some(target) = per_language.get(source_lang) {
+        if source_lang != target {
+            return Some(target.clone());
+        }
+    }
+    if let Some(target) = per_language.get("auto") {
+        if source_lang != target {
+            return Some(target.clone());
+        }
+    }
+    None
+}
+
 impl Inner {
     pub(crate) fn has_auto_translate_enabled(&self) -> bool {
         self.translator.auto_enabled.get() || !self.translator.auto_languages.borrow().is_empty()
@@ -16,21 +38,13 @@ impl Inner {
 
     pub(crate) fn auto_translate_target_for(&self, source_lang: &str) -> Option<String> {
         let global_target = self.translator.auto_target.borrow();
-        if self.translator.auto_enabled.get() && source_lang != global_target.as_str() {
-            return Some(global_target.clone());
-        }
         let langs = self.translator.auto_languages.borrow();
-        if let Some(target) = langs.get(source_lang) {
-            if source_lang != target {
-                return Some(target.clone());
-            }
-        }
-        if let Some(target) = langs.get("auto") {
-            if source_lang != target {
-                return Some(target.clone());
-            }
-        }
-        None
+        resolve_auto_translate_target(
+            self.translator.auto_enabled.get(),
+            global_target.as_str(),
+            &langs,
+            source_lang,
+        )
     }
 
     pub(crate) fn maybe_trigger_auto_translate(
@@ -90,26 +104,30 @@ impl Inner {
             }
         }
 
-        let target_lang = self.translator.auto_target.borrow().clone();
-
         let detected = tab.detected_lang.borrow().clone();
-
         if let Some(detected) = detected {
-            if detected != target_lang {
-                *tab.auto_translated_for_uri.borrow_mut() = Some(url.to_string());
-                log::info!(
-                    "Triggering auto-translate for tab #{} ({detected} -> {target_lang}) on {url}",
-                    tab.id
-                );
-                self.start_bergamot_translation_flow_for_tab(
-                    Some(Rc::clone(tab)),
-                    &detected,
-                    &target_lang,
-                    "page",
-                    "auto_page",
-                    false,
-                );
-            }
+            self.maybe_trigger_auto_translate(tab, &detected, url);
+            return;
+        }
+
+        let Some(view) = tab.view() else {
+            return;
+        };
+        let view_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+        if takeweb_privacy::ext_protocol::extract_http_origin(&view_uri).is_empty() {
+            return;
+        }
+
+        let was_injected = tab.translator_injected.get();
+        self.ensure_translator_injected(tab, &view);
+        if was_injected {
+            view.evaluate_javascript(
+                "if (window.__TakeTranslator && window.__TakeTranslator.detectPageLanguage) { window.__TakeTranslator.detectPageLanguage(); }",
+                Some(crate::browser::engine::IPC_WORLD),
+                None,
+                None::<&gio::Cancellable>,
+                |_| {},
+            );
         }
     }
 
@@ -293,7 +311,8 @@ impl Inner {
 
 #[cfg(test)]
 mod tests {
-    use super::is_reader_toggle_allowed;
+    use super::{is_reader_toggle_allowed, resolve_auto_translate_target};
+    use std::collections::HashMap;
 
     #[test]
     fn reader_toggle_requires_non_error_http_page() {
@@ -303,5 +322,38 @@ mod tests {
         assert!(!is_reader_toggle_allowed("take://start", false));
         assert!(!is_reader_toggle_allowed("about:blank", false));
         assert!(!is_reader_toggle_allowed("file:///tmp/page.mht", false));
+    }
+
+    #[test]
+    fn auto_translate_target_respects_global_per_lang_and_same_lang() {
+        let empty = HashMap::new();
+        assert_eq!(
+            resolve_auto_translate_target(true, "ru", &empty, "en").as_deref(),
+            Some("ru")
+        );
+        assert_eq!(
+            resolve_auto_translate_target(true, "ru", &empty, "ru"),
+            None
+        );
+        assert_eq!(
+            resolve_auto_translate_target(false, "ru", &empty, "en"),
+            None
+        );
+
+        let mut langs = HashMap::new();
+        langs.insert("de".to_string(), "en".to_string());
+        langs.insert("auto".to_string(), "ru".to_string());
+        assert_eq!(
+            resolve_auto_translate_target(false, "ru", &langs, "de").as_deref(),
+            Some("en")
+        );
+        assert_eq!(
+            resolve_auto_translate_target(false, "ru", &langs, "fr").as_deref(),
+            Some("ru")
+        );
+        assert_eq!(
+            resolve_auto_translate_target(false, "ru", &langs, "ru"),
+            None
+        );
     }
 }

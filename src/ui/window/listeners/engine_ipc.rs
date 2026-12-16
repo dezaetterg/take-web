@@ -209,13 +209,18 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
                     }
                 }
                 "pageLanguageDetected" => {
-                    let lang = payload
-                        .get("lang")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("en")
-                        .to_string();
+                    let raw_lang = payload.get("lang").and_then(|v| v.as_str()).unwrap_or("en");
+                    let Some(lang) = normalize_detected_page_lang(raw_lang) else {
+                        return;
+                    };
                     let url = verified_tab.logical_url();
                     *verified_tab.detected_lang.borrow_mut() = Some(lang.clone());
+                    if this
+                        .current_tab()
+                        .is_some_and(|cur| Rc::ptr_eq(&cur, &verified_tab))
+                    {
+                        this.translator.popover.set_detected_language(Some(&lang));
+                    }
                     this.maybe_trigger_auto_translate(&verified_tab, &lang, &url);
                 }
                 "translationFinished"
@@ -587,6 +592,18 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
     );
 }
 
+pub(crate) fn normalize_detected_page_lang(raw_lang: &str) -> Option<String> {
+    let lang = crate::browser::translator::sanitize_lang_code(raw_lang, "");
+    if crate::browser::translator::SUPPORTED_TARGET_LANGS
+        .iter()
+        .any(|(code, _)| *code == lang)
+    {
+        Some(lang)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn matches_media_tab(
     tab_is_private: bool,
     msg_is_private: bool,
@@ -603,7 +620,20 @@ pub(crate) fn matches_media_tab(
 
 #[cfg(test)]
 mod tests {
-    use super::matches_media_tab;
+    use super::{matches_media_tab, normalize_detected_page_lang};
+
+    #[test]
+    fn detected_page_lang_is_sanitized_against_supported_targets() {
+        assert_eq!(normalize_detected_page_lang("EN-us"), None);
+        assert_eq!(normalize_detected_page_lang(" en ").as_deref(), Some("en"));
+        assert_eq!(
+            normalize_detected_page_lang("zh-Hans").as_deref(),
+            Some("zh")
+        );
+        assert_eq!(normalize_detected_page_lang("RU").as_deref(), Some("ru"));
+        assert_eq!(normalize_detected_page_lang("xx-bad"), None);
+        assert_eq!(normalize_detected_page_lang(""), None);
+    }
 
     #[test]
     fn media_tab_matching_isolates_private_mode_and_query_urls() {

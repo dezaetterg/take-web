@@ -12,6 +12,10 @@ pub(super) fn should_allow_model_download(
     missing_bytes == 0 || !is_private || user_initiated
 }
 
+pub(super) fn should_share_download_cancellable(plan_ready_on_disk: bool) -> bool {
+    !plan_ready_on_disk
+}
+
 pub(super) fn is_translate_callback_state_valid(
     expected_nav_id: u64,
     current_nav_id: u64,
@@ -302,17 +306,22 @@ impl Inner {
             return;
         }
 
-        let cancel_slot = if tab.is_private {
-            &self.translator.private_download_cancellable
+        let cancellable = if should_share_download_cancellable(plan.is_ready_on_disk()) {
+            let cancel_slot = if tab.is_private {
+                &self.translator.private_download_cancellable
+            } else {
+                &self.translator.download_cancellable
+            };
+            let prev_cancel = cancel_slot.borrow_mut().take();
+            if let Some(prev) = prev_cancel {
+                prev.cancel();
+            }
+            let cancellable = gio::Cancellable::new();
+            *cancel_slot.borrow_mut() = Some(cancellable.clone());
+            cancellable
         } else {
-            &self.translator.download_cancellable
+            gio::Cancellable::new()
         };
-        let prev_cancel = cancel_slot.borrow_mut().take();
-        if let Some(prev) = prev_cancel {
-            prev.cancel();
-        }
-        let cancellable = gio::Cancellable::new();
-        *cancel_slot.borrow_mut() = Some(cancellable.clone());
 
         let weak_this = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(&tab);
@@ -420,7 +429,10 @@ impl Inner {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_translate_callback_state_valid, should_allow_model_download};
+    use super::{
+        is_translate_callback_state_valid, should_allow_model_download,
+        should_share_download_cancellable,
+    };
 
     #[test]
     fn translate_callback_guard_and_private_download_policy() {
@@ -428,6 +440,8 @@ mod tests {
         assert!(should_allow_model_download(true, false, 0));
         assert!(!should_allow_model_download(true, false, 1024));
         assert!(should_allow_model_download(true, true, 1024));
+        assert!(!should_share_download_cancellable(true));
+        assert!(should_share_download_cancellable(false));
 
         assert!(is_translate_callback_state_valid(
             3,

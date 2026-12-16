@@ -323,9 +323,10 @@ impl Inner {
                             log::debug!("Page load finished: {} (title: {:?})", logical, title);
                             this.record_history_visit(&title, &logical);
                         }
+                        let had_translator = tab_load.translator_injected.get();
                         this.trigger_auto_translate_if_needed(&tab_load, &logical);
                         this.schedule_excess_webprocess_reclaim();
-                        if tab_load.translator_injected.get() {
+                        if had_translator && !this.has_auto_translate_enabled() {
                             view.evaluate_javascript(
                                 "if (window.__TakeTranslator && window.__TakeTranslator.detectPageLanguage) { window.__TakeTranslator.detectPageLanguage(); }",
                                 Some(crate::browser::engine::IPC_WORLD),

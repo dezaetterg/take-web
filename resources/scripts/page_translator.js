@@ -157,7 +157,7 @@
             .toLowerCase()
             .split(/[-_]/)[0];
         if (['en', 'ru', 'de', 'fr', 'es', 'zh', 'ja'].includes(htmlLang)) {
-            if (htmlLang !== 'ru' || cyrillic > 0) {
+            if (htmlLang !== 'ru' || cyrillic > 0 || latin === 0) {
                 return htmlLang;
             }
         }
@@ -1107,6 +1107,9 @@
                 cacheSet(req.sourceLang, req.targetLang, req.text, result);
                 req.resolve(result);
             } else if (manifest.action === 'page' || manifest.action === 'auto_page' || state.isPageTranslated) {
+                if (manifest.requestId === 'auto_page' && state.userRestoredOriginal) {
+                    return;
+                }
                 state.isPageTranslated = true;
                 showPageStatusPill();
                 executeDomPageTranslation();
@@ -1889,8 +1892,19 @@
         detectPageLanguage: notifyPageLanguage
     };
 
+    let langDetectRetries = 0;
+
     function notifyPageLanguage() {
         if (!document.body && !document.documentElement) return;
+        const bodyText = document.body ? (document.body.innerText || '').trim() : '';
+        const htmlLang = document.documentElement && document.documentElement.lang
+            ? document.documentElement.lang.trim()
+            : '';
+        if (bodyText.length < 20 && !htmlLang && langDetectRetries < 2) {
+            langDetectRetries++;
+            setTimeout(notifyPageLanguage, 500);
+            return;
+        }
         const detected = detectPageLanguage();
         state.effectiveSourceLang = detected;
         postTranslateIpc({
@@ -1910,6 +1924,7 @@
 
     window.addEventListener('popstate', () => {
         state.userRestoredOriginal = false;
+        langDetectRetries = 0;
         setTimeout(notifyPageLanguage, 200);
     });
 })();
