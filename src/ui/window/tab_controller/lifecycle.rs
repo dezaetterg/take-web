@@ -99,47 +99,67 @@ impl Inner {
         tabs_live + split_live + translator_live
     }
 
-    fn collect_active_page_refs(&self) -> Vec<takeweb_privacy::ext_protocol::ActivePageRef> {
-        let mut refs = Vec::new();
+    fn collect_active_page_refs(
+        &self,
+    ) -> (
+        Vec<takeweb_privacy::ext_protocol::ActivePageRef>,
+        Vec<takeweb_privacy::ext_protocol::ActivePageRef>,
+    ) {
+        let mut normal_pages = Vec::new();
+        let mut private_pages = Vec::new();
         for tab in self.tabs.borrow().iter() {
             if tab.is_discarded() {
                 continue;
             }
             if let Some(view) = tab.view() {
+                let tab_is_private =
+                    tab.is_private || view.network_session().is_some_and(|s| s.is_ephemeral());
                 let uri = view
                     .uri()
                     .map(|u| u.to_string())
                     .unwrap_or_else(|| tab.logical_url());
-                refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
-                    page_id: view.page_id(),
-                    origin: active_page_origin_for_reap(tab.is_private, &uri),
-                });
+                push_active_page_ref_for_context(
+                    tab_is_private,
+                    view.page_id(),
+                    &uri,
+                    &mut normal_pages,
+                    &mut private_pages,
+                );
             }
         }
         if let Some(ref view) = *self.split.web_view.borrow() {
             let split_is_private = self.is_private_mode.get()
                 || view.network_session().is_some_and(|s| s.is_ephemeral());
             let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
-            refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
-                page_id: view.page_id(),
-                origin: active_page_origin_for_reap(split_is_private, &uri),
-            });
+            push_active_page_ref_for_context(
+                split_is_private,
+                view.page_id(),
+                &uri,
+                &mut normal_pages,
+                &mut private_pages,
+            );
         }
         if let Some(ref view) = *self.translator.normal_host.view.borrow() {
             let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
-            refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
-                page_id: view.page_id(),
-                origin: active_page_origin_for_reap(false, &uri),
-            });
+            push_active_page_ref_for_context(
+                false,
+                view.page_id(),
+                &uri,
+                &mut normal_pages,
+                &mut private_pages,
+            );
         }
         if let Some(ref view) = *self.translator.private_host.view.borrow() {
             let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
-            refs.push(takeweb_privacy::ext_protocol::ActivePageRef {
-                page_id: view.page_id(),
-                origin: active_page_origin_for_reap(true, &uri),
-            });
+            push_active_page_ref_for_context(
+                true,
+                view.page_id(),
+                &uri,
+                &mut normal_pages,
+                &mut private_pages,
+            );
         }
-        refs
+        (normal_pages, private_pages)
     }
 
     fn has_loading_web_view(&self) -> bool {
@@ -255,11 +275,14 @@ impl Inner {
                     this.post_close_reclaim_retries.set(0);
                     this.last_webprocess_reclaim
                         .set(Some(std::time::Instant::now()));
-                    let active_pages = this.collect_active_page_refs();
+                    let (normal_pages, private_pages) = this.collect_active_page_refs();
                     let evicted = this
                         .engine
                         .borrow()
-                        .trigger_webkit_memory_pressure_relief_with_pages(&active_pages);
+                        .trigger_webkit_memory_pressure_relief_with_pages(
+                            &normal_pages,
+                            &private_pages,
+                        );
                     crate::browser::performance::trim_process_memory();
                     log::info!(
                         "WebProcess reclaim check: wp_count={wp_count} wp_rss={wp_rss_mb}MiB live_tabs={live_tabs} post_close={post_close} evicted={evicted}"
@@ -924,6 +947,24 @@ pub(crate) fn active_page_origin_for_reap(is_private: bool, uri: &str) -> String
     }
 }
 
+pub(crate) fn push_active_page_ref_for_context(
+    is_private: bool,
+    page_id: u64,
+    uri: &str,
+    normal_pages: &mut Vec<takeweb_privacy::ext_protocol::ActivePageRef>,
+    private_pages: &mut Vec<takeweb_privacy::ext_protocol::ActivePageRef>,
+) {
+    let entry = takeweb_privacy::ext_protocol::ActivePageRef {
+        page_id,
+        origin: active_page_origin_for_reap(is_private, uri),
+    };
+    if is_private {
+        private_pages.push(entry);
+    } else {
+        normal_pages.push(entry);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Inner;
@@ -1086,5 +1127,36 @@ mod tests {
             "https://public.example:8443"
         );
         assert_eq!(active_page_origin_for_reap(false, "take://start/"), "");
+    }
+
+    #[test]
+    fn reap_partition_routes_private_pages_without_id_table() {
+        use super::push_active_page_ref_for_context;
+
+        let mut normal_pages = Vec::new();
+        let mut private_pages = Vec::new();
+
+        push_active_page_ref_for_context(
+            false,
+            10,
+            "https://Example.COM/home",
+            &mut normal_pages,
+            &mut private_pages,
+        );
+        push_active_page_ref_for_context(
+            true,
+            9001,
+            "https://www.google.com/search?q=test",
+            &mut normal_pages,
+            &mut private_pages,
+        );
+
+        assert_eq!(normal_pages.len(), 1);
+        assert_eq!(normal_pages[0].page_id, 10);
+        assert_eq!(normal_pages[0].origin, "https://example.com");
+
+        assert_eq!(private_pages.len(), 1);
+        assert_eq!(private_pages[0].page_id, 9001);
+        assert_eq!(private_pages[0].origin, "");
     }
 }

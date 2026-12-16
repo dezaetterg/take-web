@@ -616,9 +616,10 @@ impl BrowserEngine {
     #[cfg(target_os = "linux")]
     pub fn trigger_webkit_memory_pressure_relief_with_pages(
         &self,
-        active_pages: &[takeweb_privacy::ext_protocol::ActivePageRef],
+        normal_pages: &[takeweb_privacy::ext_protocol::ActivePageRef],
+        private_pages: &[takeweb_privacy::ext_protocol::ActivePageRef],
     ) -> bool {
-        self.reap_idle_web_processes(active_pages, true)
+        self.reap_idle_web_processes(normal_pages, private_pages, true)
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -629,7 +630,8 @@ impl BrowserEngine {
     #[cfg(not(target_os = "linux"))]
     pub fn trigger_webkit_memory_pressure_relief_with_pages(
         &self,
-        _active_pages: &[takeweb_privacy::ext_protocol::ActivePageRef],
+        _normal_pages: &[takeweb_privacy::ext_protocol::ActivePageRef],
+        _private_pages: &[takeweb_privacy::ext_protocol::ActivePageRef],
     ) -> bool {
         false
     }
@@ -936,11 +938,37 @@ impl BrowserEngine {
 
         let page_id = view.page_id();
         if is_ephemeral {
-            self.private_page_ids.borrow_mut().push(page_id);
+            let tracked_page_id = Rc::new(std::cell::Cell::new(page_id));
+            {
+                let mut ids = self.private_page_ids.borrow_mut();
+                if !ids.contains(&page_id) {
+                    ids.push(page_id);
+                }
+            }
             self.broadcast_extension_config();
+            let priv_ids_nav = self.private_page_ids.clone();
+            let tracked_nav = tracked_page_id.clone();
+            view.connect_load_changed(move |v, event| {
+                if event != LoadEvent::Committed {
+                    return;
+                }
+                let current_id = v.page_id();
+                let prev_id = tracked_nav.get();
+                if current_id != prev_id {
+                    let mut ids = priv_ids_nav.borrow_mut();
+                    ids.retain(|&id| id != prev_id);
+                    if !ids.contains(&current_id) {
+                        ids.push(current_id);
+                    }
+                    tracked_nav.set(current_id);
+                }
+            });
             let priv_ids_destroy = self.private_page_ids.clone();
             view.connect_destroy(move |_| {
-                priv_ids_destroy.borrow_mut().retain(|&id| id != page_id);
+                let id_to_remove = tracked_page_id.get();
+                priv_ids_destroy
+                    .borrow_mut()
+                    .retain(|&id| id != id_to_remove);
             });
         }
 

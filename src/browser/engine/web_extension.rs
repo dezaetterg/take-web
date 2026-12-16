@@ -442,23 +442,18 @@ impl BrowserEngine {
     /// untouched. Optionally calls `malloc_trim(0)` inside active WebProcesses.
     pub fn reap_idle_web_processes(
         &self,
-        active_pages: &[ActivePageRef],
+        normal_pages: &[ActivePageRef],
+        private_pages: &[ActivePageRef],
         trim_memory: bool,
     ) -> bool {
         crate::browser::performance::trim_process_memory();
         if !self.web_extension_loaded {
             return false;
         }
-        let priv_ids = self.private_page_ids.borrow();
-        let (private_pages, normal_pages): (Vec<ActivePageRef>, Vec<ActivePageRef>) = active_pages
-            .iter()
-            .cloned()
-            .partition(|p| priv_ids.contains(&p.page_id));
-        drop(priv_ids);
 
         let mut sent = false;
         if let Ok(json) = serde_json::to_string(&ReapIdleRequest {
-            active_pages: normal_pages,
+            active_pages: normal_pages.to_vec(),
             trim_memory,
         }) {
             let msg = UserMessage::new(MSG_REAP_IDLE, Some(&glib::Variant::from(json)));
@@ -466,7 +461,7 @@ impl BrowserEngine {
             sent = true;
         }
         if let Ok(json) = serde_json::to_string(&ReapIdleRequest {
-            active_pages: private_pages,
+            active_pages: private_pages.to_vec(),
             trim_memory,
         }) {
             let msg = UserMessage::new(MSG_REAP_IDLE, Some(&glib::Variant::from(json)));
