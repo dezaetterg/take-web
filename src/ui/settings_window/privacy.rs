@@ -592,7 +592,7 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
                 .unwrap_or_else(|| snap.adblock.active_lists.iter().any(|a| a == id));
             row.set_active(enabled);
         }
-        sw_auto_update.set_active(snap.bool_or("adblock_auto_update", true));
+        sw_auto_update.set_active(snap.bool_or("adblock_auto_update", false));
 
         if snap.site_exceptions.is_empty() {
             exceptions_count_label.set_text("0");

@@ -348,7 +348,10 @@
     "popup_page_btn": "Translate Full Page",
     "popup_close_btn": "Close",
     "popup_copy_btn": "Copy",
-    "popup_copied": "Copied"
+    "popup_copied": "Copied",
+    "private_download_title": "Download translation model?",
+    "private_download_body": "The {pairs} model (~{size}) is not cached yet. Downloading it in Private Mode will connect to the model CDN and save the files on disk.",
+    "private_download_confirm": "Download & Translate"
   },
   "error_page": {
     "reload": "Try Again",
@@ -752,6 +755,8 @@
     "customize_privacy": "Customize individual features",
     "shield_adblock": "Ad & Tracker Blocker",
     "shield_adblock_desc": "Block ads and tracking domains via built-in filter lists",
+    "adblock_auto_update": "Auto-update filter lists",
+    "adblock_auto_update_desc": "Fetch adblock list updates in the background (built-in lists work offline)",
     "shield_https_only": "HTTPS-Only Mode",
     "shield_https_only_desc": "Prefer encrypted HTTPS connections across websites",
     "shield_fingerprint": "Anti-Fingerprinting",

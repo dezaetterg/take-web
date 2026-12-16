@@ -191,6 +191,7 @@
         default_search_engine: 'duckduckgo',
         privacy_level: '2',
         shield_adblock: true,
+        adblock_auto_update: false,
         shield_https_only: true,
         shield_fingerprint: true,
         shield_strict_fingerprint: false,
@@ -256,6 +257,7 @@
         setCheckbox('hardware-acceleration', state.hardware_acceleration);
         setCheckbox('smooth-scrolling', state.smooth_scrolling);
         setCheckbox('block-autoplay', state.block_autoplay);
+        setCheckbox('adblock-auto-update', state.adblock_auto_update);
 
         const slider = document.getElementById('privacy-level-slider');
         if (state.privacy_level === 'custom') {
@@ -477,6 +479,15 @@
             });
         }
 
+        const autoUpdateCb = document.getElementById('adblock-auto-update');
+        if (autoUpdateCb) {
+            autoUpdateCb.addEventListener('change', () => {
+                if (isHydrating) return;
+                state.adblock_auto_update = autoUpdateCb.checked;
+                notifySettingChanged('adblock_auto_update', autoUpdateCb.checked ? 'true' : 'false');
+            });
+        }
+
         bindRadioGroup('cookie-policy-options', 'cookie_policy', () => {
             checkCurrentPrivacyMatch();
         });
@@ -576,6 +587,7 @@
         if (payload.default_search_engine) state.default_search_engine = payload.default_search_engine;
         if (payload.privacy_level) state.privacy_level = payload.privacy_level;
         state.shield_adblock = readBool(payload, 'shield_adblock', state.shield_adblock);
+        state.adblock_auto_update = readBool(payload, 'adblock_auto_update', state.adblock_auto_update);
         state.shield_https_only = readBool(payload, 'shield_https_only', state.shield_https_only);
         state.shield_fingerprint = readBool(payload, 'shield_fingerprint', state.shield_fingerprint);
         state.shield_strict_fingerprint = readBool(payload, 'shield_strict_fingerprint', state.shield_strict_fingerprint);

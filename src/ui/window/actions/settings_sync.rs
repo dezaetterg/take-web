@@ -12,6 +12,7 @@ pub(crate) const WELCOME_ALLOWED_WEB_KEYS: &[&str] = &[
     "privacy_level",
     "privacy_preset",
     "shield_adblock",
+    "adblock_auto_update",
     "shield_https_only",
     "shield_fingerprint",
     "shield_strict_fingerprint",

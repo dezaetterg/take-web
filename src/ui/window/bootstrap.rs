@@ -50,8 +50,8 @@ pub(super) fn build_startup_privacy_config(
             .collect();
     let adblock_auto_update = settings
         .get("adblock_auto_update")
-        .map(|v| v != "false")
-        .unwrap_or(true);
+        .map(|v| v == "true")
+        .unwrap_or(false);
     let startup_privacy = crate::browser::engine::StartupPrivacyConfig {
         adblock_enabled: settings
             .get("shield_adblock")

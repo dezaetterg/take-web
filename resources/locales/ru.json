@@ -348,7 +348,10 @@
     "popup_page_btn": "Перевести всю страницу",
     "popup_close_btn": "Закрыть",
     "popup_copy_btn": "Копировать",
-    "popup_copied": "Скопировано"
+    "popup_copied": "Скопировано",
+    "private_download_title": "Скачать модель перевода?",
+    "private_download_body": "Модель {pairs} (~{size}) ещё не скачана. Загрузка в приватном режиме выполнит запрос к CDN и сохранит файлы модели на диск.",
+    "private_download_confirm": "Скачать и перевести"
   },
   "error_page": {
     "reload": "Повторить попытку",
@@ -752,6 +755,8 @@
     "customize_privacy": "Настроить отдельные функции",
     "shield_adblock": "Блокировка рекламы и трекеров",
     "shield_adblock_desc": "Фильтрация рекламы и доменов слежки по встроенным базам",
+    "adblock_auto_update": "Автообновление списков фильтров",
+    "adblock_auto_update_desc": "Загружать обновления фильтров в фоне (встроенные списки работают оффлайн)",
     "shield_https_only": "Только HTTPS",
     "shield_https_only_desc": "Предпочитать зашифрованное соединение HTTPS на всех сайтах",
     "shield_fingerprint": "Защита от фингерпринтинга",

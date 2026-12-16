@@ -1,6 +1,8 @@
 use super::{Inner, TranslatorHostSlot};
 use crate::ui::tab::BrowserTab;
 use gtk4::prelude::*;
+use libadwaita as adw;
+use libadwaita::prelude::*;
 use std::rc::Rc;
 use webkit6::prelude::*;
 
@@ -10,6 +12,14 @@ pub(super) fn should_allow_model_download(
     missing_bytes: u64,
 ) -> bool {
     missing_bytes == 0 || !is_private || user_initiated
+}
+
+pub(super) fn needs_private_download_confirmation(
+    is_private: bool,
+    user_initiated: bool,
+    missing_bytes: u64,
+) -> bool {
+    is_private && user_initiated && missing_bytes > 0
 }
 
 pub(super) fn should_share_download_cancellable(plan_ready_on_disk: bool) -> bool {
@@ -306,6 +316,108 @@ impl Inner {
             return;
         }
 
+        let current_uri = web_view.uri().map(|u| u.to_string()).unwrap_or_default();
+        let expected_origin = takeweb_privacy::ext_protocol::extract_http_origin(&current_uri);
+        if expected_origin.is_empty() {
+            return;
+        }
+        let expected_nav_id = tab.navigation_id.get();
+        let action_owned = action.to_string();
+        let request_id_owned = request_id.to_string();
+
+        if needs_private_download_confirmation(tab.is_private, user_initiated, plan.missing_bytes) {
+            let pairs_str = plan.pairs.join(" + ");
+            let size_str = crate::browser::translator::format_bytes(plan.missing_bytes);
+            let body = crate::i18n::tr_fmt(
+                "translate.private_download_body",
+                &[("pairs", &pairs_str), ("size", &size_str)],
+            );
+            let dialog = adw::AlertDialog::new(
+                Some(crate::i18n::tr("translate.private_download_title")),
+                Some(&body),
+            );
+            dialog.add_response("cancel", crate::i18n::tr("private_lock.cancel"));
+            dialog.add_response(
+                "confirm",
+                crate::i18n::tr("translate.private_download_confirm"),
+            );
+            dialog.set_response_appearance("confirm", adw::ResponseAppearance::Suggested);
+            dialog.set_default_response(Some("cancel"));
+            dialog.set_close_response("cancel");
+
+            let weak_this = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(&tab);
+            let state = std::cell::RefCell::new(Some((
+                web_view.clone(),
+                expected_origin.clone(),
+                plan,
+                action_owned,
+                request_id_owned,
+            )));
+            dialog.connect_response(None, move |_, response| {
+                let Some((view_dlg, origin_dlg, plan, action_owned, request_id_owned)) =
+                    state.borrow_mut().take()
+                else {
+                    return;
+                };
+                let Some(win) = weak_this.upgrade() else {
+                    return;
+                };
+                let Some(tab_live) = weak_tab.upgrade() else {
+                    return;
+                };
+                if !is_translate_callback_valid(&tab_live, expected_nav_id, &view_dlg, &origin_dlg)
+                {
+                    return;
+                }
+                if response == "confirm" {
+                    win.run_bergamot_translation_download(
+                        tab_live,
+                        view_dlg,
+                        plan,
+                        action_owned,
+                        request_id_owned,
+                        expected_nav_id,
+                        origin_dlg,
+                    );
+                } else {
+                    let msg = crate::i18n::tr("translate_status_cancelled");
+                    let js = crate::browser::translator::build_download_error_js(msg);
+                    view_dlg.evaluate_javascript(
+                        &js,
+                        Some(crate::browser::engine::IPC_WORLD),
+                        None,
+                        None::<&gio::Cancellable>,
+                        |_| {},
+                    );
+                }
+            });
+            dialog.present(Some(&self.window));
+            return;
+        }
+
+        self.run_bergamot_translation_download(
+            tab,
+            web_view,
+            plan,
+            action_owned,
+            request_id_owned,
+            expected_nav_id,
+            expected_origin,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_bergamot_translation_download(
+        self: &Rc<Self>,
+        tab: Rc<BrowserTab>,
+        web_view: webkit6::WebView,
+        plan: crate::browser::translator::TranslationPlan,
+        action_owned: String,
+        request_id_owned: String,
+        expected_nav_id: u64,
+        expected_origin: String,
+    ) {
         let cancellable = if should_share_download_cancellable(plan.is_ready_on_disk()) {
             let cancel_slot = if tab.is_private {
                 &self.translator.private_download_cancellable
@@ -326,14 +438,6 @@ impl Inner {
         let weak_this = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(&tab);
         let tab_is_private = tab.is_private;
-        let expected_nav_id = tab.navigation_id.get();
-        let current_uri = web_view.uri().map(|u| u.to_string()).unwrap_or_default();
-        let expected_origin = takeweb_privacy::ext_protocol::extract_http_origin(&current_uri);
-        if expected_origin.is_empty() {
-            return;
-        }
-        let action_owned = action.to_string();
-        let request_id_owned = request_id.to_string();
 
         // Ensure page translator script and per-tab nonce are injected into isolated IPC_WORLD
         self.ensure_translator_injected(&tab, &web_view);
@@ -430,8 +534,8 @@ impl Inner {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_translate_callback_state_valid, should_allow_model_download,
-        should_share_download_cancellable,
+        is_translate_callback_state_valid, needs_private_download_confirmation,
+        should_allow_model_download, should_share_download_cancellable,
     };
 
     #[test]
@@ -440,6 +544,10 @@ mod tests {
         assert!(should_allow_model_download(true, false, 0));
         assert!(!should_allow_model_download(true, false, 1024));
         assert!(should_allow_model_download(true, true, 1024));
+        assert!(!needs_private_download_confirmation(false, true, 1024));
+        assert!(!needs_private_download_confirmation(true, false, 1024));
+        assert!(!needs_private_download_confirmation(true, true, 0));
+        assert!(needs_private_download_confirmation(true, true, 1024));
         assert!(!should_share_download_cancellable(true));
         assert!(should_share_download_cancellable(false));
 
