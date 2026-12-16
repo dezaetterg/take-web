@@ -588,38 +588,43 @@ impl Inner {
 
             let current_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
 
-            let stock_download_matches: Vec<(usize, ContextMenuItem, &'static str, Option<String>)> =
-                menu.items()
-                    .into_iter()
-                    .enumerate()
-                    .filter_map(|(idx, item)| match item.stock_action() {
-                        ContextMenuAction::DownloadImageToDisk => Some((
-                            idx,
-                            item,
-                            "save-image-as",
-                            hit_test_result.image_uri().map(|u| u.to_string()),
-                        )),
-                        ContextMenuAction::DownloadVideoToDisk => Some((
-                            idx,
-                            item,
-                            "save-video-as",
-                            hit_test_result.media_uri().map(|u| u.to_string()),
-                        )),
-                        ContextMenuAction::DownloadAudioToDisk => Some((
-                            idx,
-                            item,
-                            "save-audio-as",
-                            hit_test_result.media_uri().map(|u| u.to_string()),
-                        )),
-                        ContextMenuAction::DownloadLinkToDisk => Some((
-                            idx,
-                            item,
-                            "save-link-as",
-                            hit_test_result.link_uri().map(|u| u.to_string()),
-                        )),
-                        _ => None,
-                    })
-                    .collect();
+            let stock_download_matches: Vec<(
+                usize,
+                ContextMenuItem,
+                &'static str,
+                Option<String>,
+            )> = menu
+                .items()
+                .into_iter()
+                .enumerate()
+                .filter_map(|(idx, item)| match item.stock_action() {
+                    ContextMenuAction::DownloadImageToDisk => Some((
+                        idx,
+                        item,
+                        "save-image-as",
+                        hit_test_result.image_uri().map(|u| u.to_string()),
+                    )),
+                    ContextMenuAction::DownloadVideoToDisk => Some((
+                        idx,
+                        item,
+                        "save-video-as",
+                        hit_test_result.media_uri().map(|u| u.to_string()),
+                    )),
+                    ContextMenuAction::DownloadAudioToDisk => Some((
+                        idx,
+                        item,
+                        "save-audio-as",
+                        hit_test_result.media_uri().map(|u| u.to_string()),
+                    )),
+                    ContextMenuAction::DownloadLinkToDisk => Some((
+                        idx,
+                        item,
+                        "save-link-as",
+                        hit_test_result.link_uri().map(|u| u.to_string()),
+                    )),
+                    _ => None,
+                })
+                .collect();
 
             for (pos, item, action_name, target_opt) in stock_download_matches.into_iter().rev() {
                 if let Some(target_uri) = target_opt {
@@ -639,8 +644,10 @@ impl Inner {
                         if let (Some(w), Some(wv)) = (weak_dl.upgrade(), view_weak.upgrade()) {
                             let effective_private = is_private_view
                                 || wv.network_session().is_some_and(|s| s.is_ephemeral());
-                            w.download_manager
-                                .request_save_as_for_next_download(effective_private, Some(&target_uri));
+                            w.download_manager.request_save_as_for_next_download(
+                                effective_private,
+                                Some(&target_uri),
+                            );
                             let _ = wv.download_uri(&target_uri);
                         }
                     });

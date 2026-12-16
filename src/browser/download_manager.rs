@@ -289,7 +289,10 @@ impl DownloadManager {
         self.items.borrow_mut().push(Rc::clone(&item));
         self.notify_listeners();
 
-        let initial_uri = download.request().and_then(|r| r.uri()).map(|s| s.to_string());
+        let initial_uri = download
+            .request()
+            .and_then(|r| r.uri())
+            .map(|s| s.to_string());
         let force_ask = self.consume_save_as_request(is_private, initial_uri.as_deref());
 
         // 1. Decide destination dynamically using WebKit's resolved suggested filename
