@@ -205,6 +205,7 @@ impl Inner {
         web_view.set_background_color(&bg);
         BrowserTab::attach_ctrl_scroll_zoom(&web_view);
         self.attach_split_view_security_signals(&web_view, split_is_private);
+        self.attach_context_menu_handler(&web_view, split_is_private);
 
         // Floating mini-controls centered at the top edge so they don't cover page top-right actions
         let floating_bar = GtkBox::new(Orientation::Horizontal, 4);

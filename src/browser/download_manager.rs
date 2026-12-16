@@ -34,12 +34,19 @@ type DownloadPromptPredicate = Box<dyn Fn(bool) -> bool>;
 type ListenerList = Rc<RefCell<Vec<DownloadListener>>>;
 type ItemList = Rc<RefCell<Vec<Rc<RefCell<DownloadItem>>>>>;
 
+struct PendingSaveAs {
+    is_private: bool,
+    url: Option<String>,
+    expires_at: std::time::Instant,
+}
+
 pub struct DownloadManager {
     items: ItemList,
     listeners: ListenerList,
     custom_download_dir: RefCell<Option<PathBuf>>,
     reserved_destinations: RefCell<std::collections::HashSet<PathBuf>>,
     ask_destination: Cell<bool>,
+    pending_save_as: RefCell<Vec<PendingSaveAs>>,
     parent_window: RefCell<Option<gtk4::Window>>,
     can_prompt_cb: RefCell<Option<DownloadPromptPredicate>>,
     active_dialog_cancellables: RefCell<Vec<gtk4::gio::Cancellable>>,
@@ -53,6 +60,7 @@ impl DownloadManager {
             custom_download_dir: RefCell::new(None),
             reserved_destinations: RefCell::new(std::collections::HashSet::new()),
             ask_destination: Cell::new(false),
+            pending_save_as: RefCell::new(Vec::new()),
             parent_window: RefCell::new(None),
             can_prompt_cb: RefCell::new(None),
             active_dialog_cancellables: RefCell::new(Vec::new()),
@@ -71,6 +79,7 @@ impl DownloadManager {
 
     /// Cancels any open interactive Save-As dialogs across mode transitions.
     pub fn cancel_active_dialogs(&self) {
+        self.pending_save_as.borrow_mut().clear();
         let cancels: Vec<gtk4::gio::Cancellable> = self
             .active_dialog_cancellables
             .borrow_mut()
@@ -78,6 +87,37 @@ impl DownloadManager {
             .collect();
         for c in cancels {
             c.cancel();
+        }
+    }
+
+    /// Marks the next matching download as requiring an explicit Save-As dialog.
+    pub fn request_save_as_for_next_download(&self, is_private: bool, url: Option<&str>) {
+        let now = std::time::Instant::now();
+        let mut pending = self.pending_save_as.borrow_mut();
+        pending.retain(|e| now <= e.expires_at);
+        pending.push(PendingSaveAs {
+            is_private,
+            url: url.map(str::to_string),
+            expires_at: now + std::time::Duration::from_secs(10),
+        });
+    }
+
+    pub(crate) fn consume_save_as_request(&self, is_private: bool, req_uri: Option<&str>) -> bool {
+        let now = std::time::Instant::now();
+        let mut pending = self.pending_save_as.borrow_mut();
+        pending.retain(|e| now <= e.expires_at);
+        let idx = req_uri
+            .and_then(|uri| {
+                pending
+                    .iter()
+                    .position(|e| e.is_private == is_private && e.url.as_deref() == Some(uri))
+            })
+            .or_else(|| pending.iter().position(|e| e.is_private == is_private));
+        if let Some(i) = idx {
+            pending.remove(i);
+            true
+        } else {
+            false
         }
     }
 
@@ -179,6 +219,7 @@ impl DownloadManager {
 
     /// Clears any in-RAM downloads that originated from private (incognito) browsing.
     pub fn clear_private_downloads(&self) {
+        self.pending_save_as.borrow_mut().retain(|e| !e.is_private);
         let mut to_cancel = Vec::new();
         let mut to_release = Vec::new();
         {
@@ -248,6 +289,9 @@ impl DownloadManager {
         self.items.borrow_mut().push(Rc::clone(&item));
         self.notify_listeners();
 
+        let initial_uri = download.request().and_then(|r| r.uri()).map(|s| s.to_string());
+        let force_ask = self.consume_save_as_request(is_private, initial_uri.as_deref());
+
         // 1. Decide destination dynamically using WebKit's resolved suggested filename
         let item_weak = Rc::downgrade(&item);
         let mgr_weak = Rc::downgrade(self);
@@ -266,12 +310,13 @@ impl DownloadManager {
             let final_filename =
                 Self::resolve_suggested_filename(suggested, req_uri.as_deref(), mime.as_deref());
 
+            let should_ask = force_ask || mgr.ask_destination.get();
             let is_allowed = mgr
                 .can_prompt_cb
                 .borrow()
                 .as_ref()
                 .is_none_or(|cb| cb(is_private));
-            if (is_private || mgr.ask_destination.get()) && !is_allowed {
+            if (is_private || should_ask) && !is_allowed {
                 if let Some(it) = item_weak.upgrade() {
                     it.borrow_mut().status = DownloadStatus::Cancelled;
                 }
@@ -297,7 +342,7 @@ impl DownloadManager {
                 );
             }
 
-            if mgr.ask_destination.get() {
+            if should_ask {
                 let can_prompt = mgr
                     .can_prompt_cb
                     .borrow()
@@ -948,5 +993,28 @@ mod tests {
         assert_eq!(d3, temp_dir.join("report.pdf"));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn save_as_request_is_one_shot_and_mode_scoped() {
+        let mgr = DownloadManager::new();
+
+        // Exact URL match and one-shot consumption
+        mgr.request_save_as_for_next_download(false, Some("https://example.com/a.png"));
+        assert!(!mgr.consume_save_as_request(true, Some("https://example.com/a.png")));
+        assert!(mgr.consume_save_as_request(false, Some("https://example.com/a.png")));
+        assert!(!mgr.consume_save_as_request(false, Some("https://example.com/a.png")));
+
+        // Redirect fallback within the same privacy mode
+        mgr.request_save_as_for_next_download(false, Some("https://example.com/redirect"));
+        assert!(mgr.consume_save_as_request(false, Some("https://cdn.example.com/final.png")));
+        assert!(!mgr.consume_save_as_request(false, Some("https://cdn.example.com/final.png")));
+
+        // clear_private_downloads clears only private requests
+        mgr.request_save_as_for_next_download(false, Some("https://example.com/normal.jpg"));
+        mgr.request_save_as_for_next_download(true, Some("https://example.com/private.jpg"));
+        mgr.clear_private_downloads();
+        assert!(!mgr.consume_save_as_request(true, Some("https://example.com/private.jpg")));
+        assert!(mgr.consume_save_as_request(false, Some("https://example.com/normal.jpg")));
     }
 }

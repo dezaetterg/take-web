@@ -572,12 +572,100 @@ impl Inner {
             true
         });
 
+        self.attach_context_menu_handler(view, tab.is_private);
+    }
+
+    pub(crate) fn attach_context_menu_handler(
+        self: &Rc<Self>,
+        view: &webkit6::WebView,
+        is_private_view: bool,
+    ) {
         let weak_cm = Rc::downgrade(self);
-        let tab_is_private = tab.is_private;
         view.connect_context_menu(move |view, menu, hit_test_result| {
             let Some(this) = weak_cm.upgrade() else {
                 return false;
             };
+
+            let current_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+
+            let stock_download_matches: Vec<(usize, ContextMenuItem, &'static str, Option<String>)> =
+                menu.items()
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(idx, item)| match item.stock_action() {
+                        ContextMenuAction::DownloadImageToDisk => Some((
+                            idx,
+                            item,
+                            "save-image-as",
+                            hit_test_result.image_uri().map(|u| u.to_string()),
+                        )),
+                        ContextMenuAction::DownloadVideoToDisk => Some((
+                            idx,
+                            item,
+                            "save-video-as",
+                            hit_test_result.media_uri().map(|u| u.to_string()),
+                        )),
+                        ContextMenuAction::DownloadAudioToDisk => Some((
+                            idx,
+                            item,
+                            "save-audio-as",
+                            hit_test_result.media_uri().map(|u| u.to_string()),
+                        )),
+                        ContextMenuAction::DownloadLinkToDisk => Some((
+                            idx,
+                            item,
+                            "save-link-as",
+                            hit_test_result.link_uri().map(|u| u.to_string()),
+                        )),
+                        _ => None,
+                    })
+                    .collect();
+
+            for (pos, item, action_name, target_opt) in stock_download_matches.into_iter().rev() {
+                if let Some(target_uri) = target_opt {
+                    if !is_allowed_context_target_uri(&current_uri, &target_uri) {
+                        menu.remove(&item);
+                        continue;
+                    }
+                    let label = item
+                        .title()
+                        .map(|t| t.to_string())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| crate::i18n::tr("downloads.save_file_as").to_string());
+                    let weak_dl = Rc::downgrade(&this);
+                    let view_weak = view.downgrade();
+                    let act = gio::SimpleAction::new(action_name, None);
+                    act.connect_activate(move |_, _| {
+                        if let (Some(w), Some(wv)) = (weak_dl.upgrade(), view_weak.upgrade()) {
+                            let effective_private = is_private_view
+                                || wv.network_session().is_some_and(|s| s.is_ephemeral());
+                            w.download_manager
+                                .request_save_as_for_next_download(effective_private, Some(&target_uri));
+                            let _ = wv.download_uri(&target_uri);
+                        }
+                    });
+                    let custom_item = ContextMenuItem::from_gaction(&act, &label, None);
+                    menu.insert(&custom_item, pos as i32);
+                    menu.remove(&item);
+                } else if let Some(simple) = item
+                    .gaction()
+                    .and_then(|a| a.downcast::<gio::SimpleAction>().ok())
+                {
+                    let weak_dl = Rc::downgrade(&this);
+                    let view_weak = view.downgrade();
+                    simple.connect_activate(move |_, _| {
+                        if let Some(w) = weak_dl.upgrade() {
+                            let effective_private = is_private_view
+                                || view_weak
+                                    .upgrade()
+                                    .and_then(|wv| wv.network_session())
+                                    .is_some_and(|s| s.is_ephemeral());
+                            w.download_manager
+                                .request_save_as_for_next_download(effective_private, None);
+                        }
+                    });
+                }
+            }
 
             if hit_test_result.context_is_link() {
                 if let Some(link_uri) = hit_test_result.link_uri() {
@@ -596,16 +684,7 @@ impl Inner {
                         menu.remove(&item);
                     }
 
-                    let current_uri_lower = view
-                        .uri()
-                        .map(|u| u.to_string().to_ascii_lowercase())
-                        .unwrap_or_default();
-                    let link_lower = link_str.to_ascii_lowercase();
-                    let allow_new_tab = !(link_lower.starts_with("file://")
-                        && !current_uri_lower.starts_with("file://"))
-                        && !(link_lower.starts_with("take://")
-                            && !current_uri_lower.starts_with("take://"));
-                    if allow_new_tab {
+                    if is_allowed_context_target_uri(&current_uri, &link_str) {
                         let weak_act = Rc::downgrade(&this);
                         let link_for_tab = link_str.clone();
                         let new_tab_action = gio::SimpleAction::new("open-in-new-tab", None);
@@ -627,7 +706,7 @@ impl Inner {
                     let copy_link_action = gio::SimpleAction::new("copy-link-address", None);
                     copy_link_action.connect_activate(move |_, _| {
                         if let Some(w) = weak_copy.upgrade() {
-                            let is_priv = tab_is_private || w.is_private_mode.get();
+                            let is_priv = is_private_view || w.is_private_mode.get();
                             let text_to_copy = if w
                                 .engine
                                 .borrow()
@@ -654,35 +733,39 @@ impl Inner {
                 }
             }
 
-            if let Some(raw_uri) = view.uri() {
-                let uri_str = raw_uri.to_string();
-                if !uri_str.is_empty()
-                    && (uri_str.starts_with("http://")
-                        || uri_str.starts_with("https://")
-                        || uri_str.starts_with("file://"))
-                {
-                    menu.append(&ContextMenuItem::new_separator());
+            if !current_uri.is_empty()
+                && (current_uri.starts_with("http://")
+                    || current_uri.starts_with("https://")
+                    || current_uri.starts_with("file://"))
+            {
+                menu.append(&ContextMenuItem::new_separator());
 
-                    let weak_src = Rc::downgrade(&this);
-                    let view_source_url = format!("view-source:{uri_str}");
-                    let view_source_action = gio::SimpleAction::new("view-page-source", None);
-                    view_source_action.connect_activate(move |_, _| {
-                        if let Some(w) = weak_src.upgrade() {
-                            w.open_tab(&view_source_url, None, true);
-                        }
-                    });
-                    let src_item = ContextMenuItem::from_gaction(
-                        &view_source_action,
-                        crate::i18n::tr("tab.open_source"),
-                        None,
-                    );
-                    menu.append(&src_item);
-                }
+                let weak_src = Rc::downgrade(&this);
+                let view_source_url = format!("view-source:{current_uri}");
+                let view_source_action = gio::SimpleAction::new("view-page-source", None);
+                view_source_action.connect_activate(move |_, _| {
+                    if let Some(w) = weak_src.upgrade() {
+                        w.open_tab(&view_source_url, None, true);
+                    }
+                });
+                let src_item = ContextMenuItem::from_gaction(
+                    &view_source_action,
+                    crate::i18n::tr("tab.open_source"),
+                    None,
+                );
+                menu.append(&src_item);
             }
 
             false
         });
     }
+}
+
+pub(crate) fn is_allowed_context_target_uri(current_uri: &str, target_uri: &str) -> bool {
+    let current_lower = current_uri.to_ascii_lowercase();
+    let target_lower = target_uri.to_ascii_lowercase();
+    !(target_lower.starts_with("file://") && !current_lower.starts_with("file://"))
+        && !(target_lower.starts_with("take://") && !current_lower.starts_with("take://"))
 }
 
 pub(crate) fn can_create_popup_tab(
@@ -695,7 +778,7 @@ pub(crate) fn can_create_popup_tab(
 
 #[cfg(test)]
 mod tests {
-    use super::can_create_popup_tab;
+    use super::{can_create_popup_tab, is_allowed_context_target_uri};
 
     #[test]
     fn popup_creation_enforces_mode_and_private_lock() {
@@ -706,5 +789,25 @@ mod tests {
         assert!(!can_create_popup_tab(true, false, true));
         assert!(!can_create_popup_tab(true, true, true));
         assert!(!can_create_popup_tab(false, true, false));
+    }
+
+    #[test]
+    fn context_target_uri_blocks_local_and_internal_from_web() {
+        assert!(is_allowed_context_target_uri(
+            "https://example.com/page",
+            "https://cdn.example.com/img.png"
+        ));
+        assert!(!is_allowed_context_target_uri(
+            "https://example.com/page",
+            "file:///etc/passwd"
+        ));
+        assert!(!is_allowed_context_target_uri(
+            "https://example.com/page",
+            "take://settings"
+        ));
+        assert!(is_allowed_context_target_uri(
+            "file:///home/user/index.html",
+            "file:///home/user/pic.png"
+        ));
     }
 }
