@@ -30,6 +30,7 @@ pub struct DownloadItem {
 }
 
 type DownloadListener = Box<dyn Fn()>;
+type DownloadCommittedCallback = Rc<dyn Fn(bool)>;
 type DownloadPromptPredicate = Box<dyn Fn(bool) -> bool>;
 type ListenerList = Rc<RefCell<Vec<DownloadListener>>>;
 type ItemList = Rc<RefCell<Vec<Rc<RefCell<DownloadItem>>>>>;
@@ -42,7 +43,9 @@ struct PendingSaveAs {
 
 pub struct DownloadManager {
     items: ItemList,
+    pending_items: ItemList,
     listeners: ListenerList,
+    on_download_committed: RefCell<Option<DownloadCommittedCallback>>,
     custom_download_dir: RefCell<Option<PathBuf>>,
     reserved_destinations: RefCell<std::collections::HashSet<PathBuf>>,
     ask_destination: Cell<bool>,
@@ -56,7 +59,9 @@ impl DownloadManager {
     pub fn new() -> Rc<Self> {
         Rc::new(Self {
             items: Rc::new(RefCell::new(Vec::new())),
+            pending_items: Rc::new(RefCell::new(Vec::new())),
             listeners: Rc::new(RefCell::new(Vec::new())),
+            on_download_committed: RefCell::new(None),
             custom_download_dir: RefCell::new(None),
             reserved_destinations: RefCell::new(std::collections::HashSet::new()),
             ask_destination: Cell::new(false),
@@ -65,6 +70,44 @@ impl DownloadManager {
             can_prompt_cb: RefCell::new(None),
             active_dialog_cancellables: RefCell::new(Vec::new()),
         })
+    }
+
+    pub fn set_on_download_committed(&self, cb: impl Fn(bool) + 'static) {
+        *self.on_download_committed.borrow_mut() = Some(Rc::new(cb));
+    }
+
+    fn notify_download_committed(&self, is_private: bool) {
+        let cb = self.on_download_committed.borrow().clone();
+        if let Some(cb) = cb {
+            cb(is_private);
+        }
+    }
+
+    pub(crate) fn is_item_committed(&self, id: u64) -> bool {
+        self.items.borrow().iter().any(|it| it.borrow().id == id)
+    }
+
+    pub(crate) fn commit_pending_item(&self, id: u64) -> Option<bool> {
+        let taken = {
+            let mut pending = self.pending_items.borrow_mut();
+            let pos = pending.iter().position(|it| it.borrow().id == id)?;
+            pending.remove(pos)
+        };
+        let is_private = taken.borrow().is_private;
+        self.items.borrow_mut().push(taken);
+        self.notify_listeners();
+        self.notify_download_committed(is_private);
+        Some(is_private)
+    }
+
+    pub(crate) fn drop_pending_item(&self, id: u64) -> bool {
+        let mut pending = self.pending_items.borrow_mut();
+        if let Some(pos) = pending.iter().position(|it| it.borrow().id == id) {
+            pending.remove(pos);
+            true
+        } else {
+            false
+        }
     }
 
     /// Associates the main application window with FileDialog popups.
@@ -222,8 +265,8 @@ impl DownloadManager {
         self.pending_save_as.borrow_mut().retain(|e| !e.is_private);
         let mut to_cancel = Vec::new();
         let mut to_release = Vec::new();
-        {
-            let items = self.items.borrow();
+        for list in [&self.items, &self.pending_items] {
+            let items = list.borrow();
             for item in items.iter() {
                 let guard = item.borrow();
                 if guard.is_private {
@@ -242,6 +285,9 @@ impl DownloadManager {
         for path in to_release {
             self.release_reserved_destination(&path);
         }
+        self.pending_items
+            .borrow_mut()
+            .retain(|it| !it.borrow().is_private);
         self.items.borrow_mut().retain(|it| !it.borrow().is_private);
         self.notify_listeners();
     }
@@ -269,9 +315,27 @@ impl DownloadManager {
         })
     }
 
+    pub(crate) fn stage_download_item(&self, item: Rc<RefCell<DownloadItem>>, defer_ui: bool) {
+        let is_private = item.borrow().is_private;
+        if defer_ui {
+            self.pending_items.borrow_mut().push(item);
+        } else {
+            self.items.borrow_mut().push(item);
+            self.notify_listeners();
+            self.notify_download_committed(is_private);
+        }
+    }
+
     /// Handles a new download initiated by WebKit.
     pub fn handle_download(self: &Rc<Self>, download: &Download, is_private: bool) {
         let id = DOWNLOAD_COUNTER.fetch_add(1, Ordering::SeqCst);
+
+        let initial_uri = download
+            .request()
+            .and_then(|r| r.uri())
+            .map(|s| s.to_string());
+        let force_ask = self.consume_save_as_request(is_private, initial_uri.as_deref());
+        let defer_ui = force_ask || self.ask_destination.get();
 
         let item = Rc::new(RefCell::new(DownloadItem {
             id,
@@ -286,14 +350,7 @@ impl DownloadManager {
             is_private,
         }));
 
-        self.items.borrow_mut().push(Rc::clone(&item));
-        self.notify_listeners();
-
-        let initial_uri = download
-            .request()
-            .and_then(|r| r.uri())
-            .map(|s| s.to_string());
-        let force_ask = self.consume_save_as_request(is_private, initial_uri.as_deref());
+        self.stage_download_item(Rc::clone(&item), defer_ui);
 
         // 1. Decide destination dynamically using WebKit's resolved suggested filename
         let item_weak = Rc::downgrade(&item);
@@ -320,10 +377,12 @@ impl DownloadManager {
                 .as_ref()
                 .is_none_or(|cb| cb(is_private));
             if (is_private || should_ask) && !is_allowed {
-                if let Some(it) = item_weak.upgrade() {
-                    it.borrow_mut().status = DownloadStatus::Cancelled;
+                if !mgr.drop_pending_item(id) {
+                    if let Some(it) = item_weak.upgrade() {
+                        it.borrow_mut().status = DownloadStatus::Cancelled;
+                    }
+                    mgr.notify_listeners();
                 }
-                mgr.notify_listeners();
                 dl.cancel();
                 return true;
             }
@@ -352,6 +411,12 @@ impl DownloadManager {
                     .as_ref()
                     .is_none_or(|cb| cb(is_private));
                 if !can_prompt {
+                    if !mgr.drop_pending_item(id) {
+                        if let Some(it) = item_weak.upgrade() {
+                            it.borrow_mut().status = DownloadStatus::Cancelled;
+                        }
+                        mgr.notify_listeners();
+                    }
                     dl.cancel();
                     return true;
                 }
@@ -388,11 +453,15 @@ impl DownloadManager {
                                         .is_none_or(|cb| cb(is_private))
                                 });
                             if !still_allowed {
-                                if let Some(it) = item_w.upgrade() {
-                                    it.borrow_mut().status = DownloadStatus::Cancelled;
-                                }
-                                if let Some(m) = mgr_w.upgrade() {
-                                    m.notify_listeners();
+                                let dropped =
+                                    mgr_w.upgrade().is_some_and(|m| m.drop_pending_item(id));
+                                if !dropped {
+                                    if let Some(it) = item_w.upgrade() {
+                                        it.borrow_mut().status = DownloadStatus::Cancelled;
+                                    }
+                                    if let Some(m) = mgr_w.upgrade() {
+                                        m.notify_listeners();
+                                    }
                                 }
                                 dl_clone.cancel();
                                 return;
@@ -412,7 +481,9 @@ impl DownloadManager {
                                     false
                                 };
                                 if let Some(m) = mgr_w.upgrade() {
-                                    m.notify_listeners();
+                                    if m.commit_pending_item(id).is_none() {
+                                        m.notify_listeners();
+                                    }
                                 }
                                 if !is_priv {
                                     log::info!("FileDialog user selected: {dest_str}");
@@ -420,19 +491,32 @@ impl DownloadManager {
                                 dl_clone.set_destination(&dest_str);
                                 dl_clone.set_allow_overwrite(true);
                             } else {
+                                let dropped =
+                                    mgr_w.upgrade().is_some_and(|m| m.drop_pending_item(id));
+                                if !dropped {
+                                    if let Some(it) = item_w.upgrade() {
+                                        it.borrow_mut().status = DownloadStatus::Cancelled;
+                                    }
+                                    if let Some(m) = mgr_w.upgrade() {
+                                        m.notify_listeners();
+                                    }
+                                }
                                 dl_clone.cancel();
                             }
                         }
                         Err(err) => {
                             log::info!("FileDialog cancelled or failed: {err}");
+                            let dropped = mgr_w.upgrade().is_some_and(|m| m.drop_pending_item(id));
+                            if !dropped {
+                                if let Some(it) = item_w.upgrade() {
+                                    let mut guard = it.borrow_mut();
+                                    guard.status = DownloadStatus::Cancelled;
+                                }
+                                if let Some(m) = mgr_w.upgrade() {
+                                    m.notify_listeners();
+                                }
+                            }
                             dl_clone.cancel();
-                            if let Some(it) = item_w.upgrade() {
-                                let mut guard = it.borrow_mut();
-                                guard.status = DownloadStatus::Cancelled;
-                            }
-                            if let Some(m) = mgr_w.upgrade() {
-                                m.notify_listeners();
-                            }
                         }
                     }
                 });
@@ -451,7 +535,9 @@ impl DownloadManager {
             } else {
                 false
             };
-            mgr.notify_listeners();
+            if mgr.commit_pending_item(id).is_none() {
+                mgr.notify_listeners();
+            }
 
             if !is_priv {
                 log::info!("Download destination resolved for suggested '{suggested}': {dest_str}");
@@ -476,7 +562,9 @@ impl DownloadManager {
                 }
             }
             if let Some(mgr) = mgr_weak.upgrade() {
-                mgr.notify_listeners();
+                if mgr.is_item_committed(id) {
+                    mgr.notify_listeners();
+                }
             }
         });
 
@@ -492,7 +580,9 @@ impl DownloadManager {
                 }
             }
             if let Some(mgr) = mgr_weak.upgrade() {
-                mgr.notify_listeners();
+                if mgr.is_item_committed(id) {
+                    mgr.notify_listeners();
+                }
             }
         });
 
@@ -522,7 +612,9 @@ impl DownloadManager {
                 if let Some(dest) = finished_dest {
                     mgr.release_reserved_destination(&dest);
                 }
-                mgr.notify_listeners();
+                if mgr.is_item_committed(id) {
+                    mgr.notify_listeners();
+                }
             }
         });
 
@@ -555,7 +647,9 @@ impl DownloadManager {
                 if let Some(dest) = failed_dest {
                     mgr.release_reserved_destination(&dest);
                 }
-                mgr.notify_listeners();
+                if !mgr.drop_pending_item(id) {
+                    mgr.notify_listeners();
+                }
             }
         });
     }
@@ -1019,5 +1113,59 @@ mod tests {
         mgr.clear_private_downloads();
         assert!(!mgr.consume_save_as_request(true, Some("https://example.com/private.jpg")));
         assert!(mgr.consume_save_as_request(false, Some("https://example.com/normal.jpg")));
+    }
+
+    #[test]
+    fn pending_download_hidden_until_committed_or_dropped_on_cancel() {
+        let mgr = DownloadManager::new();
+        let committed_modes = Rc::new(RefCell::new(Vec::new()));
+        let committed_ref = Rc::clone(&committed_modes);
+        mgr.set_on_download_committed(move |is_priv| {
+            committed_ref.borrow_mut().push(is_priv);
+        });
+        let listener_calls = Rc::new(Cell::new(0usize));
+        let listener_ref = Rc::clone(&listener_calls);
+        mgr.add_listener(move || {
+            listener_ref.set(listener_ref.get() + 1);
+        });
+
+        let make_item = |id: u64, is_private: bool| {
+            Rc::new(RefCell::new(DownloadItem {
+                id,
+                download: glib::Object::new::<Download>(),
+                filename: "photo.png".to_string(),
+                destination: PathBuf::new(),
+                progress: 0.0,
+                received_bytes: 0,
+                total_bytes: 0,
+                status: DownloadStatus::Downloading,
+                error_message: None,
+                is_private,
+            }))
+        };
+
+        // Pending download stays hidden until user confirms Save As.
+        mgr.stage_download_item(make_item(101, false), true);
+        assert!(!mgr.has_items_for_mode(false));
+        assert!(!mgr.is_item_committed(101));
+        assert!(committed_modes.borrow().is_empty());
+        assert_eq!(listener_calls.get(), 0);
+
+        // Confirming moves the item into active downloads and fires the UI commit hook once.
+        assert_eq!(mgr.commit_pending_item(101), Some(false));
+        assert!(mgr.has_items_for_mode(false));
+        assert!(mgr.is_item_committed(101));
+        assert_eq!(*committed_modes.borrow(), vec![false]);
+        assert_eq!(listener_calls.get(), 1);
+        assert_eq!(mgr.commit_pending_item(101), None);
+
+        // Cancelling a Save-As prompt drops the pending item cleanly with no UI trigger.
+        mgr.stage_download_item(make_item(102, true), true);
+        assert!(!mgr.has_items_for_mode(true));
+        assert!(mgr.drop_pending_item(102));
+        assert!(!mgr.drop_pending_item(102));
+        assert!(!mgr.has_items_for_mode(true));
+        assert_eq!(*committed_modes.borrow(), vec![false]);
+        assert_eq!(listener_calls.get(), 1);
     }
 }

@@ -87,33 +87,28 @@ pub(super) fn wire_download_sessions(
     downloads_popover: &Rc<DownloadsPopover>,
     header: &BrowserHeaderBar,
 ) {
+    let dl_popover_ui = Rc::clone(downloads_popover);
+    let dl_header_ui = header.clone();
+    download_manager.set_on_download_committed(move |is_private| {
+        if dl_popover_ui.current_private_mode() == is_private {
+            dl_header_ui.downloads_button.set_visible(true);
+            dl_popover_ui.popup();
+        }
+    });
+
     let dl_mgr = Rc::clone(download_manager);
-    let dl_popover = Rc::clone(downloads_popover);
-    let dl_header = header.clone();
     engine
         .network_manager()
         .session()
         .connect_download_started(move |_session, download| {
             dl_mgr.handle_download(download, false);
-            if !dl_popover.current_private_mode() {
-                dl_header.downloads_button.set_visible(true);
-                dl_popover.popup();
-            }
         });
 
     let dl_mgr_eph = Rc::clone(download_manager);
-    let dl_popover_eph = Rc::clone(downloads_popover);
-    let dl_header_eph = header.clone();
     engine.set_on_ephemeral_session_created(move |session| {
         let mgr = Rc::clone(&dl_mgr_eph);
-        let popover = Rc::clone(&dl_popover_eph);
-        let hdr = dl_header_eph.clone();
         session.connect_download_started(move |_session, download| {
             mgr.handle_download(download, true);
-            if popover.current_private_mode() {
-                hdr.downloads_button.set_visible(true);
-                popover.popup();
-            }
         });
     });
 }
