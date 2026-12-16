@@ -77,7 +77,8 @@ pub(crate) fn confirm_destructive(
     let callback = RefCell::new(Some(Box::new(on_confirm) as Box<dyn FnOnce()>));
     dialog.connect_response(None, move |_, response| {
         if response == "confirm" {
-            if let Some(cb) = callback.borrow_mut().take() {
+            let cb = callback.borrow_mut().take();
+            if let Some(cb) = cb {
                 cb();
             }
         }

@@ -160,11 +160,13 @@ impl PermissionBar {
 
     fn finish_current(&self, allowed: bool) {
         let remember = self.remember_check.is_visible() && self.remember_check.is_active();
-        if let Some(cb) = self.active_callback.borrow_mut().take() {
+        let active_cb = self.active_callback.borrow_mut().take();
+        if let Some(cb) = active_cb {
             cb(allowed, remember);
         }
 
-        if let Some((next_info, next_cb)) = self.pending.borrow_mut().pop_front() {
+        let next = self.pending.borrow_mut().pop_front();
+        if let Some((next_info, next_cb)) = next {
             self.show_prompt(next_info, next_cb);
         } else {
             self.revealer.set_reveal_child(false);
@@ -174,10 +176,12 @@ impl PermissionBar {
 
     /// Clears any pending requests and hides the bar (e.g. when navigating away).
     pub fn dismiss_all(&self) {
-        if let Some(cb) = self.active_callback.borrow_mut().take() {
+        let active_cb = self.active_callback.borrow_mut().take();
+        if let Some(cb) = active_cb {
             cb(false, false);
         }
-        for (_, cb) in self.pending.borrow_mut().drain(..) {
+        let pending_cbs: Vec<_> = self.pending.borrow_mut().drain(..).collect();
+        for (_, cb) in pending_cbs {
             cb(false, false);
         }
         self.revealer.set_reveal_child(false);

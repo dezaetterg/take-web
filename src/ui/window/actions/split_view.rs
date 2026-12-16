@@ -135,7 +135,8 @@ impl Inner {
         self.split.paned.set_end_child(None::<&gtk4::Widget>);
         *self.split.container.borrow_mut() = None;
         self.split.requested_url.borrow_mut().clear();
-        if let Some(old_view) = self.split.web_view.borrow_mut().take() {
+        let old_view = self.split.web_view.borrow_mut().take();
+        if let Some(old_view) = old_view {
             self.clear_pending_tls_error(&old_view);
             self.schedule_view_process_cleanup(old_view, true);
         }

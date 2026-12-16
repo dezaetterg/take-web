@@ -404,7 +404,8 @@ impl Inner {
 
     pub(crate) fn reset_transient_ui_for_mode_switch(&self) {
         self.download_manager.cancel_active_dialogs();
-        if let Some(weak_dlg) = self.banners.active_tls_dialog.borrow_mut().take() {
+        let weak_dlg = self.banners.active_tls_dialog.borrow_mut().take();
+        if let Some(weak_dlg) = weak_dlg {
             if let Some(dlg) = weak_dlg.upgrade() {
                 libadwaita::prelude::AdwDialogExt::force_close(&dlg);
             }
@@ -554,7 +555,8 @@ impl Inner {
             let page = self.private_tab_view.nth_page(0);
             if let Some(tab) = self.tab_for_page(&page) {
                 self.memory_manager.unregister_tab(tab.id);
-                if let Some(view) = tab.web_view.borrow_mut().take() {
+                let taken_view = tab.web_view.borrow_mut().take();
+                if let Some(view) = taken_view {
                     tab.container.remove(&view);
                     views_to_terminate.push(view);
                 }

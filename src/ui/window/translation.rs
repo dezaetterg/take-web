@@ -60,12 +60,14 @@ impl Inner {
 
     fn reset_translator_slot(&self, is_private: bool, terminate_process: bool) {
         let slot = self.host_slot(is_private);
-        if let Some(src) = slot.idle_source.borrow_mut().take() {
+        let old_idle = slot.idle_source.borrow_mut().take();
+        if let Some(src) = old_idle {
             src.remove();
         }
         slot.host_ready.set(false);
         slot.pending_jobs.borrow_mut().clear();
-        if let Some(view) = slot.view.borrow_mut().take() {
+        let old_view = slot.view.borrow_mut().take();
+        if let Some(view) = old_view {
             self.content_overlay.remove_overlay(&view);
             if terminate_process {
                 view.terminate_web_process();
@@ -121,9 +123,10 @@ impl Inner {
                 let matches_slot = this
                     .host_slot(is_private)
                     .view
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|v| v == terminated_view);
+                    .try_borrow()
+                    .ok()
+                    .and_then(|guard| guard.as_ref().map(|v| v == terminated_view))
+                    .unwrap_or(false);
                 if matches_slot {
                     this.reset_translator_slot(is_private, false);
                 }
@@ -139,7 +142,8 @@ impl Inner {
 
     pub(super) fn touch_translator_idle_timer(self: &Rc<Self>, is_private: bool) {
         let slot = self.host_slot(is_private);
-        if let Some(prev) = slot.idle_source.borrow_mut().take() {
+        let prev_idle = slot.idle_source.borrow_mut().take();
+        if let Some(prev) = prev_idle {
             prev.remove();
         }
         let weak = Rc::downgrade(self);
@@ -303,7 +307,8 @@ impl Inner {
         } else {
             &self.translator.download_cancellable
         };
-        if let Some(prev) = cancel_slot.borrow_mut().take() {
+        let prev_cancel = cancel_slot.borrow_mut().take();
+        if let Some(prev) = prev_cancel {
             prev.cancel();
         }
         let cancellable = gio::Cancellable::new();

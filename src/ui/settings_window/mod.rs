@@ -99,7 +99,8 @@ impl SettingsWindow {
 
         let close_cb = RefCell::new(Some(Box::new(on_close) as Box<dyn FnOnce()>));
         this.dialog.connect_closed(move |_| {
-            if let Some(cb) = close_cb.borrow_mut().take() {
+            let cb = close_cb.borrow_mut().take();
+            if let Some(cb) = cb {
                 cb();
             }
         });

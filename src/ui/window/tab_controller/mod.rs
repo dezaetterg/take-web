@@ -156,7 +156,8 @@ impl Inner {
         if is_private && !switching && self.private_tab_view.n_pages() <= 1 {
             let maybe_view = if let Some(tab) = self.tab_for_page(page) {
                 self.memory_manager.unregister_tab(tab.id);
-                if let Some(view) = tab.web_view.borrow_mut().take() {
+                let taken_view = tab.web_view.borrow_mut().take();
+                if let Some(view) = taken_view {
                     tab.container.remove(&view);
                     Some(view)
                 } else {
@@ -227,7 +228,8 @@ impl Inner {
             self.memory_manager.unregister_tab(tab.id);
             let closing_id = tab.id;
             let closing_group = tab.web_process_group.get();
-            if let Some(view) = tab.web_view.borrow_mut().take() {
+            let taken_view = tab.web_view.borrow_mut().take();
+            if let Some(view) = taken_view {
                 tab.container.remove(&view);
                 Some((closing_id, closing_group, view))
             } else {

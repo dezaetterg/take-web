@@ -27,7 +27,8 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
                 if let Some(this) = weak_restore.upgrade() {
                     this.close_all_popovers();
                     this.banners.restore.set_visible_revealed(false);
-                    if let Some(session) = this.session.last_crashed.borrow_mut().take() {
+                    let last_crashed = this.session.last_crashed.borrow_mut().take();
+                    if let Some(session) = last_crashed {
                         if this.is_private_mode.get() {
                             this.exit_private_browsing();
                         }

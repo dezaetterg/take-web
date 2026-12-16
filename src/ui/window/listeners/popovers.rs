@@ -212,7 +212,8 @@ pub(super) fn connect_popovers(inner: &Rc<Inner>) {
                 } else {
                     &this.translator.download_cancellable
                 };
-                if let Some(cancellable) = slot.borrow_mut().take() {
+                let prev_cancellable = slot.borrow_mut().take();
+                if let Some(cancellable) = prev_cancellable {
                     cancellable.cancel();
                 }
                 if let Some(tab) = this.current_tab() {
