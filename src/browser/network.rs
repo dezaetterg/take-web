@@ -328,6 +328,27 @@ impl Default for NetworkManager {
     }
 }
 
+pub fn sanitize_url_for_log(raw: &str) -> String {
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return "<redacted>".to_string();
+    };
+    match parsed.scheme() {
+        "http" | "https" => {
+            let Some(host) = parsed.host_str() else {
+                return "<redacted>".to_string();
+            };
+            if let Some(port) = parsed.port() {
+                format!("{}://{host}:{port}", parsed.scheme())
+            } else {
+                format!("{}://{host}", parsed.scheme())
+            }
+        }
+        "take" => format!("take://{}", parsed.host_str().unwrap_or("")),
+        "about" => raw.to_string(),
+        scheme => format!("{scheme}://<redacted>"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -488,5 +509,27 @@ mod tests {
             NetworkManager::persistent_cookie_storage_path(Path::new("/tmp/net")),
             PathBuf::from("/tmp/net/cookies.sqlite")
         );
+    }
+
+    #[test]
+    fn test_sanitize_url_for_log() {
+        assert_eq!(
+            sanitize_url_for_log("https://user:secret@example.com:8443/cb?token=abc#frag"),
+            "https://example.com:8443"
+        );
+        assert_eq!(
+            sanitize_url_for_log("http://news.example.org/article?id=42"),
+            "http://news.example.org"
+        );
+        assert_eq!(
+            sanitize_url_for_log("take://start/foo?bar=1"),
+            "take://start"
+        );
+        assert_eq!(sanitize_url_for_log("about:blank"), "about:blank");
+        assert_eq!(
+            sanitize_url_for_log("data:text/html,secret"),
+            "data://<redacted>"
+        );
+        assert_eq!(sanitize_url_for_log("not-a-valid-url"), "<redacted>");
     }
 }

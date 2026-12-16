@@ -41,6 +41,10 @@ impl Inner {
                     this.omnibox_popup.close();
                     return;
                 }
+                if this.is_private_mode.get() {
+                    this.omnibox_popup.close();
+                    return;
+                }
                 if !this.header.is_editing() {
                     return;
                 }

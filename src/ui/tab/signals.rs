@@ -263,7 +263,10 @@ impl BrowserTab {
                 if is_private {
                     log::warn!("Load failed in private tab ({domain}:{code})");
                 } else {
-                    log::warn!("Load failed for '{failing_uri}': {error} ({domain}:{code})");
+                    log::warn!(
+                        "Load failed for '{}': {error} ({domain}:{code})",
+                        crate::browser::network::sanitize_url_for_log(failing_uri)
+                    );
                 }
                 page.set_loading(false);
                 let html = crate::browser::error_page::render_error_page(failing_uri, error);

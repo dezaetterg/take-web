@@ -491,7 +491,11 @@ impl Inner {
                 if opener_is_private {
                     log::warn!("Blocked untrusted window.open from private tab");
                 } else {
-                    log::warn!("Blocked untrusted window.open({target_uri}) from {opener_uri}");
+                    log::warn!(
+                        "Blocked untrusted window.open({}) from {}",
+                        crate::browser::network::sanitize_url_for_log(&target_uri),
+                        crate::browser::network::sanitize_url_for_log(&opener_uri),
+                    );
                 }
                 return None;
             }

@@ -643,7 +643,10 @@ impl Inner {
                 if split_is_private {
                     log::warn!("Blocked untrusted window.open in private split view");
                 } else {
-                    log::warn!("Blocked untrusted window.open in split view from {opener_uri}");
+                    log::warn!(
+                        "Blocked untrusted window.open in split view from {}",
+                        crate::browser::network::sanitize_url_for_log(&opener_uri),
+                    );
                 }
             }
             None

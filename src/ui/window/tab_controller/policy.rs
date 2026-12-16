@@ -264,7 +264,9 @@ impl Inner {
                             );
                         } else {
                             log::warn!(
-                                "Blocked untrusted cross-origin navigation to file://: {uri} from {current_view_uri}"
+                                "Blocked untrusted cross-origin navigation to file://: {} from {}",
+                                crate::browser::network::sanitize_url_for_log(&uri),
+                                crate::browser::network::sanitize_url_for_log(&current_view_uri),
                             );
                         }
                         decision.ignore();
@@ -278,7 +280,8 @@ impl Inner {
                             );
                         } else {
                             log::warn!(
-                                "Blocked middle-click navigation to internal URI from {current_view_uri}"
+                                "Blocked middle-click navigation to internal URI from {}",
+                                crate::browser::network::sanitize_url_for_log(&current_view_uri),
                             );
                         }
                         decision.ignore();
@@ -343,7 +346,9 @@ impl Inner {
                             log::warn!("Blocked take://action request from private tab");
                         } else {
                             log::warn!(
-                                "Blocked deprecated take://action navigation ({current_view_uri}): {uri}"
+                                "Blocked deprecated take://action navigation ({}): {}",
+                                crate::browser::network::sanitize_url_for_log(&current_view_uri),
+                                crate::browser::network::sanitize_url_for_log(&uri),
                             );
                         }
                         decision.ignore();
@@ -363,7 +368,9 @@ impl Inner {
                                 );
                             } else {
                                 log::warn!(
-                                    "Blocked untrusted external navigation to internal URI: {uri} from {current_view_uri}"
+                                    "Blocked untrusted external navigation to internal URI: {} from {}",
+                                    crate::browser::network::sanitize_url_for_log(&uri),
+                                    crate::browser::network::sanitize_url_for_log(&current_view_uri),
                                 );
                             }
                             decision.ignore();
@@ -426,7 +433,8 @@ impl Inner {
                             );
                         } else {
                             log::warn!(
-                                "HTTPS-Only: blocked insecure non-GET, downgrade, or subframe http:// request to {uri}"
+                                "HTTPS-Only: blocked insecure non-GET, downgrade, or subframe http:// request to {}",
+                                crate::browser::network::sanitize_url_for_log(&uri),
                             );
                         }
                         decision.ignore();
@@ -672,7 +680,8 @@ impl Inner {
                 log::warn!("TLS certificate verification failed in private tab ({errors:?})");
             } else {
                 log::warn!(
-                    "TLS certificate verification failed for '{failing_uri}' (host={host}): {errors:?}"
+                    "TLS certificate verification failed for '{}' (host={host}): {errors:?}",
+                    crate::browser::network::sanitize_url_for_log(failing_uri),
                 );
             }
             if let Some(ref t_weak) = tab_tls {

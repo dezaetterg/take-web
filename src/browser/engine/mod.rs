@@ -581,7 +581,10 @@ impl BrowserEngine {
             "ShouldAllowUserInstalledFonts"
             | "EnumeratingVisibleNetworkInterfaces"
             | "ExposeCaptureDevicesAfterCapture"
-            | "ExposeDefaultSpeakerAsSpecificDevice" => {
+            | "ExposeDefaultSpeakerAsSpecificDevice"
+            | "LinkPreconnect"
+            | "LinkPreconnectEarlyHints"
+            | "SpeculationRulesPrefetch" => {
                 matches!(profile, EngineFeatureProfile::Hardened { .. }).then_some(false)
             }
             // Extra fingerprinting / tracking surfaces stripped in Strict mode.
