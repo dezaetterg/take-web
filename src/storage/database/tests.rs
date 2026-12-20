@@ -795,3 +795,14 @@ fn seed_defaults_once_does_not_reinsert_after_delete_and_preserves_legacy_bookma
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[test]
+fn required_backup_bytes_accounts_for_vacuum_overhead() {
+    let margin = 16 * 1024 * 1024;
+    assert_eq!(required_backup_bytes(0), margin);
+    assert_eq!(
+        required_backup_bytes(10 * 1024 * 1024),
+        20 * 1024 * 1024 + margin
+    );
+    assert_eq!(required_backup_bytes(u64::MAX), u64::MAX);
+}

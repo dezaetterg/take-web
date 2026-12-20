@@ -21,6 +21,7 @@ pub struct DownloadItem {
     pub download: Download,
     pub filename: String,
     pub destination: PathBuf,
+    pub part_destination: Option<PathBuf>,
     pub progress: f64,
     pub received_bytes: u64,
     pub total_bytes: u64,
@@ -342,6 +343,7 @@ impl DownloadManager {
             download: download.clone(),
             filename: "downloading...".to_string(),
             destination: PathBuf::new(),
+            part_destination: None,
             progress: 0.0,
             received_bytes: 0,
             total_bytes: 0,
@@ -467,6 +469,33 @@ impl DownloadManager {
                                 return;
                             }
                             if let Some(path) = file.path() {
+                                let expected =
+                                    dl_clone.response().map(|r| r.content_length()).unwrap_or(0);
+                                let check_dir = path.parent().unwrap_or(&path);
+                                if !has_enough_disk_space(
+                                    crate::browser::fs_util::available_disk_bytes(check_dir),
+                                    expected,
+                                ) {
+                                    if let Some(it) = item_w.upgrade() {
+                                        let mut guard = it.borrow_mut();
+                                        guard.filename = path
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or(fname_clone);
+                                        guard.status = DownloadStatus::Failed;
+                                        guard.error_message = Some(
+                                            crate::i18n::tr("downloads.insufficient_disk_space")
+                                                .to_string(),
+                                        );
+                                    }
+                                    if let Some(m) = mgr_w.upgrade() {
+                                        if m.commit_pending_item(id).is_none() {
+                                            m.notify_listeners();
+                                        }
+                                    }
+                                    dl_clone.cancel();
+                                    return;
+                                }
                                 let dest_str = path.to_string_lossy().to_string();
                                 let chosen_name = path
                                     .file_name()
@@ -476,6 +505,7 @@ impl DownloadManager {
                                     let mut guard = it.borrow_mut();
                                     guard.filename = chosen_name;
                                     guard.destination = path;
+                                    guard.part_destination = None;
                                     guard.is_private
                                 } else {
                                     false
@@ -524,13 +554,34 @@ impl DownloadManager {
                 return true;
             }
 
+            let expected_bytes = dl.response().map(|r| r.content_length()).unwrap_or(0);
+            if !has_enough_disk_space(
+                crate::browser::fs_util::available_disk_bytes(&target_dir),
+                expected_bytes,
+            ) {
+                if let Some(it) = item_weak.upgrade() {
+                    let mut guard = it.borrow_mut();
+                    guard.filename = final_filename;
+                    guard.status = DownloadStatus::Failed;
+                    guard.error_message =
+                        Some(crate::i18n::tr("downloads.insufficient_disk_space").to_string());
+                }
+                if mgr.commit_pending_item(id).is_none() {
+                    mgr.notify_listeners();
+                }
+                dl.cancel();
+                return true;
+            }
+
             let destination = mgr.reserve_unique_destination(&target_dir, &final_filename);
-            let dest_str = destination.to_string_lossy().to_string();
+            let part_dest = part_path_for(&destination);
+            let part_str = part_dest.to_string_lossy().to_string();
 
             let is_priv = if let Some(it) = item_weak.upgrade() {
                 let mut guard = it.borrow_mut();
                 guard.filename = final_filename;
                 guard.destination = destination;
+                guard.part_destination = Some(part_dest);
                 guard.is_private
             } else {
                 false
@@ -540,9 +591,9 @@ impl DownloadManager {
             }
 
             if !is_priv {
-                log::info!("Download destination resolved for suggested '{suggested}': {dest_str}");
+                log::info!("Download destination resolved for suggested '{suggested}': {part_str}");
             }
-            dl.set_destination(&dest_str);
+            dl.set_destination(&part_str);
             dl.set_allow_overwrite(false);
             true
         });
@@ -594,17 +645,36 @@ impl DownloadManager {
             if let Some(item) = item_weak.upgrade() {
                 let mut guard = item.borrow_mut();
                 if guard.status == DownloadStatus::Downloading {
-                    guard.status = DownloadStatus::Finished;
-                    guard.progress = 1.0;
-                    if !guard.destination.as_os_str().is_empty() {
-                        finished_dest = Some(guard.destination.clone());
+                    let part_dest = guard.part_destination.take();
+                    if let Some(part_path) = part_dest {
+                        if part_path != guard.destination && part_path.exists() {
+                            if let Err(err) = std::fs::rename(&part_path, &guard.destination) {
+                                let _ = std::fs::remove_file(&part_path);
+                                guard.status = DownloadStatus::Failed;
+                                guard.error_message = Some(format!("rename failed: {err}"));
+                                if !guard.destination.as_os_str().is_empty() {
+                                    finished_dest = Some(guard.destination.clone());
+                                }
+                                log::warn!(
+                                    "Failed to finalize download {}: {err}",
+                                    guard.destination.display()
+                                );
+                            }
+                        }
                     }
-                    if !guard.is_private {
-                        log::info!(
-                            "Download id={} finished: {}",
-                            guard.id,
-                            guard.destination.display()
-                        );
+                    if guard.status == DownloadStatus::Downloading {
+                        guard.status = DownloadStatus::Finished;
+                        guard.progress = 1.0;
+                        if !guard.destination.as_os_str().is_empty() {
+                            finished_dest = Some(guard.destination.clone());
+                        }
+                        if !guard.is_private {
+                            log::info!(
+                                "Download id={} finished: {}",
+                                guard.id,
+                                guard.destination.display()
+                            );
+                        }
                     }
                 }
             }
@@ -627,6 +697,12 @@ impl DownloadManager {
                 let mut guard = item.borrow_mut();
                 if !guard.destination.as_os_str().is_empty() {
                     failed_dest = Some(guard.destination.clone());
+                }
+                if guard.status != DownloadStatus::Finished {
+                    cleanup_incomplete_download_file(
+                        guard.part_destination.take().as_deref(),
+                        &guard.destination,
+                    );
                 }
                 if guard.status != DownloadStatus::Cancelled {
                     let msg = err.message().to_string();
@@ -668,6 +744,10 @@ impl DownloadManager {
                     if !guard.destination.as_os_str().is_empty() {
                         released_dest = Some(guard.destination.clone());
                     }
+                    cleanup_incomplete_download_file(
+                        guard.part_destination.take().as_deref(),
+                        &guard.destination,
+                    );
                     log::info!("Download id={} was cancelled by user", id);
                 }
             }
@@ -874,6 +954,33 @@ impl DownloadManager {
 
     pub fn release_reserved_destination(&self, path: &Path) {
         self.reserved_destinations.borrow_mut().remove(path);
+    }
+}
+
+pub(crate) fn part_path_for(final_path: &Path) -> PathBuf {
+    let mut name = final_path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| std::ffi::OsString::from("download"));
+    name.push(".part");
+    final_path.with_file_name(name)
+}
+
+pub(crate) fn has_enough_disk_space(available: Option<u64>, expected_bytes: u64) -> bool {
+    const SAFETY_MARGIN_BYTES: u64 = 16 * 1024 * 1024;
+    match available {
+        Some(avail) => avail >= expected_bytes.saturating_add(SAFETY_MARGIN_BYTES),
+        None => true,
+    }
+}
+
+fn cleanup_incomplete_download_file(part_path: Option<&Path>, destination: &Path) {
+    if let Some(part) = part_path {
+        if part.exists() {
+            let _ = std::fs::remove_file(part);
+        }
+    } else if !destination.as_os_str().is_empty() && destination.exists() {
+        let _ = std::fs::remove_file(destination);
     }
 }
 
@@ -1135,6 +1242,7 @@ mod tests {
                 download: glib::Object::new::<Download>(),
                 filename: "photo.png".to_string(),
                 destination: PathBuf::new(),
+                part_destination: None,
                 progress: 0.0,
                 received_bytes: 0,
                 total_bytes: 0,
@@ -1167,5 +1275,40 @@ mod tests {
         assert!(!mgr.has_items_for_mode(true));
         assert_eq!(*committed_modes.borrow(), vec![false]);
         assert_eq!(listener_calls.get(), 1);
+    }
+
+    #[test]
+    fn part_path_disk_check_and_cleanup_work_as_expected() {
+        assert_eq!(
+            part_path_for(Path::new("/tmp/archive.tar.gz")),
+            PathBuf::from("/tmp/archive.tar.gz.part")
+        );
+        assert_eq!(
+            part_path_for(Path::new("/tmp/noext")),
+            PathBuf::from("/tmp/noext.part")
+        );
+
+        let margin = 16 * 1024 * 1024;
+        assert!(has_enough_disk_space(None, u64::MAX));
+        assert!(has_enough_disk_space(Some(margin + 1024), 1024));
+        assert!(!has_enough_disk_space(Some(margin + 1023), 1024));
+        assert!(!has_enough_disk_space(Some(1024), u64::MAX));
+
+        let dir = std::env::temp_dir().join(format!("takeweb_dl_part_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let final_path = dir.join("file.bin");
+        let part_path = part_path_for(&final_path);
+        std::fs::write(&part_path, b"partial").unwrap();
+        std::fs::write(&final_path, b"existing").unwrap();
+        cleanup_incomplete_download_file(Some(&part_path), &final_path);
+        assert!(!part_path.exists());
+        assert!(final_path.exists());
+
+        std::fs::write(&part_path, b"complete").unwrap();
+        std::fs::rename(&part_path, &final_path).unwrap();
+        assert!(!part_path.exists());
+        assert_eq!(std::fs::read(&final_path).unwrap(), b"complete");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

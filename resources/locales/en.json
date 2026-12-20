@@ -206,6 +206,7 @@
     "show_in_folder": "Show in folder",
     "open_file": "Open file",
     "save_file_as": "Save File As...",
+    "insufficient_disk_space": "Not enough free disk space",
     "of": "of"
   },
   "history": {

@@ -4,6 +4,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const BACKUP_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
+pub(crate) fn required_backup_bytes(db_size: u64) -> u64 {
+    db_size.saturating_mul(2).saturating_add(16 * 1024 * 1024)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DbStartupOutcome {
     Ok,
@@ -106,6 +110,17 @@ impl BrowserDatabase {
                 if elapsed < BACKUP_INTERVAL {
                     return Ok(false);
                 }
+            }
+        }
+
+        let db_size = std::fs::metadata(db_path).map(|m| m.len()).unwrap_or(0);
+        if let Some(avail) = crate::browser::fs_util::available_disk_bytes(&backup_dir) {
+            let needed = required_backup_bytes(db_size);
+            if avail < needed {
+                log::warn!(
+                    "skipping database backup: free space {avail} bytes is below required {needed} bytes"
+                );
+                return Ok(false);
             }
         }
 
