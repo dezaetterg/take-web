@@ -246,10 +246,32 @@
                     defStealth(WorkerNavigator.prototype, 'languages', NAV_LANGS);
                 }
 
+                const nativeCreate = Object.create;
+                const nativeHasOwn = Object.prototype.hasOwnProperty;
+                const rawDefineProperty = Object.defineProperty;
+                function toNullDesc(desc) {
+                    if (!desc || typeof desc !== 'object') return desc;
+                    const clean = nativeCreate(null);
+                    if (nativeHasOwn.call(desc, 'get')) clean.get = desc.get;
+                    if (nativeHasOwn.call(desc, 'set')) clean.set = desc.set;
+                    if (nativeHasOwn.call(desc, 'value')) clean.value = desc.value;
+                    if (nativeHasOwn.call(desc, 'writable')) clean.writable = desc.writable;
+                    if (nativeHasOwn.call(desc, 'enumerable')) clean.enumerable = desc.enumerable;
+                    if (nativeHasOwn.call(desc, 'configurable')) clean.configurable = desc.configurable;
+                    return clean;
+                }
+                function nativeDefineProperty(target, prop, desc) {
+                    return rawDefineProperty(target, prop, toNullDesc(desc));
+                }
+
                 ${tzOffsetMinutes.toString()}
                 ${utcWall.toString()}
                 ${installDateAndIntlSpoof.toString()}
-                installDateAndIntlSpoof(typeof self !== 'undefined' ? self : globalThis, ${JSON.stringify(SPOOFED_TIMEZONE)}, ${JSON.stringify(SAFE_DEFAULT_LOCALE)}, wRegNative, wRegCtor);
+                try {
+                    installDateAndIntlSpoof(typeof self !== 'undefined' ? self : globalThis, ${JSON.stringify(SPOOFED_TIMEZONE)}, ${JSON.stringify(SAFE_DEFAULT_LOCALE)}, wRegNative, wRegCtor);
+                } catch (_) {
+                    try { console.error('[TakeWeb] worker tz init failed'); } catch (_) {}
+                }
 
                 if (typeof Performance !== 'undefined' && Performance.prototype && Performance.prototype.now) {
                     const origPerfNow = Performance.prototype.now;
