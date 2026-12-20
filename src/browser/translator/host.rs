@@ -5,7 +5,12 @@ pub const TRANSLATOR_HOST_HTML: &str = r#"<!DOCTYPE html>
 <title>TakeWeb Bergamot Host</title>
 </head>
 <body>
-<script>
+<script src="take://translator/host.js"></script>
+</body>
+</html>
+"#;
+
+pub const TRANSLATOR_HOST_JS: &str = r#"
 (function() {
     'use strict';
 
@@ -272,7 +277,4 @@ pub const TRANSLATOR_HOST_HTML: &str = r#"<!DOCTYPE html>
 
     postHostIpc({ type: 'hostReady' });
 })();
-</script>
-</body>
-</html>
 "#;

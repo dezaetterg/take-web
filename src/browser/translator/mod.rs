@@ -15,7 +15,7 @@ pub use bridge::{
     build_translate_page_js,
 };
 pub use download::{ensure_plan_downloaded, DownloadProgress};
-pub use host::TRANSLATOR_HOST_HTML;
+pub use host::{TRANSLATOR_HOST_HTML, TRANSLATOR_HOST_JS};
 pub use manifest::{
     BergamotAsset, BergamotFileRole, BergamotModelSpec, MODEL_CATALOG, SUPPORTED_SOURCE_LANGS,
     SUPPORTED_TARGET_LANGS, WASM_RUNTIME_ASSETS,
@@ -329,11 +329,14 @@ mod tests {
         assert!(PAGE_TRANSLATOR_SCRIPT.contains("WeakMap"));
         assert!(PAGE_TRANSLATOR_SCRIPT.contains("translateBatch"));
         assert!(PAGE_TRANSLATOR_SCRIPT.contains("onBatchResult"));
-        assert!(TRANSLATOR_HOST_HTML.contains("BlockingService"));
-        assert!(TRANSLATOR_HOST_HTML.contains("GEMM_TO_FALLBACK_FUNCTIONS_MAP"));
-        assert!(TRANSLATOR_HOST_HTML.contains("take-bergamot://models/"));
-        assert!(!TRANSLATOR_HOST_HTML.contains("take://translator/models/"));
-        assert!(!TRANSLATOR_HOST_HTML.contains("(...args) => Module.asm[name](...args)"));
+        assert!(
+            TRANSLATOR_HOST_HTML.contains(r#"<script src="take://translator/host.js"></script>"#)
+        );
+        assert!(TRANSLATOR_HOST_JS.contains("BlockingService"));
+        assert!(TRANSLATOR_HOST_JS.contains("GEMM_TO_FALLBACK_FUNCTIONS_MAP"));
+        assert!(TRANSLATOR_HOST_JS.contains("take-bergamot://models/"));
+        assert!(!TRANSLATOR_HOST_JS.contains("take://translator/models/"));
+        assert!(!TRANSLATOR_HOST_JS.contains("(...args) => Module.asm[name](...args)"));
         assert!(PAGE_TRANSLATOR_SCRIPT.contains("DOMParser"));
         assert!(PAGE_TRANSLATOR_SCRIPT.contains("data-tw"));
         assert!(PAGE_TRANSLATOR_SCRIPT.contains("isHtml"));

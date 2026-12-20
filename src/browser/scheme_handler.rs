@@ -29,8 +29,8 @@ const INTERNAL_CSP: &str = "default-src 'none'; \
 const TEST_SUITE_CSP: &str = "default-src * data: blob: 'unsafe-inline' 'unsafe-eval'";
 
 /// Internal Bergamot WASM host page CSP (`take://translator/`).
-const TRANSLATOR_CSP: &str = "default-src 'self' take: take-bergamot: data: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; \
-    script-src 'self' take: take-bergamot: data: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; \
+const TRANSLATOR_CSP: &str = "default-src 'self' take: take-bergamot: blob:; \
+    script-src 'self' take: take-bergamot: blob: 'wasm-unsafe-eval'; \
     worker-src 'self' take: take-bergamot: blob:; \
     connect-src 'self' take: take-bergamot: data: blob:; \
     form-action 'none'; \
@@ -480,6 +480,16 @@ fn handle_translator_host(request: &URISchemeRequest, path: &str) {
                 crate::browser::translator::TRANSLATOR_HOST_HTML.as_bytes(),
             );
         }
+        "host.js" => {
+            respond(
+                request,
+                200,
+                "OK",
+                JS,
+                TRANSLATOR_CSP,
+                crate::browser::translator::TRANSLATOR_HOST_JS.as_bytes(),
+            );
+        }
         "bergamot-translator-worker.js" => {
             let file_path = crate::browser::translator::wasm_runtime_dir()
                 .join("bergamot-translator-worker.js");
@@ -923,6 +933,9 @@ mod tests {
         assert!(lookup("privacy", "/trackers.js").is_some());
         assert!(lookup("locales", "/current.json").is_some());
         assert!(lookup("locales", "/en.json").is_some());
+        assert!(!TRANSLATOR_CSP.contains("'unsafe-inline'"));
+        assert!(!TRANSLATOR_CSP.contains("'unsafe-eval'"));
+        assert!(TRANSLATOR_CSP.contains("'wasm-unsafe-eval'"));
         assert!(lookup("locales", "/ru.json").is_some());
         assert!(lookup("start", "/../settings/settings.js").is_none());
         assert!(lookup("start", "/settings.js").is_none());
