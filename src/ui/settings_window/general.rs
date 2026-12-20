@@ -156,6 +156,10 @@ pub(super) fn build_page(
     let dl_group = downloads::build_group(ctx);
     page.add(&dl_group);
 
+    // Data import/export group
+    let data_group = build_data_group(ctx);
+    page.add(&data_group);
+
     // About navigation group
     let (about_group, about_subpage) = about::build_group(ctx);
     page.add(&about_group);
@@ -396,4 +400,224 @@ pub(super) fn build_page(
     }));
 
     (page, about_subpage)
+}
+
+fn build_data_group(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesGroup {
+    use gtk4::{Align, Button};
+
+    let group = make_group(tr("settings.data_group_title"));
+
+    let import_row = adw::ActionRow::new();
+    import_row.set_use_markup(false);
+    import_row.set_title(tr("settings.import_bookmarks_title"));
+    import_row.set_subtitle(tr("settings.import_bookmarks_desc"));
+    let import_btn = Button::with_label(tr("settings.import_btn"));
+    import_btn.set_valign(Align::Center);
+    import_row.add_suffix(&import_btn);
+    group.add(&import_row);
+
+    let export_bm_row = adw::ActionRow::new();
+    export_bm_row.set_use_markup(false);
+    export_bm_row.set_title(tr("settings.export_bookmarks_title"));
+    export_bm_row.set_subtitle(tr("settings.export_bookmarks_desc"));
+    let export_bm_btn = Button::with_label(tr("settings.export_btn"));
+    export_bm_btn.set_valign(Align::Center);
+    export_bm_row.add_suffix(&export_bm_btn);
+    group.add(&export_bm_row);
+
+    let export_json_row = adw::ActionRow::new();
+    export_json_row.set_use_markup(false);
+    export_json_row.set_title(tr("settings.export_library_title"));
+    export_json_row.set_subtitle(tr("settings.export_library_desc"));
+    let export_json_btn = Button::with_label(tr("settings.export_btn"));
+    export_json_btn.set_valign(Align::Center);
+    export_json_row.add_suffix(&export_json_btn);
+    group.add(&export_json_row);
+
+    {
+        let inner_w = Rc::downgrade(ctx.inner);
+        let win_w = ctx.win_weak.clone();
+        import_btn.connect_clicked(move |_| {
+            let Some(inner) = inner_w.upgrade() else {
+                return;
+            };
+            let dialog = gtk4::FileDialog::new();
+            dialog.set_title(tr("settings.import_bookmarks_title"));
+            let filter = gtk4::FileFilter::new();
+            filter.set_name(Some("HTML / JSON"));
+            filter.add_pattern("*.html");
+            filter.add_pattern("*.htm");
+            filter.add_pattern("*.json");
+            let filters = gtk4::gio::ListStore::new::<gtk4::FileFilter>();
+            filters.append(&filter);
+            dialog.set_filters(Some(&filters));
+
+            let inner_cb = inner_w.clone();
+            let win_cb = win_w.clone();
+            dialog.open(
+                Some(&inner.window),
+                gtk4::gio::Cancellable::NONE,
+                move |res| {
+                    let Ok(file) = res else {
+                        return;
+                    };
+                    let Some(path) = file.path() else {
+                        return;
+                    };
+                    let Some(inner) = inner_cb.upgrade() else {
+                        return;
+                    };
+                    let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    if len > crate::storage::transfer::MAX_JSON_IMPORT_BYTES as u64 {
+                        if let Some(win) = win_cb.upgrade() {
+                            win.show_toast(tr("settings.transfer_error"));
+                        }
+                        return;
+                    }
+                    let Ok(raw) = std::fs::read_to_string(&path) else {
+                        if let Some(win) = win_cb.upgrade() {
+                            win.show_toast(tr("settings.transfer_error"));
+                        }
+                        return;
+                    };
+                    let is_json = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+                        || raw.trim_start().starts_with('{');
+                    let res = if is_json {
+                        crate::storage::transfer::parse_library_json(&raw).and_then(|bundle| {
+                            crate::storage::transfer::import_bundle_into_db(&inner.db, &bundle)
+                                .map_err(|e| e.to_string())
+                        })
+                    } else {
+                        crate::storage::transfer::parse_bookmarks_netscape_html(&raw).and_then(
+                            |items| {
+                                crate::storage::transfer::import_bookmarks_into_db(
+                                    &inner.db, &items,
+                                )
+                                .map_err(|e| e.to_string())
+                            },
+                        )
+                    };
+                    match res {
+                        Ok(stats) => {
+                            inner.library_changed();
+                            if let Some(win) = win_cb.upgrade() {
+                                let msg = tr("settings.import_done")
+                                    .replace("{bookmarks}", &stats.imported_bookmarks.to_string())
+                                    .replace("{history}", &stats.imported_history.to_string());
+                                win.show_toast(&msg);
+                            }
+                        }
+                        Err(err) => {
+                            log::warn!("library import failed: {err}");
+                            if let Some(win) = win_cb.upgrade() {
+                                win.show_toast(tr("settings.transfer_error"));
+                            }
+                        }
+                    }
+                },
+            );
+        });
+    }
+
+    {
+        let inner_w = Rc::downgrade(ctx.inner);
+        let win_w = ctx.win_weak.clone();
+        export_bm_btn.connect_clicked(move |_| {
+            let Some(inner) = inner_w.upgrade() else {
+                return;
+            };
+            let dialog = gtk4::FileDialog::new();
+            dialog.set_title(tr("settings.export_bookmarks_title"));
+            dialog.set_initial_name(Some("takeweb-bookmarks.html"));
+            let inner_cb = inner_w.clone();
+            let win_cb = win_w.clone();
+            dialog.save(
+                Some(&inner.window),
+                gtk4::gio::Cancellable::NONE,
+                move |res| {
+                    let Ok(file) = res else {
+                        return;
+                    };
+                    let Some(path) = file.path() else {
+                        return;
+                    };
+                    let Some(inner) = inner_cb.upgrade() else {
+                        return;
+                    };
+                    let bookmarks = inner.db.get_bookmarks(None).unwrap_or_default();
+                    let html = crate::storage::transfer::export_bookmarks_netscape_html(&bookmarks);
+                    match std::fs::write(&path, html.as_bytes()) {
+                        Ok(()) => {
+                            crate::browser::fs_util::set_private_file_mode(&path);
+                            if let Some(win) = win_cb.upgrade() {
+                                win.show_toast(tr("settings.export_done"));
+                            }
+                        }
+                        Err(err) => {
+                            log::warn!("bookmarks export failed: {err}");
+                            if let Some(win) = win_cb.upgrade() {
+                                win.show_toast(tr("settings.transfer_error"));
+                            }
+                        }
+                    }
+                },
+            );
+        });
+    }
+
+    {
+        let inner_w = Rc::downgrade(ctx.inner);
+        let win_w = ctx.win_weak.clone();
+        export_json_btn.connect_clicked(move |_| {
+            let Some(inner) = inner_w.upgrade() else {
+                return;
+            };
+            let dialog = gtk4::FileDialog::new();
+            dialog.set_title(tr("settings.export_library_title"));
+            dialog.set_initial_name(Some("takeweb-library.json"));
+            let inner_cb = inner_w.clone();
+            let win_cb = win_w.clone();
+            dialog.save(
+                Some(&inner.window),
+                gtk4::gio::Cancellable::NONE,
+                move |res| {
+                    let Ok(file) = res else {
+                        return;
+                    };
+                    let Some(path) = file.path() else {
+                        return;
+                    };
+                    let Some(inner) = inner_cb.upgrade() else {
+                        return;
+                    };
+                    let bookmarks = inner.db.get_bookmarks(None).unwrap_or_default();
+                    let history = inner.db.get_recent_history(50_000).unwrap_or_default();
+                    let result =
+                        crate::storage::transfer::export_library_json(&bookmarks, &history)
+                            .and_then(|json| {
+                                std::fs::write(&path, json.as_bytes()).map_err(|e| e.to_string())
+                            });
+                    match result {
+                        Ok(()) => {
+                            crate::browser::fs_util::set_private_file_mode(&path);
+                            if let Some(win) = win_cb.upgrade() {
+                                win.show_toast(tr("settings.export_done"));
+                            }
+                        }
+                        Err(err) => {
+                            log::warn!("library export failed: {err}");
+                            if let Some(win) = win_cb.upgrade() {
+                                win.show_toast(tr("settings.transfer_error"));
+                            }
+                        }
+                    }
+                },
+            );
+        });
+    }
+
+    group
 }
