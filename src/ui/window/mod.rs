@@ -18,6 +18,7 @@ use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Label, Overlay, Paned};
 use libadwaita as adw;
+use libadwaita::prelude::{AdwDialogExt, AlertDialogExt};
 use webkit6::prelude::*;
 use webkit6::WebProcessTerminationReason;
 
@@ -374,7 +375,7 @@ impl BrowserWindow {
         is_empty: bool,
         is_app_mode: bool,
     ) -> Self {
-        let (db, db_path) = Self::open_database(is_test_suite);
+        let (db, db_path, db_outcome) = Self::open_database(is_test_suite);
         let async_db = AsyncDb::open(db_path.as_deref());
 
         let settings = db.get_all_settings().unwrap_or_default();
@@ -568,53 +569,116 @@ impl BrowserWindow {
             adblock_auto_update,
         );
 
+        if db_outcome != crate::storage::database::DbStartupOutcome::Ok {
+            let weak_inner = Rc::downgrade(&inner);
+            glib::idle_add_local_once(move || {
+                let Some(this) = weak_inner.upgrade() else {
+                    return;
+                };
+                match db_outcome {
+                    crate::storage::database::DbStartupOutcome::Ok => {}
+                    crate::storage::database::DbStartupOutcome::RecoveredFromBackup => {
+                        let dialog = adw::AlertDialog::new(
+                            Some(crate::i18n::tr("app.db_recovered_title")),
+                            Some(crate::i18n::tr("app.db_recovered_body")),
+                        );
+                        dialog.add_response("ok", crate::i18n::tr("app.ok"));
+                        dialog.set_default_response(Some("ok"));
+                        dialog.set_close_response("ok");
+                        dialog.present(Some(&this.window));
+                    }
+                    crate::storage::database::DbStartupOutcome::StartedFreshAfterCorruption => {
+                        let dialog = adw::AlertDialog::new(
+                            Some(crate::i18n::tr("app.db_reset_title")),
+                            Some(crate::i18n::tr("app.db_reset_body")),
+                        );
+                        dialog.add_response("ok", crate::i18n::tr("app.ok"));
+                        dialog.set_default_response(Some("ok"));
+                        dialog.set_close_response("ok");
+                        dialog.present(Some(&this.window));
+                    }
+                    crate::storage::database::DbStartupOutcome::Unavailable => {
+                        let dialog = adw::AlertDialog::new(
+                            Some(crate::i18n::tr("app.db_unavailable_title")),
+                            Some(crate::i18n::tr("app.db_unavailable_body")),
+                        );
+                        dialog.add_response("quit", crate::i18n::tr("app.db_quit"));
+                        dialog.add_response("continue", crate::i18n::tr("app.db_continue_temp"));
+                        dialog.set_response_appearance(
+                            "continue",
+                            adw::ResponseAppearance::Destructive,
+                        );
+                        dialog.set_default_response(Some("quit"));
+                        dialog.set_close_response("quit");
+                        let weak_win = this.window.downgrade();
+                        dialog.connect_response(None, move |_, resp| {
+                            if resp == "quit" {
+                                if let Some(win) = weak_win.upgrade() {
+                                    win.close();
+                                }
+                            }
+                        });
+                        dialog.present(Some(&this.window));
+                    }
+                }
+            });
+        }
+
         Self { inner }
     }
 
-    fn open_database(is_test_suite: bool) -> (BrowserDatabase, Option<std::path::PathBuf>) {
-        let persistent = if cfg!(any(debug_assertions, test)) && is_test_suite {
-            None
-        } else {
-            let dir = glib::user_data_dir().join("takeweb");
-            match std::fs::create_dir_all(&dir) {
-                Ok(()) => {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        let _ =
-                            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-                    }
-                    let path = dir.join("browser.db");
-                    match BrowserDatabase::open(&path) {
-                        Ok(db) => Some((db, path)),
-                        Err(err) => {
-                            log::warn!("browser.db unavailable, using a temporary store: {err}");
-                            None
-                        }
-                    }
-                }
-                Err(err) => {
-                    log::warn!("cannot create {}: {err}", dir.display());
-                    None
-                }
-            }
-        };
-
-        let (db, path) = match persistent {
-            Some((db, path)) => (db, Some(path)),
-            None => (
+    fn open_database(
+        is_test_suite: bool,
+    ) -> (
+        BrowserDatabase,
+        Option<std::path::PathBuf>,
+        crate::storage::database::DbStartupOutcome,
+    ) {
+        use crate::storage::database::DbStartupOutcome;
+        let (db, path, outcome) = if cfg!(any(debug_assertions, test)) && is_test_suite {
+            (
                 BrowserDatabase::in_memory().unwrap_or_else(|err| {
                     log::error!("cannot initialise SQLite: {err}");
                     std::process::exit(1);
                 }),
                 None,
-            ),
+                DbStartupOutcome::Ok,
+            )
+        } else {
+            let dir = glib::user_data_dir().join("takeweb");
+            match crate::browser::fs_util::ensure_private_dir(&dir) {
+                Ok(()) => {
+                    let path = dir.join("browser.db");
+                    match BrowserDatabase::open_with_recovery(&path) {
+                        (Some(db), outcome) => (db, Some(path), outcome),
+                        (None, outcome) => (
+                            BrowserDatabase::in_memory().unwrap_or_else(|err| {
+                                log::error!("cannot initialise SQLite: {err}");
+                                std::process::exit(1);
+                            }),
+                            None,
+                            outcome,
+                        ),
+                    }
+                }
+                Err(err) => {
+                    log::error!("cannot create {}: {err}", dir.display());
+                    (
+                        BrowserDatabase::in_memory().unwrap_or_else(|db_err| {
+                            log::error!("cannot initialise SQLite: {db_err}");
+                            std::process::exit(1);
+                        }),
+                        None,
+                        DbStartupOutcome::Unavailable,
+                    )
+                }
+            }
         };
 
         if let Err(err) = db.seed_defaults_once() {
             log::warn!("cannot seed default favorites: {err}");
         }
-        (db, path)
+        (db, path, outcome)
     }
 
     pub fn present(&self) {

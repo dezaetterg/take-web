@@ -60,6 +60,7 @@ impl SessionManager {
             Ok(session) => Ok(Some(session)),
             Err(err) => {
                 log::warn!("Failed to parse session at {}: {err}", path.display());
+                quarantine_corrupt_session(path);
                 Ok(None)
             }
         }
@@ -112,6 +113,12 @@ impl SessionManager {
         }
 
         fs::rename(&tmp_path, path)?;
+        #[cfg(unix)]
+        if let Some(parent) = path.parent() {
+            if let Ok(dir) = fs::File::open(parent) {
+                let _ = dir.sync_all();
+            }
+        }
         Ok(())
     }
 
@@ -122,6 +129,21 @@ impl SessionManager {
             fs::remove_file(path)?;
         }
         Ok(())
+    }
+}
+
+fn quarantine_corrupt_session(path: &Path) {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("session.json");
+    let dst = path.with_file_name(format!("{name}.corrupt-{ts}"));
+    if fs::rename(path, &dst).is_ok() {
+        crate::browser::fs_util::set_private_file_mode(&dst);
     }
 }
 
@@ -205,6 +227,31 @@ mod tests {
 
         let loaded = SessionManager::load_session(&session_file).expect("load session");
         assert!(loaded.is_none());
+        assert!(!session_file.exists());
+        let quarantined: Vec<_> = fs::read_dir(&temp_dir)
+            .expect("read temp dir")
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("corrupt.json.corrupt-")
+            })
+            .collect();
+        assert_eq!(quarantined.len(), 1);
+        assert_eq!(
+            fs::read_to_string(quarantined[0].path()).unwrap(),
+            "{ invalid json content"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(quarantined[0].path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

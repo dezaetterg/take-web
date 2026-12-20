@@ -72,7 +72,16 @@
     "file_chooser_title": "Select file",
     "file_chooser_title_host": "Select file — {host}",
     "file_chooser_images": "Images",
-    "file_chooser_supported": "Supported Files"
+    "file_chooser_supported": "Supported Files",
+    "ok": "OK",
+    "db_recovered_title": "Database Restored from Backup",
+    "db_recovered_body": "The browser database was corrupted and restored from the latest automatic backup. The damaged file was kept next to browser.db for inspection.",
+    "db_reset_title": "New Database Created",
+    "db_reset_body": "The browser database was corrupted and no valid backup was available. A fresh database was created; the damaged file was kept next to browser.db.",
+    "db_unavailable_title": "Browser Database Unavailable",
+    "db_unavailable_body": "TakeWeb could not open your profile database. You can quit to fix disk or permission issues, or continue in temporary mode where changes will not be saved.",
+    "db_quit": "Quit",
+    "db_continue_temp": "Continue Without Saving"
   },
   "menu": {
     "new_tab": "New Tab",

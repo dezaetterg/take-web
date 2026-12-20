@@ -623,3 +623,122 @@ fn database_reorder_persists_across_bookmarks_reading_list_and_groups() -> Resul
 
     Ok(())
 }
+
+fn unique_test_dir(label: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("takeweb_db_{label}_{}_{id}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create test dir");
+    dir
+}
+
+#[test]
+fn quick_check_backup_and_recovery_from_backup() -> Result<()> {
+    let dir = unique_test_dir("recover_bak");
+    let db_path = dir.join("browser.db");
+
+    {
+        let db = BrowserDatabase::open(&db_path)?;
+        assert!(db.quick_check()?);
+        db.add_bookmark("Saved", "https://example.org", Some(FAVORITES_FOLDER))?;
+        assert!(db.backup_if_due(&db_path, 3)?);
+        // Second call within 24h is a no-op
+        assert!(!db.backup_if_due(&db_path, 3)?);
+    }
+
+    std::fs::write(&db_path, b"not a valid sqlite file").expect("corrupt db");
+
+    let (recovered, outcome) = BrowserDatabase::open_with_recovery(&db_path);
+    assert_eq!(outcome, DbStartupOutcome::RecoveredFromBackup);
+    let db = recovered.expect("recovered db");
+    let bms = db.get_bookmarks(Some(FAVORITES_FOLDER))?;
+    assert!(bms.iter().any(|b| b.url == "https://example.org"));
+
+    let quarantined = std::fs::read_dir(&dir)
+        .expect("read dir")
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("browser.db.corrupt-")
+        })
+        .count();
+    assert_eq!(quarantined, 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn recovery_starts_fresh_without_backup_and_rotates_backups() -> Result<()> {
+    let dir = unique_test_dir("fresh");
+    let db_path = dir.join("browser.db");
+    std::fs::write(&db_path, b"garbage bytes").expect("write corrupt");
+
+    let (fresh, outcome) = BrowserDatabase::open_with_recovery(&db_path);
+    assert_eq!(outcome, DbStartupOutcome::StartedFreshAfterCorruption);
+    assert!(fresh.expect("fresh db").quick_check()?);
+
+    let backup_dir = dir.join("backups");
+    std::fs::create_dir_all(&backup_dir).expect("mkdir backups");
+    let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+    for i in 1..=3 {
+        let p = backup_dir.join(format!("browser.db.bak-{i}"));
+        std::fs::write(&p, b"old").expect("write old backup");
+        let f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+        let _ = f.set_modified(old_time);
+    }
+
+    let db = BrowserDatabase::open(&db_path)?;
+    assert!(db.backup_if_due(&db_path, 2)?);
+    let kept = std::fs::read_dir(&backup_dir)
+        .expect("read backups")
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("browser.db.bak-")
+        })
+        .count();
+    assert_eq!(kept, 2);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn seed_defaults_once_does_not_reinsert_after_delete_and_preserves_legacy_bookmarks() -> Result<()>
+{
+    let dir = unique_test_dir("seed_once");
+    let db_path = dir.join("browser.db");
+
+    {
+        let db = BrowserDatabase::open(&db_path)?;
+        db.seed_defaults_once()?;
+        assert_eq!(db.get_bookmarks(Some(FAVORITES_FOLDER))?.len(), 4);
+
+        let all = db.get_bookmarks(Some(FAVORITES_FOLDER))?;
+        db.delete_bookmark(all[0].id)?;
+
+        // Insert a legacy non-HTTP bookmark directly to verify init_schema no longer deletes it
+        db.conn.execute(
+            "INSERT INTO bookmarks (title, url, folder, created_at, position) VALUES ('Legacy', 'about:blank', 'Other', 1, 99)",
+            [],
+        )?;
+    }
+
+    let reopened = BrowserDatabase::open(&db_path)?;
+    reopened.seed_defaults_once()?;
+    assert_eq!(reopened.get_bookmarks(Some(FAVORITES_FOLDER))?.len(), 3);
+    let legacy_count: i64 = reopened.conn.query_row(
+        "SELECT COUNT(*) FROM bookmarks WHERE url = 'about:blank'",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(legacy_count, 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
