@@ -434,6 +434,15 @@ fn build_data_group(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesGroup 
     export_json_row.add_suffix(&export_json_btn);
     group.add(&export_json_row);
 
+    let restore_row = adw::ActionRow::new();
+    restore_row.set_use_markup(false);
+    restore_row.set_title(tr("settings.restore_backup_title"));
+    restore_row.set_subtitle(tr("settings.restore_backup_desc"));
+    let restore_btn = Button::with_label(tr("settings.restore_backup_btn"));
+    restore_btn.set_valign(Align::Center);
+    restore_row.add_suffix(&restore_btn);
+    group.add(&restore_row);
+
     {
         let inner_w = Rc::downgrade(ctx.inner);
         let win_w = ctx.win_weak.clone();
@@ -614,6 +623,78 @@ fn build_data_group(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesGroup 
                             }
                         }
                     }
+                },
+            );
+        });
+    }
+
+    {
+        let inner_w = Rc::downgrade(ctx.inner);
+        let win_w = ctx.win_weak.clone();
+        restore_btn.connect_clicked(move |_| {
+            let Some(inner) = inner_w.upgrade() else {
+                return;
+            };
+            let db_path = gtk4::glib::user_data_dir().join("takeweb/browser.db");
+            let backups = crate::storage::BrowserDatabase::list_available_backups(&db_path);
+            let backups_dir = backups
+                .first()
+                .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+                .or_else(|| db_path.parent().map(|p| p.join("backups")))
+                .filter(|d| d.is_dir());
+            let dialog = gtk4::FileDialog::new();
+            dialog.set_title(tr("settings.restore_backup_title"));
+            if let Some(dir) = backups_dir {
+                dialog.set_initial_folder(Some(&gtk4::gio::File::for_path(dir)));
+            }
+            let win_cb = win_w.clone();
+            let inner_cb = inner_w.clone();
+            dialog.open(
+                Some(&inner.window),
+                gtk4::gio::Cancellable::NONE,
+                move |res| {
+                    let Ok(file) = res else {
+                        return;
+                    };
+                    let Some(backup_path) = file.path() else {
+                        return;
+                    };
+                    let Some(inner) = inner_cb.upgrade() else {
+                        return;
+                    };
+                    let alert = adw::AlertDialog::new(
+                        Some(tr("settings.restore_backup_confirm_title")),
+                        Some(tr("settings.restore_backup_confirm_body")),
+                    );
+                    alert.add_response("cancel", tr("private_lock.cancel"));
+                    alert.add_response("restore", tr("settings.restore_backup_btn"));
+                    alert.set_response_appearance("restore", adw::ResponseAppearance::Destructive);
+                    alert.set_default_response(Some("cancel"));
+                    alert.set_close_response("cancel");
+                    let win_resp = win_cb.clone();
+                    alert.connect_response(None, move |_, response| {
+                        if response != "restore" {
+                            return;
+                        }
+                        let target = gtk4::glib::user_data_dir().join("takeweb/browser.db");
+                        match crate::storage::BrowserDatabase::restore_database_from_backup(
+                            &target,
+                            &backup_path,
+                        ) {
+                            Ok(_) => {
+                                if let Some(w) = win_resp.upgrade() {
+                                    w.show_toast(tr("settings.restore_backup_done"));
+                                }
+                            }
+                            Err(err) => {
+                                log::warn!("backup restore failed: {err}");
+                                if let Some(w) = win_resp.upgrade() {
+                                    w.show_toast(tr("settings.restore_backup_failed"));
+                                }
+                            }
+                        }
+                    });
+                    alert.present(Some(&inner.window));
                 },
             );
         });

@@ -638,6 +638,13 @@
     "import_done": "Импортировано: {bookmarks} закладок и {history} записей истории",
     "export_done": "Экспорт сохранён",
     "transfer_error": "Не удалось прочитать или сохранить файл",
+    "restore_backup_title": "Восстановить базу из резервной копии",
+    "restore_backup_desc": "Заменить базу данных профиля файлом бэкапа (создаётся страховочная копия)",
+    "restore_backup_btn": "Восстановить",
+    "restore_backup_confirm_title": "Восстановить резервную копию?",
+    "restore_backup_confirm_body": "Текущая база будет сохранена как pre-restore и заменена. Перезапустите TakeWeb для применения.",
+    "restore_backup_done": "Резервная копия восстановлена. Перезапустите TakeWeb.",
+    "restore_backup_failed": "Выбранный файл не является корректной резервной копией SQLite",
     "confirm_delete_all_models": "Удалить все скачанные языковые пакеты Bergamot?",
     "about_rerun_welcome_btn": "Мастер настройки",
     "site_exception_added_toast": "Добавлено исключение для {domain}"

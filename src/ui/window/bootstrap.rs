@@ -375,12 +375,18 @@ pub(super) fn open_initial_tabs_and_timers(
             });
         }
 
-        if !start_private && target.is_none() && !is_test_suite && startup_action == "restore" {
+        let safe_mode = super::is_safe_mode();
+        if !start_private
+            && !safe_mode
+            && target.is_none()
+            && !is_test_suite
+            && startup_action == "restore"
+        {
             let session_path = SessionManager::default_session_path();
             if let Ok(Some(session)) = SessionManager::load_session(&session_path) {
                 inner.restore_session(&session);
             }
-        } else if !start_private && had_crash && target.is_none() && !is_test_suite {
+        } else if !start_private && !safe_mode && had_crash && target.is_none() && !is_test_suite {
             inner.banners.restore.set_visible_revealed(true);
         }
 
@@ -411,7 +417,12 @@ pub(super) fn open_initial_tabs_and_timers(
 
     // Background AdBlock filter list auto-update (deferred 3-5m after startup, max once per 48h).
     let adblock_on_boot = inner.engine.borrow().is_adblock_enabled();
-    if !is_test_suite && adblock_on_boot && adblock_auto_update && !start_private {
+    if !is_test_suite
+        && !super::is_safe_mode()
+        && adblock_on_boot
+        && adblock_auto_update
+        && !start_private
+    {
         let mut seed_bytes = [0u8; 8];
         let seed = if crate::privacy::anti_fingerprint::fill_csprng_bytes(&mut seed_bytes) {
             u64::from_le_bytes(seed_bytes)

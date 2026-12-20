@@ -806,3 +806,51 @@ fn required_backup_bytes_accounts_for_vacuum_overhead() {
     );
     assert_eq!(required_backup_bytes(u64::MAX), u64::MAX);
 }
+
+#[test]
+fn restore_database_from_backup_validates_and_creates_pre_restore_copy() -> Result<()> {
+    let dir = unique_test_dir("ui_restore");
+    let db_path = dir.join("browser.db");
+    let bad_backup = dir.join("corrupt.bak");
+    std::fs::write(&bad_backup, b"not sqlite").expect("write bad backup");
+
+    {
+        let db = BrowserDatabase::open(&db_path)?;
+        db.add_bookmark(
+            "Original",
+            "https://original.example",
+            Some(FAVORITES_FOLDER),
+        )?;
+        assert!(db.backup_if_due(&db_path, 3)?);
+        db.add_bookmark("Later", "https://later.example", Some(FAVORITES_FOLDER))?;
+    }
+
+    // Corrupt backup must be rejected without altering live DB
+    assert!(BrowserDatabase::restore_database_from_backup(&db_path, &bad_backup).is_err());
+    {
+        let live = BrowserDatabase::open(&db_path)?;
+        assert!(live
+            .get_bookmarks(Some(FAVORITES_FOLDER))?
+            .iter()
+            .any(|b| b.url == "https://later.example"));
+    }
+
+    let backups = BrowserDatabase::list_available_backups(&db_path);
+    assert_eq!(backups.len(), 1);
+    let pre_restore = BrowserDatabase::restore_database_from_backup(&db_path, &backups[0])
+        .expect("restore valid backup");
+    assert!(pre_restore.exists());
+    assert!(pre_restore
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .contains(".pre-restore-"));
+
+    let restored = BrowserDatabase::open(&db_path)?;
+    let bms = restored.get_bookmarks(Some(FAVORITES_FOLDER))?;
+    assert!(bms.iter().any(|b| b.url == "https://original.example"));
+    assert!(!bms.iter().any(|b| b.url == "https://later.example"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

@@ -638,6 +638,13 @@
     "import_done": "Imported {bookmarks} bookmarks and {history} history entries",
     "export_done": "Export saved",
     "transfer_error": "Failed to read or write file",
+    "restore_backup_title": "Restore Database from Backup",
+    "restore_backup_desc": "Replace your profile database using a backup file (creates a safety copy)",
+    "restore_backup_btn": "Restore",
+    "restore_backup_confirm_title": "Restore Backup?",
+    "restore_backup_confirm_body": "The current database will be backed up as pre-restore and replaced. Restart TakeWeb to apply the restored database.",
+    "restore_backup_done": "Backup restored. Please restart TakeWeb.",
+    "restore_backup_failed": "Selected file is not a valid SQLite backup",
     "confirm_delete_all_models": "Delete all downloaded Bergamot offline translation packs?",
     "about_rerun_welcome_btn": "Setup Wizard",
     "site_exception_added_toast": "Added exception for {domain}"

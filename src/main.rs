@@ -95,6 +95,7 @@ fn parse_cli_invocation(args: &[String], allow_test_suite: bool) -> CliInvocatio
             if arg.starts_with("--app=")
                 || arg.starts_with("--set-graphics-backend=")
                 || arg == "--test-suite"
+                || arg == "--safe-mode"
                 || arg == "--wayland"
                 || arg == "--x11"
                 || arg == "-h"
@@ -122,6 +123,18 @@ fn parse_cli_invocation(args: &[String], allow_test_suite: bool) -> CliInvocatio
     }
 
     inv
+}
+
+fn has_safe_mode_flag(args: &[String]) -> bool {
+    for arg in args.iter().skip(1) {
+        if arg == "--" {
+            break;
+        }
+        if arg == "--safe-mode" {
+            return true;
+        }
+    }
+    false
 }
 
 fn should_reject_test_suite_flag(args: &[String], debug_build: bool) -> bool {
@@ -165,6 +178,9 @@ fn main() -> glib::ExitCode {
         println!("  --x11                              Use X11/XWayland compatibility backend");
         println!(
             "  --set-graphics-backend=<val>       Save backend preference (auto, wayland, x11)"
+        );
+        println!(
+            "  --safe-mode                        Start without session restore, custom wallpaper, or DMABUF"
         );
         #[cfg(debug_assertions)]
         println!("  --test-suite                       Run built-in browser test suite");
@@ -277,6 +293,14 @@ fn main() -> glib::ExitCode {
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
 
+    let is_safe_mode = has_safe_mode_flag(&args);
+    if is_safe_mode {
+        unsafe {
+            std::env::set_var("TAKEWEB_SAFE_MODE", "1");
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+    }
+
     // MUST run before GTK/WebKit init
     browser::performance::configure_graphics_environment();
     browser::performance::apply_tuning();
@@ -320,6 +344,7 @@ fn main() -> glib::ExitCode {
         if arg.starts_with("--app=")
             || arg.starts_with("--set-graphics-backend=")
             || arg == "--test-suite"
+            || arg == "--safe-mode"
             || arg == "--wayland"
             || arg == "--x11"
         {
@@ -329,7 +354,7 @@ fn main() -> glib::ExitCode {
     }
 
     let mut flags = gtk4::gio::ApplicationFlags::HANDLES_COMMAND_LINE;
-    if is_test_suite || app_url.is_some() || cli_backend.is_some() {
+    if is_test_suite || is_safe_mode || app_url.is_some() || cli_backend.is_some() {
         flags |= gtk4::gio::ApplicationFlags::NON_UNIQUE;
     }
 
@@ -406,9 +431,22 @@ fn main() -> glib::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::{
-        normalize_graphics_backend, parse_cli_invocation, resolve_cli_graphics_backend,
-        resolve_set_graphics_backend_arg, should_reject_test_suite_flag,
+        has_safe_mode_flag, normalize_graphics_backend, parse_cli_invocation,
+        resolve_cli_graphics_backend, resolve_set_graphics_backend_arg,
+        should_reject_test_suite_flag,
     };
+
+    #[test]
+    fn safe_mode_flag_detected_before_double_dash() {
+        let on = vec!["takeweb".into(), "--safe-mode".into()];
+        assert!(has_safe_mode_flag(&on));
+
+        let after_dd = vec!["takeweb".into(), "--".into(), "--safe-mode".into()];
+        assert!(!has_safe_mode_flag(&after_dd));
+
+        let off = vec!["takeweb".into(), "https://example.com".into()];
+        assert!(!has_safe_mode_flag(&off));
+    }
 
     #[test]
     fn test_suite_flag_rejected_in_release_before_double_dash() {

@@ -208,6 +208,98 @@ impl BrowserDatabase {
         }
     }
 
+    pub fn list_available_backups(db_path: &Path) -> Vec<PathBuf> {
+        let Some(parent) = db_path.parent() else {
+            return Vec::new();
+        };
+        let backup_dir = parent.join("backups");
+        let stem = db_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("browser.db");
+        let prefix = format!("{stem}.bak-");
+        list_backups(&backup_dir, &prefix)
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect()
+    }
+
+    pub fn restore_database_from_backup(
+        db_path: &Path,
+        backup_path: &Path,
+    ) -> std::result::Result<PathBuf, String> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static RESTORE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+        if !backup_path.is_file() {
+            return Err("Backup file does not exist".to_string());
+        }
+        let check_conn =
+            Connection::open_with_flags(backup_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|e| format!("Invalid backup database: {e}"))?;
+        let status: String = check_conn
+            .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+            .map_err(|e| format!("Backup integrity check failed: {e}"))?;
+        if !status.eq_ignore_ascii_case("ok") {
+            return Err("Backup failed SQLite integrity check".to_string());
+        }
+        drop(check_conn);
+
+        let parent = db_path
+            .parent()
+            .ok_or_else(|| "Invalid database path".to_string())?;
+        crate::browser::fs_util::ensure_private_dir(parent)
+            .map_err(|e| format!("Cannot prepare data directory: {e}"))?;
+
+        let backup_size = std::fs::metadata(backup_path).map(|m| m.len()).unwrap_or(0);
+        if let Some(avail) = crate::browser::fs_util::available_disk_bytes(parent) {
+            let needed = required_backup_bytes(backup_size);
+            if avail < needed {
+                return Err(format!(
+                    "Not enough free disk space ({avail} < {needed} bytes)"
+                ));
+            }
+        }
+
+        let ts = Self::now_ts();
+        let stem = db_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("browser.db");
+        let seq = RESTORE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let pre_restore_path = if db_path.exists() {
+            let safety = db_path.with_file_name(format!("{stem}.pre-restore-{ts}-{seq}"));
+            std::fs::copy(db_path, &safety)
+                .map_err(|e| format!("Failed to save pre-restore safety copy: {e}"))?;
+            crate::browser::fs_util::set_private_file_mode(&safety);
+            safety
+        } else {
+            db_path.to_path_buf()
+        };
+
+        let tmp =
+            db_path.with_file_name(format!("{stem}.restore.{}.{seq}.tmp", std::process::id()));
+        if let Err(err) = (|| -> std::io::Result<()> {
+            std::fs::copy(backup_path, &tmp)?;
+            let f = std::fs::OpenOptions::new().read(true).open(&tmp)?;
+            f.sync_all()?;
+            crate::browser::fs_util::set_private_file_mode(&tmp);
+            remove_db_files(db_path);
+            std::fs::rename(&tmp, db_path)?;
+            crate::browser::fs_util::set_private_file_mode(db_path);
+            #[cfg(unix)]
+            if let Ok(dir) = std::fs::File::open(parent) {
+                let _ = dir.sync_all();
+            }
+            Ok(())
+        })() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("Failed to replace database: {err}"));
+        }
+
+        Ok(pre_restore_path)
+    }
+
     pub(crate) fn now_ts() -> i64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

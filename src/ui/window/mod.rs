@@ -1055,6 +1055,10 @@ impl Inner {
     }
 }
 
+pub(crate) fn is_safe_mode() -> bool {
+    std::env::var("TAKEWEB_SAFE_MODE").is_ok_and(|v| v == "1")
+}
+
 pub(crate) fn build_undo_toast(
     text: &str,
     on_undo: impl Fn() + 'static,

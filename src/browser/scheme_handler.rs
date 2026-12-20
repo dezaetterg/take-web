@@ -292,6 +292,17 @@ pub fn detect_raster_wallpaper_mime(bytes: &[u8]) -> Option<&'static str> {
 }
 
 fn respond_normal_custom_wallpaper_async(request: &URISchemeRequest) {
+    if crate::ui::window::is_safe_mode() {
+        respond(
+            request,
+            404,
+            "Not Found",
+            "text/plain; charset=utf-8",
+            INTERNAL_CSP,
+            b"404 Not Found",
+        );
+        return;
+    }
     let is_non_ephemeral = request
         .web_view()
         .is_some_and(|v| v.network_session().is_some_and(|s| !s.is_ephemeral()));
