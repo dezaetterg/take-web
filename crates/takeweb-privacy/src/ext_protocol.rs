@@ -127,55 +127,66 @@ pub struct BlockedRequestEvent {
     pub redirected: bool,
 }
 
-/// Normalizes a URL or hostname into a bare lowercase domain without `www.` or port.
+fn is_valid_scheme(scheme: &str) -> bool {
+    let mut bytes = scheme.bytes();
+    matches!(bytes.next(), Some(b) if b.is_ascii_alphabetic())
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.')
+}
+
+fn has_explicit_scheme(input: &str) -> bool {
+    let Some((prefix, rest)) = input.split_once(':') else {
+        return false;
+    };
+    if !is_valid_scheme(prefix) {
+        return false;
+    }
+    // `example.com:8080/path` is a bare host with a numeric port, not a URL scheme.
+    let head = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !(!head.is_empty() && head.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Normalizes a URL or hostname into a bare lowercase domain without `www.`, port, or
+/// userinfo. Uses the same WHATWG URL parser as navigation so backslash/userinfo tricks
+/// cannot make the host disagree with the actual browser destination. Returns an empty
+/// string for internal/non-HTTP schemes without a host and for malformed input.
 pub fn normalize_host(input: &str) -> String {
+    if input.chars().any(|c| c.is_control()) {
+        return String::new();
+    }
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return String::new();
     }
-    let (had_scheme, after_scheme) = if let Some(idx) = trimmed.find("://") {
-        let scheme = &trimmed[..idx];
-        if !scheme.is_empty()
-            && scheme
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.')
-        {
-            (true, &trimmed[idx + 3..])
-        } else {
+    if let Some(idx) = trimmed.find("://") {
+        if !is_valid_scheme(&trimmed[..idx]) {
             return String::new();
         }
+    }
+    let parsed = if trimmed.starts_with("//") {
+        url::Url::parse(&format!("https:{trimmed}"))
+    } else if has_explicit_scheme(trimmed) {
+        url::Url::parse(trimmed)
     } else {
-        (false, trimmed)
+        url::Url::parse(&format!("http://{trimmed}"))
     };
-    let end = after_scheme
-        .find(['/', '?', '#'])
-        .unwrap_or(after_scheme.len());
-    let authority = &after_scheme[..end];
-    let host_port = authority
-        .rsplit_once('@')
-        .map(|(_, h)| h)
-        .unwrap_or(authority);
-    let host = if host_port.starts_with('[') {
-        host_port
-            .find(']')
-            .map(|end_bracket| &host_port[..=end_bracket])
-            .unwrap_or(host_port)
+    let Ok(parsed) = parsed else {
+        return String::new();
+    };
+    let Some(host) = parsed.host_str() else {
+        return String::new();
+    };
+    let clean = host.trim_matches('.').to_ascii_lowercase();
+    let stripped = clean.strip_prefix("www.").unwrap_or(&clean);
+    if stripped.is_empty() {
+        String::new()
     } else {
-        if !had_scheme {
-            if let Some((_, after_colon)) = host_port.split_once(':') {
-                if !after_colon.is_empty() && !after_colon.bytes().all(|b| b.is_ascii_digit()) {
-                    return String::new();
-                }
-            }
-        }
-        host_port.split(':').next().unwrap_or("")
-    };
-    let clean = host.trim_matches('.');
-    let lower = clean.to_ascii_lowercase();
-    lower.strip_prefix("www.").unwrap_or(&lower).to_string()
+        stripped.to_string()
+    }
 }
 
 /// Returns `true` if `url_or_host` matches any entry in `domains` (exact or subdomain suffix).
+/// Both the URL and list entries are normalized so scheme/case/`www.`/port/wildcard variants
+/// of the same host still match.
 pub fn host_matches_domain_list(url_or_host: &str, domains: &[String]) -> bool {
     if domains.is_empty() {
         return false;
@@ -185,7 +196,7 @@ pub fn host_matches_domain_list(url_or_host: &str, domains: &[String]) -> bool {
         return false;
     }
     domains.iter().any(|d| {
-        let clean = d.trim().to_ascii_lowercase();
+        let clean = normalize_host(d.trim().trim_start_matches("*.").trim_start_matches('.'));
         !clean.is_empty()
             && (norm == clean
                 || (norm.len() > clean.len()
@@ -212,6 +223,88 @@ mod tests {
         let mut huge = "https://sub.reddit.com/path?x=".to_string();
         huge.push_str(&"a".repeat(100_000));
         assert!(host_matches_domain_list(&huge, &list));
+    }
+
+    #[test]
+    fn test_normalize_host_rejects_tricks_and_normalizes_variants() {
+        assert_eq!(
+            normalize_host("HTTPS://WWW.Example.COM:8443/path?x=1"),
+            "example.com"
+        );
+        assert_eq!(
+            normalize_host("https://user:pass@EXAMPLE.com/"),
+            "example.com"
+        );
+        assert_eq!(normalize_host("example.com:8080/path"), "example.com");
+        assert_eq!(normalize_host("https://example.com./"), "example.com");
+        assert_eq!(
+            normalize_host("https://münchen.de/straße"),
+            "xn--mnchen-3ya.de"
+        );
+        assert_eq!(
+            normalize_host("http://[2001:db8::1]:8080/"),
+            "[2001:db8::1]"
+        );
+
+        // WHATWG URL parser treats backslash as a path separator; host must agree with browser.
+        assert_eq!(
+            normalize_host("https://example.com\\@evil.com/"),
+            "example.com"
+        );
+        assert_eq!(
+            normalize_host("https://user@example.com%5c@evil.com/"),
+            "evil.com"
+        );
+
+        // Non-HTTP schemes and malformed/control-character input yield no host.
+        assert_eq!(normalize_host("javascript:alert(1)"), "");
+        assert_eq!(normalize_host("data:text/html,<script>"), "");
+        assert_eq!(normalize_host("file:///etc/passwd"), "");
+        assert_eq!(normalize_host("about:blank"), "");
+        assert_eq!(normalize_host("https://example.com\r\n.evil.com/"), "");
+        assert_eq!(normalize_host("not a host"), "");
+        assert_eq!(normalize_host(""), "");
+    }
+
+    #[test]
+    fn test_host_matches_domain_list_normalizes_entries_and_rejects_spoofs() {
+        let messy = vec![
+            "HTTPS://WWW.Example.COM:443/path".to_string(),
+            "*.Reddit.com".to_string(),
+            "münchen.de".to_string(),
+            " example.org. ".to_string(),
+            "not a host".to_string(),
+            "".to_string(),
+        ];
+        assert!(host_matches_domain_list(
+            "https://sub.example.com/article",
+            &messy
+        ));
+        assert!(host_matches_domain_list(
+            "https://old.reddit.com/r/rust",
+            &messy
+        ));
+        assert!(host_matches_domain_list("https://münchen.de/", &messy));
+        assert!(host_matches_domain_list(
+            "https://www.example.org/x",
+            &messy
+        ));
+        assert!(!host_matches_domain_list(
+            "https://example.com.evil.test/",
+            &messy
+        ));
+
+        // A URL whose browser host is example.com must not match an exception for evil.com
+        // just because the old manual parser treated `\@evil.com` as userinfo.
+        let evil = vec!["evil.com".to_string()];
+        assert!(!host_matches_domain_list(
+            "https://example.com\\@evil.com/",
+            &evil
+        ));
+        assert!(host_matches_domain_list(
+            "https://example.com@evil.com/",
+            &evil
+        ));
     }
 
     #[test]

@@ -195,28 +195,19 @@ impl BrowserDatabase {
     }
 
     pub fn normalize_exception_domain(input: &str) -> String {
-        let mut s = input.trim().to_ascii_lowercase();
-        if s.contains("://") {
-            if let Ok(parsed) = url::Url::parse(&s) {
-                if let Some(host) = parsed.host_str() {
-                    s = host.to_ascii_lowercase();
-                }
-            }
-        }
-        if let Some(idx) = s.find('/') {
-            s.truncate(idx);
-        }
-        if let Some(idx) = s.find(':') {
-            s.truncate(idx);
-        }
-        let s = s
+        let trimmed = input
+            .trim()
             .trim_start_matches("*.")
-            .trim_start_matches('.')
-            .trim_start_matches("www.")
-            .trim_end_matches('.');
-        s.chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
-            .collect()
+            .trim_start_matches('.');
+        let norm = takeweb_privacy::ext_protocol::normalize_host(trimmed);
+        if norm.is_empty()
+            || !norm
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        {
+            return String::new();
+        }
+        norm
     }
 
     /// Validates that an exception domain is at least a registrable domain with a valid TLD (domain.tld).

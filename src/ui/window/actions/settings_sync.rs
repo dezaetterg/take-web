@@ -32,6 +32,50 @@ pub(crate) const WELCOME_ALLOWED_WEB_KEYS: &[&str] = &[
     "onboarding_completed",
 ];
 
+const BOOLEAN_SETTING_KEYS: &[&str] = &[
+    "omnibox_suggestions",
+    "open_tabs_related",
+    "close_window_with_last_tab",
+    "tab_sleep_enabled",
+    "sidebar_default_visible",
+    "ask_download_location",
+    "hardware_acceleration",
+    "smooth_scrolling",
+    "enable_javascript",
+    "block_autoplay",
+    "webrtc_protection",
+    "shield_adblock",
+    "shield_fingerprint",
+    "shield_strict_fingerprint",
+    "shield_letterboxing",
+    "shield_standardize_language",
+    "shield_itp",
+    "shield_https_only",
+    "adblock_auto_update",
+    "adblock_list_easylist",
+    "adblock_list_easyprivacy",
+    "adblock_list_peterlowe",
+    "adblock_list_ublock",
+    "adblock_list_ruadlist",
+];
+
+pub(crate) fn validate_boolean_setting(key: &str, value: &str) -> Result<(), &'static str> {
+    if BOOLEAN_SETTING_KEYS.contains(&key) && value != "true" && value != "false" {
+        return Err("boolean setting must be 'true' or 'false'");
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_numeric_setting(key: &str, value: &str) -> Result<(), &'static str> {
+    if key == "default_zoom" {
+        let zoom: f64 = value.parse().map_err(|_| "default_zoom must be a number")?;
+        if !zoom.is_finite() || !(30.0..=300.0).contains(&zoom) {
+            return Err("default_zoom must be between 30 and 300");
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_enum_setting(key: &str, value: &str) -> Result<(), &'static str> {
     let allowed: Option<&[&str]> = match key {
         "ui_language" => Some(&["auto", "en", "ru"]),
@@ -416,7 +460,10 @@ impl Inner {
             return Err(format!("unknown setting key: {key}"));
         }
 
-        if let Err(reason) = validate_enum_setting(key, value) {
+        if let Err(reason) = validate_boolean_setting(key, value)
+            .and_then(|_| validate_numeric_setting(key, value))
+            .and_then(|_| validate_enum_setting(key, value))
+        {
             log::warn!("Rejected invalid setting value for {key}: {value}");
             return Err(format!("{reason}: {key}"));
         }
@@ -968,5 +1015,47 @@ mod tests {
         for invalid in ["0", "999", "abc"] {
             assert!(validate_enum_setting("tab_sleep_timeout_mins", invalid).is_err());
         }
+    }
+
+    #[test]
+    fn validate_boolean_and_numeric_settings_reject_malformed_values() {
+        for key in [
+            "shield_adblock",
+            "shield_https_only",
+            "shield_fingerprint",
+            "shield_strict_fingerprint",
+            "shield_letterboxing",
+            "shield_standardize_language",
+            "shield_itp",
+            "block_autoplay",
+            "webrtc_protection",
+            "enable_javascript",
+            "adblock_auto_update",
+            "adblock_list_easylist",
+            "sidebar_default_visible",
+            "hardware_acceleration",
+            "smooth_scrolling",
+        ] {
+            assert!(validate_boolean_setting(key, "true").is_ok());
+            assert!(validate_boolean_setting(key, "false").is_ok());
+            for bad in ["1", "0", "yes", "TRUE", "", " false"] {
+                assert!(
+                    validate_boolean_setting(key, bad).is_err(),
+                    "{key} accepted malformed boolean {bad:?}"
+                );
+            }
+        }
+        assert!(validate_boolean_setting("theme", "dark").is_ok());
+
+        for good in ["30", "100", "125", "300", "100.5"] {
+            assert!(validate_numeric_setting("default_zoom", good).is_ok());
+        }
+        for bad in ["29", "301", "NaN", "inf", "-100", "abc", ""] {
+            assert!(
+                validate_numeric_setting("default_zoom", bad).is_err(),
+                "default_zoom accepted malformed value {bad:?}"
+            );
+        }
+        assert!(validate_numeric_setting("theme", "garbage").is_ok());
     }
 }

@@ -449,6 +449,28 @@ fn protection_exceptions_lifecycle() -> Result<()> {
     assert!(db.get_site_privacy_exception("com")?.is_none());
     assert!(db.get_site_privacy_exception("google.com")?.is_none());
 
+    // Normalization matches the browser's WHATWG host parsing and rejects non-host schemes.
+    assert_eq!(
+        BrowserDatabase::normalize_exception_domain("https://www.reddit.com/login"),
+        "reddit.com"
+    );
+    assert_eq!(
+        BrowserDatabase::normalize_exception_domain("*.REDDIT.com."),
+        "reddit.com"
+    );
+    assert_eq!(
+        BrowserDatabase::normalize_exception_domain("https://example.com\\@evil.com/"),
+        "example.com"
+    );
+    assert_eq!(
+        BrowserDatabase::normalize_exception_domain("javascript:alert(1)"),
+        ""
+    );
+    assert_eq!(
+        BrowserDatabase::normalize_exception_domain("https://münchen.de/"),
+        "xn--mnchen-3ya.de"
+    );
+
     Ok(())
 }
 
