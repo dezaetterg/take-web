@@ -677,22 +677,36 @@ fn build_data_group(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesGroup 
                             return;
                         }
                         let target = gtk4::glib::user_data_dir().join("takeweb/browser.db");
-                        match crate::storage::BrowserDatabase::restore_database_from_backup(
-                            &target,
-                            &backup_path,
-                        ) {
-                            Ok(_) => {
-                                if let Some(w) = win_resp.upgrade() {
-                                    w.show_toast(tr("settings.restore_backup_done"));
+                        let backup_owned = backup_path.clone();
+                        let win_async = win_resp.clone();
+                        gtk4::glib::spawn_future_local(async move {
+                            let res = gtk4::gio::spawn_blocking(move || {
+                                crate::storage::BrowserDatabase::stage_database_restore(
+                                    &target,
+                                    &backup_owned,
+                                )
+                            })
+                            .await;
+                            match res {
+                                Ok(Ok(_)) => {
+                                    if let Some(w) = win_async.upgrade() {
+                                        w.show_toast(tr("settings.restore_backup_done"));
+                                    }
+                                }
+                                Ok(Err(err)) => {
+                                    log::warn!("backup restore failed: {err}");
+                                    if let Some(w) = win_async.upgrade() {
+                                        w.show_toast(tr("settings.restore_backup_failed"));
+                                    }
+                                }
+                                Err(err) => {
+                                    log::warn!("backup restore task failed: {err:?}");
+                                    if let Some(w) = win_async.upgrade() {
+                                        w.show_toast(tr("settings.restore_backup_failed"));
+                                    }
                                 }
                             }
-                            Err(err) => {
-                                log::warn!("backup restore failed: {err}");
-                                if let Some(w) = win_resp.upgrade() {
-                                    w.show_toast(tr("settings.restore_backup_failed"));
-                                }
-                            }
-                        }
+                        });
                     });
                     alert.present(Some(&inner.window));
                 },

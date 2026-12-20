@@ -90,19 +90,21 @@ impl SessionManager {
         let json = serde_json::to_string_pretty(session)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
-        {
+        let write_res = (|| -> io::Result<()> {
             #[cfg(unix)]
             let mut file = {
                 use std::os::unix::fs::OpenOptionsExt;
                 fs::OpenOptions::new()
                     .write(true)
-                    .create(true)
-                    .truncate(true)
+                    .create_new(true)
                     .mode(0o600)
                     .open(&tmp_path)?
             };
             #[cfg(not(unix))]
-            let mut file = fs::File::create(&tmp_path)?;
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -110,16 +112,19 @@ impl SessionManager {
             }
             file.write_all(json.as_bytes())?;
             file.sync_all()?;
-        }
-
-        fs::rename(&tmp_path, path)?;
-        #[cfg(unix)]
-        if let Some(parent) = path.parent() {
-            if let Ok(dir) = fs::File::open(parent) {
-                let _ = dir.sync_all();
+            fs::rename(&tmp_path, path)?;
+            #[cfg(unix)]
+            if let Some(parent) = path.parent() {
+                if let Ok(dir) = fs::File::open(parent) {
+                    let _ = dir.sync_all();
+                }
             }
+            Ok(())
+        })();
+        if write_res.is_err() {
+            let _ = fs::remove_file(&tmp_path);
         }
-        Ok(())
+        write_res
     }
 
     /// Deletes the session file if present.

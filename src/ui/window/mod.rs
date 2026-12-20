@@ -415,7 +415,7 @@ impl BrowserWindow {
             memory_manager.set_low_memory_mode(crate::browser::performance::low_memory(ratio));
         }
 
-        let session_path = if is_test_suite {
+        let session_path = if is_test_suite || is_safe_mode() {
             None
         } else {
             Some(SessionManager::default_session_path())

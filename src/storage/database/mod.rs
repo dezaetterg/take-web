@@ -59,9 +59,8 @@ impl BrowserDatabase {
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(path_ref, std::fs::Permissions::from_mode(0o600));
-            let base = path_ref.to_string_lossy();
             for suffix in ["-wal", "-shm"] {
-                let aux = std::path::PathBuf::from(format!("{base}{suffix}"));
+                let aux = aux_db_path(path_ref, suffix);
                 if aux.exists() {
                     let _ = std::fs::set_permissions(&aux, std::fs::Permissions::from_mode(0o600));
                 }
@@ -114,8 +113,11 @@ impl BrowserDatabase {
         }
 
         let db_size = std::fs::metadata(db_path).map(|m| m.len()).unwrap_or(0);
+        let wal_size = std::fs::metadata(aux_db_path(db_path, "-wal"))
+            .map(|m| m.len())
+            .unwrap_or(0);
         if let Some(avail) = crate::browser::fs_util::available_disk_bytes(&backup_dir) {
-            let needed = required_backup_bytes(db_size);
+            let needed = required_backup_bytes(db_size.saturating_add(wal_size));
             if avail < needed {
                 log::warn!(
                     "skipping database backup: free space {avail} bytes is below required {needed} bytes"
@@ -126,11 +128,24 @@ impl BrowserDatabase {
 
         let ts = Self::now_ts();
         let target = backup_dir.join(format!("{prefix}{ts}"));
-        if target.exists() {
-            let _ = std::fs::remove_file(&target);
+        let tmp_target = backup_dir.join(format!("{prefix}{ts}.{}.tmp", std::process::id()));
+        if tmp_target.exists() {
+            let _ = std::fs::remove_file(&tmp_target);
         }
-        let target_str = target.to_string_lossy().into_owned();
-        self.conn.execute("VACUUM INTO ?1", params![target_str])?;
+        let Some(tmp_str) = tmp_target.to_str() else {
+            log::warn!("skipping database backup: non-UTF-8 backup path");
+            return Ok(false);
+        };
+        if let Err(err) = self.conn.execute("VACUUM INTO ?1", params![tmp_str]) {
+            let _ = std::fs::remove_file(&tmp_target);
+            return Err(err);
+        }
+        crate::browser::fs_util::set_private_file_mode(&tmp_target);
+        if let Err(err) = std::fs::rename(&tmp_target, &target) {
+            let _ = std::fs::remove_file(&tmp_target);
+            log::warn!("failed to finalize database backup: {err}");
+            return Ok(false);
+        }
         crate::browser::fs_util::set_private_file_mode(&target);
 
         let updated = list_backups(&backup_dir, &prefix);
@@ -141,6 +156,9 @@ impl BrowserDatabase {
     }
 
     pub fn open_with_recovery(path: &Path) -> (Option<Self>, DbStartupOutcome) {
+        if let Err(err) = Self::apply_pending_restore_if_present(path) {
+            log::error!("failed to apply staged database restore: {err}");
+        }
         let existed = path.exists();
         match Self::open(path) {
             Ok(db) => match db.quick_check() {
@@ -224,26 +242,19 @@ impl BrowserDatabase {
             .collect()
     }
 
-    pub fn restore_database_from_backup(
+    pub fn pending_restore_path(db_path: &Path) -> PathBuf {
+        aux_db_path(db_path, ".pending-restore")
+    }
+
+    pub fn stage_database_restore(
         db_path: &Path,
         backup_path: &Path,
     ) -> std::result::Result<PathBuf, String> {
+        use std::io::Write;
         use std::sync::atomic::{AtomicU64, Ordering};
-        static RESTORE_SEQ: AtomicU64 = AtomicU64::new(1);
+        static STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
 
-        if !backup_path.is_file() {
-            return Err("Backup file does not exist".to_string());
-        }
-        let check_conn =
-            Connection::open_with_flags(backup_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(|e| format!("Invalid backup database: {e}"))?;
-        let status: String = check_conn
-            .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-            .map_err(|e| format!("Backup integrity check failed: {e}"))?;
-        if !status.eq_ignore_ascii_case("ok") {
-            return Err("Backup failed SQLite integrity check".to_string());
-        }
-        drop(check_conn);
+        validate_takeweb_backup(backup_path)?;
 
         let parent = db_path
             .parent()
@@ -261,43 +272,86 @@ impl BrowserDatabase {
             }
         }
 
-        let ts = Self::now_ts();
-        let stem = db_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("browser.db");
-        let seq = RESTORE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let pre_restore_path = if db_path.exists() {
-            let safety = db_path.with_file_name(format!("{stem}.pre-restore-{ts}-{seq}"));
-            std::fs::copy(db_path, &safety)
-                .map_err(|e| format!("Failed to save pre-restore safety copy: {e}"))?;
-            crate::browser::fs_util::set_private_file_mode(&safety);
-            safety
-        } else {
-            db_path.to_path_buf()
-        };
-
-        let tmp =
-            db_path.with_file_name(format!("{stem}.restore.{}.{seq}.tmp", std::process::id()));
-        if let Err(err) = (|| -> std::io::Result<()> {
-            std::fs::copy(backup_path, &tmp)?;
-            let f = std::fs::OpenOptions::new().read(true).open(&tmp)?;
-            f.sync_all()?;
-            crate::browser::fs_util::set_private_file_mode(&tmp);
-            remove_db_files(db_path);
-            std::fs::rename(&tmp, db_path)?;
-            crate::browser::fs_util::set_private_file_mode(db_path);
+        let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = aux_db_path(
+            db_path,
+            &format!(".pending-restore.{}.{seq}.tmp", std::process::id()),
+        );
+        let pending = Self::pending_restore_path(db_path);
+        let copy_res = (|| -> std::io::Result<()> {
+            let mut src = std::fs::File::open(backup_path)?;
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut dst = opts.open(&tmp)?;
+            std::io::copy(&mut src, &mut dst)?;
+            dst.flush()?;
+            dst.sync_all()?;
+            std::fs::rename(&tmp, &pending)?;
+            crate::browser::fs_util::set_private_file_mode(&pending);
             #[cfg(unix)]
             if let Ok(dir) = std::fs::File::open(parent) {
                 let _ = dir.sync_all();
             }
             Ok(())
-        })() {
+        })();
+        if let Err(err) = copy_res {
             let _ = std::fs::remove_file(&tmp);
-            return Err(format!("Failed to replace database: {err}"));
+            return Err(format!("Failed to stage backup restore: {err}"));
         }
+        Ok(pending)
+    }
 
-        Ok(pre_restore_path)
+    pub fn apply_pending_restore_if_present(
+        db_path: &Path,
+    ) -> std::result::Result<Option<PathBuf>, String> {
+        let pending = Self::pending_restore_path(db_path);
+        if !pending.exists() {
+            return Ok(None);
+        }
+        if let Err(err) = validate_takeweb_backup(&pending) {
+            log::warn!("discarding invalid staged database restore: {err}");
+            let _ = std::fs::remove_file(&pending);
+            return Err(err);
+        }
+        let parent = db_path
+            .parent()
+            .ok_or_else(|| "Invalid database path".to_string())?;
+        let ts = Self::now_ts();
+        let safety_base = aux_db_path(db_path, &format!(".pre-restore-{ts}"));
+        let safety_path = if db_path.exists() {
+            for suffix in ["", "-wal", "-shm"] {
+                let src = aux_db_path(db_path, suffix);
+                if src.exists() {
+                    let dst = aux_db_path(&safety_base, suffix);
+                    std::fs::copy(&src, &dst)
+                        .map_err(|e| format!("Failed to save pre-restore safety copy: {e}"))?;
+                    crate::browser::fs_util::set_private_file_mode(&dst);
+                }
+            }
+            safety_base
+        } else {
+            db_path.to_path_buf()
+        };
+
+        for suffix in ["-wal", "-shm"] {
+            let aux = aux_db_path(db_path, suffix);
+            if aux.exists() {
+                let _ = std::fs::remove_file(aux);
+            }
+        }
+        std::fs::rename(&pending, db_path)
+            .map_err(|e| format!("Failed to apply staged restore: {e}"))?;
+        crate::browser::fs_util::set_private_file_mode(db_path);
+        #[cfg(unix)]
+        if let Ok(dir) = std::fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+        Ok(Some(safety_path))
     }
 
     pub(crate) fn now_ts() -> i64 {
@@ -347,10 +401,51 @@ fn list_backups(backup_dir: &Path, prefix: &str) -> Vec<(PathBuf, SystemTime)> {
     found
 }
 
+fn aux_db_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+fn validate_takeweb_backup(backup_path: &Path) -> std::result::Result<(), String> {
+    if !backup_path.is_file() {
+        return Err("Backup file does not exist".to_string());
+    }
+    let check_conn =
+        Connection::open_with_flags(backup_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| format!("Invalid backup database: {e}"))?;
+    let status: String = check_conn
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+        .map_err(|e| format!("Backup integrity check failed: {e}"))?;
+    if !status.eq_ignore_ascii_case("ok") {
+        return Err("Backup failed SQLite integrity check".to_string());
+    }
+    let user_version: i64 = check_conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|e| format!("Cannot read backup schema version: {e}"))?;
+    if user_version < 1 {
+        return Err("Selected SQLite file is not a TakeWeb backup".to_string());
+    }
+    for required_table in ["bookmarks", "history", "app_settings", "reading_list"] {
+        let count: i64 = check_conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                params![required_table],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("Cannot inspect backup schema: {e}"))?;
+        if count == 0 {
+            return Err(format!(
+                "Backup is missing required table '{required_table}'"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn remove_db_files(path: &Path) {
-    let base = path.to_string_lossy();
     for suffix in ["", "-wal", "-shm"] {
-        let p = PathBuf::from(format!("{base}{suffix}"));
+        let p = aux_db_path(path, suffix);
         if p.exists() {
             let _ = std::fs::remove_file(p);
         }
@@ -359,17 +454,11 @@ fn remove_db_files(path: &Path) {
 
 fn quarantine_corrupt_db(path: &Path) {
     let ts = BrowserDatabase::now_ts();
-    let stem = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("browser.db");
-    let corrupt_base = path.with_file_name(format!("{stem}.corrupt-{ts}"));
-    let base = path.to_string_lossy();
-    let target_base = corrupt_base.to_string_lossy();
+    let corrupt_base = aux_db_path(path, &format!(".corrupt-{ts}"));
     for suffix in ["", "-wal", "-shm"] {
-        let src = PathBuf::from(format!("{base}{suffix}"));
+        let src = aux_db_path(path, suffix);
         if src.exists() {
-            let dst = PathBuf::from(format!("{target_base}{suffix}"));
+            let dst = aux_db_path(&corrupt_base, suffix);
             if std::fs::rename(&src, &dst).is_ok() {
                 crate::browser::fs_util::set_private_file_mode(&dst);
             }

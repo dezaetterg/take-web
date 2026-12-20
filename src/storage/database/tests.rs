@@ -814,6 +814,14 @@ fn restore_database_from_backup_validates_and_creates_pre_restore_copy() -> Resu
     let bad_backup = dir.join("corrupt.bak");
     std::fs::write(&bad_backup, b"not sqlite").expect("write bad backup");
 
+    let foreign_db = dir.join("other.db");
+    {
+        let conn = Connection::open(&foreign_db)?;
+        conn.execute_batch(
+            "CREATE TABLE unrelated (id INTEGER PRIMARY KEY); PRAGMA user_version = 4;",
+        )?;
+    }
+
     {
         let db = BrowserDatabase::open(&db_path)?;
         db.add_bookmark(
@@ -825,8 +833,18 @@ fn restore_database_from_backup_validates_and_creates_pre_restore_copy() -> Resu
         db.add_bookmark("Later", "https://later.example", Some(FAVORITES_FOLDER))?;
     }
 
-    // Corrupt backup must be rejected without altering live DB
-    assert!(BrowserDatabase::restore_database_from_backup(&db_path, &bad_backup).is_err());
+    // Corrupt and unrelated SQLite files must be rejected without touching live DB
+    assert!(BrowserDatabase::stage_database_restore(&db_path, &bad_backup).is_err());
+    assert!(BrowserDatabase::stage_database_restore(&db_path, &foreign_db).is_err());
+    assert!(!BrowserDatabase::pending_restore_path(&db_path).exists());
+
+    let backups = BrowserDatabase::list_available_backups(&db_path);
+    assert_eq!(backups.len(), 1);
+    let pending =
+        BrowserDatabase::stage_database_restore(&db_path, &backups[0]).expect("stage valid backup");
+    assert!(pending.exists());
+
+    // Live DB remains untouched until next startup applies the staged restore
     {
         let live = BrowserDatabase::open(&db_path)?;
         assert!(live
@@ -835,21 +853,18 @@ fn restore_database_from_backup_validates_and_creates_pre_restore_copy() -> Resu
             .any(|b| b.url == "https://later.example"));
     }
 
-    let backups = BrowserDatabase::list_available_backups(&db_path);
-    assert_eq!(backups.len(), 1);
-    let pre_restore = BrowserDatabase::restore_database_from_backup(&db_path, &backups[0])
-        .expect("restore valid backup");
-    assert!(pre_restore.exists());
-    assert!(pre_restore
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .contains(".pre-restore-"));
-
-    let restored = BrowserDatabase::open(&db_path)?;
+    let (restored_opt, outcome) = BrowserDatabase::open_with_recovery(&db_path);
+    assert_eq!(outcome, DbStartupOutcome::Ok);
+    let restored = restored_opt.expect("restored db");
     let bms = restored.get_bookmarks(Some(FAVORITES_FOLDER))?;
     assert!(bms.iter().any(|b| b.url == "https://original.example"));
     assert!(!bms.iter().any(|b| b.url == "https://later.example"));
+    assert!(!pending.exists());
+    let has_pre_restore = std::fs::read_dir(&dir)
+        .expect("read dir")
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().contains(".pre-restore-"));
+    assert!(has_pre_restore);
 
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())

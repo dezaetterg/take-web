@@ -36,6 +36,9 @@ pub(crate) fn should_persist_session(
 
 impl Inner {
     pub(super) fn save_current_session(self: &Rc<Self>, clean_shutdown: bool) {
+        if super::is_safe_mode() {
+            return;
+        }
         let Some(path) = self.session.path.as_ref() else {
             return;
         };

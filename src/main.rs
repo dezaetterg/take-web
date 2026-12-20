@@ -254,6 +254,15 @@ fn main() -> glib::ExitCode {
     // Enforce TLS 1.2+ across all GIO/GnuTLS/libsoup network operations
     browser::network::apply_tls_hardening();
 
+    let is_safe_mode =
+        has_safe_mode_flag(&args) || std::env::var("TAKEWEB_SAFE_MODE").is_ok_and(|v| v == "1");
+    if is_safe_mode {
+        unsafe {
+            std::env::set_var("TAKEWEB_SAFE_MODE", "1");
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+    }
+
     // Set graphics, WebKit, and malloc environment variables in-process before GTK/WebKit init
     // to avoid a slow startup self-re-exec; opt into re-exec via TAKEWEB_FORCE_GRAPHICS_REEXEC=1.
     if std::env::var_os("TAKEWEB_FORCE_GRAPHICS_REEXEC").is_some()
@@ -292,14 +301,6 @@ fn main() -> glib::ExitCode {
     }
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-
-    let is_safe_mode = has_safe_mode_flag(&args);
-    if is_safe_mode {
-        unsafe {
-            std::env::set_var("TAKEWEB_SAFE_MODE", "1");
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-        }
-    }
 
     // MUST run before GTK/WebKit init
     browser::performance::configure_graphics_environment();
