@@ -681,10 +681,21 @@ fn recovery_starts_fresh_without_backup_and_rotates_backups() -> Result<()> {
     assert_eq!(outcome, DbStartupOutcome::StartedFreshAfterCorruption);
     assert!(fresh.expect("fresh db").quick_check()?);
 
+    let quarantined = std::fs::read_dir(&dir)
+        .expect("read dir")
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("browser.db.corrupt-")
+        })
+        .count();
+    assert_eq!(quarantined, 1);
+
     let backup_dir = dir.join("backups");
     std::fs::create_dir_all(&backup_dir).expect("mkdir backups");
     let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
-    for i in 1..=3 {
+    for i in 1..=4 {
         let p = backup_dir.join(format!("browser.db.bak-{i}"));
         std::fs::write(&p, b"old").expect("write old backup");
         let f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
@@ -692,17 +703,59 @@ fn recovery_starts_fresh_without_backup_and_rotates_backups() -> Result<()> {
     }
 
     let db = BrowserDatabase::open(&db_path)?;
-    assert!(db.backup_if_due(&db_path, 2)?);
-    let kept = std::fs::read_dir(&backup_dir)
+    assert!(db.backup_if_due(&db_path, 3)?);
+    let kept: Vec<_> = std::fs::read_dir(&backup_dir)
         .expect("read backups")
         .flatten()
-        .filter(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .starts_with("browser.db.bak-")
-        })
-        .count();
-    assert_eq!(kept, 2);
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("browser.db.bak-"))
+        .collect();
+    assert_eq!(kept.len(), 3);
+    assert!(kept.iter().any(|n| !matches!(
+        n.as_str(),
+        "browser.db.bak-1" | "browser.db.bak-2" | "browser.db.bak-3" | "browser.db.bak-4"
+    )));
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn v3_fixture_migrates_to_v4_preserving_data_and_defaults_seeded() -> Result<()> {
+    let dir = unique_test_dir("v3_migrate");
+    let db_path = dir.join("browser.db");
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/browser_v3.db");
+    std::fs::copy(&fixture, &db_path).expect("copy v3 fixture");
+
+    let db = BrowserDatabase::open(&db_path)?;
+    db.seed_defaults_once()?;
+
+    let user_ver: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    assert_eq!(user_ver, 4);
+    assert_eq!(db.get_setting("defaults_seeded")?, Some("1".to_string()));
+    assert_eq!(db.get_setting("theme")?, Some("dark".to_string()));
+
+    let favs = db.get_bookmarks(Some(FAVORITES_FOLDER))?;
+    assert_eq!(favs.len(), 3);
+    assert!(favs.iter().any(|b| b.url == "https://rust-lang.org"));
+    assert!(favs.iter().any(|b| b.url == "https://github.com"));
+    assert!(favs.iter().any(|b| b.url == "https://example.org"));
+
+    let history = db.get_recent_history(10)?;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].url, "https://kernel.org");
+
+    let reading = db.get_reading_list(false)?;
+    assert_eq!(reading.len(), 1);
+    assert_eq!(reading[0].url, "https://lwn.net");
+
+    let groups = db.get_tab_groups()?;
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].id, "g1");
+
+    let exceptions = db.get_all_site_privacy_exceptions()?;
+    assert!(exceptions.iter().any(|e| e.domain == "example.com"));
 
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
