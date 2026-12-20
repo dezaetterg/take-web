@@ -409,11 +409,18 @@ pub(super) fn open_initial_tabs_and_timers(
         });
     }
 
-    // Background AdBlock filter list auto-update (non-blocking, 20s after startup, max once per 48h).
+    // Background AdBlock filter list auto-update (deferred 3-5m after startup, max once per 48h).
     let adblock_on_boot = inner.engine.borrow().is_adblock_enabled();
     if !is_test_suite && adblock_on_boot && adblock_auto_update && !start_private {
+        let mut seed_bytes = [0u8; 8];
+        let seed = if crate::privacy::anti_fingerprint::fill_csprng_bytes(&mut seed_bytes) {
+            u64::from_le_bytes(seed_bytes)
+        } else {
+            0
+        };
+        let delay_secs = crate::browser::adblock_updater::compute_auto_update_delay_secs(seed);
         let weak_adblock = Rc::downgrade(inner);
-        glib::timeout_add_seconds_local_once(20, move || {
+        glib::timeout_add_seconds_local_once(delay_secs, move || {
             if let Some(this) = weak_adblock.upgrade() {
                 if this.is_private_mode.get() || !this.engine.borrow().is_adblock_enabled() {
                     return;

@@ -365,7 +365,17 @@ impl Default for NetworkManager {
     }
 }
 
-pub fn sanitize_url_for_log(raw: &str) -> String {
+fn suppress_url_logs_from_env() -> bool {
+    std::env::var("TAKEWEB_NO_URL_LOGS").is_ok_and(|v| {
+        let trimmed = v.trim();
+        trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+    })
+}
+
+pub(crate) fn sanitize_url_for_log_with_policy(raw: &str, suppress_urls: bool) -> String {
+    if suppress_urls {
+        return "<redacted>".to_string();
+    }
     let Ok(parsed) = url::Url::parse(raw) else {
         return "<redacted>".to_string();
     };
@@ -384,6 +394,10 @@ pub fn sanitize_url_for_log(raw: &str) -> String {
         "about" => raw.to_string(),
         scheme => format!("{scheme}://<redacted>"),
     }
+}
+
+pub fn sanitize_url_for_log(raw: &str) -> String {
+    sanitize_url_for_log_with_policy(raw, suppress_url_logs_from_env())
 }
 
 #[cfg(test)]
@@ -568,5 +582,17 @@ mod tests {
             "data://<redacted>"
         );
         assert_eq!(sanitize_url_for_log("not-a-valid-url"), "<redacted>");
+        assert_eq!(
+            sanitize_url_for_log_with_policy("https://example.com/secret?a=1", true),
+            "<redacted>"
+        );
+        assert_eq!(
+            sanitize_url_for_log_with_policy("take://start", true),
+            "<redacted>"
+        );
+        assert_eq!(
+            sanitize_url_for_log_with_policy("https://example.com/a?b=c", false),
+            "https://example.com"
+        );
     }
 }

@@ -27,6 +27,10 @@ pub fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
+pub(crate) fn compute_auto_update_delay_secs(seed: u64) -> u32 {
+    180 + (seed % 121) as u32
+}
+
 pub fn should_auto_update(cache_root: &Path, auto_update_enabled: bool) -> bool {
     if !auto_update_enabled {
         return false;
@@ -163,7 +167,7 @@ pub async fn update_enabled_lists(
 
     let session = soup::Session::new();
     session.set_timeout(30);
-    session.set_user_agent("TakeWeb");
+    session.set_user_agent(crate::browser::network::HARDENED_USER_AGENT);
 
     let mut updated_count = 0usize;
     let mut last_err = None;
@@ -248,9 +252,21 @@ pub async fn update_enabled_lists(
 #[cfg(test)]
 mod tests {
     use super::{
-        remaining_filter_list_budget, unique_temp_list_path, write_private_list_file_0600,
+        compute_auto_update_delay_secs, remaining_filter_list_budget, unique_temp_list_path,
+        write_private_list_file_0600,
     };
     use takeweb_privacy::filter_lists::MAX_FILTER_LIST_BYTES;
+
+    #[test]
+    fn auto_update_delay_stays_within_3_to_5_minutes() {
+        assert_eq!(compute_auto_update_delay_secs(0), 180);
+        assert_eq!(compute_auto_update_delay_secs(120), 300);
+        assert_eq!(compute_auto_update_delay_secs(121), 180);
+        for seed in [1u64, 42, 999, u64::MAX] {
+            let d = compute_auto_update_delay_secs(seed);
+            assert!((180..=300).contains(&d));
+        }
+    }
 
     #[test]
     fn adblock_updater_budget_and_atomic_0600_write() {
