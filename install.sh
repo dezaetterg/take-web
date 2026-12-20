@@ -136,7 +136,15 @@ ensure_rustup_toolchain() {
         exit 1
     fi
     echo -e "  ${C_SKY}Installing Rust toolchain (>= 1.92) via rustup...${C_RESET}"
-    curl https://sh.rustup.rs -sSf | sh -s -- -y
+    local rustup_tmp
+    rustup_tmp="$(mktemp)"
+    if ! curl --proto '=https' --tlsv1.2 -sSf -o "$rustup_tmp" https://sh.rustup.rs || [ ! -s "$rustup_tmp" ]; then
+        rm -f "$rustup_tmp"
+        err "Failed to download rustup installer."
+        exit 1
+    fi
+    sh "$rustup_tmp" -y
+    rm -f "$rustup_tmp"
     if [ -f "$HOME/.cargo/env" ]; then
         # shellcheck disable=SC1091
         source "$HOME/.cargo/env"

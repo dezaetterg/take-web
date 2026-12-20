@@ -53,7 +53,7 @@ TakeWeb — нативный браузер для Linux на GTK4 и Libadwaita
 - Совместимость по доменам: для `facebook.com` выводится баннер быстрого добавления исключения anti-FP. Приватные окна работают в эфемерном контексте в ОЗУ с отдельным ротируемым ключом сессии и временными исключениями, очищаемыми при закрытии.
 - Очистка ссылок: удаление `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, `_openstat` и других трекинговых параметров при переходе и копировании.
 - Сторонние cookie отключены по умолчанию; `Accept-Language`, `navigator.languages` и поисковые запросы привязаны к языку интерфейса.
-- Телеметрии нет. Сетевые обращения происходят только при переходах пользователя, при `adblock_auto_update` (включено по умолчанию: потоково до 25 МБ не чаще раза в 48 часов, можно отключить в настройках), ручной проверке релизов на GitHub и скачивании моделей перевода.
+- Телеметрии нет. Сетевые обращения происходят только при переходах пользователя, при опциональном `adblock_auto_update` (выключено по умолчанию; при включении в настройках - потоково до 25 МБ не чаще раза в 48 часов), ручной проверке релизов на GitHub и скачивании моделей перевода.
 
 **Локальный перевод**
 - Перевод страниц и выделенного текста выполняется локально в WebWorker на движке Mozilla Bergamot (WASM) без отправки текста во внешние API. Языковые модели скачиваются по запросу в `~/.local/share/takeweb/models/bergamot/`.
@@ -127,7 +127,7 @@ takeweb [OPTIONS] [URL...]
 | `--wayland` | Принудительно использовать нативный Wayland в Wayland-сессии |
 | `--x11` | Принудительно использовать режим совместимости X11 / XWayland |
 | `--set-graphics-backend=<val>` | Сохранить выбор бэкенда (`auto`, `wayland`, `x11`) в базу |
-| `--test-suite` | Запустить встроенный набор проверок движка WebKitGTK |
+| `--test-suite` | Запустить встроенный набор проверок движка WebKitGTK (только debug-сборки) |
 
 ## Архитектура
 
@@ -136,8 +136,8 @@ TakeWeb разделён на три уровня процессов: UI-про�
 ## Тесты и бенчмарки
 
 Проверка сборки состоит из трёх уровней:
-1. **CI и юнит-тесты (`cargo test --workspace`):** 245 модульных тестов (`214` в `takeweb`, `26` в `takeweb-privacy`, `5` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
-2. **Интеграционные проверки движка:** `takeweb --test-suite` проверяет `backdrop-filter`, веб-шрифты, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`; `benchmarks/privacy_stress_audit.py` проверяет защиту от фингерпринтинга в режимах `Balanced`, `Strict` и HTTP Worker / Strict CSP.
+1. **CI и юнит-тесты (`cargo test --workspace`):** 306 модульных тестов (`267` в `takeweb`, `32` в `takeweb-privacy`, `7` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
+2. **Интеграционные проверки движка:** `cargo run -- --test-suite` (только debug-сборки) проверяет `backdrop-filter`, веб-шрифты, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`; `scripts/verify_privacy.sh` запускает проверку синтаксиса JS и `benchmarks/privacy_stress_audit.py` для проверки защиты от фингерпринтинга (включая `UTC`-изоляцию воркеров в `Strict`) в режимах `Balanced`, `Strict` и HTTP Worker / Strict CSP.
 3. **Замеры памяти и скорости дерева процессов:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) запускает TakeWeb, Google Chrome и LibreWolf в изолированных временных профилях и суммирует `PSS` и `RSS` по `/proc/<pid>/smaps_rollup` для всех дочерних процессов.
 
 Замеры 8 декабря 2026 на ноутбуке **Intel Core i5-5300U, Intel HD Graphics 5500 (Wayland, дискретная NVIDIA GeForce 830M не задействована), 16 GiB RAM, Arch Linux / GNOME 51.1, WebKitGTK 2.54.4** в сравнении с **LibreWolf 161.0.1-1** (локальные фикстуры `--offline`, Chrome не установлен). В таблице приведён PSS всего дерева процессов. [Подробнее о ноутбуке](BENCHMARKS.ru.md#2-замеры-на-ноутбуке-intel-core-i5-5300u--hd-graphics-5500-arch-linux-gnome-511-wayland-webkitgtk-2544)
@@ -203,7 +203,7 @@ TakeWeb разделён на три уровня процессов: UI-про�
 ```bash
 cargo run --release
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
-target/release/takeweb --test-suite
+cargo run -- --test-suite
 python3 benchmarks/privacy_stress_audit.py
 ```
 

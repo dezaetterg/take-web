@@ -53,7 +53,7 @@ Other hardware and compositor setups are untested. Expect bugs in site compatibi
 - Per-site compatibility controls: a dismissible banner offers a one-click fingerprint exemption on `facebook.com`. Private windows use an ephemeral in-memory context with separate rotating session keys and RAM-only exemptions cleared on close.
 - Automatic query parameter stripping: removes `utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `yclid`, `ymclid`, `vk_click_id`, `twclid`, `msclkid`, `ttclid`, `mc_cid`, `mc_eid`, `_openstat`, and related click IDs on navigation and copy.
 - Third-party cookies disabled by default; HTTP `Accept-Language`, `navigator.languages`, and search queries match the active UI language.
-- No telemetry. Network requests occur only on user navigation, `adblock_auto_update` (enabled by default, streamed with a 25 MB cap every 48 hours; can be disabled in Settings), manual update checks against GitHub Releases, and on-demand Bergamot model downloads.
+- No telemetry. Network requests occur only on user navigation, optional `adblock_auto_update` (disabled by default; when enabled in Settings, streamed with a 25 MB cap every 48 hours), manual update checks against GitHub Releases, and on-demand Bergamot model downloads.
 
 **Local Translations**
 - Page and selection translation runs locally in a WebWorker via Mozilla Bergamot (WASM). Text is not sent to external APIs. Language models download on demand to `~/.local/share/takeweb/models/bergamot/`.
@@ -127,7 +127,7 @@ takeweb [OPTIONS] [URL...]
 | `--wayland` | Force native Wayland backend on Wayland sessions |
 | `--x11` | Force X11 / XWayland compatibility backend |
 | `--set-graphics-backend=<val>` | Save backend preference (`auto`, `wayland`, `x11`) to database |
-| `--test-suite` | Launch built-in WebKitGTK compatibility check suite |
+| `--test-suite` | Launch built-in WebKitGTK compatibility check suite (debug builds only) |
 
 ## Architecture
 
@@ -136,8 +136,8 @@ TakeWeb separates work across three OS process tiers: the GTK4 UI process, the W
 ## Testing and Benchmarks
 
 Verification runs across three layers:
-1. **CI and unit tests (`cargo test --workspace`):** 245 unit tests (`214` in `takeweb`, `26` in `takeweb-privacy`, `5` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
-2. **Engine integration checks:** `takeweb --test-suite` verifies `backdrop-filter`, custom fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`; `benchmarks/privacy_stress_audit.py` audits live anti-fingerprinting resistance in `Balanced`, `Strict`, and HTTP Worker/CSP modes.
+1. **CI and unit tests (`cargo test --workspace`):** 306 unit tests (`267` in `takeweb`, `32` in `takeweb-privacy`, `7` in `takeweb-web-extension`) alongside `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`. See [PRIVACY.md](PRIVACY.md) and [BENCHMARKS.md](BENCHMARKS.md) for test coverage details.
+2. **Engine integration checks:** `cargo run -- --test-suite` (debug builds only) verifies `backdrop-filter`, custom fonts, WebGL, `localStorage`, `IndexedDB`, `audio`, and `video`; `scripts/verify_privacy.sh` runs JS syntax checks and `benchmarks/privacy_stress_audit.py` to verify anti-fingerprinting resistance (including Strict `UTC` isolation in Workers) in `Balanced`, `Strict`, and HTTP Worker/CSP modes.
 3. **Process-tree memory and speed benchmarks:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) spawns TakeWeb, Google Chrome, and LibreWolf in isolated temporary profiles and sums `PSS` and `RSS` from `/proc/<pid>/smaps_rollup` across all child processes.
 
 Measured on December 8, 2026 on an **Intel Core i5-5300U, Intel HD Graphics 5500 (Wayland, discrete GeForce 830M unused), 16 GiB RAM, Arch Linux / GNOME 51.1, WebKitGTK 2.54.4** against **LibreWolf 161.0.1-1** (`--offline` local fixtures, Chrome not installed). Memory figures are PSS for the whole process tree. [Laptop details](BENCHMARKS.md#2-intel-core-i5-5300u--hd-graphics-5500-laptop-benchmarks-arch-linux-gnome-511-wayland-webkitgtk-2544)
@@ -203,7 +203,7 @@ Optional environment overrides for graphics debugging, memory limits, and testin
 ```bash
 cargo run --release
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
-target/release/takeweb --test-suite
+cargo run -- --test-suite
 python3 benchmarks/privacy_stress_audit.py
 ```
 

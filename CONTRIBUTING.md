@@ -31,11 +31,10 @@ Under headless or software-GL environments, run tests with:
 env LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=llvmpipe cargo test --workspace
 ```
 
-If your changes touch anti-fingerprinting, adblocking, scheme handlers, or WebProcess behavior, also run the live WebKitGTK audit and verify `--test-suite`:
+If your changes touch anti-fingerprinting, adblocking, scheme handlers, or WebProcess behavior, also run the live WebKitGTK audit and verify `--test-suite` (debug builds only):
 ```bash
-cargo build --release --workspace
-target/release/takeweb --test-suite
-python3 benchmarks/privacy_stress_audit.py
+cargo run -- --test-suite
+bash scripts/verify_privacy.sh
 ```
 
 If you change shell scripts or locale files:
