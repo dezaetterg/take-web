@@ -93,9 +93,6 @@ const MPRIS_INTROSPECTION_XML: &str = r#"
       <arg direction="in" type="o" name="TrackId"/>
       <arg direction="in" type="x" name="Position"/>
     </method>
-    <method name="OpenUri">
-      <arg direction="in" type="s" name="Uri"/>
-    </method>
     <property name="PlaybackStatus" type="s" access="read"/>
     <property name="LoopStatus" type="s" access="readwrite"/>
     <property name="Rate" type="d" access="readwrite"/>

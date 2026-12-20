@@ -574,21 +574,54 @@ impl Inner {
                 self.library_changed();
             }
             SidebarAction::DeleteReadingItem(id) => {
+                let snapshot = self.db.get_reading_item_by_id(id).ok().flatten();
                 match self.db.delete_reading_item(id) {
-                    Ok(Some(path)) => {
-                        if let Some(canonical) =
-                            library::validate_offline_reading_path(std::path::Path::new(&path))
-                        {
-                            if let Err(err) = std::fs::remove_file(&canonical) {
-                                log::warn!("cannot remove offline archive file {path}: {err}");
-                            } else {
-                                log::info!("Removed offline archive file {}", canonical.display());
-                            }
-                        }
-                        self.toast(crate::i18n::tr("app.removed_from_reading_list"));
-                    }
-                    Ok(None) => {
-                        self.toast(crate::i18n::tr("app.removed_from_reading_list"));
+                    Ok(offline_path) => {
+                        let weak_restore = Rc::downgrade(self);
+                        let offline_to_remove = offline_path.clone();
+                        self.toast_with_undo(
+                            crate::i18n::tr("app.removed_from_reading_list"),
+                            move || {
+                                if let (Some(this), Some(ref item)) =
+                                    (weak_restore.upgrade(), &snapshot)
+                                {
+                                    if let Ok(new_id) = this.db.add_reading_item(
+                                        &item.title,
+                                        &item.url,
+                                        &item.domain,
+                                        item.preview_text.as_deref(),
+                                    ) {
+                                        if item.is_read {
+                                            let _ = this.db.mark_reading_item_read(new_id, true);
+                                        }
+                                        if let Some(ref p) = item.offline_path {
+                                            let _ = this
+                                                .db
+                                                .set_reading_item_offline_path(new_id, Some(p));
+                                        }
+                                        this.library_changed();
+                                    }
+                                }
+                            },
+                            move || {
+                                if let Some(ref path) = offline_to_remove {
+                                    if let Some(canonical) = library::validate_offline_reading_path(
+                                        std::path::Path::new(path),
+                                    ) {
+                                        if let Err(err) = std::fs::remove_file(&canonical) {
+                                            log::warn!(
+                                                "cannot remove offline archive file {path}: {err}"
+                                            );
+                                        } else {
+                                            log::info!(
+                                                "Removed offline archive file {}",
+                                                canonical.display()
+                                            );
+                                        }
+                                    }
+                                }
+                            },
+                        );
                     }
                     Err(err) => {
                         log::warn!("cannot delete reading item {id}: {err}");
@@ -618,9 +651,27 @@ impl Inner {
                 }
             }
             SidebarAction::DeleteBookmark(id) => {
+                let snapshot = self.db.get_bookmark_by_id(id).ok().flatten();
                 match self.db.delete_bookmark(id) {
                     Ok(()) => {
-                        self.toast(crate::i18n::tr("app.bookmark_deleted"));
+                        let weak_restore = Rc::downgrade(self);
+                        self.toast_with_undo(
+                            crate::i18n::tr("app.bookmark_deleted"),
+                            move || {
+                                if let (Some(this), Some(ref bm)) =
+                                    (weak_restore.upgrade(), &snapshot)
+                                {
+                                    if this
+                                        .db
+                                        .add_bookmark(&bm.title, &bm.url, bm.folder.as_deref())
+                                        .is_ok()
+                                    {
+                                        this.library_changed();
+                                    }
+                                }
+                            },
+                            || {},
+                        );
                     }
                     Err(err) => {
                         log::warn!("cannot delete bookmark {id}: {err}");

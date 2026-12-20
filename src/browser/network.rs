@@ -76,6 +76,40 @@ impl NetworkManager {
             }
         }
 
+        let fallback_root = || {
+            #[cfg(unix)]
+            let uid = {
+                extern "C" {
+                    fn geteuid() -> u32;
+                }
+                unsafe { geteuid() }
+            };
+            #[cfg(not(unix))]
+            let uid = 0u32;
+            std::env::temp_dir().join(format!("takeweb-utf8-{uid}"))
+        };
+        let cache_dir = if cache_dir.to_str().is_some() {
+            cache_dir
+        } else {
+            let alt = fallback_root().join("http-cache");
+            let _ = crate::browser::fs_util::ensure_private_dir(&alt);
+            log::warn!(
+                "Cache path is non-UTF-8; using private fallback {}",
+                alt.display()
+            );
+            alt
+        };
+        let data_dir = if data_dir.to_str().is_some() {
+            data_dir
+        } else {
+            let alt = fallback_root().join("network-data");
+            let _ = crate::browser::fs_util::ensure_private_dir(&alt);
+            log::warn!(
+                "Data path is non-UTF-8; using private fallback {}",
+                alt.display()
+            );
+            alt
+        };
         let cache_str = cache_dir.to_str();
         let data_str = data_dir.to_str();
 

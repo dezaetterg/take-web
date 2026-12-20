@@ -41,6 +41,7 @@
     "removed_from_reading_list": "Удалено из списка для чтения",
     "delete_page_failed": "Не удалось удалить страницу",
     "bookmark_deleted": "Закладка удалена",
+    "undo": "Отменить",
     "bookmark_delete_failed": "Не удалось удалить закладку",
     "cannot_bookmark_page": "Эту страницу нельзя добавить в закладки",
     "folder_optional_placeholder": "Папка (необязательно)",

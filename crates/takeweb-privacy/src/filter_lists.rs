@@ -113,18 +113,23 @@ pub fn validate_filter_list_text(raw: &str) -> Result<(), String> {
             MAX_FILTER_LIST_BYTES
         ));
     }
+    if raw.contains('\0') {
+        return Err("Filter list payload contains NUL bytes".to_string());
+    }
     let trimmed_start = raw.trim_start();
     if trimmed_start.is_empty() {
         return Err("Filter list is empty".to_string());
     }
     let head_lower: String = trimmed_start
         .chars()
-        .take(512)
+        .take(4096)
         .collect::<String>()
         .to_ascii_lowercase();
     if head_lower.contains("<!doctype html")
         || head_lower.starts_with("<html")
         || head_lower.contains("<head>")
+        || head_lower.contains("<body")
+        || (trimmed_start.starts_with('<') && head_lower.contains("</"))
     {
         return Err("Filter list payload looks like an HTML page".to_string());
     }
@@ -156,13 +161,16 @@ fn is_scriptlet_rule(line: &str) -> bool {
     if trimmed.is_empty() || trimmed.starts_with('!') || trimmed.starts_with('[') {
         return false;
     }
-    const MARKERS: [&str; 4] = ["#%#", "#@#%#", "##^", "#@#^"];
+    const MARKERS: [&str; 6] = ["#%#", "#@#%#", "##^", "#@#^", "#$#", "#@$#"];
     if MARKERS.iter().any(|m| trimmed.contains(m)) {
         return true;
     }
     if let Some(hash_pos) = trimmed.find('#') {
-        let cosmetic_part = &trimmed[hash_pos..];
-        if cosmetic_part.contains("+js(") || cosmetic_part.contains("script:inject(") {
+        let cosmetic_lower = trimmed[hash_pos..].to_ascii_lowercase();
+        if cosmetic_lower.contains("+js(")
+            || cosmetic_lower.contains("#?#+js(")
+            || cosmetic_lower.contains("script:inject(")
+        {
             return true;
         }
     }
@@ -282,6 +290,13 @@ mod tests {
         assert!(validate_filter_list_text("||ads.example.com^\n").is_err());
         let valid: String = (0..60).map(|i| format!("||ad{i}.example.com^\n")).collect();
         assert!(validate_filter_list_text(&valid).is_ok());
+
+        let with_nul = format!("{valid}\0");
+        assert!(validate_filter_list_text(&with_nul).is_err());
+
+        let late_html = format!("{}<!DOCTYPE html><body>err</body>", " ".repeat(700));
+        assert!(validate_filter_list_text(&late_html).is_err());
+        assert!(validate_filter_list_text("<error>bad</error>").is_err());
     }
 
     #[test]
@@ -310,7 +325,11 @@ mod tests {
              example.com#%#//scriptlet\n\
              example.com#@#%#//scriptlet\n\
              example.com##^script:has-text(ad)\n\
-             example.com#@#^script\n",
+             example.com#@#^script\n\
+             example.com##+JS(UPPER_SCRIPTLET, x)\n\
+             example.com##SCRIPT:INJECT(upper.js)\n\
+             example.com#$#log 'adguard'\n\
+             example.com#@$#log 'adguard'\n",
         );
         for i in 0..60 {
             raw.push_str(&format!("||ad{i}.example.org^\n"));
@@ -327,6 +346,10 @@ mod tests {
         assert!(!stripped.contains("#%#"));
         assert!(!stripped.contains("##^"));
         assert!(!stripped.contains("#@#^"));
+        assert!(!stripped.contains("UPPER_SCRIPTLET"));
+        assert!(!stripped.contains("upper.js"));
+        assert!(!stripped.contains("#$#"));
+        assert!(!stripped.contains("#@$#"));
 
         let tmp = std::env::temp_dir().join(format!("takeweb-filter-strip-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);

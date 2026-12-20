@@ -218,20 +218,20 @@ pub fn normal_custom_wallpaper_path() -> std::path::PathBuf {
 }
 
 pub fn save_normal_custom_wallpaper(bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
     let dest = normal_custom_wallpaper_path();
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
-        }
+    let parent = dest.parent();
+    if let Some(parent_dir) = parent {
+        crate::browser::fs_util::ensure_private_dir(parent_dir)?;
     }
-    let tmp = dest.with_extension("tmp");
-    {
-        use std::io::Write;
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dest.with_file_name(format!("custom_wallpaper.{}.{seq}.tmp", std::process::id()));
+    let write_res = (|| -> std::io::Result<()> {
         let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
+        opts.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -239,9 +239,20 @@ pub fn save_normal_custom_wallpaper(bytes: &[u8]) -> std::io::Result<()> {
         }
         let mut file = opts.open(&tmp)?;
         file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, &dest)?;
+        #[cfg(unix)]
+        if let Some(parent_dir) = parent {
+            if let Ok(dir) = std::fs::File::open(parent_dir) {
+                let _ = dir.sync_all();
+            }
+        }
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    std::fs::rename(&tmp, &dest)?;
-    Ok(())
+    write_res
 }
 
 pub fn delete_normal_custom_wallpaper() {

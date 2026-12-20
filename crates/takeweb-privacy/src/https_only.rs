@@ -5,9 +5,16 @@ pub enum HttpsOnlyDecision {
     Block,
 }
 
+fn is_local_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    let is_cgnat = octets[0] == 100 && (octets[1] & 0b1100_0000) == 64;
+    ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified() || is_cgnat
+}
+
 /// Checks if a URL should be upgraded from `http://` to `https://`.
-/// Localhost, `.local`/`.lan`/`.internal` hosts, loopback, and private/link-local LAN IPs
-/// are spared while lookalike domains such as `localhost.evil.com` are still upgraded.
+/// Localhost, `.local`/`.lan`/`.internal` hosts, loopback, private, link-local,
+/// unspecified, CGNAT, and IPv4-mapped local IPs are spared while lookalike domains
+/// such as `localhost.evil.com` are still upgraded.
 pub fn enforce_https_upgrade(url: &str) -> Option<String> {
     let trimmed = url.trim();
     if !trimmed
@@ -30,12 +37,16 @@ pub fn enforce_https_upgrade(url: &str) -> Option<String> {
                 || d.ends_with(".lan")
                 || d.ends_with(".internal")
         }
-        url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        url::Host::Ipv4(ip) => is_local_ipv4(ip),
         url::Host::Ipv6(ip) => {
             let seg0 = ip.segments()[0];
             let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
             let is_link_local = (seg0 & 0xffc0) == 0xfe80;
-            ip.is_loopback() || is_unique_local || is_link_local
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || is_unique_local
+                || is_link_local
+                || ip.to_ipv4_mapped().is_some_and(is_local_ipv4)
         }
     };
     if is_local_or_lan {
@@ -95,6 +106,20 @@ mod tests {
         assert_eq!(enforce_https_upgrade("http://127.0.0.1:8080/"), None);
         assert_eq!(enforce_https_upgrade("http://192.168.1.1/"), None);
         assert_eq!(enforce_https_upgrade("http://[::1]:8080/"), None);
+        assert_eq!(enforce_https_upgrade("http://0.0.0.0:8080/"), None);
+        assert_eq!(enforce_https_upgrade("http://[::]:8080/"), None);
+        assert_eq!(enforce_https_upgrade("http://100.64.0.1/"), None);
+        assert_eq!(enforce_https_upgrade("http://100.127.255.254/"), None);
+        assert_eq!(enforce_https_upgrade("http://[::ffff:127.0.0.1]/"), None);
+        assert_eq!(enforce_https_upgrade("http://[::ffff:100.64.0.1]/"), None);
+        assert_eq!(
+            enforce_https_upgrade("http://100.128.0.1/").as_deref(),
+            Some("https://100.128.0.1/")
+        );
+        assert_eq!(
+            enforce_https_upgrade("http://100.63.255.255/").as_deref(),
+            Some("https://100.63.255.255/")
+        );
         assert_eq!(enforce_https_upgrade("https://example.com/"), None);
     }
 

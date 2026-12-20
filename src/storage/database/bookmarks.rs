@@ -1,6 +1,4 @@
-#[cfg(test)]
-use rusqlite::OptionalExtension;
-use rusqlite::{params, Result};
+use rusqlite::{params, OptionalExtension, Result};
 
 use super::super::models::Bookmark;
 use super::{is_favorites_folder, BrowserDatabase, FAVORITES_FOLDER, LEGACY_FAVORITES_FOLDER};
@@ -113,6 +111,25 @@ impl BrowserDatabase {
             set.insert(row?);
         }
         Ok(set)
+    }
+
+    pub fn get_bookmark_by_id(&self, id: i64) -> Result<Option<Bookmark>> {
+        self.conn
+            .query_row(
+                "SELECT id, title, url, favicon_url, folder, created_at FROM bookmarks WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(Bookmark {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        url: row.get(2)?,
+                        favicon_url: row.get(3)?,
+                        folder: row.get(4)?,
+                        created_at: row.get(5)?,
+                    })
+                },
+            )
+            .optional()
     }
 
     pub fn delete_bookmark(&self, id: i64) -> Result<()> {

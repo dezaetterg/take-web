@@ -41,6 +41,7 @@
     "removed_from_reading_list": "Removed from reading list",
     "delete_page_failed": "Failed to remove page",
     "bookmark_deleted": "Bookmark deleted",
+    "undo": "Undo",
     "bookmark_delete_failed": "Failed to delete bookmark",
     "cannot_bookmark_page": "This page cannot be bookmarked",
     "folder_optional_placeholder": "Folder (optional)",

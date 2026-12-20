@@ -76,6 +76,27 @@ impl BrowserDatabase {
         Ok(())
     }
 
+    pub fn get_reading_item_by_id(&self, id: i64) -> Result<Option<ReadingItem>> {
+        self.conn
+            .query_row(
+                "SELECT id, title, url, domain, preview_text, is_read, added_at, offline_path FROM reading_list WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(ReadingItem {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        url: row.get(2)?,
+                        domain: row.get(3)?,
+                        preview_text: row.get(4)?,
+                        is_read: row.get::<_, i64>(5)? != 0,
+                        added_at: row.get(6)?,
+                        offline_path: row.get(7)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
     pub fn delete_reading_item(&self, id: i64) -> Result<Option<String>> {
         let offline_path: Option<String> = self
             .conn

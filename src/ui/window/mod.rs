@@ -725,6 +725,31 @@ impl Inner {
         self.toast_overlay.add_toast(adw::Toast::new(text));
     }
 
+    pub(super) fn toast_with_undo(
+        &self,
+        text: &str,
+        on_undo: impl Fn() + 'static,
+        on_dismiss: impl Fn() + 'static,
+    ) {
+        let toast = adw::Toast::new(text);
+        toast.set_button_label(Some(crate::i18n::tr("app.undo")));
+        toast.set_timeout(6);
+        let undone = Rc::new(Cell::new(false));
+        let undone_btn = Rc::clone(&undone);
+        toast.connect_button_clicked(move |_| {
+            if !undone_btn.replace(true) {
+                on_undo();
+            }
+        });
+        let undone_dismiss = Rc::clone(&undone);
+        toast.connect_dismissed(move |_| {
+            if !undone_dismiss.get() {
+                on_dismiss();
+            }
+        });
+        self.toast_overlay.add_toast(toast);
+    }
+
     pub(super) fn show_update_toast(self: &Rc<Self>, release_url: &str) {
         let toast = adw::Toast::new(crate::i18n::tr("app.update_available"));
         toast.set_button_label(Some(crate::i18n::tr("app.update_download")));
