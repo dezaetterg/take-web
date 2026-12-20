@@ -282,7 +282,7 @@ fn test_ipc_token_and_filter_helpers() {
         )
     );
 
-    let hardened_defaults = StartupPrivacyConfig::default_for_profile(BrowserProfile::Hardened);
+    let hardened_defaults = StartupPrivacyConfig::default();
     assert!(hardened_defaults.anti_fp_enabled);
 
     let (fp_disabled, adblock_disabled) = BrowserEngine::partition_privacy_exceptions(&[
@@ -324,7 +324,7 @@ fn test_engine_webkit_profiles_and_sessions() {
             return;
         }
 
-        let hardened = BrowserEngine::new(BrowserProfile::Hardened, true);
+        let hardened = BrowserEngine::new(true);
         assert_eq!(hardened.ipc_token().len(), 36);
         assert_eq!(hardened.action_token().len(), 36);
         assert_eq!(hardened.bridge_token().len(), 64);
@@ -379,7 +379,7 @@ fn test_engine_webkit_profiles_and_sessions() {
 
         // Verify runtime privacy setting propagation to lazy and active ephemeral sessions,
         // plus private-mode-only fingerprint exceptions (keeps WebKit NetworkSession allocations on one thread).
-        let engine = BrowserEngine::new(BrowserProfile::Hardened, true);
+        let engine = BrowserEngine::new(true);
         assert_common_hardened_and_compat_features(&engine);
         for id in ["GamepadVibrationActuator", "BeaconAPI"] {
             assert_feature_if_present(&engine.web_settings, id, true);
@@ -446,7 +446,7 @@ fn test_engine_webkit_profiles_and_sessions() {
             !engine.is_fingerprint_disabled_for_url_with_privacy("https://www.facebook.com/", true)
         );
 
-        let prod_like = BrowserEngine::new(BrowserProfile::Hardened, false);
+        let prod_like = BrowserEngine::new(false);
         assert!(prod_like.web_settings.enables_developer_extras());
         assert!(prod_like.compat_settings.enables_developer_extras());
         assert_eq!(
@@ -479,8 +479,7 @@ fn test_engine_webkit_profiles_and_sessions() {
             }],
             enabled_filter_lists: StartupPrivacyConfig::default_filter_lists(),
         };
-        let batched =
-            BrowserEngine::with_startup_privacy(BrowserProfile::Hardened, true, startup_cfg);
+        let batched = BrowserEngine::with_startup_privacy(true, startup_cfg);
         assert!(batched.is_strict_fingerprint_enabled());
         assert_common_hardened_and_compat_features(&batched);
         for id in ["GamepadVibrationActuator", "BeaconAPI"] {
@@ -524,7 +523,7 @@ fn test_engine_webkit_profiles_and_sessions() {
             "https://example.com/path"
         );
 
-        let second = BrowserEngine::new(BrowserProfile::Hardened, true);
+        let second = BrowserEngine::new(true);
         assert_ne!(batched.private_filter_dir, second.private_filter_dir);
     });
 }

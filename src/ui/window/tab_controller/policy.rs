@@ -464,18 +464,10 @@ impl Inner {
                                     &current_view_uri,
                                     is_priv,
                                 );
-                        let is_hardened = this
+                        let is_hardened = !this
                             .engine
                             .borrow()
-                            .current_profile()
-                            .enables_url_tracking_protection()
-                            && !this
-                                .engine
-                                .borrow()
-                                .is_adblock_disabled_for_url_with_privacy(
-                                    &effective_uri,
-                                    is_priv,
-                                )
+                            .is_adblock_disabled_for_url_with_privacy(&effective_uri, is_priv)
                             && !current_page_adblock_off;
                         let cleaned_uri = if is_hardened
                             && !is_oauth_or_auth

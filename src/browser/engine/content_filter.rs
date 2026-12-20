@@ -508,7 +508,7 @@ impl BrowserEngine {
         url_or_host: &str,
         is_private: bool,
     ) -> bool {
-        if !self.anti_fp_enabled.get() || !self.current_profile().enables_anti_fingerprinting() {
+        if !self.anti_fp_enabled.get() {
             return true;
         }
         if is_private {

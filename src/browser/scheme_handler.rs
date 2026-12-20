@@ -25,6 +25,7 @@ const INTERNAL_CSP: &str = "default-src 'none'; \
     frame-ancestors 'none'";
 
 /// The test suite needs inline handlers and arbitrary requests.
+#[cfg(any(debug_assertions, test))]
 const TEST_SUITE_CSP: &str = "default-src * data: blob: 'unsafe-inline' 'unsafe-eval'";
 
 /// Internal Bergamot WASM host page CSP (`take://translator/`).
@@ -72,12 +73,14 @@ fn lookup(host: &str, path: &str) -> Option<Asset> {
 }
 
 fn lookup_with_test_mode(host: &str, path: &str, test_mode: bool) -> Option<Asset> {
+    #[cfg(not(any(debug_assertions, test)))]
+    let _ = test_mode;
     let path = path.trim_start_matches('/');
     match (host, path) {
         ("start", "" | "index.html") => asset!(HTML, "startpage/index.html"),
         ("start", "startpage.css") => asset!(CSS, "startpage/startpage.css"),
         ("start", "startpage.js") => asset!(JS, "startpage/startpage.js"),
-        ("start", "takeweb.png" | "raccoon.png" | "raccoon.webp") => {
+        ("start", "takeweb.png") => {
             asset!(PNG, "icons/takeweb_256.png")
         }
         ("start", "purple_hills.png" | "purple_hills.webp") => {
@@ -91,7 +94,7 @@ fn lookup_with_test_mode(host: &str, path: &str, test_mode: bool) -> Option<Asse
         ("welcome", "" | "index.html") => asset!(HTML, "welcome/index.html"),
         ("welcome", "welcome.css") => asset!(CSS, "welcome/welcome.css"),
         ("welcome", "welcome.js") => asset!(JS, "welcome/welcome.js"),
-        ("welcome", "takeweb.png" | "raccoon.png" | "raccoon.webp") => {
+        ("welcome", "takeweb.png") => {
             asset!(PNG, "icons/takeweb_256.png")
         }
 
@@ -111,6 +114,7 @@ fn lookup_with_test_mode(host: &str, path: &str, test_mode: bool) -> Option<Asse
             csp: INTERNAL_CSP,
         }),
 
+        #[cfg(any(debug_assertions, test))]
         ("test-suite", "" | "index.html") if test_mode => Some(Asset {
             mime: HTML,
             body: include_bytes!("../../resources/test-suite/index.html"),

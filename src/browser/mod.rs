@@ -10,7 +10,6 @@ pub mod mpris;
 pub mod network;
 pub mod performance;
 pub mod permissions;
-pub mod profile;
 pub mod reader;
 pub mod scheme_handler;
 pub mod search_engines;
@@ -25,6 +24,5 @@ pub use memory_manager::MemoryManager;
 pub use network::NetworkManager;
 #[allow(unused_imports)]
 pub use permissions::PermissionType;
-pub use profile::BrowserProfile;
 #[allow(unused_imports)]
 pub use session_manager::{SavedTab, SessionManager, SessionState};

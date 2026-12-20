@@ -720,15 +720,11 @@ impl Inner {
                     copy_link_action.connect_activate(move |_, _| {
                         if let Some(w) = weak_copy.upgrade() {
                             let is_priv = is_private_view || w.is_private_mode.get();
-                            let text_to_copy = if w
+                            let text_to_copy = if !w
                                 .engine
                                 .borrow()
-                                .current_profile()
-                                .enables_url_tracking_protection()
-                                && !w.engine.borrow().is_adblock_disabled_for_url_with_privacy(
-                                    &link_for_copy,
-                                    is_priv,
-                                ) {
+                                .is_adblock_disabled_for_url_with_privacy(&link_for_copy, is_priv)
+                            {
                                 UrlCleaner::strip_tracking(&link_for_copy)
                             } else {
                                 link_for_copy.clone()

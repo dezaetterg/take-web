@@ -421,7 +421,7 @@ impl BrowserEngine {
             strict_fp_enabled: self.strict_fp_enabled.clone(),
             standardize_language_enabled: self.standardize_language_enabled.clone(),
             https_only_enabled: self.https_only_enabled.clone(),
-            url_cleaning_enabled: self.current_profile().enables_url_tracking_protection(),
+            url_cleaning_enabled: true,
             adblock_disabled_domains: self.adblock_disabled_domains.clone(),
             fp_disabled_domains: self.fp_disabled_domains.clone(),
             private_adblock_disabled_domains: self.private_adblock_disabled_domains.clone(),

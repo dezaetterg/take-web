@@ -13,7 +13,6 @@ use webkit6::{
 };
 
 use super::network::NetworkManager;
-use super::profile::BrowserProfile;
 use super::scheme_handler;
 
 pub(super) mod content_filter;
@@ -69,9 +68,11 @@ impl StartupPrivacyConfig {
             .filter(|id| id.default_enabled(is_ru))
             .collect()
     }
+}
 
-    #[cfg(test)]
-    pub fn default_for_profile(_profile: BrowserProfile) -> Self {
+#[cfg(test)]
+impl Default for StartupPrivacyConfig {
+    fn default() -> Self {
         Self {
             adblock_enabled: true,
             anti_fp_enabled: true,
@@ -101,7 +102,6 @@ pub struct BrowserEngine {
     pub(super) compat_settings: Settings,
     pub(super) internal_settings: Settings,
     pub(super) offline_settings: Settings,
-    pub(super) profile: Rc<RefCell<BrowserProfile>>,
     pub(super) hardened_user_content_manager: UserContentManager,
     pub(super) private_hardened_user_content_manager: UserContentManager,
     pub(super) content_filter: Rc<RefCell<Option<UserContentFilter>>>,
@@ -182,19 +182,11 @@ impl Drop for BrowserEngine {
 
 impl BrowserEngine {
     #[cfg(test)]
-    pub fn new(profile: BrowserProfile, test_mode: bool) -> Self {
-        Self::with_startup_privacy(
-            profile,
-            test_mode,
-            StartupPrivacyConfig::default_for_profile(profile),
-        )
+    pub fn new(test_mode: bool) -> Self {
+        Self::with_startup_privacy(test_mode, StartupPrivacyConfig::default())
     }
 
-    pub fn with_startup_privacy(
-        profile: BrowserProfile,
-        test_mode: bool,
-        config: StartupPrivacyConfig,
-    ) -> Self {
+    pub fn with_startup_privacy(test_mode: bool, config: StartupPrivacyConfig) -> Self {
         let (wp_limit_mb, wp_cons, wp_strict, wp_kill) =
             super::performance::detect_web_process_memory_pressure_plan();
         let mut wp_pressure = MemoryPressureSettings::new();
@@ -409,7 +401,6 @@ impl BrowserEngine {
             compat_settings,
             internal_settings,
             offline_settings,
-            profile: Rc::new(RefCell::new(profile)),
             hardened_user_content_manager,
             private_hardened_user_content_manager,
             content_filter,
@@ -920,7 +911,6 @@ impl BrowserEngine {
         session: &webkit6::NetworkSession,
         related: Option<&WebView>,
     ) -> WebView {
-        let _active_profile = *self.profile.borrow();
         let is_ephemeral = session.is_ephemeral();
         let ucm = if is_ephemeral {
             &self.private_hardened_user_content_manager
@@ -1002,7 +992,6 @@ impl BrowserEngine {
         // Inject adblock scriptlets (##+js(...)) into main world on LoadEvent::Committed
         // so page CSP cannot block defensive scriptlets.
         {
-            let profile_ref = self.profile.clone();
             let adblock_enabled_ref = self.adblock_enabled.clone();
             let adblock_engine_ref = self.adblock_engine.clone();
             let adblock_disabled_ref = self.adblock_disabled_domains.clone();
@@ -1011,7 +1000,7 @@ impl BrowserEngine {
                 if event != LoadEvent::Committed {
                     return;
                 }
-                if !profile_ref.borrow().enables_content_blocker() || !adblock_enabled_ref.get() {
+                if !adblock_enabled_ref.get() {
                     return;
                 }
                 let Some(uri) = v.uri() else {
@@ -1043,14 +1032,12 @@ impl BrowserEngine {
 
         // Fallback WebKit Content Filter failure tracking when WebProcess extension is unavailable
         if !self.web_extension_loaded {
-            let profile_ref = self.profile.clone();
             let adblock_enabled_ref = self.adblock_enabled.clone();
             let adblock_disabled_ref = self.adblock_disabled_domains.clone();
             let private_adblock_disabled_ref = self.private_adblock_disabled_domains.clone();
             let tracker_cb_slot = self.tracker_callback.clone();
             view.connect_resource_load_started(move |view, resource, request| {
-                let profile = *profile_ref.borrow();
-                let want_adblock = profile.enables_content_blocker() && adblock_enabled_ref.get();
+                let want_adblock = adblock_enabled_ref.get();
                 if !want_adblock {
                     return;
                 }
@@ -1108,10 +1095,6 @@ impl BrowserEngine {
 
     pub fn network_manager(&self) -> &NetworkManager {
         &self.network_manager
-    }
-
-    pub fn current_profile(&self) -> BrowserProfile {
-        *self.profile.borrow()
     }
 
     #[cfg(test)]

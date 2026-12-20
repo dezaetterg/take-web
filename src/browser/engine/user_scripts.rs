@@ -142,14 +142,13 @@ impl BrowserEngine {
         self.private_hardened_user_content_manager
             .add_script(&private_bridge_script);
 
-        if self.anti_fp_enabled.get() && self.current_profile().enables_anti_fingerprinting() {
+        if self.anti_fp_enabled.get() {
             let fp_disabled = self.fp_disabled_domains.borrow();
             let private_fp_disabled = self.private_fp_disabled_domains.borrow();
             let adblock_disabled = self.adblock_disabled_domains.borrow();
             let private_adblock_disabled = self.private_adblock_disabled_domains.borrow();
             let standardize_lang = self.standardize_language_enabled.get();
-            let adblock_enabled =
-                self.adblock_enabled.get() && self.current_profile().enables_content_blocker();
+            let adblock_enabled = self.adblock_enabled.get();
             let fp_script = crate::privacy::anti_fingerprint::create_user_script_with_options(
                 &crate::privacy::anti_fingerprint::AntiFpScriptOptions {
                     secret: &self.session_secret,
@@ -182,7 +181,7 @@ impl BrowserEngine {
                 .add_script(&private_fp_script);
         }
 
-        if self.adblock_enabled.get() && self.current_profile().enables_content_blocker() {
+        if self.adblock_enabled.get() {
             static COSMETIC_FILTER_SCRIPT: &str =
                 include_str!("../../../resources/scripts/cosmetic_filter.js");
             let cosmetic_script = UserScript::for_world(

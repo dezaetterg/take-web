@@ -38,7 +38,7 @@ use super::tab::BrowserTab;
 use super::tab_overview_dock::TabOverviewDock;
 use super::translate_popover::TranslatePopover;
 use crate::browser::session_manager::{SessionManager, SessionState};
-use crate::browser::{BrowserEngine, BrowserProfile, DownloadManager, MemoryManager};
+use crate::browser::{BrowserEngine, DownloadManager, MemoryManager};
 use crate::privacy::PrivateSessionGuard;
 use crate::storage::{AsyncDb, BrowserDatabase};
 
@@ -399,11 +399,7 @@ impl BrowserWindow {
 
         let (startup_privacy, letterboxing_enabled, adblock_auto_update) =
             bootstrap::build_startup_privacy_config(&db, &settings);
-        let engine = BrowserEngine::with_startup_privacy(
-            BrowserProfile::Hardened,
-            is_test_suite,
-            startup_privacy,
-        );
+        let engine = BrowserEngine::with_startup_privacy(is_test_suite, startup_privacy);
         bootstrap::wire_download_sessions(
             &engine,
             &layout.download_manager,
