@@ -338,7 +338,11 @@ impl UrlCleaner {
         let Ok(parsed) = Url::parse(trimmed) else {
             return false;
         };
-        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+        let host = parsed
+            .host_str()
+            .unwrap_or("")
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
         let path = parsed.path().to_ascii_lowercase();
         if matches!(
             host.as_str(),
@@ -374,18 +378,15 @@ impl UrlCleaner {
         {
             return true;
         }
-        parsed.query_pairs().any(|(k, _)| {
-            matches!(
-                k.as_ref(),
-                "redirect_uri"
-                    | "client_id"
-                    | "response_type"
-                    | "code_challenge"
-                    | "oauth_token"
-                    | "SAMLRequest"
-                    | "SAMLResponse"
-                    | "flowName"
-            )
+        let is_auth_path = path.contains("/auth")
+            || path.contains("/login")
+            || path.contains("/signin")
+            || path.contains("/sso")
+            || path.contains("/authorize");
+        parsed.query_pairs().any(|(k, _)| match k.as_ref() {
+            "SAMLRequest" | "SAMLResponse" | "oauth_token" | "code_challenge" => true,
+            "redirect_uri" | "client_id" => is_auth_path,
+            _ => false,
         })
     }
 
@@ -397,6 +398,11 @@ impl UrlCleaner {
     pub fn clean_url_counted(raw_url: &str) -> (String, usize) {
         let trimmed = raw_url.trim();
         if trimmed.len() > MAX_CLEAN_URL_BYTES {
+            log::debug!(
+                "Skipping URL cleaning: length {} exceeds {} bytes",
+                trimmed.len(),
+                MAX_CLEAN_URL_BYTES
+            );
             return (trimmed.to_string(), 0);
         }
 
@@ -424,7 +430,11 @@ impl UrlCleaner {
             Ok(url) => url,
             Err(_) => return (trimmed.to_string(), 0),
         };
-        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+        let host = parsed
+            .host_str()
+            .unwrap_or("")
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
 
         let mut total_removed = 0;
 
@@ -648,6 +658,25 @@ mod tests {
 
         let generic_oauth = "https://www.reddit.com/oauth/authorize?client_id=abc&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&si=keep";
         assert_eq!(UrlCleaner::clean_url(generic_oauth), None);
+
+        let non_auth_with_client_id =
+            "https://example.com/article?client_id=123&utm_source=newsletter&page=2";
+        assert!(!UrlCleaner::is_auth_or_oauth_url(non_auth_with_client_id));
+        assert_eq!(
+            UrlCleaner::clean_url(non_auth_with_client_id).as_deref(),
+            Some("https://example.com/article?client_id=123&page=2")
+        );
+
+        let trailing_dot_yt = "https://www.youtube.com./watch?v=dQw4w9WgXcQ&si=abc123";
+        assert_eq!(
+            UrlCleaner::clean_url(trailing_dot_yt).as_deref(),
+            Some("https://www.youtube.com./watch?v=dQw4w9WgXcQ")
+        );
+
+        let trailing_dot_oauth =
+            "https://accounts.google.com./o/oauth2/v2/auth?client_id=123&utm_source=x";
+        assert!(UrlCleaner::is_auth_or_oauth_url(trailing_dot_oauth));
+        assert_eq!(UrlCleaner::clean_url(trailing_dot_oauth), None);
     }
 
     #[test]

@@ -12,7 +12,14 @@ use std::time::Duration;
 use webkit6::prelude::*;
 
 pub(crate) fn is_high_risk_tls_error(errors: gio::TlsCertificateFlags) -> bool {
-    errors.intersects(gio::TlsCertificateFlags::REVOKED | gio::TlsCertificateFlags::INSECURE)
+    errors.intersects(
+        gio::TlsCertificateFlags::REVOKED
+            | gio::TlsCertificateFlags::INSECURE
+            | gio::TlsCertificateFlags::BAD_IDENTITY
+            | gio::TlsCertificateFlags::EXPIRED
+            | gio::TlsCertificateFlags::NOT_ACTIVATED
+            | gio::TlsCertificateFlags::UNKNOWN_CA,
+    )
 }
 
 pub(super) fn connect_banners(inner: &Rc<Inner>) {
@@ -212,9 +219,11 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
                                     "app.tls_high_risk_title",
                                     &[("host", &pending.host)],
                                 );
+                                let reason =
+                                    crate::browser::error_page::tls_error_reason(pending.errors);
                                 let body = crate::i18n::tr_fmt(
                                     "app.tls_high_risk_body",
-                                    &[("host", &pending.host)],
+                                    &[("host", &pending.host), ("reason", &reason)],
                                 );
                                 let dialog = adw::AlertDialog::new(Some(&title), Some(&body));
                                 dialog
@@ -518,9 +527,14 @@ mod tests {
     fn high_risk_tls_error_flags() {
         assert!(is_high_risk_tls_error(gio::TlsCertificateFlags::REVOKED));
         assert!(is_high_risk_tls_error(gio::TlsCertificateFlags::INSECURE));
-        assert!(!is_high_risk_tls_error(gio::TlsCertificateFlags::EXPIRED));
-        assert!(!is_high_risk_tls_error(
-            gio::TlsCertificateFlags::UNKNOWN_CA
+        assert!(is_high_risk_tls_error(
+            gio::TlsCertificateFlags::BAD_IDENTITY
         ));
+        assert!(is_high_risk_tls_error(gio::TlsCertificateFlags::EXPIRED));
+        assert!(is_high_risk_tls_error(
+            gio::TlsCertificateFlags::NOT_ACTIVATED
+        ));
+        assert!(is_high_risk_tls_error(gio::TlsCertificateFlags::UNKNOWN_CA));
+        assert!(!is_high_risk_tls_error(gio::TlsCertificateFlags::empty()));
     }
 }

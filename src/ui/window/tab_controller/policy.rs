@@ -1,7 +1,10 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk4::gio;
 use gtk4::prelude::*;
+use libadwaita as adw;
+use libadwaita::prelude::{AdwDialogExt, AlertDialogExt};
 use webkit6::prelude::*;
 use webkit6::{NavigationPolicyDecision, PolicyDecisionType, ResponsePolicyDecision};
 
@@ -208,10 +211,75 @@ impl Inner {
                 PolicyDecisionType::Response => {
                     if let Some(resp_decision) = decision.downcast_ref::<ResponsePolicyDecision>() {
                         if !resp_decision.is_mime_type_supported() {
-                            log::info!(
-                                "DecidePolicy: unsupported response MIME type, downloading"
+                            let Some(this) = weak_policy.upgrade() else {
+                                decision.ignore();
+                                return true;
+                            };
+                            let resp = resp_decision.response();
+                            let uri = resp
+                                .as_ref()
+                                .and_then(|r| r.uri())
+                                .map(|u| u.to_string())
+                                .unwrap_or_default();
+                            let host = url::Url::parse(&uri)
+                                .ok()
+                                .and_then(|u| u.host_str().map(str::to_string))
+                                .unwrap_or_else(|| "unknown".to_string());
+                            let filename = resp
+                                .as_ref()
+                                .and_then(|r| r.suggested_filename())
+                                .map(|s| s.to_string())
+                                .filter(|s| !s.is_empty())
+                                .or_else(|| {
+                                    url::Url::parse(&uri).ok().and_then(|u| {
+                                        u.path_segments().and_then(|mut s| {
+                                            s.next_back()
+                                                .filter(|seg| !seg.is_empty())
+                                                .map(str::to_string)
+                                        })
+                                    })
+                                })
+                                .unwrap_or_else(|| "file".to_string());
+                            let mime = resp
+                                .as_ref()
+                                .and_then(|r| r.mime_type())
+                                .map(|m| m.to_string())
+                                .unwrap_or_else(|| "application/octet-stream".to_string());
+
+                            let body = crate::i18n::tr_fmt(
+                                "app.mime_download_body",
+                                &[("filename", &filename), ("host", &host), ("mime", &mime)],
                             );
-                            decision.download();
+                            let dialog = adw::AlertDialog::new(
+                                Some(crate::i18n::tr("app.mime_download_title")),
+                                Some(&body),
+                            );
+                            dialog.add_response(
+                                "cancel",
+                                crate::i18n::tr("app.mime_download_cancel"),
+                            );
+                            dialog.add_response(
+                                "download",
+                                crate::i18n::tr("app.mime_download_confirm"),
+                            );
+                            dialog.set_response_appearance(
+                                "download",
+                                adw::ResponseAppearance::Suggested,
+                            );
+                            dialog.set_default_response(Some("cancel"));
+                            dialog.set_close_response("cancel");
+
+                            let pending = Rc::new(RefCell::new(Some(decision.clone())));
+                            dialog.connect_response(None, move |_, response| {
+                                if let Some(dec) = pending.borrow_mut().take() {
+                                    if response == "download" {
+                                        dec.download();
+                                    } else {
+                                        dec.ignore();
+                                    }
+                                }
+                            });
+                            dialog.present(Some(&this.window));
                             return true;
                         }
                     }
@@ -456,21 +524,7 @@ impl Inner {
 
                     if let Some(this) = weak_policy.upgrade() {
                         let is_priv = pane_is_private || this.is_private_mode.get();
-                        let current_page_adblock_off = !current_view_uri.is_empty()
-                            && this
-                                .engine
-                                .borrow()
-                                .is_adblock_disabled_for_url_with_privacy(
-                                    &current_view_uri,
-                                    is_priv,
-                                );
-                        let is_hardened = !this
-                            .engine
-                            .borrow()
-                            .is_adblock_disabled_for_url_with_privacy(&effective_uri, is_priv)
-                            && !current_page_adblock_off;
-                        let cleaned_uri = if is_hardened
-                            && !is_oauth_or_auth
+                        let cleaned_uri = if !is_oauth_or_auth
                             && can_rewrite_navigation
                             && is_get_method
                             && (is_main_frame || is_from_internal_page)

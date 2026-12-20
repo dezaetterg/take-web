@@ -204,7 +204,6 @@ pub(crate) unsafe extern "C" fn on_send_request(
 
         // Clean URL before adblock evaluation (only on top-level document GET navigations)
         let cleaned_opt = if guard.config.url_cleaning_enabled
-            && !ab_exc
             && is_doc_nav
             && method.eq_ignore_ascii_case("GET")
         {
