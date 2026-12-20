@@ -121,6 +121,7 @@ pub struct BrowserEngine {
     pub(super) session_secret: String,
     pub(super) private_bridge_token: RefCell<String>,
     pub(super) private_session_secret: RefCell<String>,
+    #[cfg(any(debug_assertions, test))]
     pub(super) test_mode: bool,
     pub(super) adblock_enabled: Rc<std::cell::Cell<bool>>,
     pub(super) anti_fp_enabled: Rc<std::cell::Cell<bool>>,
@@ -187,6 +188,7 @@ impl BrowserEngine {
     }
 
     pub fn with_startup_privacy(test_mode: bool, config: StartupPrivacyConfig) -> Self {
+        let test_mode = cfg!(any(debug_assertions, test)) && test_mode;
         let (wp_limit_mb, wp_cons, wp_strict, wp_kill) =
             super::performance::detect_web_process_memory_pressure_plan();
         let mut wp_pressure = MemoryPressureSettings::new();
@@ -304,6 +306,7 @@ impl BrowserEngine {
         let private_hardened_user_content_manager = UserContentManager::new();
         Self::setup_internal_handlers(&private_hardened_user_content_manager);
 
+        #[cfg(any(debug_assertions, test))]
         if test_mode {
             log::info!("engine: test_mode is ON, registering console interceptor handlers");
             for ucm in [
@@ -420,6 +423,7 @@ impl BrowserEngine {
             session_secret,
             private_bridge_token,
             private_session_secret,
+            #[cfg(any(debug_assertions, test))]
             test_mode,
             adblock_enabled: Rc::new(std::cell::Cell::new(config.adblock_enabled)),
             anti_fp_enabled: Rc::new(std::cell::Cell::new(config.anti_fp_enabled)),

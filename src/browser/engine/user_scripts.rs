@@ -197,6 +197,7 @@ impl BrowserEngine {
             }
         }
 
+        #[cfg(any(debug_assertions, test))]
         if self.test_mode {
             let console_script = Self::create_console_interceptor_script();
             for ucm in self.all_ucms() {
@@ -614,6 +615,7 @@ impl BrowserEngine {
         }
     }
 
+    #[cfg(any(debug_assertions, test))]
     pub(super) fn create_console_interceptor_script() -> UserScript {
         let script_source = r#"
         (function() {
@@ -641,6 +643,7 @@ impl BrowserEngine {
         )
     }
 
+    #[cfg(any(debug_assertions, test))]
     pub(super) fn register_console_interceptor_handlers(ucm: &UserContentManager, test_mode: bool) {
         ucm.register_script_message_handler("consoleMessage", None);
         ucm.register_script_message_handler("testRunner", None);

@@ -124,6 +124,21 @@ fn parse_cli_invocation(args: &[String], allow_test_suite: bool) -> CliInvocatio
     inv
 }
 
+fn should_reject_test_suite_flag(args: &[String], debug_build: bool) -> bool {
+    if debug_build {
+        return false;
+    }
+    for arg in args.iter().skip(1) {
+        if arg == "--" {
+            break;
+        }
+        if arg == "--test-suite" {
+            return true;
+        }
+    }
+    false
+}
+
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().collect();
 
@@ -151,8 +166,15 @@ fn main() -> glib::ExitCode {
         println!(
             "  --set-graphics-backend=<val>       Save backend preference (auto, wayland, x11)"
         );
-        println!("  --test-suite                       Run built-in browser test suite\n");
+        #[cfg(debug_assertions)]
+        println!("  --test-suite                       Run built-in browser test suite");
+        println!();
         return glib::ExitCode::SUCCESS;
+    }
+
+    if should_reject_test_suite_flag(&args, cfg!(debug_assertions)) {
+        eprintln!("Error: --test-suite is only available in debug builds.");
+        return glib::ExitCode::from(2);
     }
 
     let db_path = glib::user_data_dir().join("takeweb/browser.db");
@@ -269,7 +291,7 @@ fn main() -> glib::ExitCode {
     };
     i18n::init_locale(configured_lang.as_deref());
 
-    let is_test_suite = args.iter().any(|arg| arg == "--test-suite");
+    let is_test_suite = cfg!(debug_assertions) && args.iter().any(|arg| arg == "--test-suite");
     let app_url = args.iter().enumerate().find_map(|(i, arg)| {
         if let Some(url) = arg.strip_prefix("--app=") {
             Some(url.to_string())
@@ -385,8 +407,21 @@ fn main() -> glib::ExitCode {
 mod tests {
     use super::{
         normalize_graphics_backend, parse_cli_invocation, resolve_cli_graphics_backend,
-        resolve_set_graphics_backend_arg,
+        resolve_set_graphics_backend_arg, should_reject_test_suite_flag,
     };
+
+    #[test]
+    fn test_suite_flag_rejected_in_release_before_double_dash() {
+        let with_flag = vec!["takeweb".into(), "--test-suite".into()];
+        assert!(should_reject_test_suite_flag(&with_flag, false));
+        assert!(!should_reject_test_suite_flag(&with_flag, true));
+
+        let after_dd = vec!["takeweb".into(), "--".into(), "--test-suite".into()];
+        assert!(!should_reject_test_suite_flag(&after_dd, false));
+
+        let normal = vec!["takeweb".into(), "https://example.com".into()];
+        assert!(!should_reject_test_suite_flag(&normal, false));
+    }
 
     #[test]
     fn cli_graphics_backend_parsing_last_wins() {

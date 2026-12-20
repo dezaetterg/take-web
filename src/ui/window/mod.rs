@@ -572,7 +572,7 @@ impl BrowserWindow {
     }
 
     fn open_database(is_test_suite: bool) -> (BrowserDatabase, Option<std::path::PathBuf>) {
-        let persistent = if is_test_suite {
+        let persistent = if cfg!(any(debug_assertions, test)) && is_test_suite {
             None
         } else {
             let dir = glib::user_data_dir().join("takeweb");
