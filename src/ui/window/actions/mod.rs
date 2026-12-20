@@ -585,20 +585,7 @@ impl Inner {
                                 if let (Some(this), Some(ref item)) =
                                     (weak_restore.upgrade(), &snapshot)
                                 {
-                                    if let Ok(new_id) = this.db.add_reading_item(
-                                        &item.title,
-                                        &item.url,
-                                        &item.domain,
-                                        item.preview_text.as_deref(),
-                                    ) {
-                                        if item.is_read {
-                                            let _ = this.db.mark_reading_item_read(new_id, true);
-                                        }
-                                        if let Some(ref p) = item.offline_path {
-                                            let _ = this
-                                                .db
-                                                .set_reading_item_offline_path(new_id, Some(p));
-                                        }
+                                    if restore_deleted_reading_item(&this.db, item).is_ok() {
                                         this.library_changed();
                                     }
                                 }
@@ -661,11 +648,7 @@ impl Inner {
                                 if let (Some(this), Some(ref bm)) =
                                     (weak_restore.upgrade(), &snapshot)
                                 {
-                                    if this
-                                        .db
-                                        .add_bookmark(&bm.title, &bm.url, bm.folder.as_deref())
-                                        .is_ok()
-                                    {
+                                    if restore_deleted_bookmark(&this.db, bm).is_ok() {
                                         this.library_changed();
                                     }
                                 }
@@ -834,9 +817,38 @@ fn can_toggle_devtools(
     true
 }
 
+pub(crate) fn restore_deleted_bookmark(
+    db: &crate::storage::BrowserDatabase,
+    bm: &crate::storage::models::Bookmark,
+) -> rusqlite::Result<i64> {
+    db.add_bookmark(&bm.title, &bm.url, bm.folder.as_deref())
+}
+
+pub(crate) fn restore_deleted_reading_item(
+    db: &crate::storage::BrowserDatabase,
+    item: &crate::storage::models::ReadingItem,
+) -> rusqlite::Result<i64> {
+    let new_id = db.add_reading_item(
+        &item.title,
+        &item.url,
+        &item.domain,
+        item.preview_text.as_deref(),
+    )?;
+    if item.is_read {
+        let _ = db.mark_reading_item_read(new_id, true);
+    }
+    if let Some(ref p) = item.offline_path {
+        let _ = db.set_reading_item_offline_path(new_id, Some(p));
+    }
+    Ok(new_id)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{can_toggle_devtools, compute_tab_reorder_target, reorder_ids};
+    use super::{
+        can_toggle_devtools, compute_tab_reorder_target, reorder_ids, restore_deleted_bookmark,
+        restore_deleted_reading_item,
+    };
 
     #[test]
     fn test_compute_tab_reorder_target() {
@@ -927,5 +939,114 @@ mod tests {
             false,
             true
         ));
+    }
+
+    #[test]
+    fn undo_toast_restores_deleted_bookmark_and_reading_item_and_defers_archive_delete() {
+        use gtk4::glib::object::ObjectExt;
+        use std::rc::Rc;
+
+        crate::ui::gtk_test::run_on_gtk_thread(|| {
+            if gtk4::gdk::Display::default().is_none() {
+                eprintln!("Skipping undo toast test: missing GDK display");
+                return;
+            }
+
+            let db = Rc::new(crate::storage::BrowserDatabase::in_memory().expect("in-memory db"));
+            let bm_id = db
+                .add_bookmark("Rust", "https://www.rust-lang.org", Some("Favorites"))
+                .expect("add bookmark");
+            let bm_snap = db
+                .get_bookmark_by_id(bm_id)
+                .expect("read bookmark")
+                .expect("bookmark exists");
+            db.delete_bookmark(bm_id).expect("delete bookmark");
+            assert!(db.get_bookmarks(Some("Favorites")).unwrap().is_empty());
+
+            let db_bm = Rc::clone(&db);
+            let bm_toast = crate::ui::window::build_undo_toast(
+                "Bookmark deleted",
+                move || {
+                    let _ = restore_deleted_bookmark(&db_bm, &bm_snap);
+                },
+                || {},
+            );
+            bm_toast.emit_by_name::<()>("button-clicked", &[]);
+            bm_toast.emit_by_name::<()>("dismissed", &[]);
+            let restored_bms = db.get_bookmarks(Some("Favorites")).unwrap();
+            assert_eq!(restored_bms.len(), 1);
+            assert_eq!(restored_bms[0].url, "https://www.rust-lang.org");
+            assert_eq!(restored_bms[0].title, "Rust");
+            assert_eq!(restored_bms[0].folder.as_deref(), Some("Favorites"));
+
+            let archive_undo =
+                std::env::temp_dir().join(format!("takeweb_undo_keep_{}.mht", std::process::id()));
+            std::fs::write(&archive_undo, b"offline-content").expect("write archive");
+            let r1_id = db
+                .add_reading_item("Article 1", "https://example.org/a1", "example.org", None)
+                .expect("add reading item 1");
+            db.mark_reading_item_read(r1_id, true).expect("mark read");
+            db.set_reading_item_offline_path(r1_id, archive_undo.to_str())
+                .expect("set offline path");
+            let r1_snap = db
+                .get_reading_item_by_id(r1_id)
+                .expect("read item")
+                .expect("item exists");
+            db.delete_reading_item(r1_id).expect("delete reading item");
+
+            let db_r1 = Rc::clone(&db);
+            let arch1_rm = archive_undo.clone();
+            let r1_toast = crate::ui::window::build_undo_toast(
+                "Removed",
+                move || {
+                    let _ = restore_deleted_reading_item(&db_r1, &r1_snap);
+                },
+                move || {
+                    let _ = std::fs::remove_file(&arch1_rm);
+                },
+            );
+            r1_toast.emit_by_name::<()>("button-clicked", &[]);
+            r1_toast.emit_by_name::<()>("dismissed", &[]);
+            let items = db.get_reading_list(false).unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].url, "https://example.org/a1");
+            assert!(items[0].is_read);
+            assert_eq!(items[0].offline_path.as_deref(), archive_undo.to_str());
+            assert!(archive_undo.exists());
+            let _ = std::fs::remove_file(&archive_undo);
+
+            let archive_drop =
+                std::env::temp_dir().join(format!("takeweb_undo_drop_{}.mht", std::process::id()));
+            std::fs::write(&archive_drop, b"offline-content").expect("write archive");
+            let r2_id = db
+                .add_reading_item("Article 2", "https://example.org/a2", "example.org", None)
+                .expect("add reading item 2");
+            db.set_reading_item_offline_path(r2_id, archive_drop.to_str())
+                .expect("set offline path");
+            let r2_snap = db
+                .get_reading_item_by_id(r2_id)
+                .expect("read item")
+                .expect("item exists");
+            db.delete_reading_item(r2_id).expect("delete reading item");
+
+            let db_r2 = Rc::clone(&db);
+            let arch2_rm = archive_drop.clone();
+            let r2_toast = crate::ui::window::build_undo_toast(
+                "Removed",
+                move || {
+                    let _ = restore_deleted_reading_item(&db_r2, &r2_snap);
+                },
+                move || {
+                    let _ = std::fs::remove_file(&arch2_rm);
+                },
+            );
+            r2_toast.emit_by_name::<()>("dismissed", &[]);
+            assert!(!db
+                .get_reading_list(false)
+                .unwrap()
+                .iter()
+                .any(|i| i.url == "https://example.org/a2"));
+            assert!(!archive_drop.exists());
+        });
     }
 }

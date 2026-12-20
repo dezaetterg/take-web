@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk4::gio;
@@ -210,75 +209,37 @@ impl Inner {
             match decision_type {
                 PolicyDecisionType::Response => {
                     if let Some(resp_decision) = decision.downcast_ref::<ResponsePolicyDecision>() {
-                        if !resp_decision.is_mime_type_supported() {
+                        let resp = resp_decision.response();
+                        let uri = resp.as_ref().and_then(|r| r.uri());
+                        let suggested = resp.as_ref().and_then(|r| r.suggested_filename());
+                        let mime_type = resp.as_ref().and_then(|r| r.mime_type());
+                        if let ResponseMimeAction::ConfirmDownload {
+                            host,
+                            filename,
+                            mime,
+                        } = classify_unsupported_mime_response(
+                            resp_decision.is_mime_type_supported(),
+                            uri.as_deref(),
+                            suggested.as_deref(),
+                            mime_type.as_deref(),
+                        ) {
                             let Some(this) = weak_policy.upgrade() else {
                                 decision.ignore();
                                 return true;
                             };
-                            let resp = resp_decision.response();
-                            let uri = resp
-                                .as_ref()
-                                .and_then(|r| r.uri())
-                                .map(|u| u.to_string())
-                                .unwrap_or_default();
-                            let host = url::Url::parse(&uri)
-                                .ok()
-                                .and_then(|u| u.host_str().map(str::to_string))
-                                .unwrap_or_else(|| "unknown".to_string());
-                            let filename = resp
-                                .as_ref()
-                                .and_then(|r| r.suggested_filename())
-                                .map(|s| s.to_string())
-                                .filter(|s| !s.is_empty())
-                                .or_else(|| {
-                                    url::Url::parse(&uri).ok().and_then(|u| {
-                                        u.path_segments().and_then(|mut s| {
-                                            s.next_back()
-                                                .filter(|seg| !seg.is_empty())
-                                                .map(str::to_string)
-                                        })
-                                    })
-                                })
-                                .unwrap_or_else(|| "file".to_string());
-                            let mime = resp
-                                .as_ref()
-                                .and_then(|r| r.mime_type())
-                                .map(|m| m.to_string())
-                                .unwrap_or_else(|| "application/octet-stream".to_string());
-
-                            let body = crate::i18n::tr_fmt(
-                                "app.mime_download_body",
-                                &[("filename", &filename), ("host", &host), ("mime", &mime)],
-                            );
-                            let dialog = adw::AlertDialog::new(
-                                Some(crate::i18n::tr("app.mime_download_title")),
-                                Some(&body),
-                            );
-                            dialog.add_response(
-                                "cancel",
-                                crate::i18n::tr("app.mime_download_cancel"),
-                            );
-                            dialog.add_response(
-                                "download",
-                                crate::i18n::tr("app.mime_download_confirm"),
-                            );
-                            dialog.set_response_appearance(
-                                "download",
-                                adw::ResponseAppearance::Suggested,
-                            );
-                            dialog.set_default_response(Some("cancel"));
-                            dialog.set_close_response("cancel");
-
-                            let pending = Rc::new(RefCell::new(Some(decision.clone())));
-                            dialog.connect_response(None, move |_, response| {
-                                if let Some(dec) = pending.borrow_mut().take() {
-                                    if response == "download" {
+                            let dec = decision.clone();
+                            let dialog = build_mime_download_dialog(
+                                &host,
+                                &filename,
+                                &mime,
+                                move |allow| {
+                                    if allow {
                                         dec.download();
                                     } else {
                                         dec.ignore();
                                     }
-                                }
-                            });
+                                },
+                            );
                             dialog.present(Some(&this.window));
                             return true;
                         }
@@ -761,6 +722,83 @@ impl Inner {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ResponseMimeAction {
+    Allow,
+    ConfirmDownload {
+        host: String,
+        filename: String,
+        mime: String,
+    },
+}
+
+pub(crate) fn classify_unsupported_mime_response(
+    is_mime_supported: bool,
+    uri: Option<&str>,
+    suggested_filename: Option<&str>,
+    mime_type: Option<&str>,
+) -> ResponseMimeAction {
+    if is_mime_supported {
+        return ResponseMimeAction::Allow;
+    }
+    let parsed = uri.and_then(|u| url::Url::parse(u).ok());
+    let host = parsed
+        .as_ref()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| "unknown".to_string());
+    let filename = suggested_filename
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            parsed.as_ref().and_then(|u| {
+                u.path_segments().and_then(|mut s| {
+                    s.next_back()
+                        .filter(|seg| !seg.is_empty())
+                        .map(str::to_string)
+                })
+            })
+        })
+        .unwrap_or_else(|| "file".to_string());
+    let mime = mime_type
+        .filter(|m| !m.is_empty())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    ResponseMimeAction::ConfirmDownload {
+        host,
+        filename,
+        mime,
+    }
+}
+
+pub(crate) fn build_mime_download_dialog(
+    host: &str,
+    filename: &str,
+    mime: &str,
+    on_decision: impl Fn(bool) + 'static,
+) -> adw::AlertDialog {
+    let body = crate::i18n::tr_fmt(
+        "app.mime_download_body",
+        &[("filename", filename), ("host", host), ("mime", mime)],
+    );
+    let dialog = adw::AlertDialog::new(
+        Some(crate::i18n::tr("app.mime_download_title")),
+        Some(&body),
+    );
+    dialog.add_response("cancel", crate::i18n::tr("app.mime_download_cancel"));
+    dialog.add_response("download", crate::i18n::tr("app.mime_download_confirm"));
+    dialog.set_response_appearance("download", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+
+    let resolved = Rc::new(std::cell::Cell::new(false));
+    dialog.connect_response(None, move |_, response| {
+        if !resolved.replace(true) {
+            on_decision(response == "download");
+        }
+    });
+    dialog
+}
+
 #[cfg(test)]
 mod tests {
     use super::Inner;
@@ -880,5 +918,96 @@ mod tests {
             "file:///tmp/page.html",
             Some("geolocation")
         ));
+    }
+
+    #[test]
+    fn unsupported_mime_classification_never_auto_downloads_and_extracts_metadata() {
+        use super::{classify_unsupported_mime_response, ResponseMimeAction};
+
+        assert_eq!(
+            classify_unsupported_mime_response(
+                true,
+                Some("https://example.com/page"),
+                None,
+                Some("text/html")
+            ),
+            ResponseMimeAction::Allow
+        );
+        assert_eq!(
+            classify_unsupported_mime_response(
+                false,
+                Some("https://downloads.example.com/get?id=1"),
+                Some("archive.tar.xz"),
+                Some("application/x-xz")
+            ),
+            ResponseMimeAction::ConfirmDownload {
+                host: "downloads.example.com".into(),
+                filename: "archive.tar.xz".into(),
+                mime: "application/x-xz".into(),
+            }
+        );
+        assert_eq!(
+            classify_unsupported_mime_response(
+                false,
+                Some("https://example.com/files/report.pdf"),
+                None,
+                Some("application/pdf")
+            ),
+            ResponseMimeAction::ConfirmDownload {
+                host: "example.com".into(),
+                filename: "report.pdf".into(),
+                mime: "application/pdf".into(),
+            }
+        );
+        assert_eq!(
+            classify_unsupported_mime_response(false, None, None, None),
+            ResponseMimeAction::ConfirmDownload {
+                host: "unknown".into(),
+                filename: "file".into(),
+                mime: "application/octet-stream".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn mime_download_dialog_defaults_to_cancel_and_resolves_once() {
+        use super::build_mime_download_dialog;
+        use gtk4::glib::object::ObjectExt;
+        use libadwaita::prelude::AlertDialogExt;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        crate::ui::gtk_test::run_on_gtk_thread(|| {
+            if gtk4::gdk::Display::default().is_none() {
+                eprintln!("Skipping MIME dialog test: missing GDK display");
+                return;
+            }
+
+            let cancel_calls = Rc::new(RefCell::new(Vec::new()));
+            let cancel_out = Rc::clone(&cancel_calls);
+            let cancel_dialog = build_mime_download_dialog(
+                "example.com",
+                "setup.bin",
+                "application/octet-stream",
+                move |allow| cancel_out.borrow_mut().push(allow),
+            );
+            assert_eq!(cancel_dialog.default_response().as_deref(), Some("cancel"));
+            assert_eq!(cancel_dialog.close_response().as_str(), "cancel");
+            cancel_dialog.emit_by_name::<()>("response", &[&"cancel"]);
+            cancel_dialog.emit_by_name::<()>("response", &[&"download"]);
+            assert_eq!(*cancel_calls.borrow(), vec![false]);
+
+            let accept_calls = Rc::new(RefCell::new(Vec::new()));
+            let accept_out = Rc::clone(&accept_calls);
+            let accept_dialog = build_mime_download_dialog(
+                "example.com",
+                "release.tar.gz",
+                "application/gzip",
+                move |allow| accept_out.borrow_mut().push(allow),
+            );
+            accept_dialog.emit_by_name::<()>("response", &[&"download"]);
+            accept_dialog.emit_by_name::<()>("response", &[&"cancel"]);
+            assert_eq!(*accept_calls.borrow(), vec![true]);
+        });
     }
 }
