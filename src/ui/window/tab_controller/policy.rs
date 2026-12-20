@@ -556,7 +556,9 @@ impl Inner {
                         if should_rewrite {
                             if !is_priv {
                                 log::debug!(
-                                    "Navigation policy rewrite: {uri} -> {final_target}"
+                                    "Navigation policy rewrite: {} -> {}",
+                                    crate::browser::network::sanitize_url_for_log(&uri),
+                                    crate::browser::network::sanitize_url_for_log(&final_target),
                                 );
                             }
                             decision.ignore();
@@ -567,7 +569,9 @@ impl Inner {
                         if let Some(ref t) = tab_ref {
                             if !t.is_private {
                                 log::debug!(
-                                    "HTTPS-Only: upgrading in-flight navigation from {uri} to {effective_uri}"
+                                    "HTTPS-Only: upgrading in-flight navigation from {} to {}",
+                                    crate::browser::network::sanitize_url_for_log(&uri),
+                                    crate::browser::network::sanitize_url_for_log(&effective_uri),
                                 );
                             }
                             t.set_requested_url(&effective_uri);

@@ -321,7 +321,10 @@ impl Inner {
                             .filter(|t| !t.trim().is_empty())
                             .unwrap_or_else(|| logical.clone());
                         if !tab_load.is_private {
-                            log::debug!("Page load finished: {} (title: {:?})", logical, title);
+                            log::debug!(
+                                "Page load finished: {}",
+                                crate::browser::network::sanitize_url_for_log(&logical)
+                            );
                             this.record_history_visit(&title, &logical);
                         }
                         let had_translator = tab_load.translator_injected.get();
@@ -719,16 +722,8 @@ impl Inner {
                     let copy_link_action = gio::SimpleAction::new("copy-link-address", None);
                     copy_link_action.connect_activate(move |_, _| {
                         if let Some(w) = weak_copy.upgrade() {
-                            let is_priv = is_private_view || w.is_private_mode.get();
-                            let text_to_copy = if !w
-                                .engine
-                                .borrow()
-                                .is_adblock_disabled_for_url_with_privacy(&link_for_copy, is_priv)
-                            {
-                                UrlCleaner::strip_tracking(&link_for_copy)
-                            } else {
-                                link_for_copy.clone()
-                            };
+                            let _ = is_private_view;
+                            let text_to_copy = UrlCleaner::strip_tracking(&link_for_copy);
                             w.window.clipboard().set_text(&text_to_copy);
                             w.toast(crate::i18n::tr("app.link_copied"));
                         }

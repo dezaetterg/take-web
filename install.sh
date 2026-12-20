@@ -138,13 +138,16 @@ ensure_rustup_toolchain() {
     echo -e "  ${C_SKY}Installing Rust toolchain (>= 1.92) via rustup...${C_RESET}"
     local rustup_tmp
     rustup_tmp="$(mktemp)"
+    trap 'rm -f "${rustup_tmp:-}"' EXIT
     if ! curl --proto '=https' --tlsv1.2 -sSf -o "$rustup_tmp" https://sh.rustup.rs || [ ! -s "$rustup_tmp" ]; then
         rm -f "$rustup_tmp"
+        trap - EXIT
         err "Failed to download rustup installer."
         exit 1
     fi
     sh "$rustup_tmp" -y
     rm -f "$rustup_tmp"
+    trap - EXIT
     if [ -f "$HOME/.cargo/env" ]; then
         # shellcheck disable=SC1091
         source "$HOME/.cargo/env"
@@ -432,8 +435,8 @@ perform_installation() {
     fi
     RELEASE_BIN="$SCRIPT_DIR/target/release/takeweb"
     RELEASE_EXT="$SCRIPT_DIR/target/release/libtakeweb_web_extension.so"
-    echo -e "  ${C_SKY}Compiling release binary and WebProcess extension (cargo build --release --workspace)...${C_RESET}"
-    cargo build --release --workspace --manifest-path "$SCRIPT_DIR/Cargo.toml"
+    echo -e "  ${C_SKY}Compiling release binary and WebProcess extension (cargo build --release --locked --workspace)...${C_RESET}"
+    cargo build --release --locked --workspace --manifest-path "$SCRIPT_DIR/Cargo.toml"
 
     if [ ! -f "$RELEASE_BIN" ]; then
         err "Compilation failed: $RELEASE_BIN not found."

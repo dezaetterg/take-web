@@ -577,34 +577,49 @@ impl Inner {
                 let snapshot = self.db.get_reading_item_by_id(id).ok().flatten();
                 match self.db.delete_reading_item(id) {
                     Ok(offline_path) => {
+                        let canonical_archive = offline_path.as_deref().and_then(|p| {
+                            library::validate_offline_reading_path(std::path::Path::new(p))
+                        });
+                        if let Some(ref canonical) = canonical_archive {
+                            self.pending_archive_deletes
+                                .borrow_mut()
+                                .push(canonical.clone());
+                        }
                         let weak_restore = Rc::downgrade(self);
-                        let offline_to_remove = offline_path.clone();
+                        let weak_dismiss = Rc::downgrade(self);
+                        let archive_for_undo = canonical_archive.clone();
+                        let archive_for_dismiss = canonical_archive;
                         self.toast_with_undo(
                             crate::i18n::tr("app.removed_from_reading_list"),
                             move || {
                                 if let (Some(this), Some(ref item)) =
                                     (weak_restore.upgrade(), &snapshot)
                                 {
-                                    if restore_deleted_reading_item(&this.db, item).is_ok() {
-                                        this.library_changed();
+                                    if !this.is_private_mode.get() {
+                                        if let Some(ref canonical) = archive_for_undo {
+                                            this.pending_archive_deletes
+                                                .borrow_mut()
+                                                .retain(|p| p != canonical);
+                                        }
+                                        if restore_deleted_reading_item(&this.db, item).is_ok() {
+                                            this.library_changed();
+                                        }
                                     }
                                 }
                             },
                             move || {
-                                if let Some(ref path) = offline_to_remove {
-                                    if let Some(canonical) = library::validate_offline_reading_path(
-                                        std::path::Path::new(path),
-                                    ) {
-                                        if let Err(err) = std::fs::remove_file(&canonical) {
-                                            log::warn!(
-                                                "cannot remove offline archive file {path}: {err}"
-                                            );
-                                        } else {
-                                            log::info!(
-                                                "Removed offline archive file {}",
-                                                canonical.display()
-                                            );
+                                if let Some(ref canonical) = archive_for_dismiss {
+                                    if let Some(this) = weak_dismiss.upgrade() {
+                                        this.pending_archive_deletes
+                                            .borrow_mut()
+                                            .retain(|p| p != canonical);
+                                    }
+                                    if let Err(err) = std::fs::remove_file(canonical) {
+                                        if err.kind() != std::io::ErrorKind::NotFound {
+                                            log::warn!("cannot remove offline archive file: {err}");
                                         }
+                                    } else {
+                                        log::info!("Removed offline archive file");
                                     }
                                 }
                             },
@@ -648,7 +663,9 @@ impl Inner {
                                 if let (Some(this), Some(ref bm)) =
                                     (weak_restore.upgrade(), &snapshot)
                                 {
-                                    if restore_deleted_bookmark(&this.db, bm).is_ok() {
+                                    if !this.is_private_mode.get()
+                                        && restore_deleted_bookmark(&this.db, bm).is_ok()
+                                    {
                                         this.library_changed();
                                     }
                                 }

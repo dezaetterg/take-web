@@ -614,8 +614,9 @@ fn handle(request: &URISchemeRequest) {
                 glib::FileError::Noent,
                 "Sample network error for take://error",
             );
-            let html = crate::browser::error_page::render_error_page("take://error", &dummy_err);
-            respond_owned(request, 200, "OK", HTML, INTERNAL_CSP, html.into_bytes());
+            let (html, csp) =
+                crate::browser::error_page::render_error_page_with_csp("take://error", &dummy_err);
+            respond_owned(request, 200, "OK", HTML, &csp, html.into_bytes());
             return;
         }
     }
@@ -639,7 +640,10 @@ fn handle(request: &URISchemeRequest) {
             respond(request, 200, "OK", asset.mime, asset.csp, asset.body)
         }
         None => {
-            log::debug!("scheme not found: {uri}");
+            log::debug!(
+                "scheme not found: {}",
+                crate::browser::network::sanitize_url_for_log(&uri)
+            );
             respond(
                 request,
                 404,

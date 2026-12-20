@@ -159,7 +159,10 @@ impl Inner {
                     match this.db.add_bookmark(&name, &url, folder.as_deref()) {
                         Ok(_) => this.toast(crate::i18n::tr("app.bookmark_saved")),
                         Err(err) => {
-                            log::warn!("cannot save bookmark {url}: {err}");
+                            log::warn!(
+                                "cannot save bookmark {}: {err}",
+                                crate::browser::network::sanitize_url_for_log(&url)
+                            );
                             this.toast(crate::i18n::tr("app.bookmark_save_failed"));
                         }
                     }
@@ -167,7 +170,10 @@ impl Inner {
                 }
                 "remove" => {
                     if let Err(err) = this.db.delete_bookmark_by_url(&url) {
-                        log::warn!("cannot remove bookmark {url}: {err}");
+                        log::warn!(
+                            "cannot remove bookmark {}: {err}",
+                            crate::browser::network::sanitize_url_for_log(&url)
+                        );
                     }
                     this.library_changed();
                 }
@@ -270,7 +276,7 @@ impl Inner {
                                             std::fs::Permissions::from_mode(0o600),
                                         );
                                     }
-                                    log::info!("Saved offline MHTML archive to {file_path_str}");
+                                    log::info!("Saved offline MHTML archive");
                                     if let Some(this) = weak_offline.upgrade() {
                                         if let Err(e) = this
                                             .db
@@ -285,9 +291,7 @@ impl Inner {
                                     }
                                 }
                                 Err(err) => {
-                                    log::warn!(
-                                        "Failed to save MHTML archive {file_path_str}: {err}"
-                                    );
+                                    log::warn!("Failed to save MHTML archive: {err}");
                                     if let Some(this) = weak_offline.upgrade() {
                                         this.toast(crate::i18n::tr("app.offline_save_failed"));
                                     }
@@ -296,7 +300,10 @@ impl Inner {
                         );
                     }
                     Err(err) => {
-                        log::warn!("cannot add {url} to reading list: {err}");
+                        log::warn!(
+                            "cannot add {} to reading list: {err}",
+                            crate::browser::network::sanitize_url_for_log(&url)
+                        );
                         this.toast(crate::i18n::tr("app.save_page_failed"));
                     }
                 }

@@ -460,6 +460,7 @@ impl BrowserEngine {
         self.is_adblock_disabled_for_url_with_privacy(url_or_host, false)
     }
 
+    #[cfg(test)]
     pub fn is_adblock_disabled_for_url_with_privacy(
         &self,
         url_or_host: &str,

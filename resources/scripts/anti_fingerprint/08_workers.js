@@ -269,9 +269,7 @@
                 ${installDateAndIntlSpoof.toString()}
                 try {
                     installDateAndIntlSpoof(typeof self !== 'undefined' ? self : globalThis, ${JSON.stringify(SPOOFED_TIMEZONE)}, ${JSON.stringify(SAFE_DEFAULT_LOCALE)}, wRegNative, wRegCtor);
-                } catch (_) {
-                    try { console.error('[TakeWeb] worker tz init failed'); } catch (_) {}
-                }
+                } catch (_) {}
 
                 if (typeof Performance !== 'undefined' && Performance.prototype && Performance.prototype.now) {
                     const origPerfNow = Performance.prototype.now;

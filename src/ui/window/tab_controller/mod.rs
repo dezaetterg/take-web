@@ -547,6 +547,13 @@ impl Inner {
                     this.engine.borrow().wipe_ephemeral_network();
                     this.maybe_clear_private_custom_wallpaper();
                 }
+                for canonical in this.pending_archive_deletes.borrow_mut().drain(..) {
+                    if let Err(err) = std::fs::remove_file(&canonical) {
+                        if err.kind() != std::io::ErrorKind::NotFound {
+                            log::warn!("cannot flush offline archive delete on close: {err}");
+                        }
+                    }
+                }
                 this.persist_active_group();
                 this.save_current_session(true);
             }

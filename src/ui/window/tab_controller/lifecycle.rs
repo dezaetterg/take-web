@@ -825,7 +825,11 @@ impl Inner {
         if is_priv {
             log::debug!("Private tab #{} restored from discard", tab.id);
         } else {
-            log::debug!("Tab #{} restored from discard, reloading {}", tab.id, url);
+            log::debug!(
+                "Tab #{} restored from discard, reloading {}",
+                tab.id,
+                crate::browser::network::sanitize_url_for_log(&url)
+            );
         }
     }
 

@@ -87,6 +87,11 @@ pub fn tls_error_reason(flags: gtk4::gio::TlsCertificateFlags) -> String {
 
 /// Generates a standalone, beautiful HTML error page.
 pub fn render_error_page(failing_uri: &str, error: &glib::Error) -> String {
+    render_error_page_with_csp(failing_uri, error).0
+}
+
+/// Generates an HTML error page along with the matching per-render nonce CSP header.
+pub fn render_error_page_with_csp(failing_uri: &str, error: &glib::Error) -> (String, String) {
     let (title, description) = human_readable_error(error);
     let badge = crate::i18n::tr("error_page.badge_network_error");
     let suggestions = [
@@ -102,7 +107,7 @@ pub fn render_error_page(failing_uri: &str, error: &glib::Error) -> String {
         error.domain().as_str(),
         escape_html(error.message())
     );
-    render_error_page_html(
+    render_error_page_html_with_csp(
         failing_uri,
         badge,
         title,
@@ -129,7 +134,7 @@ pub fn render_tls_error_page(failing_uri: &str, flags: gtk4::gio::TlsCertificate
         error_code_label,
         flags.bits()
     );
-    render_error_page_html(
+    render_error_page_html_with_csp(
         failing_uri,
         badge,
         title,
@@ -137,16 +142,17 @@ pub fn render_tls_error_page(failing_uri: &str, flags: gtk4::gio::TlsCertificate
         &suggestions,
         &details_text,
     )
+    .0
 }
 
-fn render_error_page_html(
+fn render_error_page_html_with_csp(
     failing_uri: &str,
     badge: &str,
     title: &str,
     description: &str,
     suggestions: &[String],
     details_text: &str,
-) -> String {
+) -> (String, String) {
     let escaped_url = escape_html(failing_uri);
     let lang = crate::i18n::current_language_code();
     let btn_reload = crate::i18n::tr("error_page.btn_reload");
@@ -160,13 +166,16 @@ fn render_error_page_html(
         .collect::<Vec<_>>()
         .join("\n");
     let nonce = crate::privacy::anti_fingerprint::generate_session_secret();
+    let csp = format!(
+        "default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; img-src data:; base-uri 'none'; form-action 'none';"
+    );
 
-    format!(
+    let html = format!(
         r##"<!DOCTYPE html>
 <html lang="{lang}" data-take-error="true">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; img-src data:; base-uri 'none'; form-action 'none';">
+  <meta http-equiv="Content-Security-Policy" content="{csp}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{title} — TakeWeb</title>
   <style nonce="{nonce}">
@@ -542,7 +551,8 @@ fn render_error_page_html(
 </body>
 </html>
 "##
-    )
+    );
+    (html, csp)
 }
 
 #[cfg(test)]

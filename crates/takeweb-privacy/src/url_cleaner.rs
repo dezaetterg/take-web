@@ -357,8 +357,14 @@ impl UrlCleaner {
                 | "oauth.vk.com"
                 | "esia.gosuslugi.ru"
                 | "login.yahoo.com"
-        ) || host.starts_with("passport.yandex.")
-            || host.ends_with(".auth0.com")
+                | "passport.yandex.ru"
+                | "passport.yandex.com"
+                | "passport.yandex.by"
+                | "passport.yandex.kz"
+                | "passport.yandex.ua"
+                | "passport.yandex.uz"
+                | "passport.yandex.com.tr"
+        ) || host.ends_with(".auth0.com")
         {
             return true;
         }
@@ -740,5 +746,26 @@ mod tests {
             huge.push_str(&format!("&p{i}=v"));
         }
         assert_eq!(UrlCleaner::clean_url(&huge), None);
+    }
+
+    #[test]
+    fn yandex_passport_allowlist_does_not_match_spoof_domains() {
+        assert!(UrlCleaner::is_auth_or_oauth_url(
+            "https://passport.yandex.ru/?utm_source=x"
+        ));
+        assert!(UrlCleaner::is_auth_or_oauth_url(
+            "https://passport.yandex.com.tr/?utm_source=x"
+        ));
+        assert!(!UrlCleaner::is_auth_or_oauth_url(
+            "https://passport.yandex.evil.com/?utm_source=x"
+        ));
+        assert_eq!(
+            UrlCleaner::clean_url("https://passport.yandex.evil.com/?utm_source=x").as_deref(),
+            Some("https://passport.yandex.evil.com/")
+        );
+        assert_eq!(
+            UrlCleaner::clean_url("https://passport.yandex.ru/?utm_source=x"),
+            None
+        );
     }
 }

@@ -18,7 +18,8 @@ pub(crate) fn is_high_risk_tls_error(errors: gio::TlsCertificateFlags) -> bool {
             | gio::TlsCertificateFlags::BAD_IDENTITY
             | gio::TlsCertificateFlags::EXPIRED
             | gio::TlsCertificateFlags::NOT_ACTIVATED
-            | gio::TlsCertificateFlags::UNKNOWN_CA,
+            | gio::TlsCertificateFlags::UNKNOWN_CA
+            | gio::TlsCertificateFlags::GENERIC_ERROR,
     )
 }
 
@@ -73,7 +74,11 @@ pub(super) fn connect_banners(inner: &Rc<Inner>) {
                     tab.clear_crashed();
                     let logical = tab.logical_url();
                     if !tab.is_private {
-                        log::info!("Reloading crashed tab #{} ({logical})", tab.id);
+                        log::info!(
+                            "Reloading crashed tab #{} ({})",
+                            tab.id,
+                            crate::browser::network::sanitize_url_for_log(&logical)
+                        );
                     } else {
                         log::info!("Reloading crashed private tab #{}", tab.id);
                     }
@@ -535,6 +540,9 @@ mod tests {
             gio::TlsCertificateFlags::NOT_ACTIVATED
         ));
         assert!(is_high_risk_tls_error(gio::TlsCertificateFlags::UNKNOWN_CA));
+        assert!(is_high_risk_tls_error(
+            gio::TlsCertificateFlags::GENERIC_ERROR
+        ));
         assert!(!is_high_risk_tls_error(gio::TlsCertificateFlags::empty()));
     }
 }
