@@ -22,6 +22,8 @@ pub struct DownloadItem {
     pub filename: String,
     pub destination: PathBuf,
     pub part_destination: Option<PathBuf>,
+    pub used_part_file: bool,
+    pub preexisted_before_download: bool,
     pub progress: f64,
     pub received_bytes: u64,
     pub total_bytes: u64,
@@ -266,13 +268,20 @@ impl DownloadManager {
         self.pending_save_as.borrow_mut().retain(|e| !e.is_private);
         let mut to_cancel = Vec::new();
         let mut to_release = Vec::new();
+        let mut to_cleanup = Vec::new();
         for list in [&self.items, &self.pending_items] {
             let items = list.borrow();
             for item in items.iter() {
-                let guard = item.borrow();
+                let mut guard = item.borrow_mut();
                 if guard.is_private {
                     if guard.status == DownloadStatus::Downloading {
                         to_cancel.push(guard.download.clone());
+                        to_cleanup.push((
+                            guard.part_destination.take(),
+                            guard.destination.clone(),
+                            guard.used_part_file,
+                            guard.preexisted_before_download,
+                        ));
                     }
                     if !guard.destination.as_os_str().is_empty() {
                         to_release.push(guard.destination.clone());
@@ -282,6 +291,9 @@ impl DownloadManager {
         }
         for dl in to_cancel {
             dl.cancel();
+        }
+        for (part, dest, used_part, preexisted) in to_cleanup {
+            cleanup_incomplete_download_file(part.as_deref(), &dest, used_part, preexisted);
         }
         for path in to_release {
             self.release_reserved_destination(&path);
@@ -344,6 +356,8 @@ impl DownloadManager {
             filename: "downloading...".to_string(),
             destination: PathBuf::new(),
             part_destination: None,
+            used_part_file: false,
+            preexisted_before_download: false,
             progress: 0.0,
             received_bytes: 0,
             total_bytes: 0,
@@ -501,11 +515,14 @@ impl DownloadManager {
                                     .file_name()
                                     .map(|n| n.to_string_lossy().to_string())
                                     .unwrap_or(fname_clone);
+                                let preexisted = path.symlink_metadata().is_ok();
                                 let is_priv = if let Some(it) = item_w.upgrade() {
                                     let mut guard = it.borrow_mut();
                                     guard.filename = chosen_name;
                                     guard.destination = path;
                                     guard.part_destination = None;
+                                    guard.used_part_file = false;
+                                    guard.preexisted_before_download = preexisted;
                                     guard.is_private
                                 } else {
                                     false
@@ -582,6 +599,8 @@ impl DownloadManager {
                 guard.filename = final_filename;
                 guard.destination = destination;
                 guard.part_destination = Some(part_dest);
+                guard.used_part_file = true;
+                guard.preexisted_before_download = false;
                 guard.is_private
             } else {
                 false
@@ -642,23 +661,37 @@ impl DownloadManager {
         let mgr_weak = Rc::downgrade(self);
         download.connect_finished(move |_dl| {
             let mut finished_dest = None;
+            let mgr_opt = mgr_weak.upgrade();
             if let Some(item) = item_weak.upgrade() {
                 let mut guard = item.borrow_mut();
                 if guard.status == DownloadStatus::Downloading {
                     let part_dest = guard.part_destination.take();
                     if let Some(part_path) = part_dest {
                         if part_path != guard.destination && part_path.exists() {
-                            if let Err(err) = std::fs::rename(&part_path, &guard.destination) {
+                            let mut target = guard.destination.clone();
+                            if target.symlink_metadata().is_ok() {
+                                if let (Some(parent), Some(mgr)) =
+                                    (target.parent(), mgr_opt.as_ref())
+                                {
+                                    let old_target = target.clone();
+                                    let fname = guard.filename.clone();
+                                    target = mgr.reserve_unique_destination(parent, &fname);
+                                    mgr.release_reserved_destination(&old_target);
+                                }
+                            }
+                            if let Err(err) = std::fs::rename(&part_path, &target) {
                                 let _ = std::fs::remove_file(&part_path);
                                 guard.status = DownloadStatus::Failed;
                                 guard.error_message = Some(format!("rename failed: {err}"));
-                                if !guard.destination.as_os_str().is_empty() {
-                                    finished_dest = Some(guard.destination.clone());
+                                if !target.as_os_str().is_empty() {
+                                    finished_dest = Some(target);
                                 }
                                 log::warn!(
                                     "Failed to finalize download {}: {err}",
                                     guard.destination.display()
                                 );
+                            } else {
+                                guard.destination = target;
                             }
                         }
                     }
@@ -678,7 +711,7 @@ impl DownloadManager {
                     }
                 }
             }
-            if let Some(mgr) = mgr_weak.upgrade() {
+            if let Some(mgr) = mgr_opt {
                 if let Some(dest) = finished_dest {
                     mgr.release_reserved_destination(&dest);
                 }
@@ -702,6 +735,8 @@ impl DownloadManager {
                     cleanup_incomplete_download_file(
                         guard.part_destination.take().as_deref(),
                         &guard.destination,
+                        guard.used_part_file,
+                        guard.preexisted_before_download,
                     );
                 }
                 if guard.status != DownloadStatus::Cancelled {
@@ -747,6 +782,8 @@ impl DownloadManager {
                     cleanup_incomplete_download_file(
                         guard.part_destination.take().as_deref(),
                         &guard.destination,
+                        guard.used_part_file,
+                        guard.preexisted_before_download,
                     );
                     log::info!("Download id={} was cancelled by user", id);
                 }
@@ -946,7 +983,9 @@ impl DownloadManager {
     pub fn reserve_unique_destination(&self, dir: &Path, filename: &str) -> PathBuf {
         let mut reserved = self.reserved_destinations.borrow_mut();
         let chosen = Self::unique_destination_with_check(dir, filename, |cand| {
-            !reserved.contains(cand) && std::fs::symlink_metadata(cand).is_err()
+            !reserved.contains(cand)
+                && std::fs::symlink_metadata(cand).is_err()
+                && std::fs::symlink_metadata(part_path_for(cand)).is_err()
         });
         reserved.insert(chosen.clone());
         chosen
@@ -974,12 +1013,22 @@ pub(crate) fn has_enough_disk_space(available: Option<u64>, expected_bytes: u64)
     }
 }
 
-fn cleanup_incomplete_download_file(part_path: Option<&Path>, destination: &Path) {
-    if let Some(part) = part_path {
-        if part.exists() {
-            let _ = std::fs::remove_file(part);
+fn cleanup_incomplete_download_file(
+    part_path: Option<&Path>,
+    destination: &Path,
+    used_part_file: bool,
+    preexisted_before_download: bool,
+) {
+    if used_part_file {
+        if let Some(part) = part_path {
+            if part.exists() {
+                let _ = std::fs::remove_file(part);
+            }
         }
-    } else if !destination.as_os_str().is_empty() && destination.exists() {
+    } else if !preexisted_before_download
+        && !destination.as_os_str().is_empty()
+        && destination.exists()
+    {
         let _ = std::fs::remove_file(destination);
     }
 }
@@ -1243,6 +1292,8 @@ mod tests {
                 filename: "photo.png".to_string(),
                 destination: PathBuf::new(),
                 part_destination: None,
+                used_part_file: false,
+                preexisted_before_download: false,
                 progress: 0.0,
                 received_bytes: 0,
                 total_bytes: 0,
@@ -1301,11 +1352,32 @@ mod tests {
         let part_path = part_path_for(&final_path);
         std::fs::write(&part_path, b"partial").unwrap();
         std::fs::write(&final_path, b"existing").unwrap();
-        cleanup_incomplete_download_file(Some(&part_path), &final_path);
+        // Auto-download cleanup removes only .part, never destination (even on second call with None)
+        cleanup_incomplete_download_file(Some(&part_path), &final_path, true, false);
         assert!(!part_path.exists());
         assert!(final_path.exists());
+        cleanup_incomplete_download_file(None, &final_path, true, false);
+        assert!(final_path.exists());
+
+        // Save-As cleanup never deletes a pre-existing user file
+        cleanup_incomplete_download_file(None, &final_path, false, true);
+        assert!(final_path.exists());
+
+        // Save-As cleanup removes a newly created incomplete file
+        let fresh_save_as = dir.join("fresh.bin");
+        std::fs::write(&fresh_save_as, b"incomplete").unwrap();
+        cleanup_incomplete_download_file(None, &fresh_save_as, false, false);
+        assert!(!fresh_save_as.exists());
+
+        // reserve_unique_destination skips candidates whose .part file already exists
+        let mgr = DownloadManager::new();
+        let colliding = dir.join("report.pdf");
+        std::fs::write(part_path_for(&colliding), b"stale").unwrap();
+        let chosen = mgr.reserve_unique_destination(&dir, "report.pdf");
+        assert_eq!(chosen, dir.join("report (1).pdf"));
 
         std::fs::write(&part_path, b"complete").unwrap();
+        let _ = std::fs::remove_file(&final_path);
         std::fs::rename(&part_path, &final_path).unwrap();
         assert!(!part_path.exists());
         assert_eq!(std::fs::read(&final_path).unwrap(), b"complete");
