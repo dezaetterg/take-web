@@ -159,16 +159,17 @@ fn render_error_page_html(
         .map(|item| format!("        <li>{}</li>", escape_html(item)))
         .collect::<Vec<_>>()
         .join("\n");
+    let nonce = crate::privacy::anti_fingerprint::generate_session_secret();
 
     format!(
         r##"<!DOCTYPE html>
 <html lang="{lang}" data-take-error="true">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; img-src data:; base-uri 'none'; form-action 'none';">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{title} — TakeWeb</title>
-  <style>
+  <style nonce="{nonce}">
     :root {{
       --bg-gradient: radial-gradient(circle at 50% 20%, #202029 0%, #111116 100%);
       --card-bg: rgba(255, 255, 255, 0.04);
@@ -498,7 +499,7 @@ fn render_error_page_html(
     </details>
   </div>
 
-  <script>
+  <script nonce="{nonce}">
     const reloadBtn = document.getElementById('reload-btn');
     const backBtn = document.getElementById('back-btn');
     const targetUrl = reloadBtn ? (reloadBtn.dataset.failingUrl || '') : '';
@@ -653,11 +654,30 @@ mod tests {
         let err = glib::Error::new(glib::FileError::Noent, "Name not resolved");
         let html = render_error_page("https://nonexistent.invalid/a'b\"c\\d</script>", &err);
         assert!(html.contains("<meta http-equiv=\"Content-Security-Policy\""));
+        assert!(!html.contains("unsafe-inline"));
+        let nonce = html
+            .split("script-src 'nonce-")
+            .nth(1)
+            .and_then(|rest| rest.split('\'').next())
+            .expect("script-src nonce present");
+        assert_eq!(nonce.len(), 64);
+        assert!(nonce.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(html.contains(&format!("style-src 'nonce-{nonce}'")));
+        assert!(html.contains(&format!("<style nonce=\"{nonce}\">")));
+        assert!(html.contains(&format!("<script nonce=\"{nonce}\">")));
         assert!(!html.contains("onclick="));
         assert!(!html.contains("retryLoad('"));
         assert!(html.contains(
             "data-failing-url=\"https://nonexistent.invalid/a&#39;b&quot;c\\d&lt;/script&gt;\""
         ));
+
+        let second = render_error_page("https://nonexistent.invalid/", &err);
+        let second_nonce = second
+            .split("script-src 'nonce-")
+            .nth(1)
+            .and_then(|rest| rest.split('\'').next())
+            .expect("second nonce present");
+        assert_ne!(nonce, second_nonce, "CSP nonce must be fresh per page");
     }
 
     #[test]
@@ -710,6 +730,8 @@ mod tests {
             TlsCertificateFlags::UNKNOWN_CA,
         );
         assert!(html.contains("<meta http-equiv=\"Content-Security-Policy\""));
+        assert!(!html.contains("unsafe-inline"));
+        assert!(html.contains("<script nonce=\""));
         assert!(!html.contains("<script>alert(1)</script>"));
         assert!(html.contains("192.168.1.1:8443/&lt;script&gt;"));
         assert!(

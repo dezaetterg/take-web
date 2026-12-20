@@ -20,16 +20,68 @@ pub const ANTI_FINGERPRINT_SCRIPT: &str = concat!(
     include_str!("../../resources/scripts/anti_fingerprint/08_workers.js"),
 );
 
-/// Generates a 256-bit cryptographically secure random session secret from /dev/urandom.
-pub fn generate_session_secret() -> String {
-    let mut buf = [0u8; 32];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        if f.read_exact(&mut buf).is_ok() {
-            return buf.iter().map(|b| format!("{:02x}", b)).collect();
+/// Fills `buf` from the OS CSPRNG. Never falls back to time/PID-derived values.
+pub(crate) fn fill_csprng_bytes(buf: &mut [u8]) -> bool {
+    if buf.is_empty() {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn getrandom(buf: *mut std::ffi::c_void, buflen: usize, flags: u32) -> isize;
+        }
+        let mut filled = 0usize;
+        while filled < buf.len() {
+            let remaining = buf.len() - filled;
+            let n = unsafe {
+                getrandom(
+                    buf[filled..].as_mut_ptr().cast::<std::ffi::c_void>(),
+                    remaining,
+                    0,
+                )
+            };
+            if n > 0 {
+                filled += n as usize;
+            } else if n == 0 {
+                break;
+            } else {
+                let err = std::io::Error::last_os_error();
+                if err.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break;
+            }
+        }
+        if filled == buf.len() {
+            return true;
         }
     }
-    format!("{:016x}{:016x}", glib::monotonic_time(), std::process::id())
+    use std::io::Read;
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        if f.read_exact(buf).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Generates a 256-bit cryptographically secure random session secret from the OS CSPRNG.
+///
+/// Fails closed (panics) if the OS CSPRNG is unavailable instead of returning predictable
+/// time/PID-derived tokens that protect IPC authorization, anti-fingerprinting salts, and
+/// private-mode isolation.
+pub fn generate_session_secret() -> String {
+    use std::fmt::Write;
+
+    let mut buf = [0u8; 32];
+    if !fill_csprng_bytes(&mut buf) {
+        panic!("takeweb: OS CSPRNG unavailable; refusing to generate predictable security tokens");
+    }
+    let mut out = String::with_capacity(64);
+    for b in buf {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
 }
 
 /// Generates a 128-bit cryptographically secure random UUID v4 string backed by `generate_session_secret()`.
@@ -182,6 +234,8 @@ mod tests {
 
         let secret = generate_session_secret();
         assert_eq!(secret.len(), 64);
+        assert!(secret.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(secret, generate_session_secret());
         let built = build_script_with_secret(&secret);
         assert!(built.contains(&secret));
         assert!(!built.contains("/*__TAKE_SESSION_SECRET__*/"));
@@ -200,6 +254,8 @@ mod tests {
         assert_eq!(bytes[18], b'-');
         assert_eq!(bytes[23], b'-');
         assert_eq!(bytes[14], b'4');
+        assert!(matches!(bytes[19], b'8' | b'9' | b'a' | b'b'));
+        assert_ne!(u1, generate_csprng_uuid());
     }
 
     #[test]

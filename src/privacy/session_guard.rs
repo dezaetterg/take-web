@@ -246,17 +246,11 @@ impl PrivateSessionGuard {
 
     fn generate_csprng_salt() -> [u8; 16] {
         let mut buf = [0u8; 16];
-        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-            use std::io::Read;
-            if f.read_exact(&mut buf).is_ok() {
-                return buf;
-            }
+        if !crate::privacy::anti_fingerprint::fill_csprng_bytes(&mut buf) {
+            panic!(
+                "takeweb: OS CSPRNG unavailable; refusing to generate predictable password salt"
+            );
         }
-        let t = (glib::monotonic_time() as u64).to_le_bytes();
-        let pid = std::process::id().to_le_bytes();
-        buf[..8].copy_from_slice(&t);
-        buf[8..12].copy_from_slice(&pid);
-        buf[12..16].copy_from_slice(&t[..4]);
         buf
     }
 
