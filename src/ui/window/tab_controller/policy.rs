@@ -227,12 +227,31 @@ impl Inner {
                                 decision.ignore();
                                 return true;
                             };
+                            if !this.is_active_prompt_view(view, pane_is_private) {
+                                decision.ignore();
+                                return true;
+                            }
+                            let already_open = this
+                                .banners
+                                .active_mime_dialog
+                                .borrow()
+                                .as_ref()
+                                .and_then(|w| w.upgrade())
+                                .is_some();
+                            if already_open {
+                                decision.ignore();
+                                return true;
+                            }
                             let dec = decision.clone();
+                            let weak_clear = Rc::downgrade(&this);
                             let dialog = build_mime_download_dialog(
                                 &host,
                                 &filename,
                                 &mime,
                                 move |allow| {
+                                    if let Some(t) = weak_clear.upgrade() {
+                                        *t.banners.active_mime_dialog.borrow_mut() = None;
+                                    }
                                     if allow {
                                         dec.download();
                                     } else {
@@ -240,6 +259,8 @@ impl Inner {
                                     }
                                 },
                             );
+                            *this.banners.active_mime_dialog.borrow_mut() =
+                                Some(dialog.downgrade());
                             dialog.present(Some(&this.window));
                             return true;
                         }
@@ -732,6 +753,32 @@ pub(crate) enum ResponseMimeAction {
     },
 }
 
+fn sanitize_display_meta(raw: &str, max_chars: usize, fallback: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(
+                    *c,
+                    '\u{200B}'
+                        ..='\u{200F}'
+                            | '\u{202A}'
+                            ..='\u{202E}'
+                            | '\u{2066}'
+                            ..='\u{2069}'
+                            | '\u{FEFF}'
+                )
+        })
+        .take(max_chars)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 pub(crate) fn classify_unsupported_mime_response(
     is_mime_supported: bool,
     uri: Option<&str>,
@@ -742,11 +789,12 @@ pub(crate) fn classify_unsupported_mime_response(
         return ResponseMimeAction::Allow;
     }
     let parsed = uri.and_then(|u| url::Url::parse(u).ok());
-    let host = parsed
+    let raw_host = parsed
         .as_ref()
         .and_then(|u| u.host_str().map(str::to_string))
         .unwrap_or_else(|| "unknown".to_string());
-    let filename = suggested_filename
+    let host = sanitize_display_meta(&raw_host, 128, "unknown");
+    let raw_filename = suggested_filename
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| {
@@ -759,10 +807,13 @@ pub(crate) fn classify_unsupported_mime_response(
             })
         })
         .unwrap_or_else(|| "file".to_string());
-    let mime = mime_type
+    let safe_filename =
+        crate::browser::download_manager::DownloadManager::sanitize_filename(&raw_filename);
+    let filename = sanitize_display_meta(&safe_filename, 128, "file");
+    let raw_mime = mime_type
         .filter(|m| !m.is_empty())
-        .unwrap_or("application/octet-stream")
-        .to_string();
+        .unwrap_or("application/octet-stream");
+    let mime = sanitize_display_meta(raw_mime, 80, "application/octet-stream");
     ResponseMimeAction::ConfirmDownload {
         host,
         filename,
@@ -967,6 +1018,32 @@ mod tests {
                 mime: "application/octet-stream".into(),
             }
         );
+
+        let long_host = format!("{}.example.com", "a".repeat(200));
+        let long_url = format!("https://{long_host}/dir/file.bin");
+        let nasty_name = format!("ev\u{202E}il\n\t{}.bin", "b".repeat(200));
+        let nasty_mime = format!("application/x-test\r\n\u{200F}{}", "c".repeat(120));
+        match classify_unsupported_mime_response(
+            false,
+            Some(&long_url),
+            Some(&nasty_name),
+            Some(&nasty_mime),
+        ) {
+            ResponseMimeAction::ConfirmDownload {
+                host,
+                filename,
+                mime,
+            } => {
+                assert!(host.chars().count() <= 128);
+                assert!(filename.chars().count() <= 128);
+                assert!(!filename.contains('\u{202E}'));
+                assert!(!filename.contains('\n'));
+                assert!(mime.chars().count() <= 80);
+                assert!(!mime.contains('\r'));
+                assert!(!mime.contains('\u{200F}'));
+            }
+            ResponseMimeAction::Allow => panic!("expected ConfirmDownload"),
+        }
     }
 
     #[test]

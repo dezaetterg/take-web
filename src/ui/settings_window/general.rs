@@ -476,56 +476,98 @@ fn build_data_group(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesGroup 
                     let Some(inner) = inner_cb.upgrade() else {
                         return;
                     };
-                    let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                    if len > crate::storage::transfer::MAX_JSON_IMPORT_BYTES as u64 {
-                        if let Some(win) = win_cb.upgrade() {
-                            win.show_toast(tr("settings.transfer_error"));
+                    let inner_async = Rc::downgrade(&inner);
+                    let win_async = win_cb.clone();
+                    gtk4::glib::spawn_future_local(async move {
+                        enum ParsedImport {
+                            Json(crate::storage::transfer::ExportBundle),
+                            Html(Vec<crate::storage::transfer::TransferBookmark>),
                         }
-                        return;
-                    }
-                    let Ok(raw) = std::fs::read_to_string(&path) else {
-                        if let Some(win) = win_cb.upgrade() {
-                            win.show_toast(tr("settings.transfer_error"));
-                        }
-                        return;
-                    };
-                    let is_json = path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
-                        || raw.trim_start().starts_with('{');
-                    let res = if is_json {
-                        crate::storage::transfer::parse_library_json(&raw).and_then(|bundle| {
-                            crate::storage::transfer::import_bundle_into_db(&inner.db, &bundle)
-                                .map_err(|e| e.to_string())
-                        })
-                    } else {
-                        crate::storage::transfer::parse_bookmarks_netscape_html(&raw).and_then(
-                            |items| {
+                        let read_res =
+                            gtk4::gio::spawn_blocking(move || -> Result<ParsedImport, String> {
+                                use std::io::Read;
+                                let limit = crate::storage::transfer::MAX_JSON_IMPORT_BYTES as u64;
+                                let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+                                if !meta.file_type().is_file() {
+                                    return Err("import path is not a regular file".into());
+                                }
+                                if meta.len() > limit {
+                                    return Err("import file exceeds maximum allowed size".into());
+                                }
+                                let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+                                let mut buf = Vec::new();
+                                file.take(limit + 1)
+                                    .read_to_end(&mut buf)
+                                    .map_err(|e| e.to_string())?;
+                                if buf.len() as u64 > limit {
+                                    return Err("import file exceeds maximum allowed size".into());
+                                }
+                                let raw = String::from_utf8(buf).map_err(|e| e.to_string())?;
+                                let is_json = path
+                                    .extension()
+                                    .and_then(|e| e.to_str())
+                                    .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+                                    || raw.trim_start().starts_with('{');
+                                if is_json {
+                                    crate::storage::transfer::parse_library_json(&raw)
+                                        .map(ParsedImport::Json)
+                                } else {
+                                    crate::storage::transfer::parse_bookmarks_netscape_html(&raw)
+                                        .map(ParsedImport::Html)
+                                }
+                            })
+                            .await;
+                        let parsed = match read_res {
+                            Ok(Ok(p)) => p,
+                            Ok(Err(err)) => {
+                                log::warn!("library import failed: {err}");
+                                if let Some(win) = win_async.upgrade() {
+                                    win.show_toast(tr("settings.transfer_error"));
+                                }
+                                return;
+                            }
+                            Err(err) => {
+                                log::warn!("library import task failed: {err:?}");
+                                if let Some(win) = win_async.upgrade() {
+                                    win.show_toast(tr("settings.transfer_error"));
+                                }
+                                return;
+                            }
+                        };
+                        let Some(inner) = inner_async.upgrade() else {
+                            return;
+                        };
+                        let res = match parsed {
+                            ParsedImport::Json(bundle) => {
+                                crate::storage::transfer::import_bundle_into_db(&inner.db, &bundle)
+                            }
+                            ParsedImport::Html(items) => {
                                 crate::storage::transfer::import_bookmarks_into_db(
                                     &inner.db, &items,
                                 )
-                                .map_err(|e| e.to_string())
-                            },
-                        )
-                    };
-                    match res {
-                        Ok(stats) => {
-                            inner.library_changed();
-                            if let Some(win) = win_cb.upgrade() {
-                                let msg = tr("settings.import_done")
-                                    .replace("{bookmarks}", &stats.imported_bookmarks.to_string())
-                                    .replace("{history}", &stats.imported_history.to_string());
-                                win.show_toast(&msg);
+                            }
+                        };
+                        match res {
+                            Ok(stats) => {
+                                inner.library_changed();
+                                if let Some(win) = win_async.upgrade() {
+                                    let msg = tr("settings.import_done")
+                                        .replace(
+                                            "{bookmarks}",
+                                            &stats.imported_bookmarks.to_string(),
+                                        )
+                                        .replace("{history}", &stats.imported_history.to_string());
+                                    win.show_toast(&msg);
+                                }
+                            }
+                            Err(err) => {
+                                log::warn!("library import db error: {err}");
+                                if let Some(win) = win_async.upgrade() {
+                                    win.show_toast(tr("settings.transfer_error"));
+                                }
                             }
                         }
-                        Err(err) => {
-                            log::warn!("library import failed: {err}");
-                            if let Some(win) = win_cb.upgrade() {
-                                win.show_toast(tr("settings.transfer_error"));
-                            }
-                        }
-                    }
+                    });
                 },
             );
         });
@@ -558,20 +600,35 @@ fn build_data_group(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesGroup 
                     };
                     let bookmarks = inner.db.get_bookmarks(None).unwrap_or_default();
                     let html = crate::storage::transfer::export_bookmarks_netscape_html(&bookmarks);
-                    match std::fs::write(&path, html.as_bytes()) {
-                        Ok(()) => {
-                            crate::browser::fs_util::set_private_file_mode(&path);
-                            if let Some(win) = win_cb.upgrade() {
-                                win.show_toast(tr("settings.export_done"));
+                    let win_async = win_cb.clone();
+                    gtk4::glib::spawn_future_local(async move {
+                        let write_res = gtk4::gio::spawn_blocking(move || {
+                            crate::browser::fs_util::write_private_file_atomic(
+                                &path,
+                                html.as_bytes(),
+                            )
+                        })
+                        .await;
+                        match write_res {
+                            Ok(Ok(())) => {
+                                if let Some(win) = win_async.upgrade() {
+                                    win.show_toast(tr("settings.export_done"));
+                                }
+                            }
+                            Ok(Err(err)) => {
+                                log::warn!("bookmarks export failed: {err}");
+                                if let Some(win) = win_async.upgrade() {
+                                    win.show_toast(tr("settings.transfer_error"));
+                                }
+                            }
+                            Err(err) => {
+                                log::warn!("bookmarks export task failed: {err:?}");
+                                if let Some(win) = win_async.upgrade() {
+                                    win.show_toast(tr("settings.transfer_error"));
+                                }
                             }
                         }
-                        Err(err) => {
-                            log::warn!("bookmarks export failed: {err}");
-                            if let Some(win) = win_cb.upgrade() {
-                                win.show_toast(tr("settings.transfer_error"));
-                            }
-                        }
-                    }
+                    });
                 },
             );
         });
@@ -604,25 +661,46 @@ fn build_data_group(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesGroup 
                     };
                     let bookmarks = inner.db.get_bookmarks(None).unwrap_or_default();
                     let history = inner.db.get_recent_history(50_000).unwrap_or_default();
-                    let result =
-                        crate::storage::transfer::export_library_json(&bookmarks, &history)
-                            .and_then(|json| {
-                                std::fs::write(&path, json.as_bytes()).map_err(|e| e.to_string())
-                            });
-                    match result {
-                        Ok(()) => {
-                            crate::browser::fs_util::set_private_file_mode(&path);
-                            if let Some(win) = win_cb.upgrade() {
-                                win.show_toast(tr("settings.export_done"));
+                    let json =
+                        match crate::storage::transfer::export_library_json(&bookmarks, &history) {
+                            Ok(j) => j,
+                            Err(err) => {
+                                log::warn!("library export failed: {err}");
+                                if let Some(win) = win_cb.upgrade() {
+                                    win.show_toast(tr("settings.transfer_error"));
+                                }
+                                return;
+                            }
+                        };
+                    let win_async = win_cb.clone();
+                    gtk4::glib::spawn_future_local(async move {
+                        let write_res = gtk4::gio::spawn_blocking(move || {
+                            crate::browser::fs_util::write_private_file_atomic(
+                                &path,
+                                json.as_bytes(),
+                            )
+                        })
+                        .await;
+                        match write_res {
+                            Ok(Ok(())) => {
+                                if let Some(win) = win_async.upgrade() {
+                                    win.show_toast(tr("settings.export_done"));
+                                }
+                            }
+                            Ok(Err(err)) => {
+                                log::warn!("library export failed: {err}");
+                                if let Some(win) = win_async.upgrade() {
+                                    win.show_toast(tr("settings.transfer_error"));
+                                }
+                            }
+                            Err(err) => {
+                                log::warn!("library export task failed: {err:?}");
+                                if let Some(win) = win_async.upgrade() {
+                                    win.show_toast(tr("settings.transfer_error"));
+                                }
                             }
                         }
-                        Err(err) => {
-                            log::warn!("library export failed: {err}");
-                            if let Some(win) = win_cb.upgrade() {
-                                win.show_toast(tr("settings.transfer_error"));
-                            }
-                        }
-                    }
+                    });
                 },
             );
         });

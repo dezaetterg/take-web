@@ -356,6 +356,7 @@ pub(super) fn build_window_layout(
             tls_error: tls_error_banner,
             pending_tls_errors: RefCell::new(Vec::new()),
             active_tls_dialog: RefCell::new(None),
+            active_mime_dialog: RefCell::new(None),
         },
         split_view,
         toast_overlay,

@@ -76,39 +76,66 @@ impl NetworkManager {
             }
         }
 
-        let fallback_root = || {
-            #[cfg(unix)]
-            let uid = {
-                extern "C" {
-                    fn geteuid() -> u32;
-                }
-                unsafe { geteuid() }
+        let fallback_root = || -> std::io::Result<PathBuf> {
+            let runtime = glib::user_runtime_dir().join("takeweb-utf8");
+            let root = if runtime.to_str().is_some() {
+                runtime
+            } else {
+                #[cfg(unix)]
+                let uid = {
+                    extern "C" {
+                        fn geteuid() -> u32;
+                    }
+                    unsafe { geteuid() }
+                };
+                #[cfg(not(unix))]
+                let uid = 0u32;
+                std::env::temp_dir().join(format!("takeweb-utf8-{uid}"))
             };
-            #[cfg(not(unix))]
-            let uid = 0u32;
-            std::env::temp_dir().join(format!("takeweb-utf8-{uid}"))
+            crate::browser::fs_util::ensure_owned_private_dir(&root)?;
+            Ok(root)
         };
+        let resolve_fallback_dir = |leaf: &str| -> std::io::Result<PathBuf> {
+            let alt = fallback_root()?.join(leaf);
+            crate::browser::fs_util::ensure_owned_private_dir(&alt)?;
+            Ok(alt)
+        };
+        let mut storage_paths_ok = true;
         let cache_dir = if cache_dir.to_str().is_some() {
             cache_dir
         } else {
-            let alt = fallback_root().join("http-cache");
-            let _ = crate::browser::fs_util::ensure_private_dir(&alt);
-            log::warn!(
-                "Cache path is non-UTF-8; using private fallback {}",
-                alt.display()
-            );
-            alt
+            match resolve_fallback_dir("http-cache") {
+                Ok(alt) => {
+                    log::warn!(
+                        "Cache path is non-UTF-8; using private fallback {}",
+                        alt.display()
+                    );
+                    alt
+                }
+                Err(err) => {
+                    log::error!("Failed to prepare private cache fallback: {err}");
+                    storage_paths_ok = false;
+                    cache_dir
+                }
+            }
         };
         let data_dir = if data_dir.to_str().is_some() {
             data_dir
         } else {
-            let alt = fallback_root().join("network-data");
-            let _ = crate::browser::fs_util::ensure_private_dir(&alt);
-            log::warn!(
-                "Data path is non-UTF-8; using private fallback {}",
-                alt.display()
-            );
-            alt
+            match resolve_fallback_dir("network-data") {
+                Ok(alt) => {
+                    log::warn!(
+                        "Data path is non-UTF-8; using private fallback {}",
+                        alt.display()
+                    );
+                    alt
+                }
+                Err(err) => {
+                    log::error!("Failed to prepare private data fallback: {err}");
+                    storage_paths_ok = false;
+                    data_dir
+                }
+            }
         };
         let cache_str = cache_dir.to_str();
         let data_str = data_dir.to_str();
@@ -148,7 +175,15 @@ impl NetworkManager {
         });
 
         // 2. Persistent NetworkSession using ~/.cache/takeweb/http-cache/
-        let session = NetworkSession::new(data_str, cache_str);
+        // Fail closed to an ephemeral session if non-UTF-8 fallback validation failed.
+        let session = if storage_paths_ok && cache_str.is_some() && data_str.is_some() {
+            NetworkSession::new(data_str, cache_str)
+        } else {
+            log::error!(
+                "Falling back to ephemeral NetworkSession because storage dirs failed validation"
+            );
+            NetworkSession::new_ephemeral()
+        };
 
         // 3. Persistent SQLite cookie jar (normal session only), ITP, and third-party cookie isolation
         session.set_itp_enabled(true);

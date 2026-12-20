@@ -190,6 +190,7 @@ pub(super) struct WindowBanners {
     pub(super) tls_error: ActionBanner,
     pub(super) pending_tls_errors: RefCell<Vec<(glib::WeakRef<webkit6::WebView>, PendingTlsError)>>,
     pub(super) active_tls_dialog: RefCell<Option<glib::WeakRef<adw::AlertDialog>>>,
+    pub(super) active_mime_dialog: RefCell<Option<glib::WeakRef<adw::AlertDialog>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

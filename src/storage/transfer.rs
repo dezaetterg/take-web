@@ -8,6 +8,11 @@ use super::models::{Bookmark, HistoryEntry};
 
 pub const MAX_HTML_IMPORT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_JSON_IMPORT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_BOOKMARKS: usize = 50_000;
+const MAX_HISTORY: usize = 100_000;
+const MAX_TITLE_CHARS: usize = 512;
+const MAX_URL_BYTES: usize = 4096;
+const MAX_FOLDER_CHARS: usize = 128;
 const EXPORT_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,63 +117,107 @@ pub fn parse_bookmarks_netscape_html(html: &str) -> Result<Vec<TransferBookmark>
     let mut results = Vec::new();
     let mut folder_stack: Vec<String> = Vec::new();
     let mut pending_folder: Option<String> = None;
+    let bytes = html.as_bytes();
+    let mut pos = 0usize;
 
-    for raw_line in html.lines() {
-        let lower = raw_line.to_ascii_lowercase();
+    while let Some(rel_lt) = bytes[pos..].iter().position(|&b| b == b'<') {
+        if results.len() >= MAX_BOOKMARKS {
+            break;
+        }
+        let lt = pos + rel_lt;
+        let rest = &html[lt + 1..];
 
-        if lower.contains("</dl") {
-            let _ = folder_stack.pop();
-            pending_folder = None;
+        // Skip HTML comments
+        if let Some(after_comment) = rest.strip_prefix("!--") {
+            if let Some(end) = after_comment.find("-->") {
+                pos = lt + 4 + end + 3;
+                continue;
+            }
+            break;
+        }
+
+        let Some(rel_gt) = rest.find('>') else {
+            break;
+        };
+        let tag_raw = &rest[..rel_gt];
+        let after_gt = lt + 1 + rel_gt + 1;
+
+        let tag_trimmed = tag_raw.trim_start();
+        let is_closing = tag_trimmed.starts_with('/');
+        let name_src = if is_closing {
+            tag_trimmed[1..].trim_start()
+        } else {
+            tag_trimmed
+        };
+        let name_end = name_src
+            .find(|c: char| c.is_ascii_whitespace() || c == '/')
+            .unwrap_or(name_src.len());
+        let tag_name = &name_src[..name_end];
+        let attrs = name_src.get(name_end..).unwrap_or("");
+
+        if is_closing {
+            if tag_name.eq_ignore_ascii_case("dl") {
+                let _ = folder_stack.pop();
+                pending_folder = None;
+            }
+            pos = after_gt;
             continue;
         }
 
-        if let Some(h3_name) = extract_tag_text(raw_line, &lower, "h3") {
-            let decoded = unescape_html(h3_name.trim());
-            if !decoded.is_empty() {
-                pending_folder = Some(if is_favorites_folder(&decoded) {
-                    FAVORITES_FOLDER.to_string()
-                } else {
-                    decoded
-                });
-            }
-            if lower.contains("<dl") {
-                if let Some(name) = pending_folder.take() {
-                    folder_stack.push(name);
-                }
-            }
-            continue;
-        }
-
-        if lower.contains("<dl") {
+        if tag_name.eq_ignore_ascii_case("dl") {
             if let Some(name) = pending_folder.take() {
                 folder_stack.push(name);
             }
+            pos = after_gt;
             continue;
         }
 
-        if let Some((attrs, inner_text)) = extract_anchor(raw_line, &lower) {
-            if let Some(raw_href) = extract_attr_value(attrs, "href") {
-                let decoded_url = unescape_html(raw_href.trim());
-                if BrowserDatabase::validate_http_url(&decoded_url).is_some() {
-                    let title = unescape_html(inner_text.trim());
-                    let final_title = if title.is_empty() {
-                        decoded_url.clone()
+        if tag_name.eq_ignore_ascii_case("h3") {
+            if let Some((text, next_pos)) = read_until_close_tag(html, after_gt, "h3") {
+                let decoded = truncate_chars(unescape_html(text.trim()).trim(), MAX_FOLDER_CHARS);
+                if !decoded.is_empty() {
+                    pending_folder = Some(if is_favorites_folder(&decoded) {
+                        FAVORITES_FOLDER.to_string()
                     } else {
-                        title
-                    };
-                    let created_at = extract_attr_value(attrs, "add_date")
-                        .and_then(|s| s.trim().parse::<i64>().ok())
-                        .unwrap_or(0);
-                    let folder = folder_stack.last().cloned();
-                    results.push(TransferBookmark {
-                        title: final_title,
-                        url: decoded_url,
-                        folder,
-                        created_at,
+                        decoded
                     });
                 }
+                pos = next_pos;
+                continue;
             }
         }
+
+        if tag_name.eq_ignore_ascii_case("a") {
+            if let Some((inner_text, next_pos)) = read_until_close_tag(html, after_gt, "a") {
+                if let Some(raw_href) = extract_attr_value(attrs, "href") {
+                    let decoded_url = unescape_html(raw_href.trim());
+                    if decoded_url.len() <= MAX_URL_BYTES
+                        && BrowserDatabase::validate_http_url(&decoded_url).is_some()
+                    {
+                        let title_decoded = unescape_html(inner_text.trim());
+                        let final_title = if title_decoded.trim().is_empty() {
+                            truncate_chars(&decoded_url, MAX_TITLE_CHARS)
+                        } else {
+                            truncate_chars(title_decoded.trim(), MAX_TITLE_CHARS)
+                        };
+                        let created_at = extract_attr_value(attrs, "add_date")
+                            .and_then(|s| s.trim().parse::<i64>().ok())
+                            .unwrap_or(0);
+                        let folder = folder_stack.last().cloned();
+                        results.push(TransferBookmark {
+                            title: final_title,
+                            url: decoded_url,
+                            folder,
+                            created_at,
+                        });
+                    }
+                }
+                pos = next_pos;
+                continue;
+            }
+        }
+
+        pos = after_gt;
     }
 
     Ok(results)
@@ -218,7 +267,36 @@ pub fn parse_library_json(raw: &str) -> Result<ExportBundle, String> {
             MAX_JSON_IMPORT_BYTES
         ));
     }
-    serde_json::from_str::<ExportBundle>(raw).map_err(|e| format!("Invalid library JSON: {e}"))
+    let mut bundle: ExportBundle =
+        serde_json::from_str(raw).map_err(|e| format!("Invalid library JSON: {e}"))?;
+    if bundle.version != EXPORT_VERSION {
+        return Err(format!(
+            "Unsupported library JSON version: {} (expected {EXPORT_VERSION})",
+            bundle.version
+        ));
+    }
+    if bundle.bookmarks.len() > MAX_BOOKMARKS {
+        return Err(format!(
+            "Too many bookmarks in JSON ({} > {MAX_BOOKMARKS})",
+            bundle.bookmarks.len()
+        ));
+    }
+    if bundle.history.len() > MAX_HISTORY {
+        return Err(format!(
+            "Too many history entries in JSON ({} > {MAX_HISTORY})",
+            bundle.history.len()
+        ));
+    }
+    for bm in &mut bundle.bookmarks {
+        bm.title = truncate_chars(bm.title.trim(), MAX_TITLE_CHARS);
+        if let Some(ref mut folder) = bm.folder {
+            *folder = truncate_chars(folder.trim(), MAX_FOLDER_CHARS);
+        }
+    }
+    for h in &mut bundle.history {
+        h.title = truncate_chars(h.title.trim(), MAX_TITLE_CHARS);
+    }
+    Ok(bundle)
 }
 
 pub fn import_bookmarks_into_db(
@@ -234,15 +312,19 @@ pub fn import_bundle_into_db(
 ) -> SqlResult<ImportStats> {
     db.in_transaction(|tx| {
         let mut stats = import_bookmarks_inner(tx, &bundle.bookmarks)?;
-        for entry in &bundle.history {
+        for entry in bundle.history.iter().take(MAX_HISTORY) {
+            if entry.url.len() > MAX_URL_BYTES {
+                stats.skipped_history += 1;
+                continue;
+            }
             let Some(valid_url) = BrowserDatabase::validate_http_url(&entry.url) else {
                 stats.skipped_history += 1;
                 continue;
             };
             let title = if entry.title.trim().is_empty() {
-                valid_url
+                truncate_chars(valid_url, MAX_TITLE_CHARS)
             } else {
-                entry.title.trim()
+                truncate_chars(entry.title.trim(), MAX_TITLE_CHARS)
             };
             let changed = tx.conn.execute(
                 "INSERT OR IGNORE INTO history (title, url, visit_time, visit_count) VALUES (?1, ?2, ?3, ?4)",
@@ -268,22 +350,30 @@ fn import_bookmarks_inner(
     items: &[TransferBookmark],
 ) -> SqlResult<ImportStats> {
     let mut stats = ImportStats::default();
-    for item in items {
+    for item in items.iter().take(MAX_BOOKMARKS) {
+        if item.url.len() > MAX_URL_BYTES {
+            stats.skipped_bookmarks += 1;
+            continue;
+        }
         let Some(valid_url) = BrowserDatabase::validate_http_url(&item.url) else {
             stats.skipped_bookmarks += 1;
             continue;
         };
         let title = if item.title.trim().is_empty() {
-            valid_url
+            truncate_chars(valid_url, MAX_TITLE_CHARS)
         } else {
-            item.title.trim()
+            truncate_chars(item.title.trim(), MAX_TITLE_CHARS)
         };
         let folder = item
             .folder
             .as_deref()
             .map(str::trim)
-            .filter(|f| !f.is_empty());
-        if db.add_bookmark(title, valid_url, folder).is_ok() {
+            .filter(|f| !f.is_empty())
+            .map(|f| truncate_chars(f, MAX_FOLDER_CHARS));
+        if db
+            .add_bookmark(&title, valid_url, folder.as_deref())
+            .is_ok()
+        {
             stats.imported_bookmarks += 1;
         } else {
             stats.skipped_bookmarks += 1;
@@ -316,46 +406,95 @@ fn unescape_html(raw: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn extract_tag_text<'a>(raw: &'a str, lower: &str, tag: &str) -> Option<&'a str> {
-    let open = format!("<{tag}");
-    let start = lower.find(&open)?;
-    let after_open = raw.get(start + open.len()..)?;
-    let close_bracket = after_open.find('>')?;
-    let content_start = start + open.len() + close_bracket + 1;
-    let close_tag = format!("</{tag}>");
-    let rest_lower = lower.get(content_start..)?;
-    let content_end = rest_lower.find(&close_tag)?;
-    raw.get(content_start..content_start + content_end)
+fn truncate_chars(raw: &str, max_chars: usize) -> String {
+    match raw.char_indices().nth(max_chars) {
+        Some((idx, _)) => raw[..idx].to_string(),
+        None => raw.to_string(),
+    }
 }
 
-fn extract_anchor<'a>(raw: &'a str, lower: &str) -> Option<(&'a str, &'a str)> {
-    let start = lower.find("<a ")?;
-    let attrs_start = start + 3;
-    let after_open = raw.get(attrs_start..)?;
-    let close_bracket = after_open.find('>')?;
-    let attrs = raw.get(attrs_start..attrs_start + close_bracket)?;
-    let text_start = attrs_start + close_bracket + 1;
-    let text_end = lower.get(text_start..)?.find("</a>")?;
-    let text = raw.get(text_start..text_start + text_end)?;
-    Some((attrs, text))
+fn read_until_close_tag<'a>(
+    html: &'a str,
+    content_start: usize,
+    tag: &str,
+) -> Option<(&'a str, usize)> {
+    let mut search = content_start;
+    let bytes = html.as_bytes();
+    while let Some(rel_lt) = bytes[search..].iter().position(|&b| b == b'<') {
+        let lt = search + rel_lt;
+        let rest = &html[lt + 1..];
+        let trimmed = rest.trim_start();
+        if let Some(after_slash) = trimmed.strip_prefix('/') {
+            let name_src = after_slash.trim_start();
+            let name_end = name_src
+                .find(|c: char| c.is_ascii_whitespace() || c == '>')
+                .unwrap_or(name_src.len());
+            if name_src[..name_end].eq_ignore_ascii_case(tag) {
+                if let Some(rel_gt) = name_src[name_end..].find('>') {
+                    let close_end = (name_src.as_ptr() as usize - html.as_ptr() as usize)
+                        + name_end
+                        + rel_gt
+                        + 1;
+                    return Some((&html[content_start..lt], close_end));
+                }
+            }
+        }
+        search = lt + 1;
+    }
+    None
 }
 
 fn extract_attr_value<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
-    let lower = attrs.to_ascii_lowercase();
-    let needle = format!("{name}=");
-    let pos = lower.find(&needle)?;
-    let val_start = pos + needle.len();
-    let rest = attrs.get(val_start..)?;
-    if let Some(stripped) = rest.strip_prefix('"') {
-        let end = stripped.find('"')?;
-        Some(&stripped[..end])
-    } else if let Some(stripped) = rest.strip_prefix('\'') {
-        let end = stripped.find('\'')?;
-        Some(&stripped[..end])
-    } else {
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        Some(&rest[..end])
+    let mut pos = 0usize;
+    let bytes = attrs.as_bytes();
+    let len = bytes.len();
+
+    while pos < len {
+        while pos < len && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= len {
+            break;
+        }
+        let name_start = pos;
+        while pos < len && !bytes[pos].is_ascii_whitespace() && bytes[pos] != b'=' {
+            pos += 1;
+        }
+        let attr_name = &attrs[name_start..pos];
+        while pos < len && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= len || bytes[pos] != b'=' {
+            continue;
+        }
+        pos += 1; // skip '='
+        while pos < len && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= len {
+            break;
+        }
+        let (value, next_pos) = if bytes[pos] == b'"' {
+            let v_start = pos + 1;
+            let rel_end = attrs[v_start..].find('"')?;
+            (&attrs[v_start..v_start + rel_end], v_start + rel_end + 1)
+        } else if bytes[pos] == b'\'' {
+            let v_start = pos + 1;
+            let rel_end = attrs[v_start..].find('\'')?;
+            (&attrs[v_start..v_start + rel_end], v_start + rel_end + 1)
+        } else {
+            let v_start = pos;
+            let rel_end = attrs[v_start..]
+                .find(char::is_whitespace)
+                .unwrap_or(len - v_start);
+            (&attrs[v_start..v_start + rel_end], v_start + rel_end)
+        };
+        if attr_name.eq_ignore_ascii_case(name) {
+            return Some(value);
+        }
+        pos = next_pos;
     }
+    None
 }
 
 #[cfg(test)]
@@ -478,5 +617,53 @@ mod tests {
 
         let huge = " ".repeat(MAX_JSON_IMPORT_BYTES + 1);
         assert!(parse_library_json(&huge).is_err());
+    }
+
+    #[test]
+    fn parser_handles_single_line_html_attr_boundaries_and_truncates_fields() {
+        let html = concat!(
+            "<DL><DT><H3>Work</H3><DL>",
+            "<DT><A\tdata-href=\"https://spoof.example\" HREF=\"https://real.example\" ADD_DATE=\"12\">Real</A>",
+            "<DT><A data-href=\"https://only-spoof.example\">NoHref</A>",
+            "<DT><H3X>Ignored</H3X>",
+            "</DL></DL>"
+        );
+        let parsed = parse_bookmarks_netscape_html(html).expect("parse minified");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].url, "https://real.example");
+        assert_eq!(parsed[0].folder.as_deref(), Some("Work"));
+        assert_eq!(parsed[0].created_at, 12);
+
+        let long_title = "t".repeat(MAX_TITLE_CHARS + 50);
+        let long_folder = "f".repeat(MAX_FOLDER_CHARS + 50);
+        let long_url = format!("https://example.com/{}", "u".repeat(MAX_URL_BYTES + 10));
+        let json = serde_json::json!({
+            "version": 1,
+            "exported_at": 1,
+            "bookmarks": [
+                { "title": long_title, "url": "https://ok.example", "folder": long_folder, "created_at": 1 },
+                { "title": "TooLongUrl", "url": long_url, "folder": null, "created_at": 1 }
+            ],
+            "history": []
+        })
+        .to_string();
+        let bundle = parse_library_json(&json).expect("parse valid version 1");
+        assert_eq!(bundle.bookmarks[0].title.chars().count(), MAX_TITLE_CHARS);
+        assert_eq!(
+            bundle.bookmarks[0]
+                .folder
+                .as_deref()
+                .unwrap()
+                .chars()
+                .count(),
+            MAX_FOLDER_CHARS
+        );
+        let db = BrowserDatabase::in_memory().expect("in-memory db");
+        let stats = import_bundle_into_db(&db, &bundle).expect("import");
+        assert_eq!(stats.imported_bookmarks, 1);
+        assert_eq!(stats.skipped_bookmarks, 1);
+
+        let bad_version = r#"{"version":99,"exported_at":1,"bookmarks":[],"history":[]}"#;
+        assert!(parse_library_json(bad_version).is_err());
     }
 }

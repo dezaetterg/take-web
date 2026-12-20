@@ -404,10 +404,14 @@ impl Inner {
 
     pub(crate) fn reset_transient_ui_for_mode_switch(&self) {
         self.download_manager.cancel_active_dialogs();
-        let weak_dlg = self.banners.active_tls_dialog.borrow_mut().take();
-        if let Some(weak_dlg) = weak_dlg {
-            if let Some(dlg) = weak_dlg.upgrade() {
-                libadwaita::prelude::AdwDialogExt::force_close(&dlg);
+        for slot in [
+            &self.banners.active_tls_dialog,
+            &self.banners.active_mime_dialog,
+        ] {
+            if let Some(weak_dlg) = slot.borrow_mut().take() {
+                if let Some(dlg) = weak_dlg.upgrade() {
+                    libadwaita::prelude::AdwDialogExt::force_close(&dlg);
+                }
             }
         }
         self.find_bar.clear_and_close();
