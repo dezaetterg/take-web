@@ -588,7 +588,7 @@
     "restore_backup_failed": "Selected file is not a valid SQLite backup",
     "network_hardening_title": "Network & Hardening",
     "proxy_mode_title": "Proxy",
-    "proxy_mode_desc": "Route traffic (including DNS with socks5h) through a proxy",
+    "proxy_mode_desc": "Route traffic via proxy (socks5h:// resolves DNS via proxy; socks5:// and socks4:// resolve DNS locally)",
     "proxy_mode_default": "System default",
     "proxy_mode_none": "Direct (no proxy)",
     "proxy_mode_custom": "Custom proxy",

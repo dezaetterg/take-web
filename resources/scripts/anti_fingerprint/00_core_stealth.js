@@ -138,7 +138,44 @@
         return false;
     }
 
-    const IS_FP_EXCEPTED = isCurrentDomainExcepted(__fpDisabled);
+    function getTopLevelFrameHostname() {
+        try {
+            if (typeof window !== 'undefined' && window.location) {
+                const ancestors = window.location.ancestorOrigins;
+                if (ancestors && ancestors.length > 0) {
+                    for (let i = ancestors.length - 1; i >= 0; i--) {
+                        const ao = ancestors[i];
+                        if (!ao || ao === 'null') continue;
+                        try {
+                            const h = new URL(ao).hostname;
+                            if (h) return h;
+                        } catch (_) {}
+                    }
+                }
+            }
+        } catch (_) {}
+        try {
+            let cur = typeof window !== 'undefined' ? window : null;
+            let topHost = '';
+            for (let depth = 0; depth < 8 && cur; depth++) {
+                try {
+                    if (cur.location && cur.location.hostname) {
+                        topHost = cur.location.hostname;
+                    }
+                } catch (_) {
+                    break;
+                }
+                if (!cur.parent || cur.parent === cur) break;
+                cur = cur.parent;
+            }
+            if (topHost && (typeof window === 'undefined' || cur === window.top)) {
+                return topHost;
+            }
+        } catch (_) {}
+        return getEffectiveHostname();
+    }
+
+    const IS_FP_EXCEPTED = hostMatchesDomainList(getTopLevelFrameHostname(), __fpDisabled);
     const IS_ADBLOCK_EXCEPTED = isCurrentDomainExcepted(__adblockDisabled);
     __fpDisabled = null;
     __adblockDisabled = null;

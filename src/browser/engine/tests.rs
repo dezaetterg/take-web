@@ -505,12 +505,32 @@ fn test_engine_webkit_profiles_and_sessions() {
         assert!(BrowserEngine::should_keep_fallback_content_filter(
             true, false
         ));
-        assert!(!BrowserEngine::should_keep_fallback_content_filter(
+        assert!(BrowserEngine::should_keep_fallback_content_filter(
             true, true
         ));
         assert!(BrowserEngine::should_keep_fallback_content_filter(
             false, true
         ));
+        let filter_bytes = BrowserEngine::build_content_filter_bytes(
+            "[]",
+            &["example.com".to_string()],
+        );
+        let parsed: Vec<serde_json::Value> =
+            serde_json::from_slice(&filter_bytes).expect("valid content filter json");
+        let ignore_idx = parsed
+            .iter()
+            .position(|v| v["action"]["type"] == "ignore-previous-rules")
+            .expect("ignore-previous-rules present");
+        let pna_block_idx = parsed
+            .iter()
+            .position(|v| {
+                v["action"]["type"] == "block"
+                    && v["trigger"]["url-filter"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("127\\.[0-9]+"))
+            })
+            .expect("PNA block rule present");
+        assert!(pna_block_idx > ignore_idx);
         assert_eq!(
             batched.resolve_url_for("http://example.com/path?utm_source=x"),
             "http://example.com/path"

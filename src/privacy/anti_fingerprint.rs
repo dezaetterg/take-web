@@ -131,23 +131,13 @@ pub struct AntiFpScriptOptions<'a> {
 /// Builds the stealth user script with per-domain exceptions, language, and strict Linux mode options.
 pub fn create_user_script_with_options(opts: &AntiFpScriptOptions<'_>) -> UserScript {
     let script = build_script(opts);
-    let mut block_patterns: Vec<String> = vec!["take://*/*".to_string(), "file://*/*".to_string()];
-    for d in opts.fp_disabled_domains {
-        let clean = d.trim().to_ascii_lowercase();
-        if !clean.is_empty() {
-            block_patterns.push(format!("https://{clean}/*"));
-            block_patterns.push(format!("https://*.{clean}/*"));
-            block_patterns.push(format!("http://{clean}/*"));
-            block_patterns.push(format!("http://*.{clean}/*"));
-        }
-    }
-    let block_refs: Vec<&str> = block_patterns.iter().map(|s| s.as_str()).collect();
+    let block_patterns = ["take://*/*", "file://*/*"];
     UserScript::new(
         &script,
         UserContentInjectedFrames::AllFrames,
         UserScriptInjectionTime::Start,
         &[],
-        &block_refs,
+        &block_patterns,
     )
 }
 

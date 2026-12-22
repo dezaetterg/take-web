@@ -732,8 +732,9 @@ impl Inner {
             );
         } else {
             log::debug!(
-                "Tab #{} ({url}) discarded: WebView detached and dropped",
-                tab.id
+                "Tab #{} ({}) discarded: WebView detached and dropped",
+                tab.id,
+                crate::browser::network::sanitize_url_for_log(&url)
             );
         }
         true

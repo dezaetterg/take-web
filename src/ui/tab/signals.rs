@@ -245,7 +245,8 @@ impl BrowserTab {
                     if should_retry {
                         if !is_private {
                             log::info!(
-                                "Auto-retrying transient load failure for '{failing_uri}': {error} ({domain}:{code})"
+                                "Auto-retrying transient load failure for '{}': {error} ({domain}:{code})",
+                                crate::browser::network::sanitize_url_for_log(failing_uri)
                             );
                         }
                         let view_retry = view.clone();

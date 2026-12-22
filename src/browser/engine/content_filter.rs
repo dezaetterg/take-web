@@ -70,6 +70,7 @@ impl BrowserEngine {
     ) -> String {
         let mut h1: u64 = 0xcbf29ce484222325;
         let mut h2: u64 = 0x9e3779b97f4a7c15;
+        Self::hash_fnv_pair(&mut h1, &mut h2, b"pna-v1\0");
         Self::hash_fnv_pair(&mut h1, &mut h2, data);
         if exceptions.is_empty() {
             return format!("{h1:016x}-{h2:016x}-{}", data.len());
@@ -99,22 +100,47 @@ impl BrowserEngine {
         embedded_default_rules: &'static str,
         exception_domains: &[String],
     ) -> glib::Bytes {
-        if exception_domains.is_empty() {
-            return glib::Bytes::from_static(embedded_default_rules.as_bytes());
-        }
         if let Ok(mut arr) = serde_json::from_str::<Vec<serde_json::Value>>(embedded_default_rules)
         {
-            let if_domain: Vec<String> =
-                exception_domains.iter().map(|d| format!("*{d}")).collect();
-            arr.push(serde_json::json!({
-                "trigger": {
-                    "url-filter": ".*",
-                    "if-domain": if_domain
-                },
-                "action": {
-                    "type": "ignore-previous-rules"
-                }
-            }));
+            if !exception_domains.is_empty() {
+                let if_domain: Vec<String> =
+                    exception_domains.iter().map(|d| format!("*{d}")).collect();
+                arr.push(serde_json::json!({
+                    "trigger": {
+                        "url-filter": ".*",
+                        "if-domain": if_domain
+                    },
+                    "action": {
+                        "type": "ignore-previous-rules"
+                    }
+                }));
+            }
+            const PNA_PATTERNS: &[&str] = &[
+                r"^https?://+localhost[:/]",
+                r"^https?://+[^/:]+\.localhost[:/]",
+                r"^https?://+127\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
+                r"^https?://+0\.0\.0\.0[:/]",
+                r"^https?://+10\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
+                r"^https?://+192\.168\.[0-9]+\.[0-9]+[:/]",
+                r"^https?://+169\.254\.[0-9]+\.[0-9]+[:/]",
+                r"^https?://+172\.1[6-9]\.[0-9]+\.[0-9]+[:/]",
+                r"^https?://+172\.2[0-9]\.[0-9]+\.[0-9]+[:/]",
+                r"^https?://+172\.3[0-1]\.[0-9]+\.[0-9]+[:/]",
+                r"^https?://+\[::1\][:/]",
+                r"^https?://+\[::\][:/]",
+            ];
+            for pattern in PNA_PATTERNS {
+                arr.push(serde_json::json!({
+                    "trigger": {
+                        "url-filter": pattern,
+                        "load-type": ["third-party"],
+                        "unless-domain": ["*localhost", "127.0.0.1", "0.0.0.0", "::1"]
+                    },
+                    "action": {
+                        "type": "block"
+                    }
+                }));
+            }
             if let Ok(serialized) = serde_json::to_vec(&arr) {
                 return glib::Bytes::from_owned(serialized);
             }
@@ -160,10 +186,10 @@ impl BrowserEngine {
     }
 
     pub(super) fn should_keep_fallback_content_filter(
-        web_extension_loaded: bool,
-        has_dat_path: bool,
+        _web_extension_loaded: bool,
+        _has_dat_path: bool,
     ) -> bool {
-        !web_extension_loaded || !has_dat_path
+        true
     }
 
     pub fn initialize_adblock_engine(&self) {
@@ -194,15 +220,6 @@ impl BrowserEngine {
         let cache_dir = self.adblock_cache_dir.clone();
         let ctx = self.shared_extension_ctx();
         let gen_slot = self.adblock_reload_gen.clone();
-        let web_ext_loaded = self.web_extension_loaded;
-        let content_filter_slot = self.content_filter.clone();
-        let private_content_filter_slot = self.private_content_filter.clone();
-        let hardened_ucm = self.hardened_user_content_manager.clone();
-        let private_hardened_ucm = self.private_hardened_user_content_manager.clone();
-        let filter_cancellable_slot = self.filter_cancellable.clone();
-        let private_filter_cancellable_slot = self.private_filter_cancellable.clone();
-        let filter_gen_slot = self.filter_gen.clone();
-        let private_filter_gen_slot = self.private_filter_gen.clone();
         let (tx, rx) = crate::browser::async_util::oneshot::channel();
         std::thread::spawn(move || {
             let lists_dir = lists_subdir(&cache_dir);
@@ -237,23 +254,6 @@ impl BrowserEngine {
                     ctx.adblock_dat_version
                         .set(ctx.adblock_dat_version.get() + 1);
                     ctx.broadcast();
-                    if web_ext_loaded {
-                        filter_gen_slot.set(filter_gen_slot.get().wrapping_add(1));
-                        private_filter_gen_slot.set(private_filter_gen_slot.get().wrapping_add(1));
-                        if let Some(prev) = filter_cancellable_slot.borrow_mut().take() {
-                            prev.cancel();
-                        }
-                        if let Some(prev) = private_filter_cancellable_slot.borrow_mut().take() {
-                            prev.cancel();
-                        }
-                        if let Some(old_filter) = content_filter_slot.borrow_mut().take() {
-                            hardened_ucm.remove_filter(&old_filter);
-                            private_hardened_ucm.remove_filter(&old_filter);
-                        }
-                        if let Some(old_priv) = private_content_filter_slot.borrow_mut().take() {
-                            private_hardened_ucm.remove_filter(&old_priv);
-                        }
-                    }
                     log::info!("adblock: loaded split engine ({rule_count} rules)");
                 }
             }
