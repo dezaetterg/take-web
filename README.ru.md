@@ -136,7 +136,7 @@ TakeWeb разделён на три уровня процессов: UI-про�
 ## Тесты и бенчмарки
 
 Проверка сборки состоит из трёх уровней:
-1. **CI и юнит-тесты (`cargo test --workspace`):** 329 тестов (`284` модульных + `3` CLI-интеграционных в `takeweb`, `34` в `takeweb-privacy`, `8` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
+1. **CI и юнит-тесты (`cargo test --workspace`):** 331 тест (`286` модульных + `3` CLI-интеграционных в `takeweb`, `34` в `takeweb-privacy`, `8` в `takeweb-web-extension`) вместе с `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets -- -D warnings`. Подробный список проверок - в [PRIVACY.ru.md](PRIVACY.ru.md) и [BENCHMARKS.ru.md](BENCHMARKS.ru.md).
 2. **Интеграционные проверки движка:** `cargo run -- --test-suite` (только debug-сборки) проверяет `backdrop-filter`, веб-шрифты, WebGL, `localStorage`, `IndexedDB`, `audio` и `video`; `scripts/verify_privacy.sh` запускает проверку синтаксиса JS и `benchmarks/privacy_stress_audit.py` для проверки защиты от фингерпринтинга (включая `UTC`-изоляцию воркеров в `Strict`) в режимах `Balanced`, `Strict` и HTTP Worker / Strict CSP.
 3. **Замеры памяти и скорости дерева процессов:** [`benchmarks/benchmark.py`](benchmarks/benchmark.py) запускает TakeWeb, Google Chrome и LibreWolf в изолированных временных профилях и суммирует `PSS` и `RSS` по `/proc/<pid>/smaps_rollup` для всех дочерних процессов.
 

@@ -60,34 +60,64 @@ async function runAllStressTests() {
     const results = {};
 
     // -------------------------------------------------------------
-    // 1. Canvas: 4x4 and 1x1 Micro-tile Reconstruction Bypass
+    // 1. Canvas: 4x4 and 1x1 Micro-tile Reconstruction & Solid Fill Stealth
     // -------------------------------------------------------------
     try {
+        const solid = document.createElement('canvas');
+        solid.width = 20; solid.height = 20;
+        const solidCtx = solid.getContext('2d');
+        solidCtx.fillStyle = 'rgb(128,128,128)';
+        solidCtx.fillRect(0, 0, 20, 20);
+        const solidData = solidCtx.getImageData(0, 0, 20, 20).data;
+        let solidExact = 0;
+        for (let i = 0; i < solidData.length; i += 4) {
+            if (solidData[i] === 128 && solidData[i + 1] === 128 && solidData[i + 2] === 128 && solidData[i + 3] === 255) {
+                solidExact++;
+            }
+        }
+        results.canvas_solid_fill_stealth = {
+            exactPixels: solidExact,
+            totalPixels: 400,
+            vulnerable: solidExact !== 400
+        };
+
         const c = document.createElement('canvas');
         c.width = 100; c.height = 100;
         const ctx = c.getContext('2d');
-        ctx.fillStyle = '#808080';
+        const g = ctx.createLinearGradient(0, 0, 100, 100);
+        g.addColorStop(0, '#404040');
+        g.addColorStop(1, '#c0c0c0');
+        ctx.fillStyle = g;
         ctx.fillRect(0, 0, 100, 100);
 
+        const cRaw = document.createElement('canvas');
+        cRaw.width = 100; cRaw.height = 100;
         const tile4 = ctx.getImageData(10, 10, 4, 4).data;
         let tile4Modified = false;
+        const tile4b = ctx.getImageData(10, 10, 4, 4).data;
+        let tile4Stable = true;
         for (let i = 0; i < tile4.length; i += 4) {
-            if (tile4[i] !== 128 || tile4[i + 1] !== 128 || tile4[i + 2] !== 128) {
+            if (tile4[i] !== tile4b[i] || tile4[i + 1] !== tile4b[i + 1] || tile4[i + 2] !== tile4b[i + 2]) {
+                tile4Stable = false;
+            }
+            if ((tile4[i] !== tile4[i + 1]) || (tile4[i + 1] !== tile4[i + 2])) {
                 tile4Modified = true;
-                break;
             }
         }
 
-        // Test tiny 4x4 standalone canvas & 4x200 strip (no <=4 dimension bypass)
+        // Test tiny 4x4 standalone canvas & 4x200 strip with gradient (edge noise active)
         const tiny4 = document.createElement('canvas');
         tiny4.width = 4; tiny4.height = 4;
         const tinyCtx = tiny4.getContext('2d');
-        tinyCtx.fillStyle = '#808080';
+        const tg = tinyCtx.createLinearGradient(0, 0, 4, 4);
+        tg.addColorStop(0, '#808080');
+        tg.addColorStop(1, '#848484');
+        tinyCtx.fillStyle = tg;
         tinyCtx.fillRect(0, 0, 4, 4);
         const tinyPx = tinyCtx.getImageData(0, 0, 4, 4).data;
         let tiny4Modified = false;
         for (let i = 0; i < tinyPx.length; i += 4) {
-            if (tinyPx[i] !== 128 || tinyPx[i + 1] !== 128 || tinyPx[i + 2] !== 128) {
+            if (tinyPx[i] !== tinyPx[i + 1] || tinyPx[i + 1] !== tinyPx[i + 2]) {
                 tiny4Modified = true;
                 break;
             }
@@ -96,13 +126,16 @@ async function runAllStressTests() {
         const strip = document.createElement('canvas');
         strip.width = 4; strip.height = 200;
         const stripCtx = strip.getContext('2d');
-        stripCtx.fillStyle = '#4080c0';
+        const sg = stripCtx.createLinearGradient(0, 0, 0, 200);
+        sg.addColorStop(0, '#404040');
+        sg.addColorStop(1, '#c0c0c0');
+        stripCtx.fillStyle = sg;
         stripCtx.fillRect(0, 0, 4, 200);
         const stripUrl = strip.toDataURL();
         const stripPx = stripCtx.getImageData(0, 0, 4, 200).data;
         let stripModified = false;
         for (let i = 0; i < stripPx.length; i += 4) {
-            if (stripPx[i] !== 0x40 || stripPx[i + 1] !== 0x80 || stripPx[i + 2] !== 0xc0) {
+            if (stripPx[i] !== stripPx[i + 1] || stripPx[i + 1] !== stripPx[i + 2]) {
                 stripModified = true;
                 break;
             }
@@ -112,7 +145,7 @@ async function runAllStressTests() {
         let burstModified = false;
         for (let k = 0; k < 10; k++) {
             const px = ctx.getImageData(k, k, 1, 1).data;
-            if (px[0] !== 128 || px[1] !== 128 || px[2] !== 128) {
+            if (px[0] !== px[1] || px[1] !== px[2]) {
                 burstModified = true;
                 break;
             }
@@ -121,10 +154,11 @@ async function runAllStressTests() {
         results.canvas_micro_tile_bypass = {
             tile_4x4_bytes: tile4.length,
             tile_4x4_has_noise: tile4Modified,
+            tile_4x4_stable: tile4Stable,
             standalone_4x4_has_noise: tiny4Modified,
             strip_4x200_has_noise: stripModified && stripUrl.startsWith('data:image/png;base64,'),
             burst_1x1_has_noise: burstModified,
-            vulnerable: !tile4Modified || !tiny4Modified || !stripModified || !burstModified
+            vulnerable: !tile4Modified || !tile4Stable || !tiny4Modified || !stripModified || !burstModified
         };
     } catch (e) {
         results.canvas_micro_tile_bypass = { error: String(e) };
@@ -309,10 +343,19 @@ async function runAllStressTests() {
             if (gl4) {
                 gl4.clearColor(0.2, 0.4, 0.6, 1.0);
                 gl4.clear(gl4.COLOR_BUFFER_BIT);
+                gl4.enable(gl4.SCISSOR_TEST);
+                gl4.scissor(0, 0, 2, 4);
+                gl4.clearColor(0.8, 0.2, 0.3, 1.0);
+                gl4.clear(gl4.COLOR_BUFFER_BIT);
+                gl4.disable(gl4.SCISSOR_TEST);
                 const px4 = new Uint8Array(4 * 4 * 4);
                 gl4.readPixels(0, 0, 4, 4, gl4.RGBA, gl4.UNSIGNED_BYTE, px4);
                 for (let i = 0; i < px4.length; i += 4) {
-                    if (px4[i] !== 51 || px4[i + 1] !== 102 || px4[i + 2] !== 153) {
+                    const x = (i / 4) % 4;
+                    const er = x < 2 ? 204 : 51;
+                    const eg = x < 2 ? 51 : 102;
+                    const eb = x < 2 ? 77 : 153;
+                    if (px4[i] !== er || px4[i + 1] !== eg || px4[i + 2] !== eb) {
                         hasNoise4 = true;
                         break;
                     }
@@ -399,11 +442,13 @@ async function runAllStressTests() {
         cc.width = 16; cc.height = 16;
         const cctx = cc.getContext('2d');
         cctx.fillStyle = '#808080';
-        cctx.fillRect(0, 0, 16, 16);
+        cctx.fillRect(0, 0, 8, 16);
+        cctx.fillStyle = '#848484';
+        cctx.fillRect(8, 0, 8, 16);
         const cpx = cctx.getImageData(0, 0, 16, 16).data;
         let childCanvasNoisy = false;
         for (let i = 0; i < cpx.length; i += 4) {
-            if (cpx[i] !== 128 || cpx[i + 1] !== 128 || cpx[i + 2] !== 128) {
+            if (cpx[i] !== cpx[i + 1] || cpx[i + 1] !== cpx[i + 2]) {
                 childCanvasNoisy = true;
                 break;
             }
@@ -717,10 +762,19 @@ async function runAllStressTests() {
             if (gl) {
                 gl.clearColor(0.2, 0.4, 0.6, 1.0);
                 gl.clear(gl.COLOR_BUFFER_BIT);
+                gl.enable(gl.SCISSOR_TEST);
+                gl.scissor(0, 0, 2, 4);
+                gl.clearColor(0.8, 0.2, 0.3, 1.0);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+                gl.disable(gl.SCISSOR_TEST);
                 const xrBuf = new wIfr.contentWindow.Uint8Array(4 * 4 * 4);
                 gl.readPixels(0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, xrBuf);
                 for (let i = 0; i < xrBuf.length; i += 4) {
-                    if (xrBuf[i] !== 51 || xrBuf[i + 1] !== 102 || xrBuf[i + 2] !== 153 || xrBuf[i + 3] !== 255) {
+                    const x = (i / 4) % 4;
+                    const er = x < 2 ? 204 : 51;
+                    const eg = x < 2 ? 51 : 102;
+                    const eb = x < 2 ? 77 : 153;
+                    if (xrBuf[i] !== er || xrBuf[i + 1] !== eg || xrBuf[i + 2] !== eb || xrBuf[i + 3] !== 255) {
                         xrNoisy = true;
                         break;
                     }
@@ -728,7 +782,11 @@ async function runAllStressTests() {
                 const dv = new DataView(new ArrayBuffer(4 * 4 * 4));
                 gl.readPixels(0, 0, 4, 4, gl.RGBA, gl.UNSIGNED_BYTE, dv);
                 for (let i = 0; i < 64; i += 4) {
-                    if (dv.getUint8(i) !== 51 || dv.getUint8(i + 1) !== 102 || dv.getUint8(i + 2) !== 153 || dv.getUint8(i + 3) !== 255) {
+                    const x = (i / 4) % 4;
+                    const er = x < 2 ? 204 : 51;
+                    const eg = x < 2 ? 51 : 102;
+                    const eb = x < 2 ? 77 : 153;
+                    if (dv.getUint8(i) !== er || dv.getUint8(i + 1) !== eg || dv.getUint8(i + 2) !== eb || dv.getUint8(i + 3) !== 255) {
                         dvNoisy = true;
                         break;
                     }
@@ -741,7 +799,11 @@ async function runAllStressTests() {
                     const pboDst = new Uint8Array(64);
                     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pboDst);
                     for (let i = 0; i < 64; i += 4) {
-                        if (pboDst[i] !== 51 || pboDst[i + 1] !== 102 || pboDst[i + 2] !== 153 || pboDst[i + 3] !== 255) {
+                        const x = (i / 4) % 4;
+                        const er = x < 2 ? 204 : 51;
+                        const eg = x < 2 ? 51 : 102;
+                        const eb = x < 2 ? 77 : 153;
+                        if (pboDst[i] !== er || pboDst[i + 1] !== eg || pboDst[i + 2] !== eb || pboDst[i + 3] !== 255) {
                             pboNoisy = true;
                             break;
                         }
@@ -756,7 +818,9 @@ async function runAllStressTests() {
             c2.height = 2;
             const c2ctx = c2.getContext('2d');
             c2ctx.fillStyle = 'rgba(50, 100, 150, 1)';
-            c2ctx.fillRect(0, 0, 2, 2);
+            c2ctx.fillRect(0, 0, 1, 2);
+            c2ctx.fillStyle = 'rgba(60, 110, 160, 1)';
+            c2ctx.fillRect(1, 0, 1, 2);
             const webpUrl = c2.toDataURL('image/webp');
             const pngUrl = c2.toDataURL('image/png');
             const pngDiffers = await new Promise((resolve) => {
@@ -770,7 +834,11 @@ async function runAllStressTests() {
                     const d = tctx.getImageData(0, 0, 2, 2).data;
                     let diff = false;
                     for (let i = 0; i < d.length; i += 4) {
-                        if (d[i] !== 50 || d[i + 1] !== 100 || d[i + 2] !== 150 || d[i + 3] !== 255) {
+                        const x = (i / 4) % 2;
+                        const er = x === 0 ? 50 : 60;
+                        const eg = x === 0 ? 100 : 110;
+                        const eb = x === 0 ? 150 : 160;
+                        if (d[i] !== er || d[i + 1] !== eg || d[i + 2] !== eb || d[i + 3] !== 255) {
                             diff = true;
                             break;
                         }
@@ -1069,6 +1137,168 @@ async function runAllStressTests() {
         vulnerable: document.querySelectorAll('style[data-take-cosmetic]').length !== 0
     };
 
+    // WebGL getSupportedExtensions() must match getExtension()
+    try {
+        const checkGl = (kind) => {
+            const c = document.createElement('canvas');
+            const gl = c.getContext(kind);
+            if (!gl) return [];
+            const exts = gl.getSupportedExtensions() || [];
+            return exts.filter(e => gl.getExtension(e) === null);
+        };
+        const null1 = checkGl('webgl');
+        const null2 = checkGl('webgl2');
+        results.webgl_extensions_consistent = {
+            webgl1Null: null1,
+            webgl2Null: null2,
+            vulnerable: null1.length > 0 || null2.length > 0
+        };
+    } catch (e) {
+        results.webgl_extensions_consistent = { error: String(e), vulnerable: true };
+    }
+
+    // iframe outerWidth/outerHeight must match top window
+    try {
+        const f = document.createElement('iframe');
+        f.width = '200';
+        f.height = '150';
+        f.srcdoc = '<p>ok</p>';
+        document.body.appendChild(f);
+        await new Promise(r => { f.onload = r; setTimeout(r, 300); });
+        const cw = f.contentWindow;
+        const okW = cw.outerWidth === window.outerWidth;
+        const okH = cw.outerHeight === window.outerHeight;
+        f.remove();
+        results.iframe_outer_geometry = {
+            topW: window.outerWidth,
+            iframeW: cw.outerWidth,
+            topH: window.outerHeight,
+            iframeH: cw.outerHeight,
+            vulnerable: !okW || !okH
+        };
+    } catch (e) {
+        results.iframe_outer_geometry = { error: String(e), vulnerable: true };
+    }
+
+    // Temporal.*.prototype.toLocaleString() in Strict uses en-US + UTC
+    try {
+        if (STRICT_MODE && typeof Temporal !== 'undefined') {
+            const inst = Temporal.Now.instant();
+            const zdt = inst.toZonedDateTimeISO('UTC');
+            const pdt = zdt.toPlainDateTime();
+            const pd = pdt.toPlainDate();
+            const pt = pdt.toPlainTime();
+            const pym = Temporal.PlainYearMonth.from({ year: 2026, month: 12, calendar: 'gregory' });
+            const pmd = Temporal.PlainMonthDay.from({ monthCode: 'M12', day: 22, calendar: 'gregory' });
+            const dur = Temporal.Duration.from({ hours: 1, minutes: 5 });
+            const formatted = {
+                Instant: inst.toLocaleString(),
+                ZonedDateTime: zdt.toLocaleString(),
+                PlainDateTime: pdt.toLocaleString(),
+                PlainDate: pd.toLocaleString(),
+                PlainTime: pt.toLocaleString(),
+                PlainYearMonth: pym.toLocaleString(),
+                PlainMonthDay: pmd.toLocaleString(),
+                Duration: dur.toLocaleString()
+            };
+            const utcHour = inst.toZonedDateTimeISO('UTC').hour;
+            const instStr = formatted.Instant;
+            const expectedHour12 = String(((utcHour + 11) % 12) + 1);
+            const hasEnUsMeridiem = instStr.includes('AM') || instStr.includes('PM');
+            const matchesHour = instStr.includes(', ' + expectedHour12 + ':');
+            results.temporal_to_locale_strict_utc = {
+                instant: instStr,
+                utcHour,
+                hasEnUsMeridiem,
+                matchesHour,
+                vulnerable: !hasEnUsMeridiem || !matchesHour || instStr.toLowerCase().includes('posix')
+            };
+        } else {
+            results.temporal_to_locale_strict_utc = { mode: STRICT_MODE ? 'no_temporal' : 'balanced_skipped', vulnerable: false };
+        }
+    } catch (e) {
+        results.temporal_to_locale_strict_utc = { error: String(e), vulnerable: true };
+    }
+
+    // Extended 20ms timers in Strict (Temporal.Now.instant, document.timeline, navigation timing)
+    try {
+        if (STRICT_MODE) {
+            const instMod = typeof Temporal !== 'undefined'
+                ? Number(Temporal.Now.instant().epochNanoseconds % 20000000n)
+                : 0;
+            const tlMod = (document.timeline && typeof document.timeline.currentTime === 'number')
+                ? (document.timeline.currentTime % 20)
+                : 0;
+            const nav = performance.getEntriesByType('navigation')[0];
+            const domIntMod = nav ? (nav.domInteractive % 20) : 0;
+            results.strict_timers_extended = {
+                instMod,
+                tlMod,
+                domIntMod,
+                vulnerable: instMod !== 0 || tlMod !== 0 || domIntMod !== 0
+            };
+        } else {
+            results.strict_timers_extended = { mode: 'balanced_skipped', vulnerable: false };
+        }
+    } catch (e) {
+        results.strict_timers_extended = { error: String(e), vulnerable: true };
+    }
+
+    // Audio 1-sample 1e-20 impulse isolation + AudioWorkletNode hidden in Strict
+    try {
+        const ac1 = new OfflineAudioContext(1, 128, 44100);
+        const buf = ac1.createBuffer(1, 128, 44100);
+        buf.getChannelData(0)[0] = 1e-20;
+        const src = ac1.createBufferSource();
+        src.buffer = buf;
+        src.connect(ac1.destination);
+        src.start(0);
+        const r1 = await ac1.startRendering();
+        const d1 = r1.getChannelData(0);
+        let nonZeroSilent = 0;
+        for (let i = 1; i < d1.length; i++) if (d1[i] !== 0) nonZeroSilent++;
+        const workletNodeBad = STRICT_MODE && typeof AudioWorkletNode !== 'undefined';
+        results.audio_impulse_and_worklet_node = {
+            nonZeroSilent,
+            impulse0: d1[0],
+            audioWorkletNodeType: typeof AudioWorkletNode,
+            vulnerable: nonZeroSilent !== 0 || Math.abs(d1[0]) > 1e-12 || workletNodeBad
+        };
+    } catch (e) {
+        results.audio_impulse_and_worklet_node = { error: String(e), vulnerable: true };
+    }
+
+    // Native C++ TypeError inside new Date({ toString() { ... } }) must not expose user-script
+    try {
+        let cap = '';
+        new Date({ toString() { try { null.x; } catch (e) { cap = e.stack || ''; } return 0; } });
+        results.date_native_error_stack = {
+            hasUserScript: cap.includes('user-script'),
+            vulnerable: cap.includes('user-script')
+        };
+    } catch (e) {
+        results.date_native_error_stack = { error: String(e), vulnerable: true };
+    }
+
+    // Public-to-local WebSocket guard
+    try {
+        let wsBlocked = false;
+        let wsErr = '';
+        try {
+            new WebSocket('ws://127.0.0.1:9999/test');
+        } catch (e) {
+            wsBlocked = (e && e.name === 'SecurityError');
+            wsErr = String(e && e.name);
+        }
+        results.websocket_public_to_local_blocked = {
+            wsBlocked,
+            wsErr,
+            vulnerable: !wsBlocked
+        };
+    } catch (e) {
+        results.websocket_public_to_local_blocked = { error: String(e), vulnerable: true };
+    }
+
     return results;
 }
 </script>
@@ -1119,6 +1349,19 @@ def apply_hardened_engine_features(settings, strict_mode=False):
     return present
 
 
+_WEB_CONTEXTS = {}
+
+
+def get_web_context(strict_mode=False):
+    if strict_mode not in _WEB_CONTEXTS:
+        _WEB_CONTEXTS[strict_mode] = (
+            WebKit.WebContext(time_zone_override="UTC")
+            if strict_mode
+            else WebKit.WebContext.get_default()
+        )
+    return _WEB_CONTEXTS[strict_mode]
+
+
 def run_audit(strict_mode=False):
     try:
         script = build_audit_script(strict_mode=strict_mode)
@@ -1164,8 +1407,17 @@ def run_audit(strict_mode=False):
         }))
     )
 
-    view = WebKit.WebView(user_content_manager=ucm)
+    ctx = get_web_context(strict_mode)
+    view = WebKit.WebView(web_context=ctx, user_content_manager=ucm)
     view.set_settings(settings)
+
+    def on_timeout():
+        nonlocal final_results
+        final_results = {"error": "timeout"}
+        loop.quit()
+        return False
+
+    timeout_id = GLib.timeout_add_seconds(20, on_timeout)
 
     def on_load_changed(web_view, event):
         if event == WebKit.LoadEvent.FINISHED:
@@ -1181,6 +1433,7 @@ def run_audit(strict_mode=False):
     view.connect("load-changed", on_load_changed)
     view.load_html(html, "https://example.com/")
     loop.run()
+    GLib.source_remove(timeout_id) if final_results.get("error") != "timeout" else None
 
     import pathlib
 
@@ -1214,7 +1467,7 @@ def run_worker_http_and_csp_audit():
                 self.send_header("Content-Type", "application/javascript")
                 self.end_headers()
                 self.wfile.write(
-                    b"self.onmessage = e => self.postMessage({echo: e.data, href: self.location.href, temporalTz: typeof Temporal !== 'undefined' ? Temporal.Now.timeZoneId() : 'UTC', noGlobals: !('__takeBaseHref' in self) && !('__takeScriptHref' in self)});"
+                    b"self.onmessage = e => self.postMessage({echo: e.data, href: self.location.href, dateNowMod20: Date.now() % 20, temporalTz: typeof Temporal !== 'undefined' ? Temporal.Now.timeZoneId() : 'UTC', noGlobals: !('__takeBaseHref' in self) && !('__takeScriptHref' in self)});"
                 )
             elif self.path == "/fp-frame":
                 self.send_response(200)
@@ -1231,6 +1484,9 @@ def run_worker_http_and_csp_audit():
                     const glc = document.createElement('canvas'); glc.width = 16; glc.height = 16;
                     const gl = glc.getContext('webgl');
                     gl.clearColor(0.2, 0.4, 0.6, 1.0); gl.clear(gl.COLOR_BUFFER_BIT);
+                    gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, 8, 16);
+                    gl.clearColor(0.8, 0.2, 0.3, 1.0); gl.clear(gl.COLOR_BUFFER_BIT);
+                    gl.disable(gl.SCISSOR_TEST);
                     const px = new Uint8Array(16*16*4); gl.readPixels(0,0,16,16,gl.RGBA,gl.UNSIGNED_BYTE,px);
                     let gh = 2166136261; for (let i = 0; i < px.length; i++) { gh ^= px[i]; gh = Math.imul(gh, 16777619); }
                     parent.postMessage({ canvasHash: (h>>>0), glHash: (gh>>>0) }, '*');
@@ -1325,11 +1581,11 @@ def run_worker_http_and_csp_audit():
                                 Worker.prototype.terminate.call(w);
                                 res(Object.assign({postNative, addNative, sameMethodRef}, e.data));
                             };
-                            w.onerror = e => { clearTimeout(t); Worker.prototype.terminate.call(w); rej(String(e)); };
+                            w.onerror = e => { clearTimeout(t); Worker.prototype.terminate.call(w); rej({ msg: (e && e.message) || '' }); };
                             w.postMessage('ok');
                         });
                         window.webkit.messageHandlers.auditResults.postMessage(out);
-                    })().catch(err => window.webkit.messageHandlers.auditResults.postMessage({error: String(err)}));
+                    })().catch(err => window.webkit.messageHandlers.auditResults.postMessage({error: err && typeof err === 'object' ? err : { msg: String(err) }}));
                     </script></body>"""
                 )
 
@@ -1366,7 +1622,8 @@ def run_worker_http_and_csp_audit():
         settings = WebKit.Settings()
         settings.set_enable_javascript(True)
         apply_hardened_engine_features(settings, strict_mode=True)
-        view = WebKit.WebView(user_content_manager=ucm)
+        ctx = get_web_context(True)
+        view = WebKit.WebView(web_context=ctx, user_content_manager=ucm)
         view.set_settings(settings)
         view.load_uri(f"http://{host}:{port}{path}")
         loop.run()
@@ -1406,7 +1663,11 @@ def run_worker_http_and_csp_audit():
             "csp_echo": csp_res.get("echo"),
             "csp_href": csp_res.get("href"),
             "csp_error": csp_res.get("error"),
-            "vulnerable": csp_res.get("echo") == "ok" or not csp_res.get("error"),
+            "vulnerable": (
+                csp_res.get("echo") == "ok"
+                or not isinstance(csp_res.get("error"), dict)
+                or csp_res.get("error", {}).get("msg") != ""
+            ),
         },
         "shared_worker_location_and_stealth": {
             "href": sw_res.get("href"),
@@ -1441,7 +1702,8 @@ def run_worker_http_and_csp_audit():
         },
         "worker_temporal_strict_utc": {
             "temporalTz": http_res.get("temporalTz"),
-            "vulnerable": http_res.get("temporalTz") != "UTC",
+            "dateNowMod20": http_res.get("dateNowMod20"),
+            "vulnerable": http_res.get("temporalTz") != "UTC" or http_res.get("dateNowMod20") != 0,
         },
         "third_party_iframe_seed_isolation": {
             "siteA": fp_site_a,

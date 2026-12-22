@@ -376,23 +376,25 @@ impl NetworkManager {
                     .set_proxy_settings(NetworkProxyMode::NoProxy, None);
                 log::info!("Proxy mode set to: none");
             }
-            "custom" => match Self::validate_proxy_url(url) {
-                Ok(valid) if !valid.is_empty() => {
-                    let settings = NetworkProxySettings::new(Some(&valid), &[]);
-                    self.session
-                        .set_proxy_settings(NetworkProxyMode::Custom, Some(&settings));
-                    log::info!(
-                        "Proxy mode set to: custom ({})",
-                        sanitize_url_for_log(&valid)
-                    );
+            "custom" => {
+                match Self::validate_proxy_url(url) {
+                    Ok(valid) if !valid.is_empty() => {
+                        let settings = NetworkProxySettings::new(Some(&valid), &[]);
+                        self.session
+                            .set_proxy_settings(NetworkProxyMode::Custom, Some(&settings));
+                        log::info!(
+                            "Proxy mode set to: custom ({})",
+                            sanitize_url_for_log(&valid)
+                        );
+                    }
+                    _ => {
+                        let settings = NetworkProxySettings::new(Some(FAIL_CLOSED_PROXY_URL), &[]);
+                        self.session
+                            .set_proxy_settings(NetworkProxyMode::Custom, Some(&settings));
+                        log::warn!("Custom proxy URL empty or invalid; failing closed via local dead proxy");
+                    }
                 }
-                _ => {
-                    let settings = NetworkProxySettings::new(Some(FAIL_CLOSED_PROXY_URL), &[]);
-                    self.session
-                        .set_proxy_settings(NetworkProxyMode::Custom, Some(&settings));
-                    log::warn!("Custom proxy URL empty or invalid; failing closed via local dead proxy");
-                }
-            },
+            }
             _ => {
                 self.session
                     .set_proxy_settings(NetworkProxyMode::Default, None);
