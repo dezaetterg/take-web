@@ -6,7 +6,7 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
-base64 = "0.22"
+base64 = "0.23"
 flate2 = "1"
 log = "0.4"
 serde = { version = "1.0", features = ["derive"] }
