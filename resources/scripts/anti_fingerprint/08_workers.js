@@ -1186,8 +1186,8 @@
                         } catch (_) {}
                         if (STRICT_FP_MODE) {
                             const errEv = (typeof ErrorEvent === 'function')
-                                ? new ErrorEvent('error', { message: 'Worker blocked by strict privacy policy under CSP' })
-                                : { type: 'error', message: 'Worker blocked by strict privacy policy under CSP' };
+                                ? new ErrorEvent('error')
+                                : { type: 'error', message: '' };
                             if (typeof state.onErr === 'function') {
                                 try { state.onErr.call(instance, errEv); } catch (_) {}
                             }

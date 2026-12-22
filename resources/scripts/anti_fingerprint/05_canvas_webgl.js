@@ -429,8 +429,14 @@
                 const exts = origGetExts.apply(this, arguments);
                 if (!Array.isArray(exts)) return exts;
                 if (STRICT_FP_MODE) {
+                    const realSet = new Set();
+                    for (let i = 0; i < exts.length; i++) {
+                        if (typeof exts[i] === 'string') {
+                            realSet.add(nativeStrToLower.call(exts[i]));
+                        }
+                    }
                     const canonical = isWebGL2 ? CANONICAL_WEBGL2_EXTS : CANONICAL_WEBGL1_EXTS;
-                    return canonical.slice();
+                    return canonical.filter(e => realSet.has(nativeStrToLower.call(e)));
                 }
                 return exts.filter(e => !isBlockedWebGLExtension(e));
             }, 'getSupportedExtensions', origGetExts);

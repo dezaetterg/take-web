@@ -2,13 +2,49 @@
     const applyWindowGeometryPatch = (w) => {
         if (!w) return;
         try {
+            const origOuterWDesc = nativeGetOwnPropertyDescriptor(w, 'outerWidth');
+            const origOuterHDesc = nativeGetOwnPropertyDescriptor(w, 'outerHeight');
+            const origOuterW = origOuterWDesc && origOuterWDesc.get;
+            const origOuterH = origOuterHDesc && origOuterHDesc.get;
             nativeDefineProperty(w, 'outerWidth', {
-                get: registerNative(function() { return w.innerWidth || 1920; }, 'get outerWidth'),
+                get: registerNative(function() {
+                    let isSubframe = false;
+                    try {
+                        isSubframe = Boolean(w.top && w.top !== w);
+                    } catch (_) {
+                        isSubframe = true;
+                    }
+                    if (isSubframe) {
+                        try {
+                            return w.top.outerWidth;
+                        } catch (_) {
+                            if (STRICT_FP_MODE) return 1920;
+                            if (origOuterW) return origOuterW.call(w);
+                        }
+                    }
+                    return w.innerWidth || 1920;
+                }, 'get outerWidth', origOuterW),
                 enumerable: true,
                 configurable: true
             });
             nativeDefineProperty(w, 'outerHeight', {
-                get: registerNative(function() { return (w.innerHeight || 1080) + OUTER_CHROME_HEIGHT_OFFSET; }, 'get outerHeight'),
+                get: registerNative(function() {
+                    let isSubframe = false;
+                    try {
+                        isSubframe = Boolean(w.top && w.top !== w);
+                    } catch (_) {
+                        isSubframe = true;
+                    }
+                    if (isSubframe) {
+                        try {
+                            return w.top.outerHeight;
+                        } catch (_) {
+                            if (STRICT_FP_MODE) return 1080 + OUTER_CHROME_HEIGHT_OFFSET;
+                            if (origOuterH) return origOuterH.call(w);
+                        }
+                    }
+                    return (w.innerHeight || 1080) + OUTER_CHROME_HEIGHT_OFFSET;
+                }, 'get outerHeight', origOuterH),
                 enumerable: true,
                 configurable: true
             });
