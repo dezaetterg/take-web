@@ -57,6 +57,7 @@
                 const DOMAIN_SEED = ${getDomainSeed() >>> 0};
                 const HW_CONCURRENCY = ${Number(TARGET_HW_CONCURRENCY)};
                 const TIMER_MS = ${TIMER_RESOLUTION_MS};
+                const STRICT_MODE = ${STRICT_FP_MODE ? 'true' : 'false'};
 
                 const OrigBlob = self.Blob;
                 const OrigURL = self.URL;
@@ -276,6 +277,68 @@
                     Performance.prototype.now = wRegNative(function() {
                         return nativeFloor(origPerfNow.call(this) / TIMER_MS) * TIMER_MS;
                     }, 'now', origPerfNow);
+                }
+                if (STRICT_MODE) {
+                    const wQuantizeMs = function(v) {
+                        return (typeof v === 'number' && Number.isFinite(v))
+                            ? nativeFloor(v / TIMER_MS) * TIMER_MS
+                            : v;
+                    };
+                    if (typeof Date !== 'undefined' && typeof Date.now === 'function') {
+                        const origWDateNow = Date.now;
+                        Date.now = wRegNative(function() {
+                            return wQuantizeMs(origWDateNow.call(this));
+                        }, 'now', origWDateNow);
+                    }
+                    if (typeof Temporal !== 'undefined' && Temporal.Now && typeof Temporal.Now.instant === 'function' && Temporal.Instant && typeof Temporal.Instant.fromEpochMilliseconds === 'function') {
+                        const origWTempInst = Temporal.Now.instant;
+                        const wFromEpochMs = Temporal.Instant.fromEpochMilliseconds;
+                        const WTempInstant = Temporal.Instant;
+                        try {
+                            nativeDefineProperty(Temporal.Now, 'instant', {
+                                value: wRegNative(function() {
+                                    return wFromEpochMs.call(WTempInstant, wQuantizeMs(origWTempInst.call(this).epochMilliseconds));
+                                }, 'instant', origWTempInst),
+                                writable: true,
+                                enumerable: false,
+                                configurable: true
+                            });
+                        } catch (_) {}
+                    }
+                    const wQuantizeGetters = function(proto, props) {
+                        if (!proto) return;
+                        for (let i = 0; i < props.length; i++) {
+                            const prop = props[i];
+                            const d = Object.getOwnPropertyDescriptor(proto, prop);
+                            if (d && d.get && d.configurable) {
+                                const origG = d.get;
+                                try {
+                                    nativeDefineProperty(proto, prop, {
+                                        get: wRegNative(function() {
+                                            return wQuantizeMs(origG.call(this));
+                                        }, 'get ' + prop, origG),
+                                        enumerable: d.enumerable,
+                                        configurable: true
+                                    });
+                                } catch (_) {}
+                            }
+                        }
+                    };
+                    if (typeof Performance !== 'undefined' && Performance.prototype) {
+                        wQuantizeGetters(Performance.prototype, ['timeOrigin']);
+                    }
+                    if (typeof PerformanceEntry !== 'undefined' && PerformanceEntry.prototype) {
+                        wQuantizeGetters(PerformanceEntry.prototype, ['startTime', 'duration']);
+                    }
+                    if (typeof PerformanceResourceTiming !== 'undefined' && PerformanceResourceTiming.prototype) {
+                        wQuantizeGetters(PerformanceResourceTiming.prototype, [
+                            'workerStart', 'redirectStart', 'redirectEnd', 'fetchStart',
+                            'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd',
+                            'secureConnectionStart', 'requestStart', 'finalResponseHeadersStart',
+                            'firstInterimResponseStart', 'responseStart', 'responseEnd',
+                            'workerRouterEvaluationStart', 'workerCacheLookupStart'
+                        ]);
+                    }
                 }
 
                 ${createPrng.toString()}

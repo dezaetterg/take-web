@@ -389,6 +389,73 @@
                         return quantizeMs(origDateNow.call(this));
                     }, 'now', origDateNow);
                 }
+                if (w.Temporal && w.Temporal.Now && typeof w.Temporal.Now.instant === 'function' && w.Temporal.Instant && typeof w.Temporal.Instant.fromEpochMilliseconds === 'function') {
+                    const origTempInstant = w.Temporal.Now.instant;
+                    const fromEpochMs = w.Temporal.Instant.fromEpochMilliseconds;
+                    const TemporalInstant = w.Temporal.Instant;
+                    nativeDefineProperty(w.Temporal.Now, 'instant', {
+                        value: registerNative(function() {
+                            const inst = origTempInstant.call(this);
+                            return fromEpochMs.call(TemporalInstant, quantizeMs(inst.epochMilliseconds));
+                        }, 'instant', origTempInstant),
+                        writable: true,
+                        enumerable: false,
+                        configurable: true
+                    });
+                }
+                const quantizeProtoGetters = (proto, props) => {
+                    if (!proto) return;
+                    for (let i = 0; i < props.length; i++) {
+                        const prop = props[i];
+                        const desc = nativeGetOwnPropertyDescriptor(proto, prop);
+                        if (desc && desc.get && desc.configurable) {
+                            const origG = desc.get;
+                            nativeDefineProperty(proto, prop, {
+                                get: registerNative(function() {
+                                    return quantizeMs(origG.call(this));
+                                }, 'get ' + prop, origG),
+                                enumerable: desc.enumerable,
+                                configurable: true
+                            });
+                        }
+                    }
+                };
+                if (w.PerformanceResourceTiming && w.PerformanceResourceTiming.prototype) {
+                    quantizeProtoGetters(w.PerformanceResourceTiming.prototype, [
+                        'workerStart',
+                        'redirectStart',
+                        'redirectEnd',
+                        'fetchStart',
+                        'domainLookupStart',
+                        'domainLookupEnd',
+                        'connectStart',
+                        'connectEnd',
+                        'secureConnectionStart',
+                        'requestStart',
+                        'finalResponseHeadersStart',
+                        'firstInterimResponseStart',
+                        'responseStart',
+                        'responseEnd',
+                        'workerRouterEvaluationStart',
+                        'workerCacheLookupStart'
+                    ]);
+                }
+                if (w.PerformanceNavigationTiming && w.PerformanceNavigationTiming.prototype) {
+                    quantizeProtoGetters(w.PerformanceNavigationTiming.prototype, [
+                        'unloadEventStart',
+                        'unloadEventEnd',
+                        'domInteractive',
+                        'domContentLoadedEventStart',
+                        'domContentLoadedEventEnd',
+                        'domComplete',
+                        'loadEventStart',
+                        'loadEventEnd',
+                        'criticalCHRestart'
+                    ]);
+                }
+                if (w.AnimationTimeline && w.AnimationTimeline.prototype) {
+                    quantizeProtoGetters(w.AnimationTimeline.prototype, ['currentTime']);
+                }
                 if (w.Performance && w.Performance.prototype) {
                     const toDesc = nativeGetOwnPropertyDescriptor(w.Performance.prototype, 'timeOrigin');
                     if (toDesc && toDesc.get && toDesc.configurable) {

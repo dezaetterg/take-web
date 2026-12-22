@@ -531,6 +531,47 @@ fn test_engine_webkit_profiles_and_sessions() {
 }
 
 #[test]
+fn test_active_web_context_uses_utc_override_in_strict() {
+    crate::ui::gtk_test::run_on_gtk_thread(|| {
+        let balanced = BrowserEngine::new(true);
+        assert!(balanced
+            .active_web_context(false)
+            .time_zone_override()
+            .is_none());
+        assert!(balanced
+            .active_web_context(true)
+            .time_zone_override()
+            .is_none());
+
+        balanced.set_strict_fingerprint(true);
+        assert_eq!(
+            balanced
+                .active_web_context(false)
+                .time_zone_override()
+                .as_deref(),
+            Some("UTC")
+        );
+        assert_eq!(
+            balanced
+                .active_web_context(true)
+                .time_zone_override()
+                .as_deref(),
+            Some("UTC")
+        );
+
+        balanced.set_strict_fingerprint(false);
+        assert!(balanced
+            .active_web_context(false)
+            .time_zone_override()
+            .is_none());
+        assert!(balanced
+            .active_web_context(true)
+            .time_zone_override()
+            .is_none());
+    });
+}
+
+#[test]
 fn test_youtube_shorts_smooth_scroll_script_guards() {
     let script = include_str!("../../../resources/scripts/youtube_shorts_smooth_scroll.js");
     assert!(script.contains("isShortsPage"));

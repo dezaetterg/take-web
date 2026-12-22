@@ -274,6 +274,8 @@ pub fn resolve_web_extension_dir() -> Option<PathBuf> {
 pub(super) struct SharedExtensionContext {
     pub(super) web_context: WebContext,
     pub(super) private_web_context: WebContext,
+    pub(super) strict_web_context: WebContext,
+    pub(super) strict_private_web_context: WebContext,
     pub(super) adblock_engine: Arc<RwLock<Option<AdblockEngine>>>,
     pub(super) adblock_dat_path: Rc<RefCell<Option<String>>>,
     pub(super) adblock_dat_version: Rc<Cell<u64>>,
@@ -356,6 +358,7 @@ impl SharedExtensionContext {
         if let Ok(json) = serde_json::to_string(&normal_cfg) {
             let msg = UserMessage::new(MSG_CONFIG_UPDATE, Some(&glib::Variant::from(json)));
             self.web_context.send_message_to_all_extensions(&msg);
+            self.strict_web_context.send_message_to_all_extensions(&msg);
         }
 
         let private_cfg = self.build_private_config();
@@ -363,6 +366,8 @@ impl SharedExtensionContext {
         if let Ok(json) = serde_json::to_string(&private_cfg) {
             let msg = UserMessage::new(MSG_CONFIG_UPDATE, Some(&glib::Variant::from(json)));
             self.private_web_context
+                .send_message_to_all_extensions(&msg);
+            self.strict_private_web_context
                 .send_message_to_all_extensions(&msg);
         }
     }
@@ -412,6 +417,8 @@ impl BrowserEngine {
         SharedExtensionContext {
             web_context: self.web_context.clone(),
             private_web_context: self.private_web_context.clone(),
+            strict_web_context: self.strict_web_context.clone(),
+            strict_private_web_context: self.strict_private_web_context.clone(),
             adblock_engine: self.adblock_engine.clone(),
             adblock_dat_path: self.adblock_dat_path.clone(),
             adblock_dat_version: self.adblock_dat_version.clone(),
@@ -458,6 +465,7 @@ impl BrowserEngine {
         }) {
             let msg = UserMessage::new(MSG_REAP_IDLE, Some(&glib::Variant::from(json)));
             self.web_context.send_message_to_all_extensions(&msg);
+            self.strict_web_context.send_message_to_all_extensions(&msg);
             sent = true;
         }
         if let Ok(json) = serde_json::to_string(&ReapIdleRequest {
@@ -466,6 +474,8 @@ impl BrowserEngine {
         }) {
             let msg = UserMessage::new(MSG_REAP_IDLE, Some(&glib::Variant::from(json)));
             self.private_web_context
+                .send_message_to_all_extensions(&msg);
+            self.strict_private_web_context
                 .send_message_to_all_extensions(&msg);
             sent = true;
         }

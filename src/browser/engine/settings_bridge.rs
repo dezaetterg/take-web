@@ -219,8 +219,9 @@ impl BrowserEngine {
         } else {
             crate::i18n::current_language().webkit_preferred_languages()
         };
-        self.web_context.set_preferred_languages(preferred);
-        self.private_web_context.set_preferred_languages(preferred);
+        for ctx in self.all_web_contexts() {
+            ctx.set_preferred_languages(preferred);
+        }
         self.rebuild_user_scripts();
         self.broadcast_extension_config();
         log::info!("Standardize language (en-US) set to: {enabled}");

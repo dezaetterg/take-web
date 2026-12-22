@@ -100,6 +100,8 @@ pub(super) enum EngineFeatureProfile {
 pub struct BrowserEngine {
     pub(super) web_context: WebContext,
     pub(super) private_web_context: WebContext,
+    pub(super) strict_web_context: WebContext,
+    pub(super) strict_private_web_context: WebContext,
     pub(super) network_manager: NetworkManager,
     pub(super) ephemeral_network_manager: RefCell<Option<NetworkManager>>,
     pub(super) web_settings: Settings,
@@ -208,38 +210,12 @@ impl BrowserEngine {
         wp_pressure.set_kill_threshold(wp_kill);
         wp_pressure.set_poll_interval(4.0);
 
-        let web_context = WebContext::builder()
-            .memory_pressure_settings(&wp_pressure)
-            .build();
-        let private_web_context = WebContext::builder()
-            .memory_pressure_settings(&wp_pressure)
-            .build();
-        log::info!(
-            "WebProcess memory pressure configured: limit={wp_limit_mb}MB, cons={wp_cons:.2}, strict={wp_strict:.2}, kill={wp_kill:.2}, poll=4s"
-        );
-
-        // Use DocumentBrowser in normal operation so virtualized feeds keep decoded offscreen
-        // images in WebKit's MemoryCache while Back/Forward PageCache remains separately controlled
-        // (and idle cross-origin WebKitWebProcess instances are still reaped via takeweb-reap-idle).
-        web_context.set_cache_model(CacheModel::DocumentBrowser);
-        private_web_context.set_cache_model(CacheModel::DocumentBrowser);
-
-        // Internal pages are served from memory over `take://`; no file:// access needed.
-        scheme_handler::register(&web_context, test_mode);
-        scheme_handler::register(&private_web_context, test_mode);
-
-        // Set WebKit preferred languages according to configured UI or English standardization
         let preferred = if config.standardize_language_enabled {
             crate::i18n::UiLanguage::En.webkit_preferred_languages()
         } else {
             crate::i18n::current_language().webkit_preferred_languages()
         };
         let spell = crate::i18n::current_language().spell_checking_languages();
-        web_context.set_preferred_languages(preferred);
-        web_context.set_spell_checking_languages(spell);
-        private_web_context.set_preferred_languages(preferred);
-        private_web_context.set_spell_checking_languages(spell);
-
         let ext_dir = web_extension::resolve_web_extension_dir();
         let adblock_cache_dir = crate::browser::adblock_updater::adblock_cache_root();
         let adblock_net_dir =
@@ -257,31 +233,71 @@ impl BrowserEngine {
         }
         let private_filter_dir = Self::alloc_private_filter_dir();
 
-        // WebKit Bubblewrap sandbox path configuration for fonts, system resources, and web extension
-        Self::configure_sandbox_paths(&web_context, ext_dir.as_deref(), &adblock_cache_dir);
-        Self::configure_sandbox_paths(&private_web_context, ext_dir.as_deref(), &adblock_cache_dir);
+        let web_context = Self::build_web_context(
+            &wp_pressure,
+            false,
+            test_mode,
+            preferred,
+            spell,
+            ext_dir.as_deref(),
+            &adblock_cache_dir,
+        );
+        let private_web_context = Self::build_web_context(
+            &wp_pressure,
+            false,
+            test_mode,
+            preferred,
+            spell,
+            ext_dir.as_deref(),
+            &adblock_cache_dir,
+        );
+        let strict_web_context = Self::build_web_context(
+            &wp_pressure,
+            true,
+            test_mode,
+            preferred,
+            spell,
+            ext_dir.as_deref(),
+            &adblock_cache_dir,
+        );
+        let strict_private_web_context = Self::build_web_context(
+            &wp_pressure,
+            true,
+            test_mode,
+            preferred,
+            spell,
+            ext_dir.as_deref(),
+            &adblock_cache_dir,
+        );
+        log::info!(
+            "WebProcess memory pressure configured: limit={wp_limit_mb}MB, cons={wp_cons:.2}, strict={wp_strict:.2}, kill={wp_kill:.2}, poll=4s"
+        );
 
         let tracker_callback: Rc<RefCell<Option<TrackerCallback>>> = Rc::new(RefCell::new(None));
         let private_page_ids: Rc<RefCell<Vec<u64>>> = Rc::new(RefCell::new(Vec::new()));
         let extension_config = Rc::new(RefCell::new(ExtensionConfig::default()));
         let private_extension_config = Rc::new(RefCell::new(ExtensionConfig::default()));
         let web_extension_loaded = if let Some(ref dir) = ext_dir {
-            web_extension::attach_web_extension(
-                &web_context,
-                dir,
-                extension_config.clone(),
-                tracker_callback.clone(),
-                private_page_ids.clone(),
-                false,
-            );
-            web_extension::attach_web_extension(
-                &private_web_context,
-                dir,
-                private_extension_config.clone(),
-                tracker_callback.clone(),
-                private_page_ids.clone(),
-                true,
-            );
+            for ctx in [&web_context, &strict_web_context] {
+                web_extension::attach_web_extension(
+                    ctx,
+                    dir,
+                    extension_config.clone(),
+                    tracker_callback.clone(),
+                    private_page_ids.clone(),
+                    false,
+                );
+            }
+            for ctx in [&private_web_context, &strict_private_web_context] {
+                web_extension::attach_web_extension(
+                    ctx,
+                    dir,
+                    private_extension_config.clone(),
+                    tracker_callback.clone(),
+                    private_page_ids.clone(),
+                    true,
+                );
+            }
             log::info!(
                 "engine: WebProcess extension attached from {}",
                 dir.display()
@@ -409,6 +425,8 @@ impl BrowserEngine {
         let engine = Self {
             web_context,
             private_web_context,
+            strict_web_context,
+            strict_private_web_context,
             network_manager,
             ephemeral_network_manager: RefCell::new(None),
             web_settings,
@@ -652,21 +670,61 @@ impl BrowserEngine {
         false
     }
 
+    fn build_web_context(
+        wp_pressure: &MemoryPressureSettings,
+        utc_override: bool,
+        test_mode: bool,
+        preferred: &[&str],
+        spell: &[&str],
+        ext_dir: Option<&std::path::Path>,
+        adblock_cache_dir: &std::path::Path,
+    ) -> WebContext {
+        let mut builder = WebContext::builder().memory_pressure_settings(wp_pressure);
+        if utc_override {
+            builder = builder.time_zone_override("UTC");
+        }
+        let ctx = builder.build();
+        ctx.set_cache_model(CacheModel::DocumentBrowser);
+        scheme_handler::register(&ctx, test_mode);
+        ctx.set_preferred_languages(preferred);
+        ctx.set_spell_checking_languages(spell);
+        Self::configure_sandbox_paths(&ctx, ext_dir, adblock_cache_dir);
+        ctx
+    }
+
+    pub(super) fn active_web_context(&self, is_ephemeral: bool) -> &WebContext {
+        let use_strict = self.anti_fp_enabled.get() && self.strict_fp_enabled.get();
+        match (use_strict, is_ephemeral) {
+            (true, true) => &self.strict_private_web_context,
+            (true, false) => &self.strict_web_context,
+            (false, true) => &self.private_web_context,
+            (false, false) => &self.web_context,
+        }
+    }
+
+    pub(super) fn all_web_contexts(&self) -> [&WebContext; 4] {
+        [
+            &self.web_context,
+            &self.private_web_context,
+            &self.strict_web_context,
+            &self.strict_private_web_context,
+        ]
+    }
+
     /// Dynamically updates WebKit cache model and page cache state when host memory pressure changes.
     pub fn update_memory_pressure_mode(&self, low_mem: bool) {
         if low_mem {
-            self.web_context.set_cache_model(CacheModel::DocumentViewer);
-            self.private_web_context
-                .set_cache_model(CacheModel::DocumentViewer);
+            for ctx in self.all_web_contexts() {
+                ctx.set_cache_model(CacheModel::DocumentViewer);
+            }
             self.web_settings.set_enable_page_cache(false);
             self.compat_settings.set_enable_page_cache(false);
             let _ = self.trigger_webkit_memory_pressure_relief();
         } else {
             let page_cache = Self::page_cache_enabled_from_env();
-            self.web_context
-                .set_cache_model(CacheModel::DocumentBrowser);
-            self.private_web_context
-                .set_cache_model(CacheModel::DocumentBrowser);
+            for ctx in self.all_web_contexts() {
+                ctx.set_cache_model(CacheModel::DocumentBrowser);
+            }
             self.web_settings.set_enable_page_cache(page_cache);
             self.compat_settings.set_enable_page_cache(page_cache);
         }
@@ -741,11 +799,7 @@ impl BrowserEngine {
             .map(|nm| nm.session())
             .unwrap_or_else(|| self.network_manager.session());
 
-        let context = if is_private {
-            &self.private_web_context
-        } else {
-            &self.web_context
-        };
+        let context = self.active_web_context(is_private);
 
         let view = WebView::builder()
             .web_context(context)
@@ -968,11 +1022,7 @@ impl BrowserEngine {
             &self.internal_settings
         };
 
-        let context = if is_ephemeral {
-            &self.private_web_context
-        } else {
-            &self.web_context
-        };
+        let context = self.active_web_context(is_ephemeral);
         let view = match related {
             Some(opener) => WebView::builder()
                 .settings(initial_settings)

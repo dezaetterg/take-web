@@ -130,31 +130,68 @@
             wrapLocaleOnlyIntl(intlName);
         }
 
-        if (hasTzSpoof && typeof scope.Temporal !== 'undefined' && scope.Temporal && scope.Temporal.Now) {
-            const tNow = scope.Temporal.Now;
+        if ((hasTzSpoof || defaultLocale) && typeof scope.Temporal !== 'undefined' && scope.Temporal) {
+            const T = scope.Temporal;
+            if (hasTzSpoof && T.Now) {
+                const tNow = T.Now;
+                try {
+                    if (typeof tNow.timeZoneId === 'function') {
+                        const origTzId = tNow.timeZoneId;
+                        nativeDefineProperty(tNow, 'timeZoneId', {
+                            value: nativeWrap(function() {
+                                return tzName;
+                            }, 'timeZoneId', origTzId),
+                            writable: true,
+                            enumerable: false,
+                            configurable: true
+                        });
+                    }
+                    for (const mName of ['zonedDateTimeISO', 'plainDateTimeISO', 'plainDateISO', 'plainTimeISO']) {
+                        const origFn = tNow[mName];
+                        if (typeof origFn !== 'function') continue;
+                        nativeDefineProperty(tNow, mName, {
+                            value: nativeWrap(function(tzLike) {
+                                return origFn.call(this, tzLike === undefined ? tzName : tzLike);
+                            }, mName, origFn),
+                            writable: true,
+                            enumerable: false,
+                            configurable: true
+                        });
+                    }
+                } catch (_) {}
+            }
             try {
-                if (typeof tNow.timeZoneId === 'function') {
-                    const origTzId = tNow.timeZoneId;
-                    nativeDefineProperty(tNow, 'timeZoneId', {
-                        value: nativeWrap(function() {
-                            return tzName;
-                        }, 'timeZoneId', origTzId),
-                        writable: true,
-                        enumerable: false,
-                        configurable: true
-                    });
+                if (T.Instant && T.Instant.prototype && typeof T.Instant.prototype.toLocaleString === 'function') {
+                    const origInstLoc = T.Instant.prototype.toLocaleString;
+                    T.Instant.prototype.toLocaleString = nativeWrap(function(locales, options) {
+                        const pair = injectTzLocale(locales, options);
+                        return pair[1] === undefined
+                            ? origInstLoc.call(this, pair[0])
+                            : origInstLoc.call(this, pair[0], pair[1]);
+                    }, 'toLocaleString', origInstLoc);
                 }
-                for (const mName of ['zonedDateTimeISO', 'plainDateTimeISO', 'plainDateISO', 'plainTimeISO']) {
-                    const origFn = tNow[mName];
-                    if (typeof origFn !== 'function') continue;
-                    nativeDefineProperty(tNow, mName, {
-                        value: nativeWrap(function(tzLike) {
-                            return origFn.call(this, tzLike === undefined ? tzName : tzLike);
-                        }, mName, origFn),
-                        writable: true,
-                        enumerable: false,
-                        configurable: true
-                    });
+                if (defaultLocale) {
+                    const localeOnlyTemporalTypes = [
+                        'ZonedDateTime',
+                        'PlainDateTime',
+                        'PlainDate',
+                        'PlainTime',
+                        'PlainYearMonth',
+                        'PlainMonthDay',
+                        'Duration'
+                    ];
+                    for (let ti = 0; ti < localeOnlyTemporalTypes.length; ti++) {
+                        const ctor = T[localeOnlyTemporalTypes[ti]];
+                        const proto = ctor && ctor.prototype;
+                        if (!proto || typeof proto.toLocaleString !== 'function') continue;
+                        const origLoc = proto.toLocaleString;
+                        proto.toLocaleString = nativeWrap(function(locales, options) {
+                            const nextLocales = locales === undefined ? defaultLocale : locales;
+                            return options === undefined
+                                ? origLoc.call(this, nextLocales)
+                                : origLoc.call(this, nextLocales, options);
+                        }, 'toLocaleString', origLoc);
+                    }
                 }
             } catch (_) {}
         }
@@ -367,53 +404,6 @@
                 return wallMs + targetOff * 60000;
             };
             try {
-                const dateProxy = nativeCtorWrap(new Proxy(OrigDate, {
-                    construct(target, a, newTarget) {
-                        try {
-                            const isDirect = newTarget === dateProxy;
-                            if (!a || a.length === 0) {
-                                return isDirect ? new target() : Reflect.construct(target, [], newTarget);
-                            }
-                            if (a.length === 1) {
-                                const a0 = a[0];
-                                if (typeof a0 === 'string') {
-                                    const msVal = parseDateStringUtc(a0);
-                                    return isDirect ? new target(msVal) : Reflect.construct(target, [msVal], newTarget);
-                                }
-                                return isDirect ? new target(a0) : Reflect.construct(target, [a0], newTarget);
-                            }
-                            const yRaw = Number(a[0]);
-                            const year = (yRaw >= 0 && yRaw <= 99) ? 1900 + Math.trunc(yRaw) : yRaw;
-                            const month = Number(a[1]);
-                            const day = a.length > 2 ? Number(a[2]) : 1;
-                            const hr = a.length > 3 ? Number(a[3]) : 0;
-                            const min = a.length > 4 ? Number(a[4]) : 0;
-                            const sec = a.length > 5 ? Number(a[5]) : 0;
-                            const ms = a.length > 6 ? Number(a[6]) : 0;
-                            const utcMs = wallToUtcMs(year, month, day, hr, min, sec, ms);
-                            return isDirect ? new target(utcMs) : Reflect.construct(target, [utcMs], newTarget);
-                        } catch (err) {
-                            if (typeof scrubUserScriptStack === 'function') scrubUserScriptStack(err);
-                            throw err;
-                        }
-                    },
-                    apply() {
-                        return new OrigDate().toString();
-                    }
-                }), 'Date');
-                nativeDefineProperty(OrigDate.prototype, 'constructor', {
-                    value: dateProxy,
-                    writable: true,
-                    configurable: true,
-                    enumerable: false
-                });
-                nativeDefineProperty(scope, 'Date', {
-                    value: dateProxy,
-                    writable: true,
-                    configurable: true,
-                    enumerable: false
-                });
-
                 if (OrigDate.parse) {
                     const origDateParse = OrigDate.parse;
                     const hookedDateParse = function(dateStr) {
