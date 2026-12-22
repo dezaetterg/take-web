@@ -423,9 +423,70 @@
                 }
                 if (w.Date && typeof w.Date.now === 'function') {
                     const origDateNow = w.Date.now;
+                    const pageStartMs = origDateNow.call(w.Date);
                     w.Date.now = registerNative(function() {
                         return quantizeMs(origDateNow.call(this));
                     }, 'now', origDateNow);
+                    const dp = w.Date.prototype;
+                    if (dp && typeof dp.getTime === 'function') {
+                        const OrigDate = w.Date;
+                        const origGetTime = dp.getTime;
+                        const origValueOf = dp.valueOf;
+                        const origGetMs = dp.getMilliseconds;
+                        const origGetUtcMs = dp.getUTCMilliseconds;
+                        const origToISO = dp.toISOString;
+                        const toPrimSym = typeof Symbol === 'function' && Symbol.toPrimitive;
+                        const origToPrim = toPrimSym ? dp[toPrimSym] : null;
+                        const getCoarsenedMs = function(dateObj) {
+                            const raw = origGetTime.call(dateObj);
+                            if (typeof raw === 'number' && Number.isFinite(raw) && raw >= pageStartMs && raw <= origDateNow.call(OrigDate) + 50) {
+                                return quantizeMs(raw);
+                            }
+                            return raw;
+                        };
+                        dp.getTime = registerNative(function() {
+                            return getCoarsenedMs(this);
+                        }, 'getTime', origGetTime);
+                        if (typeof origValueOf === 'function') {
+                            dp.valueOf = registerNative(function() {
+                                return getCoarsenedMs(this);
+                            }, 'valueOf', origValueOf);
+                        }
+                        if (typeof origGetMs === 'function') {
+                            dp.getMilliseconds = registerNative(function() {
+                                const raw = origGetTime.call(this);
+                                const c = getCoarsenedMs(this);
+                                return c !== raw ? (((c % 1000) + 1000) % 1000) : origGetMs.call(this);
+                            }, 'getMilliseconds', origGetMs);
+                        }
+                        if (typeof origGetUtcMs === 'function') {
+                            dp.getUTCMilliseconds = registerNative(function() {
+                                const raw = origGetTime.call(this);
+                                const c = getCoarsenedMs(this);
+                                return c !== raw ? (((c % 1000) + 1000) % 1000) : origGetUtcMs.call(this);
+                            }, 'getUTCMilliseconds', origGetUtcMs);
+                        }
+                        if (typeof origToISO === 'function') {
+                            dp.toISOString = registerNative(function() {
+                                const raw = origGetTime.call(this);
+                                const c = getCoarsenedMs(this);
+                                return c !== raw ? origToISO.call(new OrigDate(c)) : origToISO.call(this);
+                            }, 'toISOString', origToISO);
+                        }
+                        if (toPrimSym && typeof origToPrim === 'function') {
+                            nativeDefineProperty(dp, toPrimSym, {
+                                value: registerNative(function(hint) {
+                                    if (hint === 'number') {
+                                        return getCoarsenedMs(this);
+                                    }
+                                    return origToPrim.call(this, hint);
+                                }, '[Symbol.toPrimitive]', origToPrim),
+                                writable: false,
+                                enumerable: false,
+                                configurable: true
+                            });
+                        }
+                    }
                 }
                 if (w.Temporal && w.Temporal.Now && typeof w.Temporal.Now.instant === 'function' && w.Temporal.Instant && typeof w.Temporal.Instant.fromEpochMilliseconds === 'function') {
                     const origTempInstant = w.Temporal.Now.instant;
