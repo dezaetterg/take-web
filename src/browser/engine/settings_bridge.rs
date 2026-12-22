@@ -78,10 +78,26 @@ impl BrowserEngine {
         log::info!("Block media autoplay set to: {block}");
     }
 
+    pub(super) fn compute_effective_webrtc_protection(pref: bool, proxy_mode: &str) -> bool {
+        pref || proxy_mode == "custom"
+    }
+
+    pub(super) fn apply_effective_webrtc_protection(&self) {
+        let effective = Self::compute_effective_webrtc_protection(
+            self.webrtc_protection_pref.get(),
+            &self.proxy_mode.borrow(),
+        );
+        self.web_settings.set_enable_webrtc(!effective);
+        self.compat_settings.set_enable_webrtc(!effective);
+    }
+
     pub fn set_webrtc_protection(&self, protect: bool) {
-        self.web_settings.set_enable_webrtc(!protect);
-        self.compat_settings.set_enable_webrtc(!protect);
-        log::info!("WebRTC protection set to: {protect}");
+        self.webrtc_protection_pref.set(protect);
+        self.apply_effective_webrtc_protection();
+        log::info!(
+            "WebRTC protection set to: {protect} (effective: {})",
+            Self::compute_effective_webrtc_protection(protect, &self.proxy_mode.borrow())
+        );
     }
 
     pub fn is_adblock_enabled(&self) -> bool {
@@ -96,34 +112,10 @@ impl BrowserEngine {
         if !enabled {
             self.clear_cosmetic_sheets(None);
         }
-        let has_private_filter = self.private_content_filter.borrow().is_some();
-        let has_normal_exceptions = !self.adblock_disabled_domains.borrow().is_empty();
-        if let Some(filter) = self.content_filter.borrow().as_ref() {
-            if enabled {
-                self.hardened_user_content_manager.add_filter(filter);
-                if !has_private_filter && !has_normal_exceptions {
-                    self.private_hardened_user_content_manager
-                        .add_filter(filter);
-                }
-            } else {
-                for ucm in self.all_ucms() {
-                    ucm.remove_filter(filter);
-                }
-            }
-            log::info!("Adblock content filter set to: {enabled}");
-        }
-        if let Some(priv_filter) = self.private_content_filter.borrow().as_ref() {
-            let ucm = &self.private_hardened_user_content_manager;
-            if enabled {
-                ucm.add_filter(priv_filter);
-            } else {
-                ucm.remove_filter(priv_filter);
-            }
+        if !self.web_extension_loaded {
+            self.rebuild_content_filter(None::<fn()>);
         }
         if enabled {
-            if self.adblock_dat_path.borrow().is_none() {
-                self.rebuild_content_filter(None::<fn()>);
-            }
             let needs_load = self
                 .adblock_engine
                 .read()
@@ -136,15 +128,6 @@ impl BrowserEngine {
         } else {
             self.adblock_reload_gen
                 .set(self.adblock_reload_gen.get().wrapping_add(1));
-            self.filter_gen.set(self.filter_gen.get().wrapping_add(1));
-            self.private_filter_gen
-                .set(self.private_filter_gen.get().wrapping_add(1));
-            if let Some(prev) = self.filter_cancellable.borrow_mut().take() {
-                prev.cancel();
-            }
-            if let Some(prev) = self.private_filter_cancellable.borrow_mut().take() {
-                prev.cancel();
-            }
             if let Ok(mut guard) = self.adblock_engine.write() {
                 *guard = None;
             }
@@ -154,6 +137,7 @@ impl BrowserEngine {
                 .set(self.adblock_dat_version.get() + 1);
             crate::browser::performance::trim_process_memory();
         }
+        log::info!("Adblock enabled set to: {enabled}");
         self.rebuild_user_scripts();
         self.broadcast_extension_config();
     }

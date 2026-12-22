@@ -13,7 +13,6 @@ use super::BrowserEngine;
 pub(super) struct FilterTarget {
     pub(super) slot: Rc<RefCell<Option<UserContentFilter>>>,
     pub(super) ucms: Vec<UserContentManager>,
-    pub(super) adblock_on: Rc<std::cell::Cell<bool>>,
     pub(super) pending: Rc<std::cell::Cell<usize>>,
     pub(super) cancellable: gio::Cancellable,
     pub(super) gen_slot: Rc<std::cell::Cell<u64>>,
@@ -26,7 +25,6 @@ impl FilterTarget {
     pub(super) fn is_current(&self) -> bool {
         !self.cancellable.is_cancelled()
             && self.gen_slot.get() == self.expected_gen
-            && self.adblock_on.get()
             && BrowserEngine::should_keep_fallback_content_filter(
                 self.web_ext_loaded,
                 self.adblock_dat_path.borrow().is_some(),
@@ -64,13 +62,33 @@ impl BrowserEngine {
         Self::content_filter_signature_with_exceptions(data, &[])
     }
 
+    pub(super) fn should_include_adblock_in_content_filter(
+        web_extension_loaded: bool,
+        adblock_enabled: bool,
+    ) -> bool {
+        !web_extension_loaded && adblock_enabled
+    }
+
+    #[cfg(test)]
     pub(super) fn content_filter_signature_with_exceptions(
         data: &[u8],
         exceptions: &[String],
     ) -> String {
+        Self::content_filter_signature_with_mode(data, exceptions, true)
+    }
+
+    pub(super) fn content_filter_signature_with_mode(
+        data: &[u8],
+        exceptions: &[String],
+        include_adblock_rules: bool,
+    ) -> String {
         let mut h1: u64 = 0xcbf29ce484222325;
         let mut h2: u64 = 0x9e3779b97f4a7c15;
-        Self::hash_fnv_pair(&mut h1, &mut h2, b"pna-v2\0");
+        Self::hash_fnv_pair(&mut h1, &mut h2, b"pna-v3\0");
+        Self::hash_fnv_pair(&mut h1, &mut h2, &[u8::from(include_adblock_rules)]);
+        if !include_adblock_rules {
+            return format!("{h1:016x}-{h2:016x}-pna-only");
+        }
         Self::hash_fnv_pair(&mut h1, &mut h2, data);
         if exceptions.is_empty() {
             return format!("{h1:016x}-{h2:016x}-{}", data.len());
@@ -96,64 +114,84 @@ impl BrowserEngine {
         out
     }
 
+    #[cfg(test)]
     pub(super) fn build_content_filter_bytes(
         embedded_default_rules: &'static str,
         exception_domains: &[String],
     ) -> glib::Bytes {
-        if let Ok(mut arr) = serde_json::from_str::<Vec<serde_json::Value>>(embedded_default_rules)
-        {
-            if !exception_domains.is_empty() {
-                let if_domain: Vec<String> =
-                    exception_domains.iter().map(|d| format!("*{d}")).collect();
-                arr.push(serde_json::json!({
-                    "trigger": {
-                        "url-filter": ".*",
-                        "if-domain": if_domain
-                    },
-                    "action": {
-                        "type": "ignore-previous-rules"
+        Self::build_content_filter_bytes_with_mode(embedded_default_rules, exception_domains, true)
+    }
+
+    pub(super) fn build_content_filter_bytes_with_mode(
+        embedded_default_rules: &'static str,
+        exception_domains: &[String],
+        include_adblock_rules: bool,
+    ) -> glib::Bytes {
+        let mut arr = if include_adblock_rules {
+            match serde_json::from_str::<Vec<serde_json::Value>>(embedded_default_rules) {
+                Ok(mut rules) => {
+                    if !exception_domains.is_empty() {
+                        let if_domain: Vec<String> =
+                            exception_domains.iter().map(|d| format!("*{d}")).collect();
+                        rules.push(serde_json::json!({
+                            "trigger": {
+                                "url-filter": ".*",
+                                "if-domain": if_domain
+                            },
+                            "action": {
+                                "type": "ignore-previous-rules"
+                            }
+                        }));
                     }
-                }));
+                    rules
+                }
+                Err(_) => return glib::Bytes::from_static(embedded_default_rules.as_bytes()),
             }
-            const PNA_PATTERNS: &[&str] = &[
-                r"^https?://+localhost[:/]",
-                r"^https?://+[^/:]+\.localhost[:/]",
-                r"^https?://+[^/:]+\.local[:/]",
-                r"^https?://+127\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
-                r"^https?://+0\.0\.0\.0[:/]",
-                r"^https?://+10\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
-                r"^https?://+192\.168\.[0-9]+\.[0-9]+[:/]",
-                r"^https?://+169\.254\.[0-9]+\.[0-9]+[:/]",
-                r"^https?://+172\.1[6-9]\.[0-9]+\.[0-9]+[:/]",
-                r"^https?://+172\.2[0-9]\.[0-9]+\.[0-9]+[:/]",
-                r"^https?://+172\.3[0-1]\.[0-9]+\.[0-9]+[:/]",
-                r"^https?://+100\.6[4-9]\.[0-9]+\.[0-9]+[:/]",
-                r"^https?://+100\.[7-9][0-9]\.[0-9]+\.[0-9]+[:/]",
-                r"^https?://+100\.1[0-1][0-9]\.[0-9]+\.[0-9]+[:/]",
-                r"^https?://+100\.12[0-7]\.[0-9]+\.[0-9]+[:/]",
-                r"^https?://+\[::1\][:/]",
-                r"^https?://+\[::\][:/]",
-                r"^https?://+\[fe[89ab][0-9a-f]:",
-                r"^https?://+\[f[cd][0-9a-f][0-9a-f]:",
-                r"^https?://+\[::ffff:",
-            ];
-            for pattern in PNA_PATTERNS {
-                arr.push(serde_json::json!({
-                    "trigger": {
-                        "url-filter": pattern,
-                        "load-type": ["third-party"],
-                        "unless-domain": ["*localhost", "127.0.0.1", "0.0.0.0", "::1"]
-                    },
-                    "action": {
-                        "type": "block"
-                    }
-                }));
-            }
-            if let Ok(serialized) = serde_json::to_vec(&arr) {
-                return glib::Bytes::from_owned(serialized);
-            }
+        } else {
+            Vec::new()
+        };
+        const PNA_PATTERNS: &[&str] = &[
+            r"^https?://+localhost[:/]",
+            r"^https?://+[^/:]+\.localhost[:/]",
+            r"^https?://+[^/:]+\.local[:/]",
+            r"^https?://+[^/:]+\.internal[:/]",
+            r"^https?://+[^/:]+\.lan[:/]",
+            r"^https?://+127\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
+            r"^https?://+127\.[0-9]+[:/]",
+            r"^https?://+0x7f[0-9a-f]+[:/]",
+            r"^https?://+0\.0\.0\.0[:/]",
+            r"^https?://+10\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
+            r"^https?://+192\.168\.[0-9]+\.[0-9]+[:/]",
+            r"^https?://+169\.254\.[0-9]+\.[0-9]+[:/]",
+            r"^https?://+172\.1[6-9]\.[0-9]+\.[0-9]+[:/]",
+            r"^https?://+172\.2[0-9]\.[0-9]+\.[0-9]+[:/]",
+            r"^https?://+172\.3[0-1]\.[0-9]+\.[0-9]+[:/]",
+            r"^https?://+100\.6[4-9]\.[0-9]+\.[0-9]+[:/]",
+            r"^https?://+100\.[7-9][0-9]\.[0-9]+\.[0-9]+[:/]",
+            r"^https?://+100\.1[0-1][0-9]\.[0-9]+\.[0-9]+[:/]",
+            r"^https?://+100\.12[0-7]\.[0-9]+\.[0-9]+[:/]",
+            r"^https?://+\[::1\][:/]",
+            r"^https?://+\[::\][:/]",
+            r"^https?://+\[fe[89ab][0-9a-f]:",
+            r"^https?://+\[f[cd][0-9a-f][0-9a-f]:",
+            r"^https?://+\[::ffff:",
+        ];
+        for pattern in PNA_PATTERNS {
+            arr.push(serde_json::json!({
+                "trigger": {
+                    "url-filter": pattern,
+                    "load-type": ["third-party"],
+                    "unless-domain": ["*localhost", "127.0.0.1", "0.0.0.0", "::1"]
+                },
+                "action": {
+                    "type": "block"
+                }
+            }));
         }
-        glib::Bytes::from_static(embedded_default_rules.as_bytes())
+        if let Ok(serialized) = serde_json::to_vec(&arr) {
+            return glib::Bytes::from_owned(serialized);
+        }
+        glib::Bytes::from_static(b"[]")
     }
 
     pub(super) fn save_and_attach_filter<F: FnOnce() + 'static>(
@@ -304,6 +342,10 @@ impl BrowserEngine {
         static EMBEDDED_DEFAULT_RULES: &str =
             include_str!("../../../resources/filters/default_rules.json");
 
+        let include_adblock_rules = Self::should_include_adblock_in_content_filter(
+            self.web_extension_loaded,
+            self.adblock_enabled.get(),
+        );
         let exception_domains =
             Self::normalized_adblock_domains(&self.adblock_disabled_domains.borrow());
 
@@ -313,9 +355,10 @@ impl BrowserEngine {
         let cancellable = gio::Cancellable::new();
         *self.filter_cancellable.borrow_mut() = Some(cancellable.clone());
 
-        let rules_sig = Self::content_filter_signature_with_exceptions(
+        let rules_sig = Self::content_filter_signature_with_mode(
             EMBEDDED_DEFAULT_RULES.as_bytes(),
             &exception_domains,
+            include_adblock_rules,
         );
         let sig_path = filter_dir.join("take_default_filters.sig");
         let sig_matches = std::fs::read_to_string(&sig_path)
@@ -325,8 +368,8 @@ impl BrowserEngine {
         let store = UserContentFilterStore::new(&filter_dir.to_string_lossy());
         let has_private_adblock_override =
             !self.private_adblock_disabled_domains.borrow().is_empty();
-        let needs_separate_private_filter =
-            has_private_adblock_override || !exception_domains.is_empty();
+        let needs_separate_private_filter = include_adblock_rules
+            && (has_private_adblock_override || !exception_domains.is_empty());
         let target_ucms = if needs_separate_private_filter {
             vec![self.hardened_user_content_manager.clone()]
         } else {
@@ -338,7 +381,6 @@ impl BrowserEngine {
         let target = FilterTarget {
             slot: self.content_filter.clone(),
             ucms: target_ucms,
-            adblock_on: self.adblock_enabled.clone(),
             pending: self.filter_saves_pending.clone(),
             cancellable: cancellable.clone(),
             gen_slot: self.filter_gen.clone(),
@@ -375,9 +417,10 @@ impl BrowserEngine {
                         log::debug!(
                             "Content filter cache miss ({err}); recompiling WebKit filter rules"
                         );
-                        let rules_bytes = Self::build_content_filter_bytes(
+                        let rules_bytes = Self::build_content_filter_bytes_with_mode(
                             EMBEDDED_DEFAULT_RULES,
                             &exception_domains,
+                            include_adblock_rules,
                         );
                         Self::save_and_attach_filter(
                             &store_clone,
@@ -397,8 +440,11 @@ impl BrowserEngine {
                 }
             });
         } else {
-            let rules_bytes =
-                Self::build_content_filter_bytes(EMBEDDED_DEFAULT_RULES, &exception_domains);
+            let rules_bytes = Self::build_content_filter_bytes_with_mode(
+                EMBEDDED_DEFAULT_RULES,
+                &exception_domains,
+                include_adblock_rules,
+            );
             Self::save_and_attach_filter(
                 &store,
                 &rules_bytes,
@@ -410,8 +456,10 @@ impl BrowserEngine {
             );
         }
 
-        if needs_separate_private_filter || self.private_content_filter.borrow().is_some() {
+        if needs_separate_private_filter {
             self.rebuild_private_content_filter(None::<fn()>);
+        } else if self.private_content_filter.borrow().is_some() {
+            self.reset_private_content_filter();
         }
     }
 
@@ -607,8 +655,13 @@ impl BrowserEngine {
             }
             return;
         }
-        if self.private_adblock_disabled_domains.borrow().is_empty()
-            && self.adblock_disabled_domains.borrow().is_empty()
+        let include_adblock_rules = Self::should_include_adblock_in_content_filter(
+            self.web_extension_loaded,
+            self.adblock_enabled.get(),
+        );
+        if !include_adblock_rules
+            || (self.private_adblock_disabled_domains.borrow().is_empty()
+                && self.adblock_disabled_domains.borrow().is_empty())
         {
             self.reset_private_content_filter();
             if let Some(done) = on_done {
@@ -637,8 +690,11 @@ impl BrowserEngine {
             let _ = std::fs::set_permissions(filter_dir, std::fs::Permissions::from_mode(0o700));
         }
         let store = UserContentFilterStore::new(&filter_dir.to_string_lossy());
-        let rules_bytes =
-            Self::build_content_filter_bytes(EMBEDDED_DEFAULT_RULES, &exception_domains);
+        let rules_bytes = Self::build_content_filter_bytes_with_mode(
+            EMBEDDED_DEFAULT_RULES,
+            &exception_domains,
+            include_adblock_rules,
+        );
 
         // Detach shared normal filter from private UCMs before attaching private filter
         if let Some(shared) = self.content_filter.borrow().as_ref() {
@@ -649,7 +705,6 @@ impl BrowserEngine {
         let target = FilterTarget {
             slot: self.private_content_filter.clone(),
             ucms: vec![self.private_hardened_user_content_manager.clone()],
-            adblock_on: self.adblock_enabled.clone(),
             pending: self.filter_saves_pending.clone(),
             cancellable: cancellable.clone(),
             gen_slot: self.private_filter_gen.clone(),
@@ -692,7 +747,11 @@ impl BrowserEngine {
             self.private_hardened_user_content_manager
                 .remove_filter(&old_priv);
         }
-        if self.adblock_enabled.get() && self.adblock_disabled_domains.borrow().is_empty() {
+        let include_adblock = Self::should_include_adblock_in_content_filter(
+            self.web_extension_loaded,
+            self.adblock_enabled.get(),
+        );
+        if !include_adblock || self.adblock_disabled_domains.borrow().is_empty() {
             if let Some(shared) = self.content_filter.borrow().as_ref() {
                 self.private_hardened_user_content_manager
                     .add_filter(shared);

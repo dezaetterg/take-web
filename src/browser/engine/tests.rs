@@ -531,6 +531,10 @@ fn test_engine_webkit_profiles_and_sessions() {
         assert!(pna_block_idx > ignore_idx);
         for needle in [
             r"\.local[:/]",
+            r"\.internal[:/]",
+            r"\.lan[:/]",
+            r"127\.[0-9]+[:/]",
+            r"0x7f[0-9a-f]+[:/]",
             r"100\.6[4-9]",
             "fe[89ab]",
             "f[cd]",
@@ -546,6 +550,47 @@ fn test_engine_webkit_profiles_and_sessions() {
                 "missing PNA rule containing {needle}"
             );
         }
+        assert!(!BrowserEngine::should_include_adblock_in_content_filter(
+            true, true
+        ));
+        assert!(!BrowserEngine::should_include_adblock_in_content_filter(
+            true, false
+        ));
+        assert!(BrowserEngine::should_include_adblock_in_content_filter(
+            false, true
+        ));
+        assert!(!BrowserEngine::should_include_adblock_in_content_filter(
+            false, false
+        ));
+        let pna_only_bytes = BrowserEngine::build_content_filter_bytes_with_mode(
+            include_str!("../../../resources/filters/default_rules.json"),
+            &["example.com".to_string()],
+            false,
+        );
+        let pna_only: Vec<serde_json::Value> =
+            serde_json::from_slice(&pna_only_bytes).expect("valid pna-only json");
+        assert_eq!(pna_only.len(), 24);
+        assert!(!pna_only.iter().any(|v| {
+            v["trigger"]["url-filter"]
+                .as_str()
+                .is_some_and(|s| s.contains("doubleclick"))
+                || v["action"]["type"] == "ignore-previous-rules"
+        }));
+        assert!(!BrowserEngine::compute_effective_webrtc_protection(
+            false, "default"
+        ));
+        assert!(!BrowserEngine::compute_effective_webrtc_protection(
+            false, "none"
+        ));
+        assert!(BrowserEngine::compute_effective_webrtc_protection(
+            false, "custom"
+        ));
+        assert!(BrowserEngine::compute_effective_webrtc_protection(
+            true, "default"
+        ));
+        assert!(BrowserEngine::compute_effective_webrtc_protection(
+            true, "custom"
+        ));
         assert_eq!(
             batched.resolve_url_for("http://example.com/path?utm_source=x"),
             "http://example.com/path"

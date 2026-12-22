@@ -138,6 +138,7 @@ pub struct BrowserEngine {
     pub(super) cookie_policy: RefCell<String>,
     pub(super) proxy_mode: RefCell<String>,
     pub(super) proxy_url: RefCell<String>,
+    pub(super) webrtc_protection_pref: std::cell::Cell<bool>,
     pub(super) fp_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) private_fp_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) adblock_disabled_domains: Rc<RefCell<Vec<String>>>,
@@ -464,6 +465,7 @@ impl BrowserEngine {
             cookie_policy: RefCell::new(config.cookie_policy),
             proxy_mode: RefCell::new(config.proxy_mode),
             proxy_url: RefCell::new(config.proxy_url),
+            webrtc_protection_pref: std::cell::Cell::new(false),
             fp_disabled_domains: Rc::new(RefCell::new(fp_disabled)),
             private_fp_disabled_domains: Rc::new(RefCell::new(Vec::new())),
             adblock_disabled_domains: Rc::new(RefCell::new(adblock_disabled)),
@@ -489,6 +491,7 @@ impl BrowserEngine {
             adblock_cache_dir,
             private_filter_dir,
         };
+        engine.apply_effective_webrtc_protection();
         engine.setup_cosmetic_handlers();
         engine.initialize_adblock_engine();
         engine.rebuild_user_scripts();
@@ -924,6 +927,7 @@ impl BrowserEngine {
         if let Some(ref nm) = *self.ephemeral_network_manager.borrow() {
             nm.apply_proxy_settings(mode, url);
         }
+        self.apply_effective_webrtc_protection();
     }
 
     /// Wipes the ephemeral NetworkSession, purging in-RAM cookies, storage, and cache.
