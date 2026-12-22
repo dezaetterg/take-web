@@ -17,6 +17,7 @@
     }
 
     const TIMER_RESOLUTION_MS = STRICT_FP_MODE ? 20 : 2;
+    const nativeCos = Math.cos;
     const syntheticMediaDevices = new WeakMap();
     const iceOrAudioPatched = new WeakSet();
 
@@ -166,15 +167,23 @@
                     const F32Ctor = w.Float32Array || NativeFloat32Array;
                     const clone = new F32Ctor(rawBuffer);
                     const len = clone.length;
-                    const seed = (getDomainSeed() ^ 0xA5A5A5A5 ^ nativeImul(chIdx, 997)) >>> 0;
+                    const seed = (getDomainSeed() ^ 0xA1D105C1 ^ nativeImul(chIdx, 997)) >>> 0;
                     const prng = createPrng(seed);
                     const audioScale = getDomainAudioScale();
+                    const tiltRaw = prng() * 2 - 1;
+                    const c1 = tiltRaw >= 0 ? (1.5e-3 + tiltRaw * 2.5e-3) : (-1.5e-3 + tiltRaw * 2.5e-3);
+                    const c2 = (prng() * 2 - 1) * 3e-3;
+                    const freq = 1 + prng() * 2;
+                    const phase = prng() * 6.283185307179586;
+                    const invLen = len > 0 ? (1 / len) : 0;
                     let anyModified = false;
                     for (let i = 0; i < len; i++) {
                         const v = clone[i];
                         const absV = nativeAbs(v);
                         if (absV > 1e-12) {
-                            clone[i] = v * audioScale * (1 + (prng() - 0.5) * 4e-4);
+                            const t = i * invLen;
+                            const env = audioScale + c1 * (t - 0.5) + c2 * nativeCos(6.283185307179586 * t * freq + phase);
+                            clone[i] = v * env * (1 + (prng() - 0.5) * 4e-4);
                             anyModified = true;
                         }
                     }

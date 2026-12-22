@@ -406,7 +406,7 @@
                 }
 
                 ${createPrng.toString()}
-                ${hashPixelCoord.toString()}
+                ${hashColorBucket.toString()}
                 ${applyRgbaPixelNoise.toString()}
                 ${applyWebGLReadbackNoise.toString()}
                 ${spoofWebGLParameter.toString()}

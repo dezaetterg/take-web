@@ -6,8 +6,8 @@
     let origOffscreenGetImageData = null;
     let origOffscreenPutImageData = null;
 
-    function hashPixelCoord(domainSeed, absX, absY) {
-        let h = (domainSeed ^ nativeImul(absX | 0, 0x9E3779B1) ^ nativeImul(absY | 0, 0x85EBCA77)) >>> 0;
+    function hashColorBucket(domainSeed, r7, g7, b7) {
+        let h = (domainSeed ^ nativeImul(r7 | 0, 0x9E3779B1) ^ nativeImul(g7 | 0, 0x85EBCA77) ^ nativeImul(b7 | 0, 0xC2B2AE35)) >>> 0;
         h ^= h >>> 16;
         h = nativeImul(h, 0x7FEB352D);
         h ^= h >>> 15;
@@ -16,29 +16,24 @@
         return h >>> 0;
     }
 
-    function applyRgbaPixelNoise(data, domainSeed, width, height, offsetX, offsetY) {
+    function applyRgbaPixelNoise(data, domainSeed) {
         const len = data.length;
-        const totalPixels = nativeFloor(len / 4);
-        if (totalPixels <= 0) return false;
-        const w = (typeof width === 'number' && width > 0) ? (width | 0) : totalPixels;
-        const h = (typeof height === 'number' && height > 0) ? (height | 0) : 1;
-        const ox = offsetX | 0;
-        const oy = offsetY | 0;
-        const maxRows = nativeMin(h, nativeFloor((totalPixels + w - 1) / w));
+        if (len < 4) return false;
         let modified = false;
-        for (let py = 0; py < maxRows; py++) {
-            const absY = oy + py;
-            const rowBase = py * w;
-            const rowLimit = nativeMin(w, totalPixels - rowBase);
-            for (let px = 0; px < rowLimit; px++) {
-                const pixelIdx = (rowBase + px) * 4;
-                if ((data[pixelIdx] | data[pixelIdx + 1] | data[pixelIdx + 2] | data[pixelIdx + 3]) === 0) continue;
-                const hv = hashPixelCoord(domainSeed, ox + px, absY);
-                if ((hv & 3) !== 0) continue;
-                const channel = pixelIdx + ((hv >>> 3) % 3);
-                const delta = (hv & 4) ? 1 : -1;
-                const next = data[channel] + delta;
-                data[channel] = next < 0 ? 0 : (next > 255 ? 255 : next);
+        for (let i = 0; i + 3 < len; i += 4) {
+            if (data[i + 3] === 0) continue;
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            if ((r === 0 && g === 0 && b === 0) || (r === 255 && g === 255 && b === 255)) continue;
+            const hv = hashColorBucket(domainSeed, r >>> 1, g >>> 1, b >>> 1);
+            const nr = (r & 0xFE) | (hv & 1);
+            const ng = (g & 0xFE) | ((hv >>> 1) & 1);
+            const nb = (b & 0xFE) | ((hv >>> 2) & 1);
+            if (nr !== r || ng !== g || nb !== b) {
+                data[i] = nr;
+                data[i + 1] = ng;
+                data[i + 2] = nb;
                 modified = true;
             }
         }
@@ -303,27 +298,22 @@
             const avail = nativeMax(0, pixels.byteLength - start);
             const len = typeof maxLength === 'number' && maxLength > 0 ? nativeMin(avail, nativeFloor(maxLength)) : avail;
             if (len < 4) return false;
-            if (format === 0x1908 && hasRect) {
-                const totalPixels = nativeFloor(len / 4);
-                const w = rectW | 0;
-                const h = rectH | 0;
-                const ox = rectX | 0;
-                const oy = rectY | 0;
-                const maxRows = nativeMin(h, nativeFloor((totalPixels + w - 1) / w));
+            if (format === 0x1908) {
                 let modified = false;
-                for (let py = 0; py < maxRows; py++) {
-                    const absY = oy + py;
-                    const rowBase = py * w;
-                    const rowLimit = nativeMin(w, totalPixels - rowBase);
-                    for (let px = 0; px < rowLimit; px++) {
-                        const b = start + (rowBase + px) * 4;
-                        if ((pixels.getUint8(b) | pixels.getUint8(b + 1) | pixels.getUint8(b + 2) | pixels.getUint8(b + 3)) === 0) continue;
-                        const hv = hashPixelCoord(seed, ox + px, absY);
-                        if ((hv & 3) !== 0) continue;
-                        const ch = (hv >>> 3) % 3;
-                        const delta = (hv & 4) ? 1 : -1;
-                        const cur = pixels.getUint8(b + ch);
-                        pixels.setUint8(b + ch, cur + delta < 0 ? 0 : (cur + delta > 255 ? 255 : cur + delta));
+                for (let off = start; off + 3 < start + len; off += 4) {
+                    if (pixels.getUint8(off + 3) === 0) continue;
+                    const r = pixels.getUint8(off);
+                    const g = pixels.getUint8(off + 1);
+                    const b = pixels.getUint8(off + 2);
+                    if ((r === 0 && g === 0 && b === 0) || (r === 255 && g === 255 && b === 255)) continue;
+                    const hv = hashColorBucket(seed, r >>> 1, g >>> 1, b >>> 1);
+                    const nr = (r & 0xFE) | (hv & 1);
+                    const ng = (g & 0xFE) | ((hv >>> 1) & 1);
+                    const nb = (b & 0xFE) | ((hv >>> 2) & 1);
+                    if (nr !== r || ng !== g || nb !== b) {
+                        pixels.setUint8(off, nr);
+                        pixels.setUint8(off + 1, ng);
+                        pixels.setUint8(off + 2, nb);
                         modified = true;
                     }
                 }
