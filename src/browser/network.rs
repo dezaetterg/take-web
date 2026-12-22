@@ -364,6 +364,17 @@ impl NetworkManager {
         if parsed.host_str().is_none_or(str::is_empty) {
             return Err("proxy URL must include a host");
         }
+        let lower_scheme = parsed.scheme();
+        if lower_scheme == "socks5" || lower_scheme == "socks4" {
+            let upgraded = if lower_scheme == "socks5" {
+                "socks5h"
+            } else {
+                "socks4a"
+            };
+            if let Some(rest) = trimmed.get(lower_scheme.len()..) {
+                return Ok(format!("{upgraded}{rest}"));
+            }
+        }
         Ok(trimmed.to_string())
     }
 
@@ -758,6 +769,18 @@ mod tests {
             "socks5h://127.0.0.1:9050"
         );
         assert_eq!(
+            NetworkManager::validate_proxy_url("socks5://127.0.0.1:9050").unwrap(),
+            "socks5h://127.0.0.1:9050"
+        );
+        assert_eq!(
+            NetworkManager::validate_proxy_url("SOCKS5://127.0.0.1:9050").unwrap(),
+            "socks5h://127.0.0.1:9050"
+        );
+        assert_eq!(
+            NetworkManager::validate_proxy_url("socks4://127.0.0.1:1080").unwrap(),
+            "socks4a://127.0.0.1:1080"
+        );
+        assert_eq!(
             NetworkManager::validate_proxy_url("http://127.0.0.1:8080").unwrap(),
             "http://127.0.0.1:8080"
         );
@@ -781,7 +804,7 @@ mod tests {
             .unwrap();
         assert_eq!(direct_res.as_slice(), &["direct://"]);
 
-        let custom = build_soup_proxy_resolver("custom", "socks5h://127.0.0.1:9050")
+        let custom = build_soup_proxy_resolver("custom", "socks5://127.0.0.1:9050")
             .expect("valid custom proxy");
         let custom_res = custom
             .lookup("https://example.com", None::<&gio::Cancellable>)

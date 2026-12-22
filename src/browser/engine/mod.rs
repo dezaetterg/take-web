@@ -399,7 +399,6 @@ impl BrowserEngine {
         // Compatibility views (anti-FP off globally or per-site) and internal views keep the
         // native WebKitGTK Linux User-Agent.
         web_settings.set_user_agent(Some(super::network::HARDENED_USER_AGENT));
-        compat_settings.set_javascript_can_open_windows_automatically(true);
 
         // Internal UI pages disable page cache and unneeded WebGL/2D canvas acceleration outside tests,
         // while keeping compositor hardware acceleration enabled so backdrop-filter blur stays smooth.

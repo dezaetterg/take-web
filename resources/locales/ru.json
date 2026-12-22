@@ -588,7 +588,7 @@
     "restore_backup_failed": "Выбранный файл не является корректной резервной копией SQLite",
     "network_hardening_title": "Сеть и усиление защиты",
     "proxy_mode_title": "Прокси",
-    "proxy_mode_desc": "Направлять трафик через прокси (socks5h:// резолвит DNS через прокси; socks5:// и socks4:// — локально)",
+    "proxy_mode_desc": "Направлять трафик через прокси (socks5:// и socks4:// автоматически переводятся в socks5h:// / socks4a:// для DNS через прокси)",
     "proxy_mode_default": "Системный",
     "proxy_mode_none": "Напрямую (без прокси)",
     "proxy_mode_custom": "Свой прокси",

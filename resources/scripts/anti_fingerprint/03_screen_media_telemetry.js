@@ -288,6 +288,18 @@
                         else if (feat === '-webkit-min-device-pixel-ratio') { op = 'min'; feat = '-webkit-device-pixel-ratio'; }
                         else if (feat === '-webkit-max-device-pixel-ratio') { op = 'max'; feat = '-webkit-device-pixel-ratio'; }
                         else { op = 'exact'; }
+                    } else if ((m = /^(.+?)\s*(<=|>=|<|>)\s*([a-z-]+)\s*(<=|>=|<|>)\s*(.+)$/.exec(inner))) {
+                        const op1 = m[2];
+                        const op2 = m[4];
+                        const bothAsc = (op1 === '<' || op1 === '<=') && (op2 === '<' || op2 === '<=');
+                        const bothDesc = (op1 === '>' || op1 === '>=') && (op2 === '>' || op2 === '>=');
+                        if (!bothAsc && !bothDesc) return null;
+                        const lClause = m[1].trim() + ' ' + op1 + ' ' + m[3].trim();
+                        const rClause = m[3].trim() + ' ' + op2 + ' ' + m[5].trim();
+                        const lr = evalSingleFeature(lClause, '(' + lClause + ')');
+                        const rr = evalSingleFeature(rClause, '(' + rClause + ')');
+                        if (!lr || !rr) return null;
+                        return { matched: lr.matched && rr.matched, touched: lr.touched || rr.touched };
                     } else if ((m = /^([a-z-]+)\s*(<=|>=|<|>|=)\s*(.+)$/.exec(inner))) {
                         feat = m[1].trim(); op = m[2]; val = m[3].trim();
                     } else if ((m = /^(.+?)\s*(<=|>=|<|>|=)\s*([a-z-]+)$/.exec(inner))) {

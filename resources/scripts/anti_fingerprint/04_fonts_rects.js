@@ -1173,7 +1173,7 @@
                     const patchCssDimProto = (proto) => {
                         if (!proto || patchedCssDimProtos.has(proto)) return;
                         patchedCssDimProtos.add(proto);
-                        for (const dimProp of ['width', 'height']) {
+                        for (const dimProp of ['width', 'height', 'inlineSize', 'blockSize']) {
                             const dimDesc = nativeGetOwnPropertyDescriptor(proto, dimProp);
                             if (dimDesc && typeof dimDesc.get === 'function' && dimDesc.configurable) {
                                 const origDimGet = dimDesc.get;
@@ -1213,7 +1213,7 @@
                         cssProto.getPropertyValue = registerNative(function(prop) {
                             const entry = computedStyleElMap.get(this);
                             const p = typeof prop === 'string' ? prop.toLowerCase() : '';
-                            if (!entry || inComputedMetricRead || (p !== 'width' && p !== 'height')) {
+                            if (!entry || inComputedMetricRead || (p !== 'width' && p !== 'height' && p !== 'inline-size' && p !== 'block-size')) {
                                 return origGPV.apply(this, arguments);
                             }
                             const args = arguments;
