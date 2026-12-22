@@ -907,6 +907,168 @@ async function runAllStressTests() {
         results.native_webkit_features = { error: String(e) };
     }
 
+    // --- Adversarial Regression Checks (Median-3, Temporal, Silent Audio, Error.stack, Font Shield, Timers, Geometry) ---
+    try {
+        const mc = document.createElement('canvas'); mc.width = 32; mc.height = 16;
+        const mctx = mc.getContext('2d');
+        mctx.fillStyle = '#336699'; mctx.fillRect(0, 0, 32, 16);
+        mctx.fillStyle = '#ee5522'; mctx.fillText('M3', 2, 12);
+        const r0 = mctx.getImageData(0, 0, 32, 16).data;
+        const r1 = mctx.getImageData(1, 0, 31, 16).data;
+        const r2 = mctx.getImageData(0, 1, 32, 15).data;
+        let canvasDiffs = 0;
+        for (let y = 1; y < 16; y++) {
+            for (let x = 1; x < 32; x++) {
+                const i0 = (y * 32 + x) * 4, i1 = (y * 31 + (x - 1)) * 4, i2 = ((y - 1) * 32 + x) * 4;
+                for (let k = 0; k < 4; k++) {
+                    if (r0[i0 + k] !== r1[i1 + k] || r0[i0 + k] !== r2[i2 + k]) canvasDiffs++;
+                }
+            }
+        }
+        const glmc = document.createElement('canvas'); glmc.width = 16; glmc.height = 16;
+        const gl2 = glmc.getContext('webgl');
+        let glDiffs = 0;
+        if (gl2) {
+            gl2.clearColor(0.2, 0.4, 0.6, 1.0); gl2.clear(gl2.COLOR_BUFFER_BIT);
+            const g0 = new Uint8Array(16 * 16 * 4), g1 = new Uint8Array(15 * 16 * 4), g2 = new Uint8Array(16 * 15 * 4);
+            gl2.readPixels(0, 0, 16, 16, gl2.RGBA, gl2.UNSIGNED_BYTE, g0);
+            gl2.readPixels(1, 0, 15, 16, gl2.RGBA, gl2.UNSIGNED_BYTE, g1);
+            gl2.readPixels(0, 1, 16, 15, gl2.RGBA, gl2.UNSIGNED_BYTE, g2);
+            for (let y = 1; y < 16; y++) {
+                for (let x = 1; x < 16; x++) {
+                    const i0 = (y * 16 + x) * 4, i1 = (y * 15 + (x - 1)) * 4, i2 = ((y - 1) * 16 + x) * 4;
+                    for (let k = 0; k < 4; k++) {
+                        if (g0[i0 + k] !== g1[i1 + k] || g0[i0 + k] !== g2[i2 + k]) glDiffs++;
+                    }
+                }
+            }
+        }
+        results.canvas_webgl_median3_resistance = {
+            canvasDiffs,
+            glDiffs,
+            vulnerable: canvasDiffs !== 0 || glDiffs !== 0
+        };
+    } catch (e) {
+        results.canvas_webgl_median3_resistance = { error: String(e), vulnerable: true };
+    }
+
+    try {
+        if (STRICT_MODE && typeof Temporal !== 'undefined' && Temporal.Now) {
+            const tz = Temporal.Now.timeZoneId();
+            const offset = Temporal.Now.zonedDateTimeISO().offset;
+            results.temporal_strict_utc = { tz, offset, vulnerable: tz !== 'UTC' || offset !== '+00:00' };
+        } else {
+            results.temporal_strict_utc = { mode: STRICT_MODE ? 'no_temporal' : 'balanced_skipped', vulnerable: false };
+        }
+    } catch (e) {
+        results.temporal_strict_utc = { error: String(e), vulnerable: true };
+    }
+
+    try {
+        const silentCtx = new OfflineAudioContext(1, 128, 44100);
+        const sBuf = await silentCtx.startRendering();
+        const sData = sBuf.getChannelData(0);
+        let nonZero = 0;
+        for (let i = 0; i < sData.length; i++) if (sData[i] !== 0) nonZero++;
+        results.silent_offline_audio_clean = { nonZero, vulnerable: nonZero !== 0 };
+    } catch (e) {
+        results.silent_offline_audio_clean = { error: String(e), vulnerable: true };
+    }
+
+    try {
+        let thrownStack = '';
+        let capturedStack = '';
+        try { new Date({ toString() { throw new Error('boom'); } }); } catch (e) { thrownStack = e.stack || ''; }
+        new Date({ toString() { capturedStack = (new Error('cap')).stack || ''; return '2026-06-01'; } });
+        const errNative = Function.prototype.toString.call(Error).includes('[native code]');
+        const errInst = (new Error('x')) instanceof Error;
+        results.error_stack_no_userscript = {
+            thrownHasUserScript: thrownStack.includes('user-script:'),
+            capturedHasUserScript: capturedStack.includes('user-script:'),
+            errNative,
+            errInst,
+            vulnerable: thrownStack.includes('user-script:') || capturedStack.includes('user-script:') || !errNative || !errInst
+        };
+    } catch (e) {
+        results.error_stack_no_userscript = { error: String(e), vulnerable: true };
+    }
+
+    try {
+        if (STRICT_MODE) {
+            const mkSpan = (fam) => {
+                const s = document.createElement('span');
+                s.style.cssText = 'position:absolute;left:-9999px;font-size:48px;white-space:nowrap;overflow:hidden;display:inline-block;width:10px;font-family:' + fam;
+                s.textContent = 'mmmmmmmmmmWWWWWWWWWW';
+                document.body.appendChild(s);
+                const w = s.scrollWidth;
+                s.remove();
+                return w;
+            };
+            const swFallback = mkSpan('"__no_such_font__", sans-serif');
+            const swDejaVu = mkSpan('"DejaVu Sans", sans-serif');
+            const swLib = mkSpan('"Liberation Sans", sans-serif');
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            document.body.appendChild(svg);
+            const mkSvg = (fam) => {
+                const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+                t.setAttribute('font-size', '48');
+                t.setAttribute('style', 'font-family:' + fam);
+                t.textContent = 'mmmmmmmmmmWWWWWWWWWW';
+                svg.appendChild(t);
+                return Math.round(t.getComputedTextLength() * 100) / 100;
+            };
+            const svgFallback = mkSvg('"__no_such_font__", sans-serif');
+            const svgDejaVu = mkSvg('"DejaVu Sans", sans-serif');
+            const svgLib = mkSvg('"Liberation Sans", sans-serif');
+            svg.remove();
+            results.strict_font_shield_scroll_svg = {
+                swFallback, swDejaVu, swLib, svgFallback, svgDejaVu, svgLib,
+                vulnerable: swDejaVu !== swFallback || swLib !== swFallback || svgDejaVu !== svgFallback || svgLib !== svgFallback
+            };
+        } else {
+            results.strict_font_shield_scroll_svg = { mode: 'balanced_skipped', vulnerable: false };
+        }
+    } catch (e) {
+        results.strict_font_shield_scroll_svg = { error: String(e), vulnerable: true };
+    }
+
+    try {
+        if (STRICT_MODE) {
+            performance.mark('adv_t0');
+            const markStart = performance.getEntriesByName('adv_t0')[0].startTime;
+            const evTs = new Event('adv').timeStamp;
+            const dateNow = Date.now();
+            const ac = typeof AudioContext !== 'undefined' ? new AudioContext() : null;
+            const sampleRate = ac ? ac.sampleRate : 48000;
+            const hasWorklet = ac ? Boolean(ac.audioWorklet) : false;
+            if (ac && ac.close) try { ac.close(); } catch (_) {}
+            results.strict_timers_coarsened = {
+                markMod20: markStart % 20,
+                evMod20: evTs % 20,
+                dateMod20: dateNow % 20,
+                sampleRate,
+                hasWorklet,
+                hasAudioWorkletGlobal: typeof AudioWorklet !== 'undefined',
+                vulnerable: (markStart % 20 !== 0) || (evTs % 20 !== 0) || (dateNow % 20 !== 0) || sampleRate !== 48000 || hasWorklet || (typeof AudioWorklet !== 'undefined')
+            };
+        } else {
+            results.strict_timers_coarsened = { mode: 'balanced_skipped', vulnerable: false };
+        }
+    } catch (e) {
+        results.strict_timers_coarsened = { error: String(e), vulnerable: true };
+    }
+
+    results.outer_geometry_realistic = {
+        innerHeight: window.innerHeight,
+        outerHeight: window.outerHeight,
+        vulnerable: !(window.outerHeight > window.innerHeight)
+    };
+
+    results.no_dom_cosmetic_marker = {
+        styleCount: document.querySelectorAll('style[data-take-cosmetic]').length,
+        vulnerable: document.querySelectorAll('style[data-take-cosmetic]').length !== 0
+    };
+
     return results;
 }
 </script>
@@ -1020,12 +1182,25 @@ def run_audit(strict_mode=False):
     view.load_html(html, "https://example.com/")
     loop.run()
 
+    import pathlib
+
+    cosmetic_src = (
+        pathlib.Path(__file__).resolve().parents[1]
+        / "resources"
+        / "scripts"
+        / "cosmetic_filter.js"
+    ).read_text(encoding="utf-8")
+    if "data-take-cosmetic" in cosmetic_src:
+        final_results["no_dom_cosmetic_marker"] = {
+            "source_contains_marker": True,
+            "vulnerable": True,
+        }
     return final_results
 
 
 def run_worker_http_and_csp_audit():
     import threading
-    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     script = build_audit_script(strict_mode=True)
 
@@ -1039,7 +1214,35 @@ def run_worker_http_and_csp_audit():
                 self.send_header("Content-Type", "application/javascript")
                 self.end_headers()
                 self.wfile.write(
-                    b"self.onmessage = e => self.postMessage({echo: e.data, href: self.location.href, noGlobals: !('__takeBaseHref' in self) && !('__takeScriptHref' in self)});"
+                    b"self.onmessage = e => self.postMessage({echo: e.data, href: self.location.href, temporalTz: typeof Temporal !== 'undefined' ? Temporal.Now.timeZoneId() : 'UTC', noGlobals: !('__takeBaseHref' in self) && !('__takeScriptHref' in self)});"
+                )
+            elif self.path == "/fp-frame":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(
+                    b"""<!doctype html><script>
+                    const c = document.createElement('canvas'); c.width = 40; c.height = 20;
+                    const ctx = c.getContext('2d');
+                    ctx.fillStyle = '#336699'; ctx.fillRect(0, 0, 40, 20);
+                    ctx.fillStyle = '#ee5522'; ctx.fillText('FP', 2, 14);
+                    const d = ctx.getImageData(0, 0, 40, 20).data;
+                    let h = 2166136261; for (let i = 0; i < d.length; i++) { h ^= d[i]; h = Math.imul(h, 16777619); }
+                    const glc = document.createElement('canvas'); glc.width = 16; glc.height = 16;
+                    const gl = glc.getContext('webgl');
+                    gl.clearColor(0.2, 0.4, 0.6, 1.0); gl.clear(gl.COLOR_BUFFER_BIT);
+                    const px = new Uint8Array(16*16*4); gl.readPixels(0,0,16,16,gl.RGBA,gl.UNSIGNED_BYTE,px);
+                    let gh = 2166136261; for (let i = 0; i < px.length; i++) { gh ^= px[i]; gh = Math.imul(gh, 16777619); }
+                    parent.postMessage({ canvasHash: (h>>>0), glHash: (gh>>>0) }, '*');
+                    </script>"""
+                )
+            elif self.path.startswith("/fp-host?fp="):
+                fp = int(self.path.split("=")[1])
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(
+                    f'<!doctype html><script>window.addEventListener("message", e => window.webkit.messageHandlers.auditResults.postMessage(e.data));</script><iframe src="http://127.0.0.1:{fp}/fp-frame"></iframe>'.encode()
                 )
             elif self.path == "/sw.js":
                 self.send_response(200)
@@ -1130,11 +1333,11 @@ def run_worker_http_and_csp_audit():
                     </script></body>"""
                 )
 
-    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
-    def load_path(path):
+    def load_path(path, host="127.0.0.1"):
         ucm = WebKit.UserContentManager()
         ucm.add_script(
             WebKit.UserScript.new(
@@ -1165,7 +1368,7 @@ def run_worker_http_and_csp_audit():
         apply_hardened_engine_features(settings, strict_mode=True)
         view = WebKit.WebView(user_content_manager=ucm)
         view.set_settings(settings)
-        view.load_uri(f"http://127.0.0.1:{port}{path}")
+        view.load_uri(f"http://{host}:{port}{path}")
         loop.run()
         return res
 
@@ -1175,6 +1378,8 @@ def run_worker_http_and_csp_audit():
         sw_res = load_path("/sw")
         csp_sw_res = load_path("/csp-sw")
         iframe_res = load_path("/iframe-test")
+        fp_site_a = load_path(f"/fp-host?fp={port}", host="localhost")
+        fp_site_b = load_path(f"/fp-host?fp={port}", host="127.0.0.1")
     finally:
         srv.shutdown()
 
@@ -1232,6 +1437,20 @@ def run_worker_http_and_csp_audit():
                 or not iframe_res.get("childToParentMethod")
                 or not iframe_res.get("childToParentWorker")
                 or "error" in iframe_res
+            ),
+        },
+        "worker_temporal_strict_utc": {
+            "temporalTz": http_res.get("temporalTz"),
+            "vulnerable": http_res.get("temporalTz") != "UTC",
+        },
+        "third_party_iframe_seed_isolation": {
+            "siteA": fp_site_a,
+            "siteB": fp_site_b,
+            "vulnerable": (
+                "error" in fp_site_a
+                or "error" in fp_site_b
+                or fp_site_a.get("canvasHash") == fp_site_b.get("canvasHash")
+                or fp_site_a.get("glHash") == fp_site_b.get("glHash")
             ),
         },
     }

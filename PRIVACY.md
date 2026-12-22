@@ -124,7 +124,7 @@ NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2
 
 ## 4. Verification and Caveats
 
-1. **Automated Unit Tests (`cargo test --workspace` - 326 tests: `283` unit + `3` CLI integration in `takeweb`, `33` `takeweb-privacy`, `7` `takeweb-web-extension`):**
+1. **Automated Unit Tests (`cargo test --workspace` - 329 tests: `284` unit + `3` CLI integration in `takeweb`, `34` `takeweb-privacy`, `8` `takeweb-web-extension`):**
    - Tracking-parameter stripping, `O(1)` lookup, `16 KB` DoS bounds, and OAuth/fragment preservation (`takeweb_privacy::url_cleaner::tests`, `tracker_classify::tests`, `adblock_engine::tests`).
    - Plain-HTTP top-document vs subresource header scoping (`takeweb-web-extension`), TLS priority enforcement, HTTPS-Only + session TLS exceptions, error-page CSP escaping, isolated schemes + `take://translator` Bergamot host checks, download path safety, file chooser / PWA escaping, and native `WebKitFeature` toggles across Balanced, Compat, and Strict profiles.
    - Primordial caching, stealth wrapper arity/format, Worker `DOMAIN_SEED` isolation, CustomEvent iframe realm detection independent of native GPC, WebIDL `plugins`/`mimeTypes`/`pdfViewerEnabled` getters, ClientRects, audio/Canvas/WebGL/WebRTC guards, private exception isolation, and `PrivateSessionGuard` lockout/zeroize.
