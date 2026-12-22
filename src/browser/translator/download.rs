@@ -429,7 +429,7 @@ where
 
     let session = soup::Session::new();
     session.set_timeout(30);
-    session.set_user_agent("TakeWeb/0.1 (Mozilla Bergamot Local Neural Translator)");
+    session.set_user_agent(crate::browser::network::HARDENED_USER_AGENT);
 
     for (dest_path, asset) in tasks {
         if cancellable.is_cancelled() {

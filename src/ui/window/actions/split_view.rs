@@ -637,8 +637,14 @@ impl Inner {
                 .and_then(|r| r.uri())
                 .map(|u| u.to_string())
                 .unwrap_or_default();
-            if (target_uri.starts_with("take://") && !opener_uri.starts_with("take://"))
-                || (target_uri.starts_with("file://") && !opener_uri.starts_with("file://"))
+            let starts_with_scheme = |uri: &str, scheme: &str| {
+                uri.get(..scheme.len())
+                    .is_some_and(|p| p.eq_ignore_ascii_case(scheme))
+            };
+            if (starts_with_scheme(&target_uri, "take://")
+                && !starts_with_scheme(&opener_uri, "take://"))
+                || (starts_with_scheme(&target_uri, "file://")
+                    && !starts_with_scheme(&opener_uri, "file://"))
             {
                 if split_is_private {
                     log::warn!("Blocked untrusted window.open in private split view");

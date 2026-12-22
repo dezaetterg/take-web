@@ -122,7 +122,7 @@ pub fn parse_latest_release_json(body: &str, current_version: &str) -> Option<Re
 pub async fn fetch_latest_release() -> Result<ReleaseUpdateInfo, String> {
     let session = soup::Session::new();
     session.set_timeout(15);
-    session.set_user_agent("TakeWeb");
+    session.set_user_agent(crate::browser::network::HARDENED_USER_AGENT);
 
     let msg = soup::Message::new("GET", LATEST_RELEASE_API_URL).map_err(|e| e.to_string())?;
     if let Some(headers) = msg.request_headers() {
