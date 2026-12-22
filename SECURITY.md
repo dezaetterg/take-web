@@ -6,8 +6,8 @@ Only the latest beta release on `main` receives security and privacy fixes:
 
 | Version | Supported |
 | :--- | :--- |
-| `0.2.0-beta` / `main` | Yes |
-| `<= 0.1.1` | No |
+| `0.2.1-beta` / `main` | Yes |
+| `<= 0.2.0-beta` | No |
 
 ## Reporting a Vulnerability
 

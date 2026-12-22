@@ -1390,7 +1390,7 @@ dependencies = [
 
 [[package]]
 name = "takeweb"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "env_logger",
  "gio",
@@ -1414,7 +1414,7 @@ dependencies = [
 
 [[package]]
 name = "takeweb-privacy"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "adblock",
  "base64 0.22.1",
@@ -1428,7 +1428,7 @@ dependencies = [
 
 [[package]]
 name = "takeweb-web-extension"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "glib",
  "pkg-config",

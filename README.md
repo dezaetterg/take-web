@@ -6,7 +6,7 @@
 
 A Linux browser built with GTK4, Libadwaita, and WebKitGTK. Vertical tabs, engine-level tracker blocking, and local page translation.
 
-[![Version](https://img.shields.io/badge/version-0.2.0--beta-blue.svg?style=flat-square)](https://github.com/dezaetterg/take-web/releases)
+[![Version](https://img.shields.io/badge/version-0.2.1--beta-blue.svg?style=flat-square)](https://github.com/dezaetterg/take-web/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green.svg?style=flat-square)](LICENSE)
 [![CI](https://img.shields.io/github/actions/workflow/status/dezaetterg/take-web/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/dezaetterg/take-web/actions)
 
@@ -18,7 +18,7 @@ A Linux browser built with GTK4, Libadwaita, and WebKitGTK. Vertical tabs, engin
 
 TakeWeb is a native GTK4/Libadwaita browser for Linux with zero telemetry or cloud dependencies, vertical tab management, engine-level tracker blocking, offline Bergamot page translation, and lazy tab loading / hibernation to bound RAM across many open tabs (especially on integrated GPUs and constrained laptops). On proprietary NVIDIA drivers, WebKitGTK carries higher baseline VRAM/RAM overhead than Chromium, as shown in the benchmarks below.
 
-**Status: Beta (`0.2.0-beta`).** Used daily, tested manually across five Linux setups:
+**Status: Beta (`0.2.1-beta`).** Used daily, tested manually across five Linux setups:
 - Intel Core i7-3520M + Intel HD Graphics 4000 (Linux Mint, Cinnamon on X11)
 - Intel Core i5-5300U + Intel HD Graphics 5500, 16 GiB DDR3 RAM (Arch Linux, GNOME 51.1 on Wayland)
 - AMD Radeon R7 360 (Debian 13 Trixie, GNOME on Wayland)
@@ -67,7 +67,7 @@ Other hardware and compositor setups are untested. Expect bugs in site compatibi
 **Storage and Localization**
 - Bookmarks and history stored in SQLite (WAL mode) with FTS5 omnibox search and asynchronous writes.
 - Custom URLs for start page and search engine (`%s` placeholder).
-- UI and internal pages (`take://start`, `take://settings`, `take://trackers`) localized in English and Russian (`en` default fallback). Translation guide: [CONTRIBUTING_TRANSLATIONS.md](CONTRIBUTING_TRANSLATIONS.md).
+- UI (including native GTK4 Settings) and internal pages (`take://start`, `take://trackers`, `take://welcome`) localized in English and Russian (`en` default fallback). Translation guide: [CONTRIBUTING_TRANSLATIONS.md](CONTRIBUTING_TRANSLATIONS.md).
 
 ## Privacy Verification
 
@@ -89,14 +89,14 @@ Detailed specifications are in [PRIVACY.md](PRIVACY.md), storage and process iso
 
 ## Installation
 
-Prebuilt `.deb` and `.tar.gz` packages are published on [Releases](https://github.com/dezaetterg/take-web/releases).
+Prebuilt `.deb`, `.rpm`, `.pkg.tar.zst`, `.flatpak`, and `.tar.gz` packages are published on [Releases](https://github.com/dezaetterg/take-web/releases).
 
 ```bash
 # Debian Sid / Testing and APT distros with WebKitGTK >= 2.52
-sudo apt install ./takeweb_0.2.0_amd64.deb
+sudo apt install ./takeweb_0.2.1_amd64.deb
 
 # Portable archive (requires system GTK4 / Libadwaita / WebKitGTK 6.0)
-tar -xzf takeweb-0.2.0-linux-x86_64.tar.gz && cd takeweb-0.2.0-linux-x86_64 && ./bin/takeweb
+tar -xzf takeweb-0.2.1-linux-x86_64.tar.gz && cd takeweb-0.2.1-linux-x86_64 && ./bin/takeweb
 ```
 
 Build and install from source (no root required):

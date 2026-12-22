@@ -34,6 +34,16 @@ jobs:
 
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
+      - name: Verify tag matches Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          CRATE_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "${TAG_VERSION}" != "${CRATE_VERSION}" && "${TAG_VERSION}" != "${CRATE_VERSION}-"* ]]; then
+            echo "Error: tag '${GITHUB_REF_NAME}' does not match Cargo.toml version '${CRATE_VERSION}'." >&2
+            exit 1
+          fi
+
       - name: Install Rust stable toolchain
         run: |
           tmp="$(mktemp)"
@@ -91,12 +101,12 @@ jobs:
     runs-on: ubuntu-24.04
     container: fedora:latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
       - name: Install system dependencies
         run: |
           dnf install -y \
             gcc \
+            git \
+            ca-certificates \
             pkgconf-pkg-config \
             gtk4-devel \
             libadwaita-devel \
@@ -104,10 +114,22 @@ jobs:
             libsoup3-devel \
             sqlite-devel \
             rpm-build \
-            rust \
-            cargo \
             tar \
             gzip
+          command -v curl >/dev/null 2>&1 || dnf install -y curl
+          pkg-config --atleast-version=2.52 webkitgtk-6.0
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Rust stable toolchain
+        run: |
+          tmp="$(mktemp)"
+          trap 'rm -f "$tmp"' EXIT
+          curl --proto '=https' --tlsv1.2 -sSf -o "$tmp" https://sh.rustup.rs
+          [ -s "$tmp" ]
+          sh "$tmp" -y --profile minimal
+          rm -f "$tmp"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Build release binaries
         run: cargo build --locked --release --workspace
@@ -135,6 +157,7 @@ jobs:
       - name: Install toolchain and libraries
         run: |
           pacman -Syu --noconfirm base-devel git rust gtk4 libadwaita webkitgtk-6.0 libsoup3 sqlite
+          pkg-config --atleast-version=2.52 webkitgtk-6.0
 
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -228,9 +251,31 @@ jobs:
             release-assets/takeweb-sbom.cdx.json
             release-assets/SHA256SUMS
 
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          tag_version = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{re.escape(tag_version)}\].*?\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          out = Path(os.environ["GITHUB_OUTPUT"])
+          if m and m.group(1).strip():
+              Path("release-notes.md").write_text(m.group(1).strip() + "\n", encoding="utf-8")
+              with out.open("a", encoding="utf-8") as f:
+                  f.write("has_notes=true\n")
+                  f.write("body_path=release-notes.md\n")
+          else:
+              with out.open("a", encoding="utf-8") as f:
+                  f.write("has_notes=false\n")
+                  f.write("body_path=\n")
+          PY
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: release-assets/*
-          generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.body_path }}
+          generate_release_notes: ${{ steps.notes.outputs.has_notes != 'true' }}
           prerelease: ${{ contains(github.ref_name, '-') }}

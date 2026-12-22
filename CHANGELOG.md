@@ -2,6 +2,40 @@
 
 All notable changes to TakeWeb are documented in this file.
 
+## [0.2.1-beta] - 2026-12-22
+
+### Added
+- Native GTK4/Libadwaita settings dialog (`adw::PreferencesDialog`) replacing the legacy HTML settings page.
+- First-run onboarding wizard (`take://welcome`).
+- Three-mode `tab_bar_mode` (`auto`, `always`, `never`) and configurable tab sleep settings.
+- HTTP/SOCKS proxy settings with automatic `socks5h`/`socks4a` DNS-over-proxy upgrade, fail-closed handling for invalid `custom` proxy URLs, and automatic WebRTC protection when a custom proxy is active.
+- Opt-in no-JIT hardening mode (`JSC_useJIT=0`).
+- `--safe-mode` startup flag and UI action to restore `browser.db` from backup.
+- Netscape HTML and JSON bookmark/history export and import.
+- "Clear Cookies & Site Data" button in Privacy settings (`WebsiteDataTypes::ALL` and favicon database).
+- `org.freedesktop.login1` screen-lock listener for `PrivateSessionGuard` auto-lock (including Flatpak `--system-talk-name`).
+- CI security auditing (`cargo-audit`, `cargo-deny`, Dependabot), CycloneDX SBOM generation, and GitHub build provenance attestations in release builds.
+
+### Changed
+- `UserContentFilter` now runs 24 PNA-only rules alongside `libtakeweb_web_extension.so` (remaining active even when AdBlock is disabled) so `adblock-rust` counts 100% of blocked trackers in Shield and `take://trackers`, with `default_rules.json` used only as fallback when the WebExtension is unavailable.
+- Cosmetic filtering moved to native `UserStyleSheet` without injecting a `<style data-take-cosmetic>` marker into page DOM.
+- GnuTLS priority aligned to `NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2` to keep TLS 1.2/1.3 only without creating a TakeWeb-unique JA3/JA4 handshake fingerprint.
+- Strict mode uses native `WebContext::time_zone_override("UTC")` instead of `Proxy(Date)`.
+- Clearing history now runs SQLite `VACUUM`, rotates old database backups while preserving bookmarks/settings, removes cached `.png` favicons, and clears WebKit HSTS and icon caches.
+- `adblock_auto_update` defaults to off, uses a masked User-Agent, and defers startup update checks; Bergamot downloads in private mode ask for confirmation first.
+- Upgraded `rusqlite` to `0.44` (`RUSTSEC-2026-0459`) and expanded automated verification to 333 Rust tests plus live `scripts/verify_privacy.sh` in CI.
+
+### Fixed
+- Private-mode tab crash after 5 seconds and `RefCell` re-entrant GTK callback panics.
+- Bergamot offline page translation reliability and sentence chunking.
+- Context-menu "Save Image As" dialog, `.part` atomic download staging, and free-space checks before downloads and backups.
+- Reliable `WebKitWebProcess` reaping when closing tabs.
+- Corrupt `browser.db` recovery workflow instead of silently falling back to an empty in-memory database.
+- Gated `--test-suite` to debug/test builds (exits with code 2 in release).
+- Private-mode isolation across `WebContext`, MPRIS, Split View, FindBar, omnibox suggestions, downloads, and PWA installs.
+- WebSocket filtering through `adblock-rust`, HTTPS-Only, and public-to-local constructor guards.
+- Anti-fingerprinting gaps across Canvas/WebGL (alpha + 2-channel color-hash noise defeating `4x4` median, `& 0xFE`, and grayscale `median(r,g,b)`), AudioContext (peak-normalized cubic warp + untouched silence in buffers and `AnalyserNode`), Workers/SharedWorkers (immediate Dedicated Worker blob revocation, normalized `#frag`/`?query`/TOCTOU bootstrap-blob guards, fail-closed nested Workers and Strict CSP, synced WebGL extensions), Strict Font Shield (`var()`, `::before`/`::after`, `@font-face local()`, 2D and OffscreenCanvas `font`), `matchMedia` (MQ4 `not`/`and`/`or`, 3-part ranges, CSS absolute length units), `Intl([])`, `Temporal.Now.*`, `Date.prototype.setYear`/`set*`, `File.lastModified`, `Error.stack` scrubbing, top-level OAuth exemption scoping, and multi-tenant PSL `domainSeed` isolation.
+
 ## [0.2.0-beta] - 2026-12-08
 
 ### Added

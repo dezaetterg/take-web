@@ -1,8 +1,8 @@
-# Архитектура приватности и безопасности TakeWeb (`0.2.0-beta`)
+# Архитектура приватности и безопасности TakeWeb (`0.2.1-beta`)
 
 [English version](PRIVACY.md)
 
-Документ описывает механизмы приватности и изоляции в `TakeWeb 0.2.0-beta`, а также их реальные ограничения и компромиссы совместимости.
+Документ описывает механизмы приватности и изоляции в `TakeWeb 0.2.1-beta`, а также их реальные ограничения и компромиссы совместимости.
 
 ## Модель угроз и статус бета-версии
 
@@ -125,7 +125,7 @@ NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2
 
 ## 4. Проверка и ограничения
 
-1. **Автоматические тесты (`cargo test --workspace` - 331 тест: `286` модульных + `3` CLI-интеграционных `takeweb`, `34` `takeweb-privacy`, `8` `takeweb-web-extension`):**
+1. **Автоматические тесты (`cargo test --workspace` - 333 теста: `288` модульных + `3` CLI-интеграционных `takeweb`, `34` `takeweb-privacy`, `8` `takeweb-web-extension`):**
    - Очистка URL, O(1)-поиск, лимит 16 КБ от DoS и сохранение OAuth/фрагментов (`takeweb_privacy::url_cleaner::tests`, `tracker_classify::tests`, `adblock_engine::tests`).
    - Scoping заголовков plain `http://` vs subresources (`takeweb-web-extension`), TLS-приоритеты, HTTPS-Only + сессионные исключения TLS, CSP на странице ошибки, изоляция `take://` + проверка хоста `take://translator` для Bergamot, безопасность имён загрузок, диалога выбора файлов, PWA `.desktop` и состояние нативных `WebKitFeature` в профилях Balanced, Compat и Strict.
    - Кэширование примордиалов, арность и формат обёрток JSC, изоляция воркеров (`DOMAIN_SEED`), детект iframe через `CustomEvent` независимо от нативного GPC, WebIDL-геттеры `plugins`/`mimeTypes`/`pdfViewerEnabled`, `ClientRects`, Audio/Canvas/WebGL/WebRTC, приватные исключения и `PrivateSessionGuard` (lockout/zeroize).

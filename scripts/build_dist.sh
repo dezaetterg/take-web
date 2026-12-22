@@ -257,6 +257,8 @@ install -m 644 share/icons/hicolor/scalable/apps/takeweb.svg %{buildroot}%{_data
 %{_datadir}/icons/hicolor/*/apps/takeweb.*
 
 %changelog
+* Tue Dec 22 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.2.1-1
+- Release 0.2.1: native GTK4 settings dialog, first-run onboarding, proxy/no-JIT hardening, safe-mode backup restore, Clear Cookies & Site Data, PNA-only UserContentFilter with full tracker stats, standard TLS 1.2+ priority, and stability/anti-fingerprinting fixes
 * Tue Dec 08 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.2.0-1
 - Release 0.2.0: split adblock-rust engine + WebProcess extension, offline Bergamot translation, PrivateSessionGuard, WebProcessCache idle reclaim, native NVIDIA Wayland default, drag-and-drop reordering, and coherent Linux WebKitGTK anti-fingerprinting
 * Thu Nov 05 2026 TakeWeb <dezaetterg@users.noreply.github.com> - 0.1.1-1

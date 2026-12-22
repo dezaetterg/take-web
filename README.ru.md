@@ -6,7 +6,7 @@
 
 Браузер для Linux на GTK4, Libadwaita и WebKitGTK. Вертикальные вкладки, блокировка трекеров на уровне движка и локальный перевод страниц.
 
-[![Version](https://img.shields.io/badge/version-0.2.0--beta-blue.svg?style=flat-square)](https://github.com/dezaetterg/take-web/releases)
+[![Version](https://img.shields.io/badge/version-0.2.1--beta-blue.svg?style=flat-square)](https://github.com/dezaetterg/take-web/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green.svg?style=flat-square)](LICENSE)
 [![CI](https://img.shields.io/github/actions/workflow/status/dezaetterg/take-web/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/dezaetterg/take-web/actions)
 
@@ -18,7 +18,7 @@
 
 TakeWeb — нативный браузер для Linux на GTK4 и Libadwaita без телеметрии и облачных зависимостей: с вертикальной панелью вкладок, блокировкой трекеров на уровне движка, локальным переводом страниц через Bergamot и ленивой загрузкой / гибернацией вкладок для сдерживания ОЗУ (особенно на встроенной графике и ноутбуках). На проприетарном драйвере NVIDIA у WebKitGTK более высокий базовый оверхед RAM/VRAM по сравнению с Chromium, что честно отражено в замерах ниже.
 
-**Статус: бета (`0.2.0-beta`).** Используется ежедневно, вручную проверялся на пяти конфигурациях Linux:
+**Статус: бета (`0.2.1-beta`).** Используется ежедневно, вручную проверялся на пяти конфигурациях Linux:
 - Intel Core i7-3520M + Intel HD Graphics 4000 (Linux Mint Cinnamon, X11)
 - Intel Core i5-5300U + Intel HD Graphics 5500, 16 ГБ DDR3 RAM (Arch Linux, GNOME 51.1 на Wayland)
 - AMD Radeon R7 360 (Debian 13 Trixie, GNOME на Wayland)
@@ -67,7 +67,7 @@ TakeWeb — нативный браузер для Linux на GTK4 и Libadwaita
 **Хранилище и локализация**
 - Закладки и история в SQLite (режим WAL), полнотекстовый поиск FTS5 в адресной строке и асинхронная запись.
 - Свой URL для стартовой страницы и поисковой системы (подстановка запроса через `%s`).
-- Интерфейс и внутренние страницы (`take://start`, `take://settings`, `take://trackers`) переведены на английский и русский (`en` по умолчанию). Инструкция по добавлению переводов: [CONTRIBUTING_TRANSLATIONS.md](CONTRIBUTING_TRANSLATIONS.md).
+- Интерфейс (включая нативные настройки GTK4) и внутренние страницы (`take://start`, `take://trackers`, `take://welcome`) переведены на английский и русский (`en` по умолчанию). Инструкция по добавлению переводов: [CONTRIBUTING_TRANSLATIONS.md](CONTRIBUTING_TRANSLATIONS.md).
 
 ## Проверка приватности
 
@@ -89,14 +89,14 @@ TakeWeb — нативный браузер для Linux на GTK4 и Libadwaita
 
 ## Установка
 
-Готовые пакеты `.deb` и `.tar.gz` доступны на странице [Releases](https://github.com/dezaetterg/take-web/releases).
+Готовые пакеты `.deb`, `.rpm`, `.pkg.tar.zst`, `.flatpak` и `.tar.gz` доступны на странице [Releases](https://github.com/dezaetterg/take-web/releases).
 
 ```bash
 # Debian Sid / Testing и APT-дистрибутивы с WebKitGTK >= 2.52
-sudo apt install ./takeweb_0.2.0_amd64.deb
+sudo apt install ./takeweb_0.2.1_amd64.deb
 
 # Портативный архив (требуются системные GTK4 / Libadwaita / WebKitGTK 6.0)
-tar -xzf takeweb-0.2.0-linux-x86_64.tar.gz && cd takeweb-0.2.0-linux-x86_64 && ./bin/takeweb
+tar -xzf takeweb-0.2.1-linux-x86_64.tar.gz && cd takeweb-0.2.1-linux-x86_64 && ./bin/takeweb
 ```
 
 Сборка и установка из исходников (без root):
