@@ -682,12 +682,88 @@
         } catch (_) {}
     }
 
+    const TWO_PART_SUFFIXES = new Set([
+        'co.uk', 'org.uk', 'gov.uk', 'ac.uk', 'me.uk',
+        'com.au', 'net.au', 'org.au', 'edu.au',
+        'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
+        'com.br', 'net.br', 'org.br',
+        'com.tr', 'org.tr', 'gov.tr',
+        'co.nz', 'org.nz', 'net.nz',
+        'com.cn', 'net.cn', 'org.cn',
+        'co.kr', 'or.kr', 'go.kr',
+        'com.mx', 'org.mx',
+        'co.za', 'org.za',
+        'co.in', 'net.in', 'org.in',
+        'com.sg', 'com.hk', 'com.tw', 'com.ua', 'com.ar'
+    ]);
+
+    function toRegistrableDomain(rawHost) {
+        if (!rawHost || typeof rawHost !== 'string') return '';
+        let h = nativeStrToLower.call(rawHost.trim()).replace(/\.+$/, '');
+        if (!h) return '';
+        if (h === 'localhost' || h.indexOf(':') !== -1 || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) {
+            return h;
+        }
+        const parts = h.split('.').filter(Boolean);
+        if (parts.length <= 2) return h;
+        const lastTwo = parts[parts.length - 2] + '.' + parts[parts.length - 1];
+        if (TWO_PART_SUFFIXES.has(lastTwo) && parts.length >= 3) {
+            return parts[parts.length - 3] + '.' + lastTwo;
+        }
+        return lastTwo;
+    }
+
+    function getTopLevelSiteHostname() {
+        try {
+            if (typeof window !== 'undefined' && window.location) {
+                const ancestors = window.location.ancestorOrigins;
+                if (ancestors && ancestors.length > 0) {
+                    for (let i = ancestors.length - 1; i >= 0; i--) {
+                        const ao = ancestors[i];
+                        if (!ao || ao === 'null') continue;
+                        try {
+                            const h = new URL(ao).hostname;
+                            if (h) return toRegistrableDomain(h);
+                        } catch (_) {}
+                    }
+                }
+            }
+        } catch (_) {}
+        try {
+            let cur = typeof window !== 'undefined' ? window : null;
+            let topHost = '';
+            for (let depth = 0; depth < 8 && cur; depth++) {
+                try {
+                    if (cur.location && cur.location.hostname) {
+                        topHost = cur.location.hostname;
+                    }
+                } catch (_) {
+                    break;
+                }
+                if (!cur.parent || cur.parent === cur) break;
+                cur = cur.parent;
+            }
+            if (topHost && (typeof window === 'undefined' || cur === window.top)) {
+                return toRegistrableDomain(topHost);
+            }
+        } catch (_) {}
+        try {
+            if (typeof document !== 'undefined' && document.referrer) {
+                const refHost = new URL(document.referrer).hostname;
+                if (refHost && typeof window !== 'undefined' && window.self !== window.top) {
+                    return toRegistrableDomain(refHost);
+                }
+            }
+        } catch (_) {}
+        const fallback = (typeof window !== 'undefined' && window.location && window.location.hostname) || getEffectiveHostname();
+        return toRegistrableDomain(fallback);
+    }
+
     let cachedSeedHost = null;
     let cachedDomainSeed = 0;
 
     function getDomainSeed() {
-        const quickHost = (typeof window !== 'undefined' && window.location && window.location.hostname) || '';
-        const hostname = quickHost || getEffectiveHostname();
+        const hostname = getTopLevelSiteHostname();
         if (hostname === cachedSeedHost) {
             return cachedDomainSeed;
         }

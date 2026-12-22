@@ -1,39 +1,46 @@
     // --- 6. Canvas Fingerprinting Protection (Non-Destructive) ---
-    // Perturbs 2D getImageData and exported snapshots using domain-bound deterministic noise
-    // on an offscreen clone, never altering live <canvas> contents or transparent alpha=0 pixels.
+    // Perturbs 2D getImageData and exported snapshots using deterministic per-pixel
+    // coordinate-anchored noise on a copy, never mutating live <canvas> contents.
     let origGetImageData = null;
     let origPutImageData = null;
     let origOffscreenGetImageData = null;
     let origOffscreenPutImageData = null;
 
-    function applyRgbaPixelNoise(data, seed) {
+    function hashPixelCoord(domainSeed, absX, absY) {
+        let h = (domainSeed ^ nativeImul(absX | 0, 0x9E3779B1) ^ nativeImul(absY | 0, 0x85EBCA77)) >>> 0;
+        h ^= h >>> 16;
+        h = nativeImul(h, 0x7FEB352D);
+        h ^= h >>> 15;
+        h = nativeImul(h, 0x846CA68B);
+        h ^= h >>> 16;
+        return h >>> 0;
+    }
+
+    function applyRgbaPixelNoise(data, domainSeed, width, height, offsetX, offsetY) {
         const len = data.length;
         const totalPixels = nativeFloor(len / 4);
         if (totalPixels <= 0) return false;
-        const prng = createPrng(seed);
-        const targetCount = nativeMin(32, nativeMax(4, nativeFloor(len / 128)));
-        const maxAttempts = nativeMin(totalPixels, targetCount * 16);
+        const w = (typeof width === 'number' && width > 0) ? (width | 0) : totalPixels;
+        const h = (typeof height === 'number' && height > 0) ? (height | 0) : 1;
+        const ox = offsetX | 0;
+        const oy = offsetY | 0;
+        const maxRows = nativeMin(h, nativeFloor((totalPixels + w - 1) / w));
         let modified = false;
-        let perturbed = 0;
-        function perturbOpaquePixel(pixelIdx) {
-            if (data[pixelIdx + 3] === 0) return false;
-            const channel = pixelIdx + nativeFloor(prng() * 3);
-            const delta = prng() < 0.5 ? 1 : -1;
-            data[channel] = nativeMax(0, nativeMin(255, data[channel] + delta));
-            perturbed++;
-            modified = true;
-            return true;
-        }
-        for (let k = 0; k < maxAttempts && perturbed < targetCount; k++) {
-            const pixelIdx = nativeFloor(prng() * totalPixels) * 4;
-            perturbOpaquePixel(pixelIdx);
-        }
-        if (!modified) {
-            const start = nativeFloor(prng() * totalPixels);
-            const limit = nativeMin(4, targetCount);
-            for (let offset = 0; offset < totalPixels && perturbed < limit; offset++) {
-                const pixelIdx = ((start + offset) % totalPixels) * 4;
-                perturbOpaquePixel(pixelIdx);
+        for (let py = 0; py < maxRows; py++) {
+            const absY = oy + py;
+            const rowBase = py * w;
+            const rowLimit = nativeMin(w, totalPixels - rowBase);
+            for (let px = 0; px < rowLimit; px++) {
+                const pixelIdx = (rowBase + px) * 4;
+                if ((data[pixelIdx] | data[pixelIdx + 1] | data[pixelIdx + 2] | data[pixelIdx + 3]) === 0) {
+                    continue;
+                }
+                const hv = hashPixelCoord(domainSeed, ox + px, absY);
+                const channel = pixelIdx + ((hv >>> 1) % 3);
+                const delta = (hv & 1) ? 1 : -1;
+                const next = data[channel] + delta;
+                data[channel] = next < 0 ? 0 : (next > 255 ? 255 : next);
+                modified = true;
             }
         }
         return modified;
@@ -56,8 +63,9 @@
                             return imgData;
                         }
                     }
-                    const seed = (getDomainSeed() ^ (sx * 17) ^ (sy * 37) ^ (sw * 131) ^ (sh * 7919)) >>> 0;
-                    if (applyRgbaPixelNoise(data, seed)) {
+                    const dw = imgData.width || (sw | 0) || 1;
+                    const dh = imgData.height || (sh | 0) || 1;
+                    if (applyRgbaPixelNoise(data, getDomainSeed(), dw, dh, sx | 0, sy | 0)) {
                         recordDefense('canvas', 1);
                     }
                 }
@@ -100,7 +108,7 @@
             const writeFn = isOffscreen
                 ? (origOffscreenPutImageData || cloneCtx.putImageData)
                 : (c2dOrigPut || origPutImageData || cloneCtx.putImageData);
-            const baseSeed = (getDomainSeed() ^ nativeImul(sourceCanvas.width | 0, 31) ^ nativeImul(sourceCanvas.height | 0, 7919)) >>> 0;
+            const domainSeed = getDomainSeed();
             const w = clone.width;
             const h = clone.height;
 
@@ -118,14 +126,17 @@
                     ];
                 })();
 
+            let anyModified = false;
             for (let i = 0; i < regions.length; i++) {
                 const [rx, ry, rw, rh] = regions[i];
                 const img = readFn.call(cloneCtx, rx, ry, rw, rh);
-                if (img && img.data && img.data.length >= 4 && applyRgbaPixelNoise(img.data, (baseSeed ^ nativeImul(i, 2654435761)) >>> 0)) {
+                if (img && img.data && img.data.length >= 4 && applyRgbaPixelNoise(img.data, domainSeed, img.width || rw, img.height || rh, rx | 0, ry | 0)) {
                     writeFn.call(cloneCtx, img, rx, ry);
-                    recordDefense('canvas', 1);
-                    break;
+                    anyModified = true;
                 }
+            }
+            if (anyModified) {
+                recordDefense('canvas', 1);
             }
             return clone;
         } catch (_) {
@@ -251,16 +262,80 @@
         return [(prng() - 0.5) * 0.0005, (prng() - 0.5) * 0.0005];
     }
 
-    function applyWebGLReadbackNoise(pixels, format, seed, startOffset, maxLength) {
+    const CANONICAL_WEBGL1_EXTS = [
+        'ANGLE_instanced_arrays',
+        'EXT_blend_minmax',
+        'EXT_color_buffer_half_float',
+        'EXT_float_blend',
+        'EXT_frag_depth',
+        'EXT_shader_texture_lod',
+        'EXT_texture_filter_anisotropic',
+        'OES_element_index_uint',
+        'OES_standard_derivatives',
+        'OES_texture_float',
+        'OES_texture_float_linear',
+        'OES_texture_half_float',
+        'OES_texture_half_float_linear',
+        'OES_vertex_array_object',
+        'WEBGL_color_buffer_float',
+        'WEBGL_compressed_texture_etc',
+        'WEBGL_compressed_texture_s3tc',
+        'WEBGL_depth_texture',
+        'WEBGL_draw_buffers',
+        'WEBGL_lose_context'
+    ];
+
+    const CANONICAL_WEBGL2_EXTS = [
+        'EXT_color_buffer_float',
+        'EXT_color_buffer_half_float',
+        'EXT_float_blend',
+        'EXT_texture_filter_anisotropic',
+        'OES_texture_float_linear',
+        'WEBGL_compressed_texture_etc',
+        'WEBGL_compressed_texture_s3tc',
+        'WEBGL_lose_context'
+    ];
+
+    function applyWebGLReadbackNoise(pixels, format, seed, startOffset, maxLength, rectX, rectY, rectW, rectH) {
         if (!pixels || typeof ArrayBuffer === 'undefined' || !ArrayBuffer.isView(pixels)) {
             return false;
         }
         const tag = Object.prototype.toString.call(pixels);
         const start = typeof startOffset === 'number' && startOffset > 0 ? nativeFloor(startOffset) : 0;
+        const hasRect = typeof rectW === 'number' && rectW > 0 && typeof rectH === 'number' && rectH > 0;
         if (tag === '[object DataView]') {
             const avail = nativeMax(0, pixels.byteLength - start);
             const len = typeof maxLength === 'number' && maxLength > 0 ? nativeMin(avail, nativeFloor(maxLength)) : avail;
             if (len < 4) return false;
+            if (format === 0x1908 && hasRect) {
+                const totalPixels = nativeFloor(len / 4);
+                const w = rectW | 0;
+                const h = rectH | 0;
+                const ox = rectX | 0;
+                const oy = rectY | 0;
+                const maxRows = nativeMin(h, nativeFloor((totalPixels + w - 1) / w));
+                let modified = false;
+                for (let py = 0; py < maxRows; py++) {
+                    const absY = oy + py;
+                    const rowBase = py * w;
+                    const rowLimit = nativeMin(w, totalPixels - rowBase);
+                    for (let px = 0; px < rowLimit; px++) {
+                        const b = start + (rowBase + px) * 4;
+                        const r = pixels.getUint8(b);
+                        const g = pixels.getUint8(b + 1);
+                        const bl = pixels.getUint8(b + 2);
+                        const a = pixels.getUint8(b + 3);
+                        if ((r | g | bl | a) === 0) continue;
+                        const hv = hashPixelCoord(seed, ox + px, absY);
+                        const ch = (hv >>> 1) % 3;
+                        const delta = (hv & 1) ? 1 : -1;
+                        const cur = ch === 0 ? r : (ch === 1 ? g : bl);
+                        pixels.setUint8(b + ch, cur + delta < 0 ? 0 : (cur + delta > 255 ? 255 : cur + delta));
+                        modified = true;
+                    }
+                }
+                return modified;
+            }
             const prng = createPrng(seed);
             const count = nativeMin(32, nativeMax(1, nativeFloor(len / 4)));
             for (let k = 0; k < count; k++) {
@@ -276,7 +351,7 @@
         if (tag === '[object Uint8Array]' || tag === '[object Uint8ClampedArray]') {
             const view = start === 0 && len === pixels.length ? pixels : pixels.subarray(start, start + len);
             if (format === 0x1908) {
-                return applyRgbaPixelNoise(view, seed);
+                return applyRgbaPixelNoise(view, seed, hasRect ? rectW : nativeFloor(len / 4), hasRect ? rectH : 1, rectX | 0, rectY | 0);
             }
             const prng = createPrng(seed);
             const count = nativeMin(256, nativeMax(1, nativeFloor(len / 4)));
@@ -352,7 +427,12 @@
             const origGetExts = proto.getSupportedExtensions;
             proto.getSupportedExtensions = registerNative(function() {
                 const exts = origGetExts.apply(this, arguments);
-                return Array.isArray(exts) ? exts.filter(e => !isBlockedWebGLExtension(e)) : exts;
+                if (!Array.isArray(exts)) return exts;
+                if (STRICT_FP_MODE) {
+                    const canonical = isWebGL2 ? CANONICAL_WEBGL2_EXTS : CANONICAL_WEBGL1_EXTS;
+                    return canonical.slice();
+                }
+                return exts.filter(e => !isBlockedWebGLExtension(e));
             }, 'getSupportedExtensions', origGetExts);
         }
         if (proto.getExtension) {
@@ -378,8 +458,7 @@
                 try {
                     const isCanvasTiny = (this.drawingBufferWidth <= 0 || this.drawingBufferHeight <= 0);
                     if (!isCanvasTiny && pixels && ArrayBuffer.isView(pixels)) {
-                        const seed = (getDomainSeed() ^ nativeImul(x | 0, 19) ^ nativeImul(y | 0, 43) ^ nativeImul(width | 0, 109) ^ nativeImul(height | 0, 307)) >>> 0;
-                        if (applyWebGLReadbackNoise(pixels, format, seed, 0, undefined)) {
+                        if (applyWebGLReadbackNoise(pixels, format, getDomainSeed(), 0, undefined, x | 0, y | 0, width | 0, height | 0)) {
                             recordDefense('webgl', 1);
                         }
                     }
