@@ -519,7 +519,8 @@ mod tests {
         assert!(worker_prelude.contains("installDateAndIntlSpoof"));
         assert!(worker_prelude.contains("spoofWebGLParameter"));
         assert!(worker_prelude.contains("isBlockedWebGLExtension"));
-        assert!(worker_prelude.contains("__takeWorkerInit"));
+        assert!(!worker_prelude.contains("__takeWorkerInit"));
+        assert!(worker_prelude.contains("wScrubStack"));
         assert!(!worker_prelude.contains("SESSION_SALT"));
         assert!(worker_prelude.contains("DOMAIN_SEED"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("decodeDataWorkerUrl"));

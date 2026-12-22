@@ -48,7 +48,15 @@
         const effectiveWorkerCtx = getEffectiveWorkerContext(window);
         const workerBaseHref = effectiveWorkerCtx.baseHref;
 
-        const workerPrelude = `(function __takeWorkerInit(BASE_HREF, SCRIPT_HREF, DEPTH) {
+        const workerPrelude = `function(BASE_HREF, SCRIPT_HREF, DEPTH) {
+            try {
+                if (!(typeof SharedWorkerGlobalScope !== 'undefined' && self instanceof SharedWorkerGlobalScope)
+                    && typeof self.location !== 'undefined' && self.location
+                    && typeof self.location.href === 'string' && self.location.href.indexOf('blob:') === 0
+                    && self.URL && typeof self.URL.revokeObjectURL === 'function') {
+                    self.URL.revokeObjectURL(self.location.href);
+                }
+            } catch (_) {}
             try {
                 const TARGET_UA = ${JSON.stringify(TARGET_UA)};
                 const TARGET_APP = ${JSON.stringify(TARGET_APP_VERSION)};
@@ -77,15 +85,46 @@
                 const wStrReplace = String.prototype.replace;
                 const wFmt = function(name) { return wStrReplace.call(wNativeTpl, 'toString', name); };
 
+                function wScrubStack(err) {
+                    try {
+                        if (!err || (typeof err !== 'object' && typeof err !== 'function')) return err;
+                        const raw = err.stack;
+                        if (typeof raw !== 'string' || (raw.indexOf('user-script:') === -1 && raw.indexOf('blob:') === -1)) return err;
+                        const lines = raw.split('\\n');
+                        const clean = [];
+                        for (let i = 0; i < lines.length; i++) {
+                            const line = lines[i];
+                            if (line.indexOf('user-script:') !== -1 || line.indexOf('blob:') !== -1) {
+                                if (
+                                    clean.length > 0 &&
+                                    (clean[clean.length - 1] === 'construct@[native code]' ||
+                                        clean[clean.length - 1] === 'apply@[native code]')
+                                ) {
+                                    clean.pop();
+                                }
+                                continue;
+                            }
+                            clean.push(line);
+                        }
+                        Object.defineProperty(err, 'stack', {
+                            value: clean.join('\\n'),
+                            writable: true,
+                            enumerable: false,
+                            configurable: true
+                        });
+                    } catch (_) {}
+                    return err;
+                }
+
                 function wRegNative(fn, name, origFn) {
                     const targetLen = origFn && typeof origFn.length === 'number' ? origFn.length : fn.length;
                     const wrapper = targetLen === 0
-                        ? { [name]() { return arguments.length === 0 ? fn.call(this) : fn.apply(this, arguments); } }[name]
+                        ? { [name]() { try { return arguments.length === 0 ? fn.call(this) : fn.apply(this, arguments); } catch (err) { wScrubStack(err); throw err; } } }[name]
                         : targetLen === 1
-                        ? { [name](a0) { return arguments.length === 0 ? fn.call(this) : arguments.length === 1 ? fn.call(this, a0) : fn.apply(this, arguments); } }[name]
+                        ? { [name](a0) { try { return arguments.length === 0 ? fn.call(this) : arguments.length === 1 ? fn.call(this, a0) : fn.apply(this, arguments); } catch (err) { wScrubStack(err); throw err; } } }[name]
                         : targetLen === 2
-                        ? { [name](a0, a1) { return arguments.length === 0 ? fn.call(this) : arguments.length === 1 ? fn.call(this, a0) : arguments.length === 2 ? fn.call(this, a0, a1) : fn.apply(this, arguments); } }[name]
-                        : { [name]() { return fn.apply(this, arguments); } }[name];
+                        ? { [name](a0, a1) { try { return arguments.length === 0 ? fn.call(this) : arguments.length === 1 ? fn.call(this, a0) : arguments.length === 2 ? fn.call(this, a0, a1) : fn.apply(this, arguments); } catch (err) { wScrubStack(err); throw err; } } }[name]
+                        : { [name]() { try { return fn.apply(this, arguments); } catch (err) { wScrubStack(err); throw err; } } }[name];
                     if (wrapper.length !== targetLen) {
                         try { Object.defineProperty(wrapper, 'length', { value: targetLen, configurable: true }); } catch (_) {}
                     }
@@ -648,7 +687,7 @@
                                     return constructNestedNative(scriptURL);
                                 }
                             }
-                            const childPrelude = '(' + __takeWorkerInit.toString() + ')(' + JSON.stringify(childBase) + ', ' + JSON.stringify(childScriptHref) + ', ' + (DEPTH + 1) + ');\\n';
+                            const childPrelude = '(function(){const _w=' + _w.toString() + ';_w(' + JSON.stringify(childBase) + ', ' + JSON.stringify(childScriptHref) + ', ' + (DEPTH + 1) + ');})();\\n';
                             let createdBlob = null;
                             let innerModBlob = null;
                             try {
@@ -660,7 +699,7 @@
                                     }
                                     if (isMod) {
                                         innerModBlob = origCreateObjUrl(new OrigBlob([rawCode], { type: 'application/javascript' }));
-                                        childBootstrap = childPrelude + '(function(){const _p=[];const _eh=function(e){_p.push(e);};self.addEventListener("message",_eh);import(' + JSON.stringify(innerModBlob) + ').then(function(){self.removeEventListener("message",_eh);for(let i=0;i<_p.length;i++){try{self.dispatchEvent(_p[i]);}catch(_){if(typeof self.onmessage==="function"){try{self.onmessage(_p[i]);}catch(_2){}}}}});})();\\n';
+                                        childBootstrap = childPrelude + '(function(){const _p=[];const _eh=function(e){_p.push(e);};const _rv=function(){try{if(self.URL&&self.URL.revokeObjectURL)self.URL.revokeObjectURL(' + JSON.stringify(innerModBlob) + ');}catch(_){}};self.addEventListener("message",_eh);import(' + JSON.stringify(innerModBlob) + ').then(function(){_rv();self.removeEventListener("message",_eh);for(let i=0;i<_p.length;i++){try{self.dispatchEvent(_p[i]);}catch(_){if(typeof self.onmessage==="function"){try{self.onmessage(_p[i]);}catch(_2){}}}}},_rv);})();\\n';
                                     } else {
                                         childBootstrap = childPrelude + '\\n' + rawCode + '\\n';
                                     }
@@ -676,7 +715,7 @@
                                     childInternalBlobs.delete(createdBlob);
                                     try { origRevokeObjUrl(createdBlob); } catch (_) {}
                                     if (innerModBlob) { try { origRevokeObjUrl(innerModBlob); } catch (_) {} }
-                                }, 5000);
+                                }, 500);
                                 return inst;
                             } catch (err) {
                                 if (createdBlob) {
@@ -685,6 +724,9 @@
                                 }
                                 if (innerModBlob) { try { origRevokeObjUrl(innerModBlob); } catch (_) {} }
                                 if (err && (err.name === 'SecurityError' || (typeof DOMException !== 'undefined' && err instanceof DOMException && err.code === 18))) {
+                                    if (STRICT_MODE) {
+                                        throw err;
+                                    }
                                     return constructNestedNative(scriptURL);
                                 }
                                 throw err;
@@ -712,7 +754,7 @@
                     }
                 }
             } catch (_) {}
-        })`;
+        }`;
 
         let cspBlocksBlobWorkers = false;
         try {
@@ -1110,18 +1152,23 @@
         }
 
         function buildWorkerPrelude(baseHref, scriptHref) {
-            return workerPrelude + '(' + JSON.stringify(baseHref) + ', ' + JSON.stringify(scriptHref) + ', 0);\n';
+            return '(function(){const _w=' + workerPrelude + ';_w(' + JSON.stringify(baseHref) + ', ' + JSON.stringify(scriptHref) + ', 0);})();\n';
         }
 
-        function buildModuleBootstrap(prefix, importTarget) {
+        function buildModuleBootstrap(prefix, importTarget, revokeInner) {
+            const revokeStmt = revokeInner
+                ? '  const _rv=function(){try{if(self.URL&&self.URL.revokeObjectURL)self.URL.revokeObjectURL(' + JSON.stringify(importTarget) + ');}catch(_){}};\n'
+                : '  const _rv=function(){};\n';
             return prefix + '\n(function() {\n' +
                 '  const _pendingMsgs = [];\n' +
                 '  const _pendingConnects = [];\n' +
                 '  const _isSw = typeof SharedWorkerGlobalScope !== "undefined" && self instanceof SharedWorkerGlobalScope;\n' +
                 '  const _earlyMsg = function(e) { _pendingMsgs.push(e); };\n' +
                 '  const _earlyConn = function(e) { _pendingConnects.push(e); };\n' +
+                revokeStmt +
                 '  if (_isSw) { self.addEventListener("connect", _earlyConn); } else { self.addEventListener("message", _earlyMsg); }\n' +
                 '  import(' + JSON.stringify(importTarget) + ').then(function() {\n' +
+                '    _rv();\n' +
                 '    if (_isSw) {\n' +
                 '      self.removeEventListener("connect", _earlyConn);\n' +
                 '      for (let i = 0; i < _pendingConnects.length; i++) {\n' +
@@ -1137,7 +1184,7 @@
                 '        }\n' +
                 '      }\n' +
                 '    }\n' +
-                '  }).catch(function() {});\n' +
+                '  }).catch(function() { _rv(); });\n' +
                 '})();\n';
         }
 
@@ -1206,7 +1253,7 @@
                             const prefix = buildWorkerPrelude(effCtx.baseHref, '');
                             if (isModule) {
                                 innerModuleBlobUrl = nativeCreateObjectURL(new NativeBlob([rawCode], { type: 'application/javascript' }));
-                                bootstrap = buildModuleBootstrap(prefix, innerModuleBlobUrl);
+                                bootstrap = buildModuleBootstrap(prefix, innerModuleBlobUrl, !isShared);
                             } else {
                                 bootstrap = prefix + '\n' + rawCode + '\n';
                             }
@@ -1252,7 +1299,7 @@
                             internalWorkerBlobUrls.delete(createdBlobUrl);
                             try { nativeRevokeObjectURL(createdBlobUrl); } catch (_) {}
                             if (innerModuleBlobUrl) { try { nativeRevokeObjectURL(innerModuleBlobUrl); } catch (_) {} }
-                        }, 5000);
+                        }, 500);
                     }
                     if (isExternalBlob) {
                         nativeSetTimeout(() => {

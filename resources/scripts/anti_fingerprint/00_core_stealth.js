@@ -249,34 +249,54 @@
         const wrapper = targetLen === 0
             ? {
                 [name]() {
-                    return arguments.length === 0 ? fn.call(this) : fn.apply(this, arguments);
+                    try {
+                        return arguments.length === 0 ? fn.call(this) : fn.apply(this, arguments);
+                    } catch (err) {
+                        scrubUserScriptStack(err);
+                        throw err;
+                    }
                 }
             }[name]
             : targetLen === 1
             ? {
                 [name](a0) {
-                    return arguments.length === 0
-                        ? fn.call(this)
-                        : arguments.length === 1
-                        ? fn.call(this, a0)
-                        : fn.apply(this, arguments);
+                    try {
+                        return arguments.length === 0
+                            ? fn.call(this)
+                            : arguments.length === 1
+                            ? fn.call(this, a0)
+                            : fn.apply(this, arguments);
+                    } catch (err) {
+                        scrubUserScriptStack(err);
+                        throw err;
+                    }
                 }
             }[name]
             : targetLen === 2
             ? {
                 [name](a0, a1) {
-                    return arguments.length === 0
-                        ? fn.call(this)
-                        : arguments.length === 1
-                        ? fn.call(this, a0)
-                        : arguments.length === 2
-                        ? fn.call(this, a0, a1)
-                        : fn.apply(this, arguments);
+                    try {
+                        return arguments.length === 0
+                            ? fn.call(this)
+                            : arguments.length === 1
+                            ? fn.call(this, a0)
+                            : arguments.length === 2
+                            ? fn.call(this, a0, a1)
+                            : fn.apply(this, arguments);
+                    } catch (err) {
+                        scrubUserScriptStack(err);
+                        throw err;
+                    }
                 }
             }[name]
             : {
                 [name]() {
-                    return fn.apply(this, arguments);
+                    try {
+                        return fn.apply(this, arguments);
+                    } catch (err) {
+                        scrubUserScriptStack(err);
+                        throw err;
+                    }
                 }
             }[name];
         if (wrapper.length !== targetLen) {
