@@ -521,54 +521,54 @@
     } catch (_) {}
 
     // --- 17b. Guard WebSocket against public-to-local leaks and HTTPS ws:// downgrades ---
-    (function installWebSocketGuard(w) {
+    function isPrivateOrLocalHost(rawHost) {
+        if (!rawHost || typeof rawHost !== 'string') return false;
+        let h = String.prototype.toLowerCase.call(rawHost).trim();
+        while (h.endsWith('.')) h = h.slice(0, -1);
+        if (!h) return false;
+        if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.internal')) {
+            return true;
+        }
+        if (h.startsWith('[') && h.endsWith(']')) {
+            const v6 = h.slice(1, -1);
+            if (v6 === '::1' || v6 === '::' || /^fe[89ab][0-9a-f]:/i.test(v6) || /^f[cd][0-9a-f]{2}:/i.test(v6)) {
+                return true;
+            }
+            if (v6.startsWith('::ffff:')) {
+                const mapped = v6.slice(7);
+                if (/^\d+\.\d+\.\d+\.\d+$/.test(mapped)) {
+                    return isPrivateOrLocalHost(mapped);
+                }
+                const parts = mapped.split(':');
+                if (parts.length === 2) {
+                    const hi = parseInt(parts[0], 16);
+                    const lo = parseInt(parts[1], 16);
+                    if (Number.isFinite(hi) && Number.isFinite(lo)) {
+                        const ip = `${(hi >>> 8) & 255}.${hi & 255}.${(lo >>> 8) & 255}.${lo & 255}`;
+                        return isPrivateOrLocalHost(ip);
+                    }
+                }
+                return true;
+            }
+            return false;
+        }
+        const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+        if (!m) return false;
+        const a = Number(m[1]);
+        const b = Number(m[2]);
+        if (a === 0 || a === 10 || a === 127) return true;
+        if (a === 169 && b === 254) return true;
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 192 && b === 168) return true;
+        if (a === 100 && b >= 64 && b <= 127) return true;
+        return false;
+    }
+
+    function installWebSocketGuard(w) {
         if (!w || typeof w.WebSocket !== 'function') return;
         const OrigWS = w.WebSocket;
         const OrigURL = w.URL || (typeof URL !== 'undefined' ? URL : null);
         if (!OrigURL) return;
-
-        function isPrivateOrLocalHost(rawHost) {
-            if (!rawHost || typeof rawHost !== 'string') return false;
-            let h = nativeStrToLower.call(rawHost).trim();
-            while (h.endsWith('.')) h = h.slice(0, -1);
-            if (!h) return false;
-            if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.internal')) {
-                return true;
-            }
-            if (h.startsWith('[') && h.endsWith(']')) {
-                const v6 = h.slice(1, -1);
-                if (v6 === '::1' || v6 === '::' || v6.startsWith('fe80:') || v6.startsWith('fc') || v6.startsWith('fd')) {
-                    return true;
-                }
-                if (v6.startsWith('::ffff:')) {
-                    const mapped = v6.slice(7);
-                    if (/^\d+\.\d+\.\d+\.\d+$/.test(mapped)) {
-                        return isPrivateOrLocalHost(mapped);
-                    }
-                    const parts = mapped.split(':');
-                    if (parts.length === 2) {
-                        const hi = parseInt(parts[0], 16);
-                        const lo = parseInt(parts[1], 16);
-                        if (Number.isFinite(hi) && Number.isFinite(lo)) {
-                            const ip = `${(hi >>> 8) & 255}.${hi & 255}.${(lo >>> 8) & 255}.${lo & 255}`;
-                            return isPrivateOrLocalHost(ip);
-                        }
-                    }
-                    return true;
-                }
-                return false;
-            }
-            const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-            if (!m) return false;
-            const a = Number(m[1]);
-            const b = Number(m[2]);
-            if (a === 0 || a === 10 || a === 127) return true;
-            if (a === 169 && b === 254) return true;
-            if (a === 172 && b >= 16 && b <= 31) return true;
-            if (a === 192 && b === 168) return true;
-            if (a === 100 && b >= 64 && b <= 127) return true;
-            return false;
-        }
 
         function WrappedWebSocket(url, protocols) {
             if (!(this instanceof WrappedWebSocket)) {
@@ -629,5 +629,8 @@
                 configurable: true
             });
         } catch (_) {}
-    })(typeof window !== 'undefined' ? window : null);
+    }
+
+    if (typeof window !== 'undefined') installWebSocketGuard(window);
+    realmPatchers.push(installWebSocketGuard);
 

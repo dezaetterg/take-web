@@ -372,6 +372,69 @@
                 ${applyWebGLReadbackNoise.toString()}
                 ${spoofWebGLParameter.toString()}
                 ${isBlockedWebGLExtension.toString()}
+                ${isPrivateOrLocalHost.toString()}
+
+                if (typeof self.WebSocket === 'function' && OrigURL) {
+                    const OrigWWS = self.WebSocket;
+                    const refHref = (typeof SCRIPT_HREF === 'string' && /^https?:/i.test(SCRIPT_HREF))
+                        ? SCRIPT_HREF
+                        : ((typeof BASE_HREF === 'string' && /^https?:/i.test(BASE_HREF)) ? BASE_HREF : '');
+                    let refParsed = null;
+                    try { if (refHref) refParsed = new OrigURL(refHref); } catch (_) {}
+                    const WrappedWWS = function WebSocket(url, protocols) {
+                        if (!(this instanceof WrappedWWS)) {
+                            throw new TypeError("Failed to construct 'WebSocket': Please use the 'new' operator.");
+                        }
+                        let targetUrl = url;
+                        try {
+                            if (refParsed && (refParsed.protocol === 'http:' || refParsed.protocol === 'https:')) {
+                                const pageIsLocal = isPrivateOrLocalHost(refParsed.hostname || '');
+                                const parsed = new OrigURL(String(url), refParsed.href);
+                                if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') {
+                                    const targetIsLocal = isPrivateOrLocalHost(parsed.hostname);
+                                    if (!pageIsLocal && targetIsLocal) {
+                                        if (typeof DOMException === 'function') {
+                                            throw new DOMException('The operation is insecure.', 'SecurityError');
+                                        }
+                                        const err = new Error('The operation is insecure.');
+                                        err.name = 'SecurityError';
+                                        throw err;
+                                    }
+                                    if (refParsed.protocol === 'https:' && parsed.protocol === 'ws:' && !targetIsLocal) {
+                                        parsed.protocol = 'wss:';
+                                        targetUrl = parsed.href;
+                                    }
+                                }
+                            }
+                        } catch (err) {
+                            if (err && err.name === 'SecurityError') throw err;
+                        }
+                        return arguments.length >= 2 ? new OrigWWS(targetUrl, protocols) : new OrigWWS(targetUrl);
+                    };
+                    try {
+                        WrappedWWS.prototype = OrigWWS.prototype;
+                        nativeDefineProperty(OrigWWS.prototype, 'constructor', {
+                            value: WrappedWWS,
+                            writable: true,
+                            enumerable: false,
+                            configurable: true
+                        });
+                        for (const c of [['CONNECTING', 0], ['OPEN', 1], ['CLOSING', 2], ['CLOSED', 3]]) {
+                            nativeDefineProperty(WrappedWWS, c[0], {
+                                value: c[1],
+                                writable: false,
+                                enumerable: true,
+                                configurable: false
+                            });
+                        }
+                        nativeDefineProperty(self, 'WebSocket', {
+                            value: wRegCtor(WrappedWWS, 'WebSocket'),
+                            writable: true,
+                            enumerable: false,
+                            configurable: true
+                        });
+                    } catch (_) {}
+                }
 
                 const wPrecisionOverrides = new WeakMap();
                 if (typeof WebGLShaderPrecisionFormat !== 'undefined' && WebGLShaderPrecisionFormat.prototype) {

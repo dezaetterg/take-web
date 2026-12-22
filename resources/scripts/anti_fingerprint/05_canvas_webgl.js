@@ -16,7 +16,7 @@
         return h >>> 0;
     }
 
-    function applyRgbaPixelNoise(data, domainSeed, width, height, offsetX, offsetY) {
+    function applyRgbaPixelNoise(data, domainSeed, width, height, offsetX, offsetY, haloData, haloW, haloH, haloX, haloY) {
         const len = data.length;
         const totalPixels = nativeFloor(len / 4);
         if (totalPixels <= 0) return false;
@@ -24,18 +24,62 @@
         const h = (typeof height === 'number' && height > 0) ? (height | 0) : 1;
         const ox = offsetX | 0;
         const oy = offsetY | 0;
-        if (totalPixels === 1) {
-            if ((data[0] | data[1] | data[2] | data[3]) === 0) {
-                return false;
-            }
-            const hv = hashPixelCoord(domainSeed, ox, oy);
-            const channel = (hv >>> 1) % 3;
-            const delta = (hv & 1) ? 1 : -1;
-            const next = data[channel] + delta;
-            data[channel] = next < 0 ? 0 : (next > 255 ? 255 : next);
-            return true;
-        }
         const maxRows = nativeMin(h, nativeFloor((totalPixels + w - 1) / w));
+        if (haloData && haloW > 0 && haloH > 0) {
+            const hw = haloW | 0;
+            const hh = haloH | 0;
+            const hx = haloX | 0;
+            const hy = haloY | 0;
+            let modified = false;
+            for (let py = 0; py < maxRows; py++) {
+                const absY = oy + py;
+                const ry = absY - hy;
+                if (ry < 0 || ry >= hh) continue;
+                const rowBase = py * w;
+                const rowLimit = nativeMin(w, totalPixels - rowBase);
+                const haloRowBase = ry * hw;
+                for (let px = 0; px < rowLimit; px++) {
+                    const absX = ox + px;
+                    const rx = absX - hx;
+                    if (rx < 0 || rx >= hw) continue;
+                    const hi = (haloRowBase + rx) * 4;
+                    const r = haloData[hi];
+                    const g = haloData[hi + 1];
+                    const b = haloData[hi + 2];
+                    const a = haloData[hi + 3];
+                    if ((r | g | b | a) === 0) continue;
+                    let differs = false;
+                    if (rx > 0) {
+                        const ni = hi - 4;
+                        if (haloData[ni] !== r || haloData[ni + 1] !== g || haloData[ni + 2] !== b || haloData[ni + 3] !== a) differs = true;
+                    }
+                    if (!differs && rx + 1 < hw) {
+                        const ni = hi + 4;
+                        if (haloData[ni] !== r || haloData[ni + 1] !== g || haloData[ni + 2] !== b || haloData[ni + 3] !== a) differs = true;
+                    }
+                    if (!differs && ry > 0) {
+                        const ni = hi - hw * 4;
+                        if (haloData[ni] !== r || haloData[ni + 1] !== g || haloData[ni + 2] !== b || haloData[ni + 3] !== a) differs = true;
+                    }
+                    if (!differs && ry + 1 < hh) {
+                        const ni = hi + hw * 4;
+                        if (haloData[ni] !== r || haloData[ni + 1] !== g || haloData[ni + 2] !== b || haloData[ni + 3] !== a) differs = true;
+                    }
+                    if (!differs) continue;
+                    const pixelIdx = (rowBase + px) * 4;
+                    const hv = hashPixelCoord(domainSeed, absX, absY);
+                    const channel = pixelIdx + ((hv >>> 1) % 3);
+                    const delta = (hv & 1) ? 1 : -1;
+                    const next = data[channel] + delta;
+                    data[channel] = next < 0 ? 0 : (next > 255 ? 255 : next);
+                    modified = true;
+                }
+            }
+            return modified;
+        }
+        if (totalPixels === 1) {
+            return false;
+        }
         const edgeFlags = new Uint8Array(totalPixels);
         let hasEdge = false;
         for (let py = 0; py < maxRows; py++) {
@@ -100,7 +144,6 @@
     }
 
     function wrapGetImageData(origFn) {
-        let singlePixelReads = 0;
         return function(sx, sy, sw, sh, settings) {
             const imgData = origFn.apply(this, arguments);
             try {
@@ -108,17 +151,35 @@
                 const canvasEl = this.canvas;
                 const isTinyCanary = Boolean(canvasEl && (canvasEl.width <= 0 || canvasEl.height <= 0));
                 if (data && !isTinyCanary) {
-                    const isSingleProbe = (data.length <= 4 && sw === 1 && sh === 1);
-                    if (isSingleProbe) {
-                        singlePixelReads++;
-                        // Allow at most 1 isolated 1x1 eyedropper sample per page load (no timer reset)
-                        if (singlePixelReads <= 1) {
-                            return imgData;
+                    const dw = imgData.width || nativeAbs(sw | 0) || 1;
+                    const dh = imgData.height || nativeAbs(sh | 0) || 1;
+                    const rawSx = sx | 0;
+                    const rawSy = sy | 0;
+                    const rawSw = sw | 0;
+                    const rawSh = sh | 0;
+                    const nx = rawSw < 0 ? (rawSx + rawSw) : rawSx;
+                    const ny = rawSh < 0 ? (rawSy + rawSh) : rawSy;
+                    let modified = false;
+                    let usedHalo = false;
+                    if (canvasEl && canvasEl.width > 0 && canvasEl.height > 0) {
+                        const hx0 = nativeMax(0, nx - 1);
+                        const hy0 = nativeMax(0, ny - 1);
+                        const hx1 = nativeMin(canvasEl.width, nx + dw + 1);
+                        const hy1 = nativeMin(canvasEl.height, ny + dh + 1);
+                        const hw = hx1 - hx0;
+                        const hh = hy1 - hy0;
+                        if (hw > 0 && hh > 0 && hw * hh <= 1048576) {
+                            const haloImg = origFn.call(this, hx0, hy0, hw, hh);
+                            if (haloImg && haloImg.data) {
+                                modified = applyRgbaPixelNoise(data, getDomainSeed(), dw, dh, nx, ny, haloImg.data, hw, hh, hx0, hy0);
+                                usedHalo = true;
+                            }
                         }
                     }
-                    const dw = imgData.width || (sw | 0) || 1;
-                    const dh = imgData.height || (sh | 0) || 1;
-                    if (applyRgbaPixelNoise(data, getDomainSeed(), dw, dh, sx | 0, sy | 0)) {
+                    if (!usedHalo) {
+                        modified = applyRgbaPixelNoise(data, getDomainSeed(), dw, dh, nx, ny);
+                    }
+                    if (modified) {
                         recordDefense('canvas', 1);
                     }
                 }
@@ -349,7 +410,7 @@
         'WEBGL_lose_context'
     ];
 
-    function applyWebGLReadbackNoise(pixels, format, seed, startOffset, maxLength, rectX, rectY, rectW, rectH) {
+    function applyWebGLReadbackNoise(pixels, format, seed, startOffset, maxLength, rectX, rectY, rectW, rectH, haloData, haloW, haloH, haloX, haloY) {
         if (!pixels || typeof ArrayBuffer === 'undefined' || !ArrayBuffer.isView(pixels)) {
             return false;
         }
@@ -366,20 +427,62 @@
                 const h = rectH | 0;
                 const ox = rectX | 0;
                 const oy = rectY | 0;
-                if (totalPixels === 1) {
-                    const r = pixels.getUint8(start);
-                    const g = pixels.getUint8(start + 1);
-                    const bl = pixels.getUint8(start + 2);
-                    const a = pixels.getUint8(start + 3);
-                    if ((r | g | bl | a) === 0) return false;
-                    const hv = hashPixelCoord(seed, ox, oy);
-                    const ch = (hv >>> 1) % 3;
-                    const delta = (hv & 1) ? 1 : -1;
-                    const cur = ch === 0 ? r : (ch === 1 ? g : bl);
-                    pixels.setUint8(start + ch, cur + delta < 0 ? 0 : (cur + delta > 255 ? 255 : cur + delta));
-                    return true;
-                }
                 const maxRows = nativeMin(h, nativeFloor((totalPixels + w - 1) / w));
+                if (haloData && haloW > 0 && haloH > 0) {
+                    const hw = haloW | 0;
+                    const hh = haloH | 0;
+                    const hx = haloX | 0;
+                    const hy = haloY | 0;
+                    let modified = false;
+                    for (let py = 0; py < maxRows; py++) {
+                        const absY = oy + py;
+                        const ry = absY - hy;
+                        if (ry < 0 || ry >= hh) continue;
+                        const rowBase = py * w;
+                        const rowLimit = nativeMin(w, totalPixels - rowBase);
+                        const haloRowBase = ry * hw;
+                        for (let px = 0; px < rowLimit; px++) {
+                            const absX = ox + px;
+                            const rx = absX - hx;
+                            if (rx < 0 || rx >= hw) continue;
+                            const hi = (haloRowBase + rx) * 4;
+                            const r = haloData[hi];
+                            const g = haloData[hi + 1];
+                            const bl = haloData[hi + 2];
+                            const a = haloData[hi + 3];
+                            if ((r | g | bl | a) === 0) continue;
+                            let differs = false;
+                            if (rx > 0) {
+                                const ni = hi - 4;
+                                if (haloData[ni] !== r || haloData[ni + 1] !== g || haloData[ni + 2] !== bl || haloData[ni + 3] !== a) differs = true;
+                            }
+                            if (!differs && rx + 1 < hw) {
+                                const ni = hi + 4;
+                                if (haloData[ni] !== r || haloData[ni + 1] !== g || haloData[ni + 2] !== bl || haloData[ni + 3] !== a) differs = true;
+                            }
+                            if (!differs && ry > 0) {
+                                const ni = hi - hw * 4;
+                                if (haloData[ni] !== r || haloData[ni + 1] !== g || haloData[ni + 2] !== bl || haloData[ni + 3] !== a) differs = true;
+                            }
+                            if (!differs && ry + 1 < hh) {
+                                const ni = hi + hw * 4;
+                                if (haloData[ni] !== r || haloData[ni + 1] !== g || haloData[ni + 2] !== bl || haloData[ni + 3] !== a) differs = true;
+                            }
+                            if (!differs) continue;
+                            const b = start + (rowBase + px) * 4;
+                            const hv = hashPixelCoord(seed, absX, absY);
+                            const ch = (hv >>> 1) % 3;
+                            const delta = (hv & 1) ? 1 : -1;
+                            const cur = pixels.getUint8(b + ch);
+                            pixels.setUint8(b + ch, cur + delta < 0 ? 0 : (cur + delta > 255 ? 255 : cur + delta));
+                            modified = true;
+                        }
+                    }
+                    return modified;
+                }
+                if (totalPixels === 1) {
+                    return false;
+                }
                 const edgeFlags = new Uint8Array(totalPixels);
                 let hasEdge = false;
                 for (let py = 0; py < maxRows; py++) {
@@ -457,7 +560,7 @@
         if (tag === '[object Uint8Array]' || tag === '[object Uint8ClampedArray]') {
             const view = start === 0 && len === pixels.length ? pixels : pixels.subarray(start, start + len);
             if (format === 0x1908) {
-                return applyRgbaPixelNoise(view, seed, hasRect ? rectW : nativeFloor(len / 4), hasRect ? rectH : 1, rectX | 0, rectY | 0);
+                return applyRgbaPixelNoise(view, seed, hasRect ? rectW : nativeFloor(len / 4), hasRect ? rectH : 1, rectX | 0, rectY | 0, haloData, haloW, haloH, haloX, haloY);
             }
             const prng = createPrng(seed);
             const count = nativeMin(256, nativeMax(1, nativeFloor(len / 4)));
@@ -495,6 +598,7 @@
         if (!proto) return;
         const ctxEnabledExts = new WeakMap();
         const emptyExtSet = new Set();
+        const rawGetParam = proto.getParameter || null;
         if (proto.getParameter) {
             const origGetParam = proto.getParameter;
             const hookedGetParam = function(pname) {
@@ -568,9 +672,45 @@
             const hookedReadPixels = function(x, y, width, height, format, type, pixels) {
                 origReadPixels.apply(this, arguments);
                 try {
-                    const isCanvasTiny = (this.drawingBufferWidth <= 0 || this.drawingBufferHeight <= 0);
+                    const dw = this.drawingBufferWidth | 0;
+                    const dh = this.drawingBufferHeight | 0;
+                    const isCanvasTiny = (dw <= 0 || dh <= 0);
                     if (!isCanvasTiny && pixels && ArrayBuffer.isView(pixels)) {
-                        if (applyWebGLReadbackNoise(pixels, format, getDomainSeed(), 0, undefined, x | 0, y | 0, width | 0, height | 0)) {
+                        const rx = x | 0;
+                        const ry = y | 0;
+                        const rw = width | 0;
+                        const rh = height | 0;
+                        let haloBuf = null;
+                        let hw = 0;
+                        let hh = 0;
+                        let hx0 = 0;
+                        let hy0 = 0;
+                        if (format === 0x1908 && type === 0x1401 && rw > 0 && rh > 0) {
+                            let defaultPack = true;
+                            if (isWebGL2 && rawGetParam) {
+                                try {
+                                    defaultPack = (rawGetParam.call(this, 0x0D02) === 0)
+                                        && (rawGetParam.call(this, 0x0D04) === 0)
+                                        && (rawGetParam.call(this, 0x0D03) === 0);
+                                } catch (_) {
+                                    defaultPack = false;
+                                }
+                            }
+                            if (defaultPack) {
+                                hx0 = nativeMax(0, rx - 1);
+                                hy0 = nativeMax(0, ry - 1);
+                                const hx1 = nativeMin(dw, rx + rw + 1);
+                                const hy1 = nativeMin(dh, ry + rh + 1);
+                                hw = hx1 - hx0;
+                                hh = hy1 - hy0;
+                                if (hw > 0 && hh > 0 && hw * hh <= 1048576) {
+                                    const tmp = new Uint8Array(hw * hh * 4);
+                                    origReadPixels.call(this, hx0, hy0, hw, hh, 0x1908, 0x1401, tmp);
+                                    haloBuf = tmp;
+                                }
+                            }
+                        }
+                        if (applyWebGLReadbackNoise(pixels, format, getDomainSeed(), 0, undefined, rx, ry, rw, rh, haloBuf, hw, hh, hx0, hy0)) {
                             recordDefense('webgl', 1);
                         }
                     }
