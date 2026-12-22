@@ -390,15 +390,41 @@
                     const origTempInstant = w.Temporal.Now.instant;
                     const fromEpochMs = w.Temporal.Instant.fromEpochMilliseconds;
                     const TemporalInstant = w.Temporal.Instant;
-                    nativeDefineProperty(w.Temporal.Now, 'instant', {
+                    const tNow = w.Temporal.Now;
+                    const getQuantizedInstant = function() {
+                        const inst = origTempInstant.call(tNow);
+                        return fromEpochMs.call(TemporalInstant, quantizeMs(inst.epochMilliseconds));
+                    };
+                    nativeDefineProperty(tNow, 'instant', {
                         value: registerNative(function() {
-                            const inst = origTempInstant.call(this);
-                            return fromEpochMs.call(TemporalInstant, quantizeMs(inst.epochMilliseconds));
+                            return getQuantizedInstant();
                         }, 'instant', origTempInstant),
                         writable: true,
                         enumerable: false,
                         configurable: true
                     });
+                    const deriveZdt = function(tzLike) {
+                        const targetTz = tzLike === undefined ? 'UTC' : tzLike;
+                        return getQuantizedInstant().toZonedDateTimeISO(targetTz);
+                    };
+                    const derivedTempMethods = [
+                        ['zonedDateTimeISO', function(tzLike) { return deriveZdt(tzLike); }],
+                        ['plainDateTimeISO', function(tzLike) { return deriveZdt(tzLike).toPlainDateTime(); }],
+                        ['plainTimeISO', function(tzLike) { return deriveZdt(tzLike).toPlainTime(); }],
+                        ['plainDateISO', function(tzLike) { return deriveZdt(tzLike).toPlainDate(); }]
+                    ];
+                    for (let i = 0; i < derivedTempMethods.length; i++) {
+                        const mName = derivedTempMethods[i][0];
+                        const mFn = derivedTempMethods[i][1];
+                        const origFn = tNow[mName];
+                        if (typeof origFn !== 'function') continue;
+                        nativeDefineProperty(tNow, mName, {
+                            value: registerNative(mFn, mName, origFn),
+                            writable: true,
+                            enumerable: false,
+                            configurable: true
+                        });
+                    }
                 }
                 const quantizeProtoGetters = (proto, props) => {
                     if (!proto) return;

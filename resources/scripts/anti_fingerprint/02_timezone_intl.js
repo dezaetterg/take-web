@@ -38,7 +38,21 @@
             return [nextLocales, nextOptions];
         };
 
-        if (typeof scope.Intl !== 'undefined' && scope.Intl.DateTimeFormat) {
+        let tzAlreadyNative = !hasTzSpoof;
+        let locAlreadyNative = !defaultLocale;
+        try {
+            if (typeof scope.Intl !== 'undefined' && scope.Intl.DateTimeFormat) {
+                const nativeResolved = new scope.Intl.DateTimeFormat().resolvedOptions();
+                if (hasTzSpoof && nativeResolved && nativeResolved.timeZone === tzName) {
+                    tzAlreadyNative = true;
+                }
+                if (defaultLocale && nativeResolved && nativeResolved.locale === defaultLocale) {
+                    locAlreadyNative = true;
+                }
+            }
+        } catch (_) {}
+
+        if ((!tzAlreadyNative || !locAlreadyNative) && typeof scope.Intl !== 'undefined' && scope.Intl.DateTimeFormat) {
             const OrigDTF = scope.Intl.DateTimeFormat;
             const origResolvedOptions = OrigDTF.prototype.resolvedOptions;
             try {
@@ -126,8 +140,10 @@
                 });
             } catch (_) {}
         };
-        for (const intlName of ['NumberFormat', 'Collator', 'RelativeTimeFormat', 'PluralRules', 'ListFormat', 'Segmenter', 'DisplayNames']) {
-            wrapLocaleOnlyIntl(intlName);
+        if (!locAlreadyNative) {
+            for (const intlName of ['NumberFormat', 'Collator', 'RelativeTimeFormat', 'PluralRules', 'ListFormat', 'Segmenter', 'DisplayNames']) {
+                wrapLocaleOnlyIntl(intlName);
+            }
         }
 
         if ((hasTzSpoof || defaultLocale) && typeof scope.Temporal !== 'undefined' && scope.Temporal) {

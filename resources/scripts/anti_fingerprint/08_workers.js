@@ -294,15 +294,40 @@
                         const origWTempInst = Temporal.Now.instant;
                         const wFromEpochMs = Temporal.Instant.fromEpochMilliseconds;
                         const WTempInstant = Temporal.Instant;
+                        const wTNow = Temporal.Now;
+                        const getWQuantizedInstant = function() {
+                            return wFromEpochMs.call(WTempInstant, wQuantizeMs(origWTempInst.call(wTNow).epochMilliseconds));
+                        };
                         try {
-                            nativeDefineProperty(Temporal.Now, 'instant', {
+                            nativeDefineProperty(wTNow, 'instant', {
                                 value: wRegNative(function() {
-                                    return wFromEpochMs.call(WTempInstant, wQuantizeMs(origWTempInst.call(this).epochMilliseconds));
+                                    return getWQuantizedInstant();
                                 }, 'instant', origWTempInst),
                                 writable: true,
                                 enumerable: false,
                                 configurable: true
                             });
+                            const deriveWZdt = function(tzLike) {
+                                return getWQuantizedInstant().toZonedDateTimeISO(tzLike === undefined ? 'UTC' : tzLike);
+                            };
+                            const wDerived = [
+                                ['zonedDateTimeISO', function(tzLike) { return deriveWZdt(tzLike); }],
+                                ['plainDateTimeISO', function(tzLike) { return deriveWZdt(tzLike).toPlainDateTime(); }],
+                                ['plainTimeISO', function(tzLike) { return deriveWZdt(tzLike).toPlainTime(); }],
+                                ['plainDateISO', function(tzLike) { return deriveWZdt(tzLike).toPlainDate(); }]
+                            ];
+                            for (let wi = 0; wi < wDerived.length; wi++) {
+                                const wmName = wDerived[wi][0];
+                                const wmFn = wDerived[wi][1];
+                                const wOrigFn = wTNow[wmName];
+                                if (typeof wOrigFn !== 'function') continue;
+                                nativeDefineProperty(wTNow, wmName, {
+                                    value: wRegNative(wmFn, wmName, wOrigFn),
+                                    writable: true,
+                                    enumerable: false,
+                                    configurable: true
+                                });
+                            }
                         } catch (_) {}
                     }
                     const wQuantizeGetters = function(proto, props) {
