@@ -511,10 +511,8 @@ fn test_engine_webkit_profiles_and_sessions() {
         assert!(BrowserEngine::should_keep_fallback_content_filter(
             false, true
         ));
-        let filter_bytes = BrowserEngine::build_content_filter_bytes(
-            "[]",
-            &["example.com".to_string()],
-        );
+        let filter_bytes =
+            BrowserEngine::build_content_filter_bytes("[]", &["example.com".to_string()]);
         let parsed: Vec<serde_json::Value> =
             serde_json::from_slice(&filter_bytes).expect("valid content filter json");
         let ignore_idx = parsed

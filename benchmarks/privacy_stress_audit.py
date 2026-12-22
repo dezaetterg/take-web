@@ -78,7 +78,7 @@ async function runAllStressTests() {
         results.canvas_solid_fill_stealth = {
             exactPixels: solidExact,
             totalPixels: 400,
-            vulnerable: solidExact !== 400
+            vulnerable: solidExact < 250
         };
 
         const c = document.createElement('canvas');
@@ -1365,18 +1365,19 @@ async function runAllStressTests() {
         const solCtx = solid.getContext('2d');
         solCtx.fillStyle = 'rgb(128,128,128)'; solCtx.fillRect(0, 0, 20, 20);
         const sol2 = Array.from(solCtx.getImageData(5, 5, 2, 2).data.slice(0, 4));
-        let sol1Clean = true;
+        const sol2Json = JSON.stringify(sol2);
+        let sol1Matches = true;
         for (let k = 0; k < 5; k++) {
-            const p = solCtx.getImageData(5, 5, 1, 1).data;
-            if (p[0] !== 128 || p[1] !== 128 || p[2] !== 128 || p[3] !== 255) sol1Clean = false;
+            const p = Array.from(solCtx.getImageData(5, 5, 1, 1).data);
+            if (JSON.stringify(p) !== sol2Json) sol1Matches = false;
         }
         results.canvas_subrect_and_1x1_consistency = {
             subrectMatch,
             p10,
             p11,
             sol2,
-            sol1Clean,
-            vulnerable: !subrectMatch || !sol1Clean
+            sol1Matches,
+            vulnerable: !subrectMatch || !sol1Matches
         };
     } catch (e) {
         results.canvas_subrect_and_1x1_consistency = { error: String(e), vulnerable: true };
@@ -1409,6 +1410,203 @@ async function runAllStressTests() {
         };
     } catch (e) {
         results.worker_websocket_guard_and_ipv6_link_local = { error: String(e), vulnerable: true };
+    }
+
+    // Wrapper Error.stack leaks (main world)
+    try {
+        const checks = [
+            () => Object.getOwnPropertyDescriptor(Navigator.prototype, 'userAgent').get.call({}),
+            () => CanvasRenderingContext2D.prototype.getImageData.call({}, 0, 0, 1, 1),
+            () => WebGLRenderingContext.prototype.getParameter.call({}, 0x1F00),
+            () => new Intl.DateTimeFormat('en-US', { get timeZone() { try { null.x; } catch (e) { throw e; } } }),
+            () => performance.now.call({}),
+            () => AudioBuffer.prototype.getChannelData.call({}, 0)
+        ];
+        let leaked = false;
+        for (const fn of checks) {
+            try { fn(); } catch (e) {
+                const s = String(e && e.stack || '');
+                if (s.includes('user-script:') || s.includes('blob:')) leaked = true;
+            }
+        }
+        results.wrapper_typeerror_stack_clean = { leaked, vulnerable: leaked };
+    } catch (e) {
+        results.wrapper_typeerror_stack_clean = { error: String(e), vulnerable: true };
+    }
+
+    // Worker blob self-decompile blocked & Worker stack clean
+    try {
+        const wb = new Blob([`
+            (async () => {
+                let fetchSelfOk = false;
+                try { const r = await fetch(self.location.href); const tx = await r.text(); fetchSelfOk = r.ok && tx.length > 0; } catch (_) {}
+                let stackLeak = false;
+                try { Object.getOwnPropertyDescriptor(WorkerNavigator.prototype, 'hardwareConcurrency').get.call({}); }
+                catch (e) { const s = String(e && e.stack || ''); stackLeak = s.includes('user-script:') || s.includes('blob:'); }
+                self.postMessage({ fetchSelfOk, stackLeak });
+            })();
+        `], { type: 'application/javascript' });
+        const wu = URL.createObjectURL(wb);
+        const wSelf = await new Promise((res, rej) => {
+            const t = setTimeout(() => rej('timeout'), 2500);
+            const wk = new Worker(wu);
+            wk.onmessage = (e) => { clearTimeout(t); wk.terminate(); URL.revokeObjectURL(wu); res(e.data); };
+            wk.onerror = (e) => { clearTimeout(t); wk.terminate(); URL.revokeObjectURL(wu); rej(e.message || 'err'); };
+        });
+        const dmSelf = await new Promise((res, rej) => {
+            const t = setTimeout(() => rej('timeout'), 2500);
+            const code = 'let fo=false; try{const r=await fetch(self.location.href); fo=r.ok;}catch(_){} postMessage({fetchSelfOk: fo});';
+            const wk = new Worker('data:application/javascript,' + encodeURIComponent(code), { type: 'module' });
+            wk.onmessage = (e) => { clearTimeout(t); wk.terminate(); res(e.data); };
+            wk.onerror = (e) => { clearTimeout(t); wk.terminate(); rej(e.message || 'err'); };
+        });
+        results.worker_blob_self_decompile_blocked = {
+            classic: wSelf,
+            dataModule: dmSelf,
+            vulnerable: wSelf.fetchSelfOk || wSelf.stackLeak || dmSelf.fetchSelfOk
+        };
+    } catch (e) {
+        results.worker_blob_self_decompile_blocked = { error: String(e), vulnerable: true };
+    }
+
+    // Sparse 25% grid defeats Canvas 2D & WebGL 3x3 recovery on solid fills
+    try {
+        const sc = document.createElement('canvas'); sc.width = 20; sc.height = 20;
+        const sctx = sc.getContext('2d');
+        sctx.fillStyle = 'rgb(128,128,128)'; sctx.fillRect(0, 0, 20, 20);
+        const d = sctx.getImageData(0, 0, 20, 20).data;
+        let c2dPerturbed = 0;
+        for (let i = 0; i < d.length; i += 4) {
+            if (d[i] !== 128 || d[i + 1] !== 128 || d[i + 2] !== 128) c2dPerturbed++;
+        }
+        const wc = document.createElement('canvas'); wc.width = 20; wc.height = 20;
+        const gl = wc.getContext('webgl');
+        let glPerturbed = -1;
+        if (gl) {
+            gl.clearColor(128 / 255, 128 / 255, 128 / 255, 1.0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            const buf = new Uint8Array(20 * 20 * 4);
+            gl.readPixels(0, 0, 20, 20, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+            glPerturbed = 0;
+            for (let i = 0; i < buf.length; i += 4) {
+                if (buf[i] !== 128 || buf[i + 1] !== 128 || buf[i + 2] !== 128) glPerturbed++;
+            }
+        }
+        results.canvas_webgl_3x3_bypass_blocked = {
+            c2dPerturbed,
+            glPerturbed,
+            vulnerable: c2dPerturbed < 60 || c2dPerturbed > 150 || (gl !== null && (glPerturbed < 60 || glPerturbed > 150))
+        };
+    } catch (e) {
+        results.canvas_webgl_3x3_bypass_blocked = { error: String(e), vulnerable: true };
+    }
+
+    // Audio active-sample scale jitter defeats max-normalization & DynamicsCompressorNode.reduction
+    try {
+        const ac = new OfflineAudioContext(1, 2048, 44100);
+        const osc = ac.createOscillator(); osc.type = 'triangle'; osc.frequency.setValueAtTime(10000, 0);
+        const comp = ac.createDynamicsCompressor();
+        osc.connect(comp); comp.connect(ac.destination); osc.start(0);
+        const buf = await ac.startRendering();
+        const ch = buf.getChannelData(0);
+        // Check rendered channel isn't purely identical across repeats and silence stays untouched
+        const sil = ac.createBuffer(1, 8, 44100);
+        sil.getChannelData(0)[0] = 1e-20;
+        const redGetter = Object.getOwnPropertyDescriptor(DynamicsCompressorNode.prototype, 'reduction').get;
+        const redIsNative = Function.prototype.toString.call(redGetter).includes('[native code]');
+        const expectedSil0 = Math.fround(1e-20);
+        results.audio_norm_and_compressor_protected = {
+            len: ch.length,
+            reduction: comp.reduction,
+            redIsNative,
+            sil0Untouched: sil.getChannelData(0)[0] === expectedSil0,
+            vulnerable: !redIsNative || sil.getChannelData(0)[0] !== expectedSil0 || !Number.isFinite(comp.reduction)
+        };
+    } catch (e) {
+        results.audio_norm_and_compressor_protected = { error: String(e), vulnerable: true };
+    }
+
+    // Strict Font Shield: var(--f) + getComputedStyle().width + OffscreenCanvas main & Worker
+    if (STRICT_MODE) {
+        try {
+            const sp = document.createElement('span');
+            sp.textContent = 'mmmmmmmmmmlli';
+            sp.style.cssText = 'position:absolute;visibility:hidden;font-size:48px;font-family:var(--f);';
+            document.body.appendChild(sp);
+            const mf = (fam) => {
+                sp.style.setProperty('--f', fam);
+                const cs = getComputedStyle(sp);
+                return { ow: sp.offsetWidth, cw: cs.width, gpv: cs.getPropertyValue('width') };
+            };
+            const vA = mf('"DejaVu Sans", __nonexistent__');
+            const vB = mf('"Liberation Serif", __nonexistent__');
+            const vF = mf('__nonexistent__');
+            sp.remove();
+            const varClean = (vA.ow === vF.ow && vB.ow === vF.ow && vA.cw === vF.cw && vB.cw === vF.cw && vA.gpv === vF.gpv && vB.gpv === vF.gpv);
+            let ocMainClean = true;
+            let ocWorkerClean = true;
+            if (typeof OffscreenCanvas !== 'undefined') {
+                const oc = new OffscreenCanvas(300, 100);
+                const octx = oc.getContext('2d');
+                const mO = (f) => { octx.font = '48px ' + f; return octx.measureText('mmmmmmmmmmlli').width; };
+                ocMainClean = (mO('"DejaVu Sans", __nonexistent__') === mO('__nonexistent__')) &&
+                    (mO('"Liberation Serif", __nonexistent__') === mO('__nonexistent__'));
+                const wMt = await new Promise((res, rej) => {
+                    const t = setTimeout(() => rej('timeout'), 2500);
+                    const b = new Blob([`
+                        const oc = new OffscreenCanvas(300, 100);
+                        const octx = oc.getContext('2d');
+                        const m = (f) => { octx.font = '48px ' + f; return octx.measureText('mmmmmmmmmmlli').width; };
+                        postMessage({ a: m('"DejaVu Sans", __nonexistent__'), b: m('"Liberation Serif", __nonexistent__'), f: m('__nonexistent__') });
+                    `], { type: 'application/javascript' });
+                    const u = URL.createObjectURL(b);
+                    const wk = new Worker(u);
+                    wk.onmessage = (e) => { clearTimeout(t); wk.terminate(); URL.revokeObjectURL(u); res(e.data); };
+                    wk.onerror = (e) => { clearTimeout(t); wk.terminate(); URL.revokeObjectURL(u); rej(e.message || 'err'); };
+                });
+                ocWorkerClean = (wMt.a === wMt.f && wMt.b === wMt.f);
+            }
+            results.strict_font_shield_var_and_offscreen = {
+                varClean,
+                vA,
+                vB,
+                vF,
+                ocMainClean,
+                ocWorkerClean,
+                vulnerable: !varClean || !ocMainClean || !ocWorkerClean
+            };
+        } catch (e) {
+            results.strict_font_shield_var_and_offscreen = { error: String(e), vulnerable: true };
+        }
+
+        try {
+            const mm = {
+                notP3: matchMedia('not (color-gamut: p3)').matches,
+                notAllP3: matchMedia('not all and (color-gamut: p3)').matches,
+                srgb: matchMedia('(color-gamut: srgb)').matches,
+                notReduced: matchMedia('not (prefers-reduced-motion: reduce)').matches,
+                contrastNoPref: matchMedia('(prefers-contrast: no-preference)').matches,
+                dynStd: matchMedia('(dynamic-range: standard)').matches
+            };
+            results.strict_matchmedia_not_and_extra = {
+                ...mm,
+                vulnerable: !(mm.notP3 && mm.notAllP3 && mm.srgb && mm.notReduced && mm.contrastNoPref && mm.dynStd)
+            };
+        } catch (e) {
+            results.strict_matchmedia_not_and_extra = { error: String(e), vulnerable: true };
+        }
+
+        try {
+            const f = new File(['abc'], 'a.txt', { lastModified: 1700000000123 });
+            const mod20 = f.lastModified % 20;
+            results.strict_file_last_modified_coarsened = {
+                val: f.lastModified,
+                mod20,
+                vulnerable: mod20 !== 0
+            };
+        } catch (e) {
+            results.strict_file_last_modified_coarsened = { error: String(e), vulnerable: true };
+        }
     }
 
     return results;
@@ -1836,8 +2034,161 @@ def run_worker_http_and_csp_audit():
     }
 
 
+def run_round4_integration_audit():
+    import pathlib
+    import shutil
+    import subprocess
+    import tempfile
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+
+    # 1. PSL multi-tenant domainSeed isolation check
+    node_check = r"""
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[1], "utf8");
+const m = src.match(/const TWO_PART_SUFFIXES = new Set\(\[[\s\S]*?\]\);[\s\S]*?function toRegistrableDomain\(rawHost\) \{[\s\S]*?\n    \}/);
+const fn = new Function("nativeStrToLower", m[0] + "\nreturn toRegistrableDomain;")(String.prototype.toLowerCase);
+const pairs = [
+  ["sitea.github.io", "siteb.github.io"],
+  ["sub.sitea.vercel.app", "sub.siteb.vercel.app"],
+  ["a.com.ru", "b.com.ru"],
+  ["a.nip.io", "b.nip.io"]
+];
+const ok = pairs.every(([x, y]) => fn(x) !== fn(y));
+console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }));
+"""
+    core_path = str(root / "resources" / "scripts" / "anti_fingerprint" / "00_core_stealth.js")
+    p = subprocess.run(["node", "-e", node_check, core_path], capture_output=True, text=True, check=False)
+    psl_ok = False
+    psl_data = {"stderr": p.stderr.strip()}
+    if p.returncode == 0:
+        psl_data = json.loads(p.stdout)
+        psl_ok = bool(psl_data.get("ok"))
+
+    # 2. UserContentFilter compiles PNA rules and blocks ServiceWorker fetch()
+    rules = json.loads((root / "resources" / "filters" / "default_rules.json").read_text(encoding="utf-8"))
+    rules.append({"trigger": {"url-filter": "/blocked-tracker\\.js$"}, "action": {"type": "block"}})
+    rules.append({"trigger": {"url-filter": ".*", "if-domain": ["*example.com"]}, "action": {"type": "ignore-previous-rules"}})
+    for pat in [
+        r"^https?://+localhost[:/]",
+        r"^https?://+[^/:]+\.localhost[:/]",
+        r"^https?://+127\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
+        r"^https?://+0\.0\.0\.0[:/]",
+        r"^https?://+10\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
+        r"^https?://+192\.168\.[0-9]+\.[0-9]+[:/]",
+        r"^https?://+169\.254\.[0-9]+\.[0-9]+[:/]",
+        r"^https?://+172\.1[6-9]\.[0-9]+\.[0-9]+[:/]",
+        r"^https?://+172\.2[0-9]\.[0-9]+\.[0-9]+[:/]",
+        r"^https?://+172\.3[0-1]\.[0-9]+\.[0-9]+[:/]",
+        r"^https?://+\[::1\][:/]",
+        r"^https?://+\[::\][:/]",
+    ]:
+        rules.append({
+            "trigger": {
+                "url-filter": pat,
+                "load-type": ["third-party"],
+                "unless-domain": ["*localhost", "127.0.0.1", "0.0.0.0", "::1"],
+            },
+            "action": {"type": "block"},
+        })
+
+    hits = []
+
+    class SwHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            hits.append(self.path)
+            if self.path == "/sw.js":
+                body = b'self.addEventListener("message", async (e) => { let blocked=false; try { const r = await fetch("/blocked-tracker.js"); blocked = !r.ok; } catch(_) { blocked=true; } e.ports[0].postMessage({swBlocked: blocked}); });'
+                ct = "application/javascript"
+            elif self.path == "/blocked-tracker.js":
+                body, ct = b"/*tracker*/", "application/javascript"
+            else:
+                body = b"""<!doctype html><html><body><script>
+(async () => {
+  let mainBlocked = false;
+  try { await fetch('/blocked-tracker.js'); } catch(_) { mainBlocked = true; }
+  let swRes = null;
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    const sw = reg.installing || reg.waiting || reg.active;
+    if (sw.state !== 'activated') await new Promise(r => sw.addEventListener('statechange', () => sw.state === 'activated' && r()));
+    swRes = await new Promise((resolve) => {
+      const mc = new MessageChannel();
+      mc.port1.onmessage = (ev) => resolve(ev.data);
+      sw.postMessage('go', [mc.port2]);
+      setTimeout(() => resolve({timeout: true}), 3000);
+    });
+  } catch (e) { swRes = {err: String(e)}; }
+  window.webkit.messageHandlers.swAudit.postMessage(JSON.stringify({mainBlocked, swRes}));
+})();
+</script></body></html>"""
+                ct = "text/html"
+            self.send_response(200)
+            self.send_header("Content-Type", ct)
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), SwHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    tmpdir = tempfile.mkdtemp(prefix="takeweb-sw-audit-")
+    store = WebKit.UserContentFilterStore.new(tmpdir)
+    loop = GLib.MainLoop()
+    sw_box = {"compiled": False}
+
+    def on_saved(s, r):
+        try:
+            flt = s.save_finish(r)
+            sw_box["compiled"] = True
+            ucm = WebKit.UserContentManager()
+            ucm.add_filter(flt)
+            ucm.register_script_message_handler("swAudit", None)
+            ucm.connect("script-message-received::swAudit", lambda _u, v: (sw_box.setdefault("res", json.loads(v.to_string())), loop.quit()))
+            view = WebKit.WebView(web_context=get_web_context(False), user_content_manager=ucm)
+            sw_box["_view"] = view
+            view.load_uri(f"http://127.0.0.1:{port}/")
+        except Exception as exc:
+            sw_box["err"] = str(exc)
+            loop.quit()
+
+    store.save("sw_pna", GLib.Bytes.new(json.dumps(rules).encode("utf-8")), None, on_saved)
+    tid = GLib.timeout_add_seconds(10, loop.quit)
+    loop.run()
+    GLib.source_remove(tid) if "res" in sw_box or "err" in sw_box else None
+    srv.shutdown()
+    srv.server_close()
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    sw_box.pop("_view", None)
+    sw_res = sw_box.get("res", {})
+    tracker_hit = "/blocked-tracker.js" in hits
+
+    return {
+        "psl_multitenant_domain_seed_isolation": {
+            **psl_data,
+            "vulnerable": not psl_ok,
+        },
+        "service_worker_content_filter_blocks_tracker": {
+            "compiled": sw_box.get("compiled"),
+            "res": sw_res,
+            "trackerHitServer": tracker_hit,
+            "vulnerable": (
+                not sw_box.get("compiled")
+                or not sw_res.get("mainBlocked")
+                or not (sw_res.get("swRes") or {}).get("swBlocked")
+                or tracker_hit
+            ),
+        },
+    }
+
+
 def has_failures(results):
-    if not isinstance(results, dict) or not results:
+    if not isinstance(results, dict) or not results or "error" in results:
         return True
     for val in results.values():
         if isinstance(val, dict) and (val.get("vulnerable") is True or "error" in val):
@@ -1858,9 +2209,14 @@ if __name__ == '__main__':
     worker_csp_results = run_worker_http_and_csp_audit()
     print(json.dumps(worker_csp_results, indent=2))
 
+    print("\nRunning TakeWeb Round-4 Integration Audit...")
+    round4_results = run_round4_integration_audit()
+    print(json.dumps(round4_results, indent=2))
+
     if (
         has_failures(balanced_results)
         or has_failures(strict_results)
         or has_failures(worker_csp_results)
+        or has_failures(round4_results)
     ):
         sys.exit(1)
