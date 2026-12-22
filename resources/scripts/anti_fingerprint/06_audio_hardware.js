@@ -166,25 +166,22 @@
                     const F32Ctor = w.Float32Array || NativeFloat32Array;
                     const clone = new F32Ctor(rawBuffer);
                     const len = clone.length;
-                    let hasSignal = false;
-                    for (let i = 0; i < len; i++) {
-                        if (clone[i] !== 0) {
-                            hasSignal = true;
-                            break;
-                        }
-                    }
-                    if (!hasSignal) {
-                        perBufferMap.set(chIdx, clone);
-                        return clone;
-                    }
                     const seed = (getDomainSeed() ^ 0xA5A5A5A5 ^ nativeImul(chIdx, 997)) >>> 0;
                     const prng = createPrng(seed);
                     const audioScale = getDomainAudioScale();
+                    let anyModified = false;
                     for (let i = 0; i < len; i++) {
-                        clone[i] = clone[i] * audioScale + (prng() - 0.5) * 1e-5;
+                        const v = clone[i];
+                        const absV = nativeAbs(v);
+                        if (absV > 1e-12) {
+                            clone[i] = v * audioScale + (prng() - 0.5) * 1e-7 * nativeMin(1, absV);
+                            anyModified = true;
+                        }
                     }
                     perBufferMap.set(chIdx, clone);
-                    recordDefense('audio', 1);
+                    if (anyModified) {
+                        recordDefense('audio', 1);
+                    }
                     return clone;
                 };
 
@@ -534,6 +531,14 @@
                 try {
                     if ('AudioWorklet' in w) {
                         nativeDefineProperty(w, 'AudioWorklet', {
+                            value: undefined,
+                            writable: true,
+                            enumerable: false,
+                            configurable: true
+                        });
+                    }
+                    if ('AudioWorkletNode' in w) {
+                        nativeDefineProperty(w, 'AudioWorkletNode', {
                             value: undefined,
                             writable: true,
                             enumerable: false,

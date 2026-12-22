@@ -342,6 +342,7 @@
                 }
 
                 ${createPrng.toString()}
+                ${hashPixelCoord.toString()}
                 ${applyRgbaPixelNoise.toString()}
                 ${applyWebGLReadbackNoise.toString()}
                 ${spoofWebGLParameter.toString()}

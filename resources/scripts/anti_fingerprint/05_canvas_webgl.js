@@ -24,17 +24,70 @@
         const h = (typeof height === 'number' && height > 0) ? (height | 0) : 1;
         const ox = offsetX | 0;
         const oy = offsetY | 0;
+        if (totalPixels === 1) {
+            if ((data[0] | data[1] | data[2] | data[3]) === 0) {
+                return false;
+            }
+            const hv = hashPixelCoord(domainSeed, ox, oy);
+            const channel = (hv >>> 1) % 3;
+            const delta = (hv & 1) ? 1 : -1;
+            const next = data[channel] + delta;
+            data[channel] = next < 0 ? 0 : (next > 255 ? 255 : next);
+            return true;
+        }
         const maxRows = nativeMin(h, nativeFloor((totalPixels + w - 1) / w));
+        const edgeFlags = new Uint8Array(totalPixels);
+        let hasEdge = false;
+        for (let py = 0; py < maxRows; py++) {
+            const rowBase = py * w;
+            const rowLimit = nativeMin(w, totalPixels - rowBase);
+            for (let px = 0; px < rowLimit; px++) {
+                const p = rowBase + px;
+                const i = p * 4;
+                const r = data[i];
+                const g = data[i + 1];
+                const b = data[i + 2];
+                const a = data[i + 3];
+                if ((r | g | b | a) === 0) continue;
+                let differs = false;
+                if (px > 0) {
+                    const ni = i - 4;
+                    if (data[ni] !== r || data[ni + 1] !== g || data[ni + 2] !== b || data[ni + 3] !== a) differs = true;
+                }
+                if (!differs && px + 1 < rowLimit) {
+                    const ni = i + 4;
+                    if (data[ni] !== r || data[ni + 1] !== g || data[ni + 2] !== b || data[ni + 3] !== a) differs = true;
+                }
+                if (!differs && py > 0) {
+                    const np = p - w;
+                    if (np < totalPixels) {
+                        const ni = np * 4;
+                        if (data[ni] !== r || data[ni + 1] !== g || data[ni + 2] !== b || data[ni + 3] !== a) differs = true;
+                    }
+                }
+                if (!differs && py + 1 < maxRows) {
+                    const np = p + w;
+                    if (np < totalPixels) {
+                        const ni = np * 4;
+                        if (data[ni] !== r || data[ni + 1] !== g || data[ni + 2] !== b || data[ni + 3] !== a) differs = true;
+                    }
+                }
+                if (differs) {
+                    edgeFlags[p] = 1;
+                    hasEdge = true;
+                }
+            }
+        }
+        if (!hasEdge) return false;
         let modified = false;
         for (let py = 0; py < maxRows; py++) {
             const absY = oy + py;
             const rowBase = py * w;
             const rowLimit = nativeMin(w, totalPixels - rowBase);
             for (let px = 0; px < rowLimit; px++) {
-                const pixelIdx = (rowBase + px) * 4;
-                if ((data[pixelIdx] | data[pixelIdx + 1] | data[pixelIdx + 2] | data[pixelIdx + 3]) === 0) {
-                    continue;
-                }
+                const p = rowBase + px;
+                if (!edgeFlags[p]) continue;
+                const pixelIdx = p * 4;
                 const hv = hashPixelCoord(domainSeed, ox + px, absY);
                 const channel = pixelIdx + ((hv >>> 1) % 3);
                 const delta = (hv & 1) ? 1 : -1;
@@ -313,23 +366,76 @@
                 const h = rectH | 0;
                 const ox = rectX | 0;
                 const oy = rectY | 0;
+                if (totalPixels === 1) {
+                    const r = pixels.getUint8(start);
+                    const g = pixels.getUint8(start + 1);
+                    const bl = pixels.getUint8(start + 2);
+                    const a = pixels.getUint8(start + 3);
+                    if ((r | g | bl | a) === 0) return false;
+                    const hv = hashPixelCoord(seed, ox, oy);
+                    const ch = (hv >>> 1) % 3;
+                    const delta = (hv & 1) ? 1 : -1;
+                    const cur = ch === 0 ? r : (ch === 1 ? g : bl);
+                    pixels.setUint8(start + ch, cur + delta < 0 ? 0 : (cur + delta > 255 ? 255 : cur + delta));
+                    return true;
+                }
                 const maxRows = nativeMin(h, nativeFloor((totalPixels + w - 1) / w));
+                const edgeFlags = new Uint8Array(totalPixels);
+                let hasEdge = false;
+                for (let py = 0; py < maxRows; py++) {
+                    const rowBase = py * w;
+                    const rowLimit = nativeMin(w, totalPixels - rowBase);
+                    for (let px = 0; px < rowLimit; px++) {
+                        const p = rowBase + px;
+                        const b = start + p * 4;
+                        const r = pixels.getUint8(b);
+                        const g = pixels.getUint8(b + 1);
+                        const bl = pixels.getUint8(b + 2);
+                        const a = pixels.getUint8(b + 3);
+                        if ((r | g | bl | a) === 0) continue;
+                        let differs = false;
+                        if (px > 0) {
+                            const nb = b - 4;
+                            if (pixels.getUint8(nb) !== r || pixels.getUint8(nb + 1) !== g || pixels.getUint8(nb + 2) !== bl || pixels.getUint8(nb + 3) !== a) differs = true;
+                        }
+                        if (!differs && px + 1 < rowLimit) {
+                            const nb = b + 4;
+                            if (pixels.getUint8(nb) !== r || pixels.getUint8(nb + 1) !== g || pixels.getUint8(nb + 2) !== bl || pixels.getUint8(nb + 3) !== a) differs = true;
+                        }
+                        if (!differs && py > 0) {
+                            const np = p - w;
+                            if (np < totalPixels) {
+                                const nb = start + np * 4;
+                                if (pixels.getUint8(nb) !== r || pixels.getUint8(nb + 1) !== g || pixels.getUint8(nb + 2) !== bl || pixels.getUint8(nb + 3) !== a) differs = true;
+                            }
+                        }
+                        if (!differs && py + 1 < maxRows) {
+                            const np = p + w;
+                            if (np < totalPixels) {
+                                const nb = start + np * 4;
+                                if (pixels.getUint8(nb) !== r || pixels.getUint8(nb + 1) !== g || pixels.getUint8(nb + 2) !== bl || pixels.getUint8(nb + 3) !== a) differs = true;
+                            }
+                        }
+                        if (differs) {
+                            edgeFlags[p] = 1;
+                            hasEdge = true;
+                        }
+                    }
+                }
+                if (!hasEdge) return false;
                 let modified = false;
                 for (let py = 0; py < maxRows; py++) {
                     const absY = oy + py;
                     const rowBase = py * w;
                     const rowLimit = nativeMin(w, totalPixels - rowBase);
                     for (let px = 0; px < rowLimit; px++) {
-                        const b = start + (rowBase + px) * 4;
-                        const r = pixels.getUint8(b);
-                        const g = pixels.getUint8(b + 1);
-                        const bl = pixels.getUint8(b + 2);
-                        const a = pixels.getUint8(b + 3);
-                        if ((r | g | bl | a) === 0) continue;
+                        const p = rowBase + px;
+                        if (!edgeFlags[p]) continue;
+                        const b = start + p * 4;
                         const hv = hashPixelCoord(seed, ox + px, absY);
                         const ch = (hv >>> 1) % 3;
                         const delta = (hv & 1) ? 1 : -1;
-                        const cur = ch === 0 ? r : (ch === 1 ? g : bl);
+                        const cur = pixels.getUint8(b + ch);
                         pixels.setUint8(b + ch, cur + delta < 0 ? 0 : (cur + delta > 255 ? 255 : cur + delta));
                         modified = true;
                     }
