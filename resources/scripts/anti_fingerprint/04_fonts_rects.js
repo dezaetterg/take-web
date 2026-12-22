@@ -728,8 +728,9 @@
 
         const callWithSanitizedInlineFont = (el, owner, origFn) => {
             const raw = getPendingInlineFontStyle(el);
+            const hasVarInInline = raw !== null && /var\s*\(/i.test(raw);
             const st = el && el.style;
-            if (raw !== null && st) {
+            if (raw !== null && st && !hasVarInInline) {
                 const origFamily = st.fontFamily;
                 if (origFamily && nativeSetFontFamily && hasDisallowedFont(origFamily)) {
                     recordDefense('fonts', 1);
@@ -780,7 +781,7 @@
                             }
                         });
                     };
-                    const cached = cleanComputedFontCache.get(el);
+                    const cached = !hasVarInInline ? cleanComputedFontCache.get(el) : null;
                     if (cached && cached.epoch === computedFontEpoch && cached.fontEpoch === fontSetEpoch && cached.sheets === sheetsLen && cached.cls === cls && cached.id === id) {
                         return cached.sanitized ? swapWithFont(cached.sanitized) : origFn.call(owner);
                     }
@@ -798,14 +799,16 @@
                             }
                         }
                     }
-                    cleanComputedFontCache.set(el, {
-                        epoch: computedFontEpoch,
-                        fontEpoch: fontSetEpoch,
-                        sheets: sheetsLen,
-                        cls,
-                        id,
-                        sanitized: resolvedSanitized,
-                    });
+                    if (!hasVarInInline) {
+                        cleanComputedFontCache.set(el, {
+                            epoch: computedFontEpoch,
+                            fontEpoch: fontSetEpoch,
+                            sheets: sheetsLen,
+                            cls,
+                            id,
+                            sanitized: resolvedSanitized,
+                        });
+                    }
                     if (resolvedSanitized) {
                         return swapWithFont(resolvedSanitized);
                     }
@@ -919,6 +922,116 @@
                         } catch (_) {}
                         return origMT.apply(this, arguments);
                     }, 'measureText', origMT);
+                }
+                if (w.OffscreenCanvasRenderingContext2D && w.OffscreenCanvasRenderingContext2D.prototype) {
+                    const oc2dProto = w.OffscreenCanvasRenderingContext2D.prototype;
+                    const ocFontDesc = nativeGetOwnPropertyDescriptor(oc2dProto, 'font');
+                    if (ocFontDesc && ocFontDesc.get && ocFontDesc.set && ocFontDesc.configurable) {
+                        const origOcFontGet = ocFontDesc.get;
+                        const origOcFontSet = ocFontDesc.set;
+                        nativeDefineProperty(oc2dProto, 'font', {
+                            get: registerNative(function() {
+                                return origOcFontGet.call(this);
+                            }, 'get font', origOcFontGet),
+                            set: registerNative(function(val) {
+                                const nextVal = (typeof val === 'string' && hasDisallowedFont(val))
+                                    ? (recordDefense('fonts', 1), sanitizeFontString(val))
+                                    : val;
+                                return origOcFontSet.call(this, nextVal);
+                            }, 'set font', origOcFontSet),
+                            enumerable: ocFontDesc.enumerable,
+                            configurable: true
+                        });
+                    }
+                    if (oc2dProto.measureText) {
+                        const origOcMT = oc2dProto.measureText;
+                        oc2dProto.measureText = registerNative(function() {
+                            try {
+                                if (ocFontDesc && ocFontDesc.get && ocFontDesc.set) {
+                                    const origFont = ocFontDesc.get.call(this);
+                                    if (origFont && hasDisallowedFont(origFont)) {
+                                        recordDefense('fonts', 1);
+                                        ocFontDesc.set.call(this, sanitizeFontString(origFont));
+                                        try {
+                                            return origOcMT.apply(this, arguments);
+                                        } finally {
+                                            ocFontDesc.set.call(this, origFont);
+                                        }
+                                    }
+                                }
+                            } catch (_) {}
+                            return origOcMT.apply(this, arguments);
+                        }, 'measureText', origOcMT);
+                    }
+                }
+                if (typeof w.getComputedStyle === 'function' && w.CSSStyleDeclaration && w.CSSStyleDeclaration.prototype) {
+                    const computedStyleElMap = new WeakMap();
+                    const patchedCssDimProtos = new WeakSet();
+                    let inComputedMetricRead = false;
+                    const patchCssDimProto = (proto) => {
+                        if (!proto || patchedCssDimProtos.has(proto)) return;
+                        patchedCssDimProtos.add(proto);
+                        for (const dimProp of ['width', 'height']) {
+                            const dimDesc = nativeGetOwnPropertyDescriptor(proto, dimProp);
+                            if (dimDesc && typeof dimDesc.get === 'function' && dimDesc.configurable) {
+                                const origDimGet = dimDesc.get;
+                                nativeDefineProperty(proto, dimProp, {
+                                    get: registerNative(function() {
+                                        const el = computedStyleElMap.get(this);
+                                        if (!el || inComputedMetricRead) return origDimGet.call(this);
+                                        return callWithSanitizedInlineFont(el, this, () => {
+                                            inComputedMetricRead = true;
+                                            try {
+                                                return origDimGet.call(this);
+                                            } finally {
+                                                inComputedMetricRead = false;
+                                            }
+                                        });
+                                    }, 'get ' + dimProp, origDimGet),
+                                    enumerable: dimDesc.enumerable,
+                                    configurable: true
+                                });
+                            }
+                        }
+                    };
+                    if (w.CSSStyleProperties && w.CSSStyleProperties.prototype) {
+                        patchCssDimProto(w.CSSStyleProperties.prototype);
+                    }
+                    patchCssDimProto(w.CSSStyleDeclaration.prototype);
+                    const origGetCS = w.getComputedStyle;
+                    w.getComputedStyle = registerNative(function(el, pseudo) {
+                        const cs = origGetCS.apply(this, arguments);
+                        try {
+                            if (cs && el && el.nodeType === 1 && !pseudo) {
+                                computedStyleElMap.set(cs, el);
+                                const proto = Object.getPrototypeOf(cs);
+                                if (proto && !patchedCssDimProtos.has(proto)) {
+                                    patchCssDimProto(proto);
+                                }
+                            }
+                        } catch (_) {}
+                        return cs;
+                    }, 'getComputedStyle', origGetCS);
+                    const cssProto = w.CSSStyleDeclaration.prototype;
+                    if (typeof cssProto.getPropertyValue === 'function') {
+                        const origGPV = cssProto.getPropertyValue;
+                        cssProto.getPropertyValue = registerNative(function(prop) {
+                            const el = computedStyleElMap.get(this);
+                            const p = typeof prop === 'string' ? prop.toLowerCase() : '';
+                            if (!el || inComputedMetricRead || (p !== 'width' && p !== 'height')) {
+                                return origGPV.apply(this, arguments);
+                            }
+                            const args = arguments;
+                            return callWithSanitizedInlineFont(el, this, () => {
+                                inComputedMetricRead = true;
+                                try {
+                                    return origGPV.apply(this, args);
+                                } finally {
+                                    inComputedMetricRead = false;
+                                }
+                            });
+                        }, 'getPropertyValue', origGPV);
+                    }
                 }
             } catch (_) {}
         };

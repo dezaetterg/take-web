@@ -399,6 +399,19 @@
             }
 
             if (STRICT_FP_MODE) {
+                if (w.File && w.File.prototype) {
+                    const lmDesc = nativeGetOwnPropertyDescriptor(w.File.prototype, 'lastModified');
+                    if (lmDesc && typeof lmDesc.get === 'function' && lmDesc.configurable) {
+                        const origLmGet = lmDesc.get;
+                        nativeDefineProperty(w.File.prototype, 'lastModified', {
+                            get: registerNative(function() {
+                                return quantizeMs(origLmGet.call(this));
+                            }, 'get lastModified', origLmGet),
+                            enumerable: lmDesc.enumerable,
+                            configurable: true
+                        });
+                    }
+                }
                 if (w.Date && typeof w.Date.now === 'function') {
                     const origDateNow = w.Date.now;
                     w.Date.now = registerNative(function() {

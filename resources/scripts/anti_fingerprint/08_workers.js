@@ -582,6 +582,59 @@
                 if (typeof WebGL2RenderingContext !== 'undefined') hookWorkerWebGL(WebGL2RenderingContext.prototype, true);
 
                 if (typeof OffscreenCanvasRenderingContext2D !== 'undefined') {
+                    if (STRICT_MODE) {
+                        const wAllowedFonts = new Set([
+                            'arial', 'times new roman', 'courier new',
+                            '-webkit-standard', '-webkit-body', '-webkit-pictograph',
+                            'sans-serif', 'serif', 'monospace', 'cursive', 'fantasy', 'system-ui',
+                            'ui-sans-serif', 'ui-serif', 'ui-monospace', 'ui-rounded', 'emoji', 'math', 'fangsong'
+                        ]);
+                        const wSanitizeFontList = function(rawList) {
+                            const kept = [];
+                            const parts = rawList.split(',');
+                            for (let i = 0; i < parts.length; i++) {
+                                const trimmed = parts[i].trim();
+                                const cleaned = trimmed.replace(/^['"]|['"]$/g, '').toLowerCase();
+                                if (cleaned && wAllowedFonts.has(cleaned)) kept.push(trimmed);
+                            }
+                            return kept.length > 0 ? kept.join(', ') : 'sans-serif';
+                        };
+                        const wSanitizeFontStr = function(fontStr) {
+                            if (typeof fontStr !== 'string') return fontStr;
+                            const m = /^(\\s*(?:[\\w-]+\\s+)*[\\d.]+(?:px|pt|em|rem|ex|ch|vw|vh|vmin|vmax|%)(?:\\s*\\/\\s*[\\d.]+(?:px|pt|em|rem|%)?)?\\s+)(.+)$/i.exec(fontStr);
+                            return m ? (m[1] + wSanitizeFontList(m[2])) : wSanitizeFontList(fontStr);
+                        };
+                        const wOcFontDesc = Object.getOwnPropertyDescriptor(OffscreenCanvasRenderingContext2D.prototype, 'font');
+                        if (wOcFontDesc && wOcFontDesc.get && wOcFontDesc.set && wOcFontDesc.configurable) {
+                            const wOrigFontGet = wOcFontDesc.get;
+                            const wOrigFontSet = wOcFontDesc.set;
+                            Object.defineProperty(OffscreenCanvasRenderingContext2D.prototype, 'font', {
+                                get: wRegNative(function() { return wOrigFontGet.call(this); }, 'get font', wOrigFontGet),
+                                set: wRegNative(function(val) {
+                                    return wOrigFontSet.call(this, typeof val === 'string' ? wSanitizeFontStr(val) : val);
+                                }, 'set font', wOrigFontSet),
+                                enumerable: wOcFontDesc.enumerable,
+                                configurable: true
+                            });
+                        }
+                        if (typeof OffscreenCanvasRenderingContext2D.prototype.measureText === 'function') {
+                            const wOrigMT = OffscreenCanvasRenderingContext2D.prototype.measureText;
+                            OffscreenCanvasRenderingContext2D.prototype.measureText = wRegNative(function() {
+                                try {
+                                    if (wOcFontDesc && wOcFontDesc.get && wOcFontDesc.set) {
+                                        const cur = wOcFontDesc.get.call(this);
+                                        const san = wSanitizeFontStr(cur);
+                                        if (cur && san !== cur) {
+                                            wOcFontDesc.set.call(this, san);
+                                            try { return wOrigMT.apply(this, arguments); }
+                                            finally { wOcFontDesc.set.call(this, cur); }
+                                        }
+                                    }
+                                } catch (_) {}
+                                return wOrigMT.apply(this, arguments);
+                            }, 'measureText', wOrigMT);
+                        }
+                    }
                     const origOffGetImg = OffscreenCanvasRenderingContext2D.prototype.getImageData;
                     const origOffPutImg = OffscreenCanvasRenderingContext2D.prototype.putImageData;
                     OffscreenCanvasRenderingContext2D.prototype.getImageData = wRegNative(function(sx, sy, sw, sh) {

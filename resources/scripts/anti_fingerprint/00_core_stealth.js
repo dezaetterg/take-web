@@ -820,7 +820,19 @@
         'com.mx', 'org.mx',
         'co.za', 'org.za',
         'co.in', 'net.in', 'org.in',
-        'com.sg', 'com.hk', 'com.tw', 'com.ua', 'com.ar'
+        'com.sg', 'com.hk', 'com.tw', 'com.ua', 'com.ar',
+        'com.ru', 'org.ru', 'net.ru', 'spb.ru', 'msk.ru',
+        'co.il', 'com.pl', 'co.id', 'com.vn', 'co.th',
+        'com.my', 'com.ph', 'com.eg', 'com.sa', 'com.co',
+        'com.pe', 'com.ve', 'com.cl', 'com.ec', 'com.pk',
+        'com.bd', 'com.ng', 'co.ke', 'eu.org',
+        'github.io', 'gitlab.io', 'vercel.app', 'netlify.app',
+        'pages.dev', 'web.app', 'firebaseapp.com', 'herokuapp.com',
+        'onrender.com', 'fly.dev', 'workers.dev', 'blogspot.com',
+        'wordpress.com', 'tumblr.com', 'amazonaws.com', 'cloudfront.net',
+        'azurewebsites.net', 'appspot.com', 'run.app', 'deno.dev',
+        'railway.app', 'surge.sh', 'itch.io', 'neocities.org',
+        'ddns.net', 'duckdns.org', 'nip.io', 'sslip.io'
     ]);
 
     function toRegistrableDomain(rawHost) {

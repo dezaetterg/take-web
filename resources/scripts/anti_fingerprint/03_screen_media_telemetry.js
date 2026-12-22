@@ -233,8 +233,14 @@
                 };
 
                 const evalBranch = (rawBranch) => {
-                    const q = rawBranch.trim();
-                    if (!q || /\bnot\b/.test(q)) return null;
+                    let q = rawBranch.trim();
+                    if (!q) return null;
+                    let negated = false;
+                    if (/^not\s+/i.test(q)) {
+                        negated = true;
+                        q = q.slice(4).trim();
+                    }
+                    if (!q || /\bnot\b/i.test(q)) return null;
                     const stripped = q.replace(/\b(?:only\s+)?(?:all|screen)\b/g, '').replace(/\band\b/g, '').replace(/\([^()]+\)/g, '').trim();
                     if (stripped.length > 0) return null;
 
@@ -329,6 +335,18 @@
                         } else if (feat === 'prefers-color-scheme' && op === 'exact') {
                             res = (val === 'light');
                             touched = true;
+                        } else if (feat === 'color-gamut' && op === 'exact') {
+                            res = (val === 'srgb');
+                            touched = true;
+                        } else if (feat === 'prefers-reduced-motion' && op === 'exact') {
+                            res = (val === 'no-preference');
+                            touched = true;
+                        } else if (feat === 'prefers-contrast' && op === 'exact') {
+                            res = (val === 'no-preference');
+                            touched = true;
+                        } else if (feat === 'dynamic-range' && op === 'exact') {
+                            res = (val === 'standard');
+                            touched = true;
                         } else {
                             const single = origMatchMedia.call(window, rawClause);
                             res = Boolean(single && single.matches);
@@ -336,7 +354,7 @@
                         if (res === null) return null;
                         if (!res) allMatch = false;
                     }
-                    return { matched: allMatch, touched };
+                    return { matched: negated ? !allMatch : allMatch, touched };
                 };
 
                 let anyMatch = false;
