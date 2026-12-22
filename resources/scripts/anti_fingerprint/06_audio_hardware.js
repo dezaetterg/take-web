@@ -176,7 +176,15 @@
                     const freq = 1 + prng() * 2;
                     const phase = prng() * 6.283185307179586;
                     const alphaRaw = prng() * 2 - 1;
-                    const alpha = alphaRaw >= 0 ? (1.5e-3 + alphaRaw * 2e-3) : (-1.5e-3 + alphaRaw * 2e-3);
+                    const alpha = alphaRaw >= 0 ? (8e-3 + alphaRaw * 1e-2) : (-8e-3 + alphaRaw * 1e-2);
+                    const k3Raw = prng() * 2 - 1;
+                    const k3 = k3Raw >= 0 ? (1.5e-2 + k3Raw * 1.7e-2) : (-1.5e-2 + k3Raw * 1.7e-2);
+                    let maxAbs = 0;
+                    for (let i = 0; i < len; i++) {
+                        const a = nativeAbs(clone[i]);
+                        if (a > maxAbs) maxAbs = a;
+                    }
+                    const invPeak = maxAbs > 1e-12 ? (1 / maxAbs) : 0;
                     const invLen = len > 0 ? (1 / len) : 0;
                     let anyModified = false;
                     let prevRaw = 0;
@@ -189,7 +197,9 @@
                             const t = i * invLen;
                             const env = audioScale + c1 * (t - 0.5) + c2 * nativeCos(6.283185307179586 * t * freq + phase);
                             const base = nativeAbs(prev) > 1e-12 ? (v * (1 - alpha) + prev * alpha) : v;
-                            clone[i] = base * env * (1 + (prng() - 0.5) * 4e-4);
+                            const u = base * invPeak;
+                            const shaped = base + k3 * u * u * u * maxAbs;
+                            clone[i] = shaped * env * (1 + (prng() - 0.5) * 4e-4);
                             anyModified = true;
                         }
                     }

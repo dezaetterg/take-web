@@ -54,7 +54,14 @@
                 ? self.location.href
                 : '';
             const wInternalBlobs = new Set();
-            if (_selfBootstrapBlob) wInternalBlobs.add(_selfBootstrapBlob);
+            if (_selfBootstrapBlob) {
+                wInternalBlobs.add(_selfBootstrapBlob);
+                const _hi = _selfBootstrapBlob.indexOf('#');
+                const _nh = _hi !== -1 ? _selfBootstrapBlob.slice(0, _hi) : _selfBootstrapBlob;
+                const _qi = _nh.indexOf('?');
+                const _sb = _qi !== -1 ? _nh.slice(0, _qi) : _nh;
+                if (_sb && _sb !== _selfBootstrapBlob) wInternalBlobs.add(_sb);
+            }
             try {
                 if (!(typeof SharedWorkerGlobalScope !== 'undefined' && self instanceof SharedWorkerGlobalScope)
                     && _selfBootstrapBlob
@@ -168,6 +175,14 @@
                 }
                 wInstallErrorStackScrubber(typeof self !== 'undefined' ? self : globalThis);
 
+                function stripBlobSuffix(u) {
+                    const t = u.trim();
+                    const hi = t.indexOf('#');
+                    const nh = hi !== -1 ? t.slice(0, hi) : t;
+                    const qi = nh.indexOf('?');
+                    return qi !== -1 ? nh.slice(0, qi) : nh;
+                }
+
                 function isBlockedBootstrapUrl(raw) {
                     if (wInternalBlobs.size === 0 || raw == null) return false;
                     let s = '';
@@ -179,13 +194,22 @@
                         return false;
                     }
                     if (!s) return false;
-                    if (wInternalBlobs.has(s)) return true;
-                    try {
-                        if (OrigURL) {
+                    const stripped = stripBlobSuffix(s);
+                    if (wInternalBlobs.has(s) || (stripped && wInternalBlobs.has(stripped))) return true;
+                    if (OrigURL) {
+                        try {
                             const abs = new OrigURL(s, BASE_HREF).href;
-                            if (wInternalBlobs.has(abs)) return true;
+                            const absStripped = stripBlobSuffix(abs);
+                            if (wInternalBlobs.has(abs) || (absStripped && wInternalBlobs.has(absStripped))) return true;
+                        } catch (_) {}
+                        if (_selfBootstrapBlob) {
+                            try {
+                                const absSelf = new OrigURL(s, _selfBootstrapBlob).href;
+                                const absSelfStripped = stripBlobSuffix(absSelf);
+                                if (wInternalBlobs.has(absSelf) || (absSelfStripped && wInternalBlobs.has(absSelfStripped))) return true;
+                            } catch (_) {}
                         }
-                    } catch (_) {}
+                    }
                     return false;
                 }
 
@@ -304,7 +328,10 @@
                         self.importScripts = wRegNative(function() {
                             const resolved = [];
                             for (let ii = 0; ii < arguments.length; ii++) {
-                                const arg = arguments[ii];
+                                const rawArg = arguments[ii];
+                                const arg = (rawArg != null && typeof rawArg !== 'string')
+                                    ? ((typeof rawArg === 'object' && typeof rawArg.href === 'string') ? rawArg.href : String(rawArg))
+                                    : rawArg;
                                 if (isBlockedBootstrapUrl(arg)) {
                                     throw new DOMException('Failed to execute importScripts', 'NetworkError');
                                 }
@@ -326,16 +353,25 @@
                     if (typeof self.fetch === 'function') {
                         const origFetch = self.fetch;
                         self.fetch = wRegNative(function(input, init) {
-                            if (isBlockedBootstrapUrl(input)) {
+                            let target = input;
+                            if (target != null && typeof target !== 'string' && !(typeof target === 'object' && typeof target.url === 'string')) {
+                                target = (typeof target === 'object' && typeof target.href === 'string') ? target.href : String(target);
+                            }
+                            if (isBlockedBootstrapUrl(target)) {
                                 return Promise.reject(new TypeError('Load failed'));
                             }
-                            if (resolveWorkerReq && typeof input === 'string') {
+                            if (resolveWorkerReq && typeof target === 'string') {
                                 try {
-                                    const resolvedUrl = new OrigURL(input, SCRIPT_HREF).href;
+                                    const resolvedUrl = new OrigURL(target, SCRIPT_HREF).href;
                                     return arguments.length > 1
                                         ? origFetch.call(this, resolvedUrl, init)
                                         : origFetch.call(this, resolvedUrl);
                                 } catch (_) {}
+                            }
+                            if (target !== input) {
+                                return arguments.length > 1
+                                    ? origFetch.call(this, target, init)
+                                    : origFetch.call(this, target);
                             }
                             return origFetch.apply(this, arguments);
                         }, 'fetch', origFetch);
@@ -345,15 +381,24 @@
                     if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype && XMLHttpRequest.prototype.open) {
                         const origXhrOpen = XMLHttpRequest.prototype.open;
                         XMLHttpRequest.prototype.open = wRegNative(function(method, url) {
-                            if (isBlockedBootstrapUrl(url)) {
+                            let target = url;
+                            if (target != null && typeof target !== 'string') {
+                                target = (typeof target === 'object' && typeof target.href === 'string') ? target.href : String(target);
+                            }
+                            if (isBlockedBootstrapUrl(target)) {
                                 throw new DOMException('Failed to load', 'NetworkError');
                             }
-                            if (resolveWorkerReq && typeof url === 'string') {
+                            if (resolveWorkerReq && typeof target === 'string') {
                                 try {
                                     const args = Array.prototype.slice.call(arguments);
-                                    args[1] = new OrigURL(url, SCRIPT_HREF).href;
+                                    args[1] = new OrigURL(target, SCRIPT_HREF).href;
                                     return origXhrOpen.apply(this, args);
                                 } catch (_) {}
+                            }
+                            if (target !== url) {
+                                const args = Array.prototype.slice.call(arguments);
+                                args[1] = target;
+                                return origXhrOpen.apply(this, args);
                             }
                             return origXhrOpen.apply(this, arguments);
                         }, 'open', origXhrOpen);
@@ -1432,6 +1477,10 @@
                 const urlStr = typeof scriptURL === 'string'
                     ? scriptURL
                     : (NativeURL && scriptURL instanceof NativeURL ? scriptURL.href : (scriptURL != null ? String(scriptURL) : ''));
+                if (isMainInternalWorkerBlob(urlStr)) {
+                    const WDOMExc = typeof DOMException !== 'undefined' ? DOMException : Error;
+                    throw new WDOMExc('Failed to load', 'NetworkError');
+                }
                 const isDataUrl = /^data:/i.test(urlStr);
                 const effCtx = getEffectiveWorkerContext(window);
                 let resolvedAbs = null;
@@ -1761,16 +1810,39 @@
             return Wrapper;
         }
 
+        function stripMainBlobSuffix(u) {
+            const t = u.trim();
+            const hi = t.indexOf('#');
+            const nh = hi !== -1 ? t.slice(0, hi) : t;
+            const qi = nh.indexOf('?');
+            return qi !== -1 ? nh.slice(0, qi) : nh;
+        }
+
         function isMainInternalWorkerBlob(raw) {
             if (internalWorkerBlobUrls.size === 0 || raw == null) return false;
+            let s = '';
             try {
-                const s = typeof raw === 'string'
+                s = typeof raw === 'string'
                     ? raw
                     : (typeof raw.url === 'string' ? raw.url : (typeof raw.href === 'string' ? raw.href : String(raw)));
-                return Boolean(s && internalWorkerBlobUrls.has(s));
             } catch (_) {
                 return false;
             }
+            if (!s) return false;
+            const stripped = stripMainBlobSuffix(s);
+            if (internalWorkerBlobUrls.has(s) || (stripped && internalWorkerBlobUrls.has(stripped))) {
+                return true;
+            }
+            if (NativeURL) {
+                try {
+                    const abs = new NativeURL(s, window.location.href).href;
+                    const absStripped = stripMainBlobSuffix(abs);
+                    if (internalWorkerBlobUrls.has(abs) || (absStripped && internalWorkerBlobUrls.has(absStripped))) {
+                        return true;
+                    }
+                } catch (_) {}
+            }
+            return false;
         }
 
         const guardedMainBlobWins = new WeakSet();
@@ -1783,8 +1855,17 @@
                     const WTypeError = win.TypeError || TypeError;
                     const WPromise = win.Promise || Promise;
                     win.fetch = registerNative(function(input) {
-                        if (isMainInternalWorkerBlob(input)) {
+                        let target = input;
+                        if (target != null && typeof target !== 'string' && !(typeof target === 'object' && typeof target.url === 'string')) {
+                            target = (typeof target === 'object' && typeof target.href === 'string') ? target.href : String(target);
+                        }
+                        if (isMainInternalWorkerBlob(target)) {
                             return WPromise.reject(new WTypeError('Load failed'));
+                        }
+                        if (target !== input) {
+                            const args = Array.prototype.slice.call(arguments);
+                            args[0] = target;
+                            return origFetch.apply(this, args);
                         }
                         return origFetch.apply(this, arguments);
                     }, 'fetch', origFetch);
@@ -1795,8 +1876,17 @@
                     const origOpen = win.XMLHttpRequest.prototype.open;
                     const WDOMExc = win.DOMException || DOMException;
                     win.XMLHttpRequest.prototype.open = registerNative(function(method, url) {
-                        if (isMainInternalWorkerBlob(url)) {
+                        let target = url;
+                        if (target != null && typeof target !== 'string') {
+                            target = (typeof target === 'object' && typeof target.href === 'string') ? target.href : String(target);
+                        }
+                        if (isMainInternalWorkerBlob(target)) {
                             throw new WDOMExc('Failed to load', 'NetworkError');
+                        }
+                        if (target !== url) {
+                            const args = Array.prototype.slice.call(arguments);
+                            args[1] = target;
+                            return origOpen.apply(this, args);
                         }
                         return origOpen.apply(this, arguments);
                     }, 'open', origOpen);
