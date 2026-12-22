@@ -218,9 +218,9 @@ async function runAllStressTests() {
         const analyser = audioCtx.createAnalyser();
         const td = new Float32Array(32);
         analyser.getFloatTimeDomainData(td);
-        let allBinsPerturbed = 0;
-        for (let i = 1; i < 10; i++) {
-            if (td[i] !== 0) allBinsPerturbed++;
+        let nonZeroSilentBins = 0;
+        for (let i = 0; i < td.length; i++) {
+            if (td[i] !== 0) nonZeroSilentBins++;
         }
         if (typeof AudioProcessingEvent !== 'undefined') {
             const rawIn = audioCtx.createBuffer(1, 100, 44100);
@@ -243,14 +243,14 @@ async function runAllStressTests() {
             results.audio_streaming_bypass = {
                 script_processor_present: true,
                 noise_injected: hasNoise,
-                analyser_non_mod10_bins: allBinsPerturbed,
-                vulnerable: !hasNoise || allBinsPerturbed < 9
+                analyser_silent_nonzero_bins: nonZeroSilentBins,
+                vulnerable: !hasNoise || nonZeroSilentBins > 0
             };
         } else {
             results.audio_streaming_bypass = {
                 script_processor_present: false,
-                analyser_non_mod10_bins: allBinsPerturbed,
-                vulnerable: allBinsPerturbed < 9
+                analyser_silent_nonzero_bins: nonZeroSilentBins,
+                vulnerable: nonZeroSilentBins > 0
             };
         }
         await audioCtx.close();
@@ -683,7 +683,7 @@ async function runAllStressTests() {
             results.audio_byte_time_domain = {
                 non_midpoint_samples: nonMid,
                 toString_native: tdNative,
-                vulnerable: nonMid === 0 || !tdNative
+                vulnerable: nonMid !== 0 || !tdNative
             };
         }
     } catch (e) {
@@ -1529,6 +1529,13 @@ async function runAllStressTests() {
         const bc2 = document.createElement('canvas'); bc2.width = 4; bc2.height = 4;
         const b2c = bc2.getContext('2d'); b2c.fillStyle = 'rgb(101,101,101)'; b2c.fillRect(0, 0, 4, 4);
         const noCollision = JSON.stringify(Array.from(b1c.getImageData(0, 0, 1, 1).data)) !== JSON.stringify(Array.from(b2c.getImageData(0, 0, 1, 1).data));
+        const tc = document.createElement('canvas'); tc.width = 16; tc.height = 16;
+        const tctx = tc.getContext('2d');
+        const idA = tctx.createImageData(4, 4);
+        for (let i = 0; i < idA.data.length; i += 4) idA.data[i + 3] = 128;
+        tctx.putImageData(idA, 0, 0);
+        const ta = tctx.getImageData(1, 1, 1, 1).data[3];
+        const alphaPerturbed = ta !== 128 && ta > 0 && ta < 255;
         results.canvas_webgl_4x4_median_blocked = {
             rawHash,
             c2dMed4x4,
@@ -1537,7 +1544,9 @@ async function runAllStressTests() {
             c2dFE,
             glFE,
             noCollision,
-            vulnerable: c2dMed4x4 === rawHash || c2dFE === rawFE || !noCollision || (gl !== null && (glMed4x4 === rawHash || glFE === rawFE))
+            alphaSample: ta,
+            alphaPerturbed,
+            vulnerable: c2dMed4x4 === rawHash || c2dFE === rawFE || !noCollision || !alphaPerturbed || (gl !== null && (glMed4x4 === rawHash || glFE === rawFE))
         };
     } catch (e) {
         results.canvas_webgl_4x4_median_blocked = { error: String(e), vulnerable: true };
@@ -1713,19 +1722,47 @@ async function runAllStressTests() {
             const sd = new Date();
             sd.setSeconds(sd.getSeconds() + 1);
             const shiftedMod = (sd.getTime() - 1000) % 20;
+            const sy = new Date();
+            sy.setYear(2027);
+            const setYearMod = sy.getMilliseconds() % 20;
             const futureOk = new Date(dn + 25).getTime() === dn + 25;
             let dateNullXHasUS = false;
             try { new Date({ toString() { null.x; } }); } catch (e) { dateNullXHasUS = String(e && e.stack || '').includes('user-script:'); }
             const hist = new Date(123).getTime();
+            const intlArrDtf = new Intl.DateTimeFormat([]).resolvedOptions().locale;
+            const intlArrNf = new Intl.NumberFormat([]).resolvedOptions().locale;
+            const ptUnitMatch = matchMedia('(max-device-width: 1200pt)').matches;
+            const gc = document.createElement('canvas'); gc.width = 4; gc.height = 4;
+            const gctx = gc.getContext('2d'); gctx.fillStyle = 'rgb(128,128,128)'; gctx.fillRect(0, 0, 4, 4);
+            const gd = gctx.getImageData(0, 0, 1, 1).data;
+            const grayMed = [gd[0], gd[1], gd[2]].sort((a, b) => a - b)[1];
             results.strict_new_date_coarsened_without_proxy = {
                 plusNewDateMod20: nd % 20,
                 dateNowMod20: dn % 20,
                 diff: Math.abs(nd - dn),
                 shiftedMod,
+                setYearMod,
                 futureOk,
                 hist,
                 dateNullXHasUS,
-                vulnerable: (nd % 20) !== 0 || (dn % 20) !== 0 || Math.abs(nd - dn) > 20 || shiftedMod !== 0 || !futureOk || hist !== 123 || dateNullXHasUS
+                intlArrDtf,
+                intlArrNf,
+                ptUnitMatch,
+                grayMed,
+                vulnerable: (
+                    (nd % 20) !== 0
+                    || (dn % 20) !== 0
+                    || Math.abs(nd - dn) > 20
+                    || shiftedMod !== 0
+                    || setYearMod !== 0
+                    || !futureOk
+                    || hist !== 123
+                    || dateNullXHasUS
+                    || intlArrDtf !== 'en-US'
+                    || intlArrNf !== 'en-US'
+                    || ptUnitMatch
+                    || grayMed === 128
+                )
             };
         } catch (e) {
             results.strict_new_date_coarsened_without_proxy = { error: String(e), vulnerable: true };

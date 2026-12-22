@@ -195,6 +195,12 @@
                     const n = parseFloat(v);
                     if (!Number.isFinite(n)) return null;
                     if (v.endsWith('em') || v.endsWith('rem')) return n * 16;
+                    if (v.endsWith('pt')) return n * (96 / 72);
+                    if (v.endsWith('pc')) return n * 16;
+                    if (v.endsWith('in')) return n * 96;
+                    if (v.endsWith('cm')) return n * (96 / 2.54);
+                    if (v.endsWith('mm')) return n * (96 / 25.4);
+                    if (v.endsWith('q')) return n * (96 / 101.6);
                     if (v.endsWith('px') || String(n) === v) return n;
                     return null;
                 };

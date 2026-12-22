@@ -6,8 +6,9 @@
     let origOffscreenGetImageData = null;
     let origOffscreenPutImageData = null;
 
-    function hashColor(domainSeed, r, g, b) {
-        let h = (domainSeed ^ nativeImul(r | 0, 0x9E3779B1) ^ nativeImul(g | 0, 0x85EBCA77) ^ nativeImul(b | 0, 0xC2B2AE35)) >>> 0;
+    function hashColor(domainSeed, r, g, b, a) {
+        const av = a === undefined ? 255 : (a | 0);
+        let h = (domainSeed ^ nativeImul(r | 0, 0x9E3779B1) ^ nativeImul(g | 0, 0x85EBCA77) ^ nativeImul(b | 0, 0xC2B2AE35) ^ nativeImul(av, 0x27D4EB2F)) >>> 0;
         h ^= h >>> 16;
         h = nativeImul(h, 0x7FEB352D);
         h ^= h >>> 15;
@@ -21,17 +22,30 @@
         if (len < 4) return false;
         let modified = false;
         for (let i = 0; i + 3 < len; i += 4) {
-            if (data[i + 3] === 0) continue;
+            const a = data[i + 3];
+            if (a === 0) continue;
             const r = data[i];
             const g = data[i + 1];
             const b = data[i + 2];
-            if ((r === 0 && g === 0 && b === 0) || (r === 255 && g === 255 && b === 255)) continue;
-            const hv = hashColor(domainSeed, r, g, b);
-            const ch = (hv >>> 1) % 3;
-            const delta = (hv & 1) ? 1 : -1;
-            const next = data[i + ch] + delta;
-            data[i + ch] = next < 0 ? 0 : (next > 255 ? 255 : next);
-            modified = true;
+            const isExtremeRgb = (r === 0 && g === 0 && b === 0) || (r === 255 && g === 255 && b === 255);
+            if (isExtremeRgb && a === 255) continue;
+            const hv = hashColor(domainSeed, r, g, b, a);
+            if (!isExtremeRgb) {
+                const skipCh = (hv >>> 1) % 3;
+                const delta = (hv & 1) ? 1 : -1;
+                for (let ch = 0; ch < 3; ch++) {
+                    if (ch === skipCh) continue;
+                    const next = data[i + ch] + delta;
+                    data[i + ch] = next < 0 ? 0 : (next > 255 ? 255 : next);
+                }
+                modified = true;
+            }
+            if (a < 255) {
+                const aDelta = (hv & 4) ? 1 : -1;
+                const nextA = a + aDelta;
+                data[i + 3] = nextA < 1 ? 1 : (nextA > 254 ? 254 : nextA);
+                modified = true;
+            }
         }
         return modified;
     }
@@ -295,21 +309,7 @@
             const len = typeof maxLength === 'number' && maxLength > 0 ? nativeMin(avail, nativeFloor(maxLength)) : avail;
             if (len < 4) return false;
             if (format === 0x1908) {
-                let modified = false;
-                for (let off = start; off + 3 < start + len; off += 4) {
-                    if (pixels.getUint8(off + 3) === 0) continue;
-                    const r = pixels.getUint8(off);
-                    const g = pixels.getUint8(off + 1);
-                    const b = pixels.getUint8(off + 2);
-                    if ((r === 0 && g === 0 && b === 0) || (r === 255 && g === 255 && b === 255)) continue;
-                    const hv = hashColor(seed, r, g, b);
-                    const ch = (hv >>> 1) % 3;
-                    const delta = (hv & 1) ? 1 : -1;
-                    const cur = pixels.getUint8(off + ch);
-                    pixels.setUint8(off + ch, cur + delta < 0 ? 0 : (cur + delta > 255 ? 255 : cur + delta));
-                    modified = true;
-                }
-                return modified;
+                return applyRgbaPixelNoise(new Uint8Array(pixels.buffer, pixels.byteOffset + start, len), seed);
             }
             const prng = createPrng(seed);
             const count = nativeMin(32, nativeMax(1, nativeFloor(len / 4)));

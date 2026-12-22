@@ -28,8 +28,9 @@
         const nativeWrap = typeof wrapFn === 'function' ? wrapFn : (fn) => fn;
         const nativeCtorWrap = typeof wrapCtorFn === 'function' ? wrapCtorFn : (fn) => fn;
         const hasTzSpoof = typeof tzName === 'string' && tzName.length > 0;
+        const isDefaultLocaleArg = (loc) => loc === undefined || (Array.isArray(loc) && loc.length === 0);
         const injectTzLocale = (locales, options) => {
-            const nextLocales = (locales === undefined && defaultLocale) ? defaultLocale : locales;
+            const nextLocales = (isDefaultLocaleArg(locales) && defaultLocale) ? defaultLocale : locales;
             if (!hasTzSpoof || (options && typeof options === 'object' && options.timeZone !== undefined)) {
                 return [nextLocales, options];
             }
@@ -109,7 +110,7 @@
                         const nextArgs = Array.prototype.slice.call(args);
                         if (nextArgs.length === 0) {
                             if (defaultLocale) nextArgs.push(defaultLocale);
-                        } else if (nextArgs[0] === undefined && defaultLocale) {
+                        } else if (isDefaultLocaleArg(nextArgs[0]) && defaultLocale) {
                             nextArgs[0] = defaultLocale;
                         }
                         return Reflect.construct(target, nextArgs, newTarget === ctorProxy ? target : newTarget);
@@ -118,7 +119,7 @@
                         const nextArgs = Array.prototype.slice.call(args);
                         if (nextArgs.length === 0) {
                             if (defaultLocale) nextArgs.push(defaultLocale);
-                        } else if (nextArgs[0] === undefined && defaultLocale) {
+                        } else if (isDefaultLocaleArg(nextArgs[0]) && defaultLocale) {
                             nextArgs[0] = defaultLocale;
                         }
                         return Reflect.apply(target, thisArg, nextArgs);
@@ -202,7 +203,7 @@
                         if (!proto || typeof proto.toLocaleString !== 'function') continue;
                         const origLoc = proto.toLocaleString;
                         proto.toLocaleString = nativeWrap(function(locales, options) {
-                            const nextLocales = locales === undefined ? defaultLocale : locales;
+                            const nextLocales = isDefaultLocaleArg(locales) ? defaultLocale : locales;
                             return options === undefined
                                 ? origLoc.call(this, nextLocales)
                                 : origLoc.call(this, nextLocales, options);
@@ -220,7 +221,7 @@
                         const origFn = sProto[mName];
                         if (typeof origFn !== 'function') continue;
                         sProto[mName] = nativeWrap(function(locales) {
-                            return origFn.call(this, locales === undefined ? defaultLocale : locales);
+                            return origFn.call(this, isDefaultLocaleArg(locales) ? defaultLocale : locales);
                         }, mName, origFn);
                     }
                 }
@@ -261,7 +262,7 @@
                 if (scope.Number && scope.Number.prototype && typeof scope.Number.prototype.toLocaleString === 'function') {
                     const origNumToLocale = scope.Number.prototype.toLocaleString;
                     scope.Number.prototype.toLocaleString = nativeWrap(function(locales, options) {
-                        const nextLocales = locales === undefined ? defaultLocale : locales;
+                        const nextLocales = isDefaultLocaleArg(locales) ? defaultLocale : locales;
                         return options === undefined
                             ? origNumToLocale.call(this, nextLocales)
                             : origNumToLocale.call(this, nextLocales, options);
@@ -270,7 +271,7 @@
                 if (typeof scope.BigInt === 'function' && scope.BigInt.prototype && typeof scope.BigInt.prototype.toLocaleString === 'function') {
                     const origBigIntToLocale = scope.BigInt.prototype.toLocaleString;
                     scope.BigInt.prototype.toLocaleString = nativeWrap(function(locales, options) {
-                        const nextLocales = locales === undefined ? defaultLocale : locales;
+                        const nextLocales = isDefaultLocaleArg(locales) ? defaultLocale : locales;
                         return options === undefined
                             ? origBigIntToLocale.call(this, nextLocales)
                             : origBigIntToLocale.call(this, nextLocales, options);
@@ -279,7 +280,7 @@
                 if (scope.String && scope.String.prototype && typeof scope.String.prototype.localeCompare === 'function') {
                     const origLocaleCompare = scope.String.prototype.localeCompare;
                     scope.String.prototype.localeCompare = nativeWrap(function(that, locales, options) {
-                        const nextLocales = locales === undefined ? defaultLocale : locales;
+                        const nextLocales = isDefaultLocaleArg(locales) ? defaultLocale : locales;
                         return options === undefined
                             ? origLocaleCompare.call(this, that, nextLocales)
                             : origLocaleCompare.call(this, that, nextLocales, options);

@@ -284,11 +284,21 @@
                         origGetFloatFreq.apply(this, arguments);
                         try {
                             if (array && array.length > 0) {
+                                let hasSignal = false;
+                                for (let i = 0; i < array.length; i++) {
+                                    if (Number.isFinite(array[i]) && array[i] > -100) {
+                                        hasSignal = true;
+                                        break;
+                                    }
+                                }
+                                if (!hasSignal) return;
                                 recordDefense('audio', 1);
                                 const seed = (getDomainSeed() ^ 0x5A5A5A5A) >>> 0;
                                 const prng = createPrng(seed);
                                 for (let i = 0; i < array.length; i++) {
-                                    array[i] += (prng() - 0.5) * 1e-3;
+                                    if (Number.isFinite(array[i]) && array[i] > -100) {
+                                        array[i] += (prng() - 0.5) * 1e-3;
+                                    }
                                 }
                             }
                         } catch (_) {}
@@ -300,11 +310,21 @@
                         origGetByteFreq.apply(this, arguments);
                         try {
                             if (array && array.length > 0) {
+                                let hasSignal = false;
+                                for (let i = 0; i < array.length; i++) {
+                                    if (array[i] !== 0) {
+                                        hasSignal = true;
+                                        break;
+                                    }
+                                }
+                                if (!hasSignal) return;
                                 recordDefense('audio', 1);
                                 const seed = (getDomainSeed() ^ 0xC3C3C3C3) >>> 0;
                                 const prng = createPrng(seed);
                                 for (let i = 0; i < array.length; i++) {
-                                    array[i] = nativeMax(0, nativeMin(255, array[i] + (prng() < 0.5 ? 1 : -1)));
+                                    if (array[i] !== 0) {
+                                        array[i] = nativeMax(0, nativeMin(255, array[i] + (prng() < 0.5 ? 1 : -1)));
+                                    }
                                 }
                             }
                         } catch (_) {}
@@ -316,11 +336,21 @@
                         origGetFloatTime.apply(this, arguments);
                         try {
                             if (array && array.length > 0) {
+                                let hasSignal = false;
+                                for (let i = 0; i < array.length; i++) {
+                                    if (nativeAbs(array[i]) > 1e-12) {
+                                        hasSignal = true;
+                                        break;
+                                    }
+                                }
+                                if (!hasSignal) return;
                                 recordDefense('audio', 1);
                                 const seed = (getDomainSeed() ^ 0x3C3C3C3C) >>> 0;
                                 const prng = createPrng(seed);
                                 for (let i = 0; i < array.length; i++) {
-                                    array[i] += (prng() - 0.5) * 1e-5;
+                                    if (nativeAbs(array[i]) > 1e-12) {
+                                        array[i] += (prng() - 0.5) * 1e-5;
+                                    }
                                 }
                             }
                         } catch (_) {}
@@ -332,11 +362,21 @@
                         origGetByteTime.apply(this, arguments);
                         try {
                             if (array && array.length > 0) {
+                                let hasSignal = false;
+                                for (let i = 0; i < array.length; i++) {
+                                    if (array[i] !== 128) {
+                                        hasSignal = true;
+                                        break;
+                                    }
+                                }
+                                if (!hasSignal) return;
                                 recordDefense('audio', 1);
                                 const seed = (getDomainSeed() ^ 0x69696969) >>> 0;
                                 const prng = createPrng(seed);
                                 for (let i = 0; i < array.length; i++) {
-                                    array[i] = nativeMax(0, nativeMin(255, array[i] + (prng() < 0.5 ? 1 : -1)));
+                                    if (array[i] !== 128) {
+                                        array[i] = nativeMax(0, nativeMin(255, array[i] + (prng() < 0.5 ? 1 : -1)));
+                                    }
                                 }
                             }
                         } catch (_) {}
@@ -468,7 +508,8 @@
                                 ['setHours', 4], ['setUTCHours', 4],
                                 ['setDate', 99], ['setUTCDate', 99],
                                 ['setMonth', 99], ['setUTCMonth', 99],
-                                ['setFullYear', 99], ['setUTCFullYear', 99]
+                                ['setFullYear', 99], ['setUTCFullYear', 99],
+                                ['setYear', 99]
                             ];
                             for (let si = 0; si < dateSetSpecs.length; si++) {
                                 const sName = dateSetSpecs[si][0];
