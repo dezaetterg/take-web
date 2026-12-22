@@ -6,8 +6,8 @@
     let origOffscreenGetImageData = null;
     let origOffscreenPutImageData = null;
 
-    function hashColorBucket(domainSeed, r7, g7, b7) {
-        let h = (domainSeed ^ nativeImul(r7 | 0, 0x9E3779B1) ^ nativeImul(g7 | 0, 0x85EBCA77) ^ nativeImul(b7 | 0, 0xC2B2AE35)) >>> 0;
+    function hashColor(domainSeed, r, g, b) {
+        let h = (domainSeed ^ nativeImul(r | 0, 0x9E3779B1) ^ nativeImul(g | 0, 0x85EBCA77) ^ nativeImul(b | 0, 0xC2B2AE35)) >>> 0;
         h ^= h >>> 16;
         h = nativeImul(h, 0x7FEB352D);
         h ^= h >>> 15;
@@ -26,16 +26,12 @@
             const g = data[i + 1];
             const b = data[i + 2];
             if ((r === 0 && g === 0 && b === 0) || (r === 255 && g === 255 && b === 255)) continue;
-            const hv = hashColorBucket(domainSeed, r >>> 1, g >>> 1, b >>> 1);
-            const nr = (r & 0xFE) | (hv & 1);
-            const ng = (g & 0xFE) | ((hv >>> 1) & 1);
-            const nb = (b & 0xFE) | ((hv >>> 2) & 1);
-            if (nr !== r || ng !== g || nb !== b) {
-                data[i] = nr;
-                data[i + 1] = ng;
-                data[i + 2] = nb;
-                modified = true;
-            }
+            const hv = hashColor(domainSeed, r, g, b);
+            const ch = (hv >>> 1) % 3;
+            const delta = (hv & 1) ? 1 : -1;
+            const next = data[i + ch] + delta;
+            data[i + ch] = next < 0 ? 0 : (next > 255 ? 255 : next);
+            modified = true;
         }
         return modified;
     }
@@ -306,16 +302,12 @@
                     const g = pixels.getUint8(off + 1);
                     const b = pixels.getUint8(off + 2);
                     if ((r === 0 && g === 0 && b === 0) || (r === 255 && g === 255 && b === 255)) continue;
-                    const hv = hashColorBucket(seed, r >>> 1, g >>> 1, b >>> 1);
-                    const nr = (r & 0xFE) | (hv & 1);
-                    const ng = (g & 0xFE) | ((hv >>> 1) & 1);
-                    const nb = (b & 0xFE) | ((hv >>> 2) & 1);
-                    if (nr !== r || ng !== g || nb !== b) {
-                        pixels.setUint8(off, nr);
-                        pixels.setUint8(off + 1, ng);
-                        pixels.setUint8(off + 2, nb);
-                        modified = true;
-                    }
+                    const hv = hashColor(seed, r, g, b);
+                    const ch = (hv >>> 1) % 3;
+                    const delta = (hv & 1) ? 1 : -1;
+                    const cur = pixels.getUint8(off + ch);
+                    pixels.setUint8(off + ch, cur + delta < 0 ? 0 : (cur + delta > 255 ? 255 : cur + delta));
+                    modified = true;
                 }
                 return modified;
             }

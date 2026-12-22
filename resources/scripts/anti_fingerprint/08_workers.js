@@ -118,6 +118,9 @@
                             if (isSelfLine && i > 0) continue;
                             clean.push(line);
                         }
+                        if (clean.length > 0 && clean[0] === '@[native code]') {
+                            clean.shift();
+                        }
                         Object.defineProperty(err, 'stack', {
                             value: clean.join('\\n'),
                             writable: true,
@@ -425,11 +428,37 @@
                             const wOrigToPrim = wToPrimSym ? wDp[wToPrimSym] : null;
                             const wCoarsenDate = function(dateObj) {
                                 const raw = wOrigGetTime.call(dateObj);
-                                if (typeof raw === 'number' && Number.isFinite(raw) && raw >= wPageStartMs && raw <= origWDateNow.call(WOrigDate) + 50) {
+                                if (typeof raw === 'number' && Number.isFinite(raw) && raw >= wPageStartMs && raw <= origWDateNow.call(WOrigDate)) {
                                     return wQuantizeMs(raw);
                                 }
                                 return raw;
                             };
+                            const wOrigSetTime = wDp.setTime;
+                            if (typeof wOrigSetTime === 'function') {
+                                const wSetSpecs = [
+                                    ['setSeconds', 2], ['setUTCSeconds', 2],
+                                    ['setMinutes', 3], ['setUTCMinutes', 3],
+                                    ['setHours', 4], ['setUTCHours', 4],
+                                    ['setDate', 99], ['setUTCDate', 99],
+                                    ['setMonth', 99], ['setUTCMonth', 99],
+                                    ['setFullYear', 99], ['setUTCFullYear', 99]
+                                ];
+                                for (let si = 0; si < wSetSpecs.length; si++) {
+                                    const sn = wSetSpecs[si][0];
+                                    const minMs = wSetSpecs[si][1];
+                                    const wOrigSet = wDp[sn];
+                                    if (typeof wOrigSet !== 'function') continue;
+                                    wDp[sn] = wRegNative(function() {
+                                        if (arguments.length < minMs) {
+                                            const raw = wOrigGetTime.call(this);
+                                            if (typeof raw === 'number' && Number.isFinite(raw) && raw >= wPageStartMs && raw <= origWDateNow.call(WOrigDate)) {
+                                                wOrigSetTime.call(this, wQuantizeMs(raw));
+                                            }
+                                        }
+                                        return wOrigSet.apply(this, arguments);
+                                    }, sn, wOrigSet);
+                                }
+                            }
                             wDp.getTime = wRegNative(function() { return wCoarsenDate(this); }, 'getTime', wOrigGetTime);
                             if (typeof wOrigValueOf === 'function') {
                                 wDp.valueOf = wRegNative(function() { return wCoarsenDate(this); }, 'valueOf', wOrigValueOf);
@@ -545,7 +574,7 @@
                 }
 
                 ${createPrng.toString()}
-                ${hashColorBucket.toString()}
+                ${hashColor.toString()}
                 ${applyRgbaPixelNoise.toString()}
                 ${applyWebGLReadbackNoise.toString()}
                 ${spoofWebGLParameter.toString()}
@@ -1732,8 +1761,52 @@
             return Wrapper;
         }
 
+        function isMainInternalWorkerBlob(raw) {
+            if (internalWorkerBlobUrls.size === 0 || raw == null) return false;
+            try {
+                const s = typeof raw === 'string'
+                    ? raw
+                    : (typeof raw.url === 'string' ? raw.url : (typeof raw.href === 'string' ? raw.href : String(raw)));
+                return Boolean(s && internalWorkerBlobUrls.has(s));
+            } catch (_) {
+                return false;
+            }
+        }
+
+        const guardedMainBlobWins = new WeakSet();
+        function installMainWorkerBlobGuard(win) {
+            if (!win || guardedMainBlobWins.has(win)) return;
+            guardedMainBlobWins.add(win);
+            try {
+                if (typeof win.fetch === 'function') {
+                    const origFetch = win.fetch;
+                    const WTypeError = win.TypeError || TypeError;
+                    const WPromise = win.Promise || Promise;
+                    win.fetch = registerNative(function(input) {
+                        if (isMainInternalWorkerBlob(input)) {
+                            return WPromise.reject(new WTypeError('Load failed'));
+                        }
+                        return origFetch.apply(this, arguments);
+                    }, 'fetch', origFetch);
+                }
+            } catch (_) {}
+            try {
+                if (win.XMLHttpRequest && win.XMLHttpRequest.prototype && typeof win.XMLHttpRequest.prototype.open === 'function') {
+                    const origOpen = win.XMLHttpRequest.prototype.open;
+                    const WDOMExc = win.DOMException || DOMException;
+                    win.XMLHttpRequest.prototype.open = registerNative(function(method, url) {
+                        if (isMainInternalWorkerBlob(url)) {
+                            throw new WDOMExc('Failed to load', 'NetworkError');
+                        }
+                        return origOpen.apply(this, arguments);
+                    }, 'open', origOpen);
+                }
+            } catch (_) {}
+        }
+
         function applyWorkerPatch(win) {
             if (!win || !win.Worker) return;
+            installMainWorkerBlobGuard(win);
             const protoOps = installWorkerFallbackProtos(win);
             try {
                 const WrappedWorker = wrapWorkerConstructor(win.Worker, 'Worker', protoOps);

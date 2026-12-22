@@ -175,15 +175,21 @@
                     const c2 = (prng() * 2 - 1) * 3e-3;
                     const freq = 1 + prng() * 2;
                     const phase = prng() * 6.283185307179586;
+                    const alphaRaw = prng() * 2 - 1;
+                    const alpha = alphaRaw >= 0 ? (1.5e-3 + alphaRaw * 2e-3) : (-1.5e-3 + alphaRaw * 2e-3);
                     const invLen = len > 0 ? (1 / len) : 0;
                     let anyModified = false;
+                    let prevRaw = 0;
                     for (let i = 0; i < len; i++) {
                         const v = clone[i];
+                        const prev = prevRaw;
+                        prevRaw = v;
                         const absV = nativeAbs(v);
                         if (absV > 1e-12) {
                             const t = i * invLen;
                             const env = audioScale + c1 * (t - 0.5) + c2 * nativeCos(6.283185307179586 * t * freq + phase);
-                            clone[i] = v * env * (1 + (prng() - 0.5) * 4e-4);
+                            const base = nativeAbs(prev) > 1e-12 ? (v * (1 - alpha) + prev * alpha) : v;
+                            clone[i] = base * env * (1 + (prng() - 0.5) * 4e-4);
                             anyModified = true;
                         }
                     }
@@ -439,11 +445,37 @@
                         const origToPrim = toPrimSym ? dp[toPrimSym] : null;
                         const getCoarsenedMs = function(dateObj) {
                             const raw = origGetTime.call(dateObj);
-                            if (typeof raw === 'number' && Number.isFinite(raw) && raw >= pageStartMs && raw <= origDateNow.call(OrigDate) + 50) {
+                            if (typeof raw === 'number' && Number.isFinite(raw) && raw >= pageStartMs && raw <= origDateNow.call(OrigDate)) {
                                 return quantizeMs(raw);
                             }
                             return raw;
                         };
+                        const origSetTime = dp.setTime;
+                        if (typeof origSetTime === 'function') {
+                            const dateSetSpecs = [
+                                ['setSeconds', 2], ['setUTCSeconds', 2],
+                                ['setMinutes', 3], ['setUTCMinutes', 3],
+                                ['setHours', 4], ['setUTCHours', 4],
+                                ['setDate', 99], ['setUTCDate', 99],
+                                ['setMonth', 99], ['setUTCMonth', 99],
+                                ['setFullYear', 99], ['setUTCFullYear', 99]
+                            ];
+                            for (let si = 0; si < dateSetSpecs.length; si++) {
+                                const sName = dateSetSpecs[si][0];
+                                const minMs = dateSetSpecs[si][1];
+                                const origSet = dp[sName];
+                                if (typeof origSet !== 'function') continue;
+                                dp[sName] = registerNative(function() {
+                                    if (arguments.length < minMs) {
+                                        const raw = origGetTime.call(this);
+                                        if (typeof raw === 'number' && Number.isFinite(raw) && raw >= pageStartMs && raw <= origDateNow.call(OrigDate)) {
+                                            origSetTime.call(this, quantizeMs(raw));
+                                        }
+                                    }
+                                    return origSet.apply(this, arguments);
+                                }, sName, origSet);
+                            }
+                        }
                         dp.getTime = registerNative(function() {
                             return getCoarsenedMs(this);
                         }, 'getTime', origGetTime);
