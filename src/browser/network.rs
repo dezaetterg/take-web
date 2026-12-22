@@ -71,7 +71,7 @@ pub const HARDENED_ACCEPT_ENCODING_HEADER: &str =
 pub const HARDENED_USER_AGENT: &str =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15";
 
-pub const HARDENED_TLS_PRIORITY: &str = "SECURE128:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-CIPHER-ALL:+AES-256-GCM:+CHACHA20-POLY1305:+AES-128-GCM:-KX-ALL:+ECDHE-ECDSA:+ECDHE-RSA:-MAC-ALL:+AEAD:-SIGN-RSA-SHA1:-SIGN-ECDSA-SHA1";
+pub const HARDENED_TLS_PRIORITY: &str = "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2";
 
 /// Sets `G_TLS_GNUTLS_PRIORITY` once so GLib/GnuTLS restricts TLS to 1.2+.
 /// Must be called from `main()` before spawning background threads.
@@ -745,17 +745,11 @@ mod tests {
     fn test_tls_hardening_priority() {
         assert_eq!(
             HARDENED_TLS_PRIORITY,
-            "SECURE128:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-CIPHER-ALL:+AES-256-GCM:+CHACHA20-POLY1305:+AES-128-GCM:-KX-ALL:+ECDHE-ECDSA:+ECDHE-RSA:-MAC-ALL:+AEAD:-SIGN-RSA-SHA1:-SIGN-ECDSA-SHA1"
+            "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2"
         );
         assert!(HARDENED_TLS_PRIORITY.contains("+VERS-TLS1.3"));
         assert!(HARDENED_TLS_PRIORITY.contains("+VERS-TLS1.2"));
         assert!(HARDENED_TLS_PRIORITY.contains("-VERS-ALL"));
-        assert!(HARDENED_TLS_PRIORITY.contains("-CIPHER-ALL"));
-        assert!(HARDENED_TLS_PRIORITY.contains("-KX-ALL:+ECDHE-ECDSA:+ECDHE-RSA"));
-        assert!(HARDENED_TLS_PRIORITY.contains("-MAC-ALL:+AEAD"));
-        assert!(HARDENED_TLS_PRIORITY.contains("-SIGN-RSA-SHA1"));
-        assert!(HARDENED_TLS_PRIORITY.contains("-SIGN-ECDSA-SHA1"));
-        assert!(!HARDENED_TLS_PRIORITY.contains("CBC"));
 
         std::env::remove_var("G_TLS_GNUTLS_PRIORITY");
         apply_tls_hardening();
