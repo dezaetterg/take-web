@@ -516,6 +516,50 @@ impl NetworkManager {
             );
         }
     }
+
+    /// Clears history-correlated WebKit traces (HSTS cache and favicon database)
+    /// while keeping active site logins/cookies intact.
+    pub fn clear_history_traces(&self) {
+        if let Some(dm) = self.session.website_data_manager() {
+            dm.clear(
+                WebsiteDataTypes::HSTS_CACHE,
+                glib::TimeSpan::from_seconds(0),
+                None::<&gio::Cancellable>,
+                |res| {
+                    if let Err(err) = res {
+                        log::warn!("Failed to clear WebKit HSTS cache: {err}");
+                    } else {
+                        log::info!("WebKit HSTS cache cleared successfully");
+                    }
+                },
+            );
+            if let Some(fdb) = dm.favicon_database() {
+                fdb.clear();
+            }
+        }
+    }
+
+    /// Clears all WebKit website data (cookies, localStorage, IndexedDB,
+    /// Service Workers, HSTS cache, ITP data, DOM cache, and HTTP caches).
+    pub fn clear_site_data(&self) {
+        if let Some(dm) = self.session.website_data_manager() {
+            dm.clear(
+                WebsiteDataTypes::ALL,
+                glib::TimeSpan::from_seconds(0),
+                None::<&gio::Cancellable>,
+                |res| {
+                    if let Err(err) = res {
+                        log::warn!("Failed to clear WebKit site data: {err}");
+                    } else {
+                        log::info!("WebKit site data cleared successfully");
+                    }
+                },
+            );
+            if let Some(fdb) = dm.favicon_database() {
+                fdb.clear();
+            }
+        }
+    }
 }
 
 impl Default for NetworkManager {

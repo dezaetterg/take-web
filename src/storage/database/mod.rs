@@ -226,6 +226,16 @@ impl BrowserDatabase {
         }
     }
 
+    pub fn purge_backups(db_path: &Path) -> usize {
+        let mut removed = 0;
+        for path in Self::list_available_backups(db_path) {
+            if std::fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
     pub fn list_available_backups(db_path: &Path) -> Vec<PathBuf> {
         let Some(parent) = db_path.parent() else {
             return Vec::new();

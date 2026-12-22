@@ -242,6 +242,34 @@ impl FaviconManager {
         }
     }
 
+    pub fn clear_all(&self) {
+        if let Ok(mut guard) = self.cache.lock() {
+            guard.clear();
+        }
+        Self::clear_cache_dir(&self.dir);
+    }
+
+    fn clear_cache_dir(dir: &std::path::Path) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_png = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+            if !is_png {
+                continue;
+            }
+            if let Ok(ft) = entry.file_type() {
+                if ft.is_file() {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+        }
+    }
+
     pub fn create_favicon_widget(url_or_domain: &str, _title: &str) -> gtk4::Widget {
         let domain = Self::extract_domain(url_or_domain);
         let image = gtk4::Image::new();
@@ -295,5 +323,23 @@ mod tests {
             FaviconManager::extract_domain("https://www.google.com/search?q=test"),
             "google.com"
         );
+    }
+
+    #[test]
+    fn clear_cache_dir_removes_only_png_files() {
+        let dir =
+            std::env::temp_dir().join(format!("takeweb_favicon_clear_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("example.com.png");
+        let keep = dir.join("notes.txt");
+        fs::write(&png, b"png").unwrap();
+        fs::write(&keep, b"txt").unwrap();
+
+        FaviconManager::clear_cache_dir(&dir);
+
+        assert!(!png.exists());
+        assert!(keep.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

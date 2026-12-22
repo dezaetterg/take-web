@@ -869,3 +869,37 @@ fn restore_database_from_backup_validates_and_creates_pre_restore_copy() -> Resu
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[test]
+fn clear_history_and_rotate_backups_scrubs_old_backups_and_preserves_bookmarks() -> Result<()> {
+    let dir = unique_test_dir("clear_history_rotate");
+    let db_path = dir.join("browser.db");
+    let db = BrowserDatabase::open(&db_path)?;
+    db.add_bookmark("KeepMe", "https://keep.example", Some(FAVORITES_FOLDER))?;
+    db.record_history_visit("Secret", "https://secret.example/path")?;
+    assert!(db.backup_if_due(&db_path, 3)?);
+
+    let old_backups = BrowserDatabase::list_available_backups(&db_path);
+    assert_eq!(old_backups.len(), 1);
+    {
+        let old_db = BrowserDatabase::open(&old_backups[0])?;
+        assert_eq!(old_db.get_recent_history(10)?.len(), 1);
+    }
+
+    db.clear_history_and_rotate_backups(Some(&db_path))?;
+
+    assert!(db.get_recent_history(10)?.is_empty());
+    let new_backups = BrowserDatabase::list_available_backups(&db_path);
+    assert_eq!(new_backups.len(), 1);
+    {
+        let fresh_backup = BrowserDatabase::open(&new_backups[0])?;
+        assert!(fresh_backup.get_recent_history(10)?.is_empty());
+        assert!(fresh_backup
+            .get_bookmarks(Some(FAVORITES_FOLDER))?
+            .iter()
+            .any(|b| b.url == "https://keep.example"));
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

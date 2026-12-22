@@ -622,7 +622,7 @@ impl Inner {
     }
 
     pub(super) fn clear_history_from_popover(&self) {
-        if let Err(err) = self.db.clear_history() {
+        if let Err(err) = self.perform_clear_history() {
             log::warn!("failed to clear history: {err}");
         } else {
             self.toast(crate::i18n::tr("app.history_cleared"));

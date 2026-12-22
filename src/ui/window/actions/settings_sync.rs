@@ -397,6 +397,19 @@ impl Inner {
         log::info!("Privacy preset applied: {}", level.as_str());
     }
 
+    pub(crate) fn perform_clear_history(&self) -> Result<(), String> {
+        self.db
+            .clear_history_and_rotate_backups(self.db_path.as_deref())
+            .map_err(|e| e.to_string())?;
+        crate::browser::favicon::FaviconManager::global().clear_all();
+        self.engine
+            .borrow()
+            .network_manager()
+            .clear_history_traces();
+        self.refresh_library();
+        Ok(())
+    }
+
     pub(crate) fn apply_setting(self: &Rc<Self>, key: &str, value: &str) -> Result<(), String> {
         if key == "download_dir" {
             log::debug!("Setting updated: download_dir");
@@ -407,6 +420,7 @@ impl Inner {
         let is_known_key = matches!(
             key,
             "clear_history"
+                | "clear_site_data"
                 | "clear_tracker_stats"
                 | "clear_site_permissions"
                 | "clear_cache"
@@ -689,17 +703,22 @@ impl Inner {
         }
 
         if key == "clear_history" {
-            return match self.db.clear_history() {
+            return match self.perform_clear_history() {
                 Ok(()) => {
                     log::info!("History cleared successfully via settings");
-                    self.refresh_library();
                     Ok(())
                 }
                 Err(e) => {
                     log::error!("Failed to clear history: {e}");
-                    Err(e.to_string())
+                    Err(e)
                 }
             };
+        }
+
+        if key == "clear_site_data" {
+            self.engine.borrow().network_manager().clear_site_data();
+            log::info!("Website data cleared successfully via settings");
+            return Ok(());
         }
 
         if key == "clear_tracker_stats" {
@@ -1007,6 +1026,7 @@ mod tests {
     fn welcome_allowlist_excludes_destructive_and_system_keys() {
         for forbidden in [
             "clear_history",
+            "clear_site_data",
             "clear_cache",
             "clear_tracker_stats",
             "clear_site_permissions",

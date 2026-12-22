@@ -192,6 +192,12 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
         "settings.clear_history_btn",
         true,
     );
+    let (clear_site_data_row, clear_site_data_btn) = make_action_button_row(
+        "settings.clear_site_data_title",
+        "settings.clear_site_data_desc",
+        "settings.clear_site_data_btn",
+        true,
+    );
     let (clear_cache_row, clear_cache_btn) = make_action_button_row(
         "settings.clear_cache_title",
         "settings.clear_cache_desc",
@@ -212,6 +218,7 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
     );
     for row in [
         &clear_history_row,
+        &clear_site_data_row,
         &clear_cache_row,
         &clear_stats_row,
         &clear_perms_row,
@@ -553,6 +560,32 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
                     }
                     if let Some(win2) = win_w2.upgrade() {
                         win2.show_toast(tr("settings.toast_history_cleared"));
+                    }
+                },
+            );
+        });
+    }
+
+    {
+        let inner_w = Rc::downgrade(ctx.inner);
+        let win_w = ctx.win_weak.clone();
+        clear_site_data_btn.connect_clicked(move |_| {
+            let Some(win) = win_w.upgrade() else {
+                return;
+            };
+            let inner_w2 = inner_w.clone();
+            let win_w2 = Rc::downgrade(&win);
+            confirm_destructive(
+                win.dialog(),
+                tr("settings.clear_site_data_title"),
+                tr("settings.confirm_clear_site_data"),
+                tr("settings.clear_site_data_btn"),
+                move || {
+                    if let Some(inner) = inner_w2.upgrade() {
+                        let _ = inner.apply_setting("clear_site_data", "true");
+                    }
+                    if let Some(win2) = win_w2.upgrade() {
+                        win2.show_toast(tr("settings.toast_site_data_cleared"));
                     }
                 },
             );

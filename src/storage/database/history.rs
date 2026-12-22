@@ -38,6 +38,19 @@ impl BrowserDatabase {
 
     pub fn clear_history(&self) -> Result<()> {
         self.conn.execute("DELETE FROM history", [])?;
+        let _ = self.conn.execute_batch("VACUUM;");
+        Ok(())
+    }
+
+    pub fn clear_history_and_rotate_backups(
+        &self,
+        db_path: Option<&std::path::Path>,
+    ) -> Result<()> {
+        self.clear_history()?;
+        if let Some(path) = db_path {
+            Self::purge_backups(path);
+            let _ = self.backup_if_due(path, 3);
+        }
         Ok(())
     }
 
