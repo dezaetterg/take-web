@@ -53,12 +53,22 @@
                 }
                 const dtfProxy = nativeCtorWrap(new Proxy(OrigDTF, {
                     construct(target, args, newTarget) {
-                        const pair = injectTzLocale(args[0], args[1]);
-                        return Reflect.construct(target, pair, newTarget === dtfProxy ? target : newTarget);
+                        try {
+                            const pair = injectTzLocale(args[0], args[1]);
+                            return Reflect.construct(target, pair, newTarget === dtfProxy ? target : newTarget);
+                        } catch (err) {
+                            if (typeof scrubUserScriptStack === 'function') scrubUserScriptStack(err);
+                            throw err;
+                        }
                     },
                     apply(target, thisArg, args) {
-                        const pair = injectTzLocale(args[0], args[1]);
-                        return Reflect.apply(target, thisArg, pair);
+                        try {
+                            const pair = injectTzLocale(args[0], args[1]);
+                            return Reflect.apply(target, thisArg, pair);
+                        } catch (err) {
+                            if (typeof scrubUserScriptStack === 'function') scrubUserScriptStack(err);
+                            throw err;
+                        }
                     }
                 }), 'DateTimeFormat');
                 nativeDefineProperty(OrigDTF.prototype, 'constructor', {
@@ -118,6 +128,60 @@
         };
         for (const intlName of ['NumberFormat', 'Collator', 'RelativeTimeFormat', 'PluralRules', 'ListFormat', 'Segmenter', 'DisplayNames']) {
             wrapLocaleOnlyIntl(intlName);
+        }
+
+        if (hasTzSpoof && typeof scope.Temporal !== 'undefined' && scope.Temporal && scope.Temporal.Now) {
+            const tNow = scope.Temporal.Now;
+            try {
+                if (typeof tNow.timeZoneId === 'function') {
+                    const origTzId = tNow.timeZoneId;
+                    nativeDefineProperty(tNow, 'timeZoneId', {
+                        value: nativeWrap(function() {
+                            return tzName;
+                        }, 'timeZoneId', origTzId),
+                        writable: true,
+                        enumerable: false,
+                        configurable: true
+                    });
+                }
+                for (const mName of ['zonedDateTimeISO', 'plainDateTimeISO', 'plainDateISO', 'plainTimeISO']) {
+                    const origFn = tNow[mName];
+                    if (typeof origFn !== 'function') continue;
+                    nativeDefineProperty(tNow, mName, {
+                        value: nativeWrap(function(tzLike) {
+                            return origFn.call(this, tzLike === undefined ? tzName : tzLike);
+                        }, mName, origFn),
+                        writable: true,
+                        enumerable: false,
+                        configurable: true
+                    });
+                }
+            } catch (_) {}
+        }
+
+        if (defaultLocale) {
+            try {
+                if (scope.String && scope.String.prototype) {
+                    const sProto = scope.String.prototype;
+                    for (const mName of ['toLocaleLowerCase', 'toLocaleUpperCase']) {
+                        const origFn = sProto[mName];
+                        if (typeof origFn !== 'function') continue;
+                        sProto[mName] = nativeWrap(function(locales) {
+                            return origFn.call(this, locales === undefined ? defaultLocale : locales);
+                        }, mName, origFn);
+                    }
+                }
+                if (scope.Array && scope.Array.prototype && typeof scope.Array.prototype.toLocaleString === 'function') {
+                    const aProto = scope.Array.prototype;
+                    const origArrLoc = aProto.toLocaleString;
+                    aProto.toLocaleString = nativeWrap(function(locales, options) {
+                        const pair = injectTzLocale(locales, options);
+                        return pair[1] === undefined
+                            ? origArrLoc.call(this, pair[0])
+                            : origArrLoc.call(this, pair[0], pair[1]);
+                    }, 'toLocaleString', origArrLoc);
+                }
+            } catch (_) {}
         }
 
         if ((hasTzSpoof || defaultLocale) && typeof scope.Date !== 'undefined' && scope.Date.prototype) {
@@ -286,8 +350,15 @@
                         Number(m[4]), Number(m[5]), m[6] ? Number(m[6]) : 0, m[7] ? Number(m[7].padEnd(3, '0')) : 0
                     );
                 }
+                if (DATE_ONLY_ISO_RE.test(trimmed) || EXPLICIT_TZ_RE.test(trimmed)) {
+                    return origDateParseNative.call(OrigDate, dateStr);
+                }
+                const gmtMs = origDateParseNative.call(OrigDate, trimmed + ' GMT');
+                if (!Number.isNaN(gmtMs)) {
+                    return gmtMs;
+                }
                 const nativeMs = origDateParseNative.call(OrigDate, dateStr);
-                if (Number.isNaN(nativeMs) || DATE_ONLY_ISO_RE.test(trimmed) || EXPLICIT_TZ_RE.test(trimmed)) {
+                if (Number.isNaN(nativeMs)) {
                     return nativeMs;
                 }
                 const nativeOff = origGetTimezoneOffset.call(new OrigDate(nativeMs));
@@ -298,28 +369,33 @@
             try {
                 const dateProxy = nativeCtorWrap(new Proxy(OrigDate, {
                     construct(target, a, newTarget) {
-                        const isDirect = newTarget === dateProxy;
-                        if (!a || a.length === 0) {
-                            return isDirect ? new target() : Reflect.construct(target, [], newTarget);
-                        }
-                        if (a.length === 1) {
-                            const a0 = a[0];
-                            if (typeof a0 === 'string') {
-                                const msVal = parseDateStringUtc(a0);
-                                return isDirect ? new target(msVal) : Reflect.construct(target, [msVal], newTarget);
+                        try {
+                            const isDirect = newTarget === dateProxy;
+                            if (!a || a.length === 0) {
+                                return isDirect ? new target() : Reflect.construct(target, [], newTarget);
                             }
-                            return isDirect ? new target(a0) : Reflect.construct(target, [a0], newTarget);
+                            if (a.length === 1) {
+                                const a0 = a[0];
+                                if (typeof a0 === 'string') {
+                                    const msVal = parseDateStringUtc(a0);
+                                    return isDirect ? new target(msVal) : Reflect.construct(target, [msVal], newTarget);
+                                }
+                                return isDirect ? new target(a0) : Reflect.construct(target, [a0], newTarget);
+                            }
+                            const yRaw = Number(a[0]);
+                            const year = (yRaw >= 0 && yRaw <= 99) ? 1900 + Math.trunc(yRaw) : yRaw;
+                            const month = Number(a[1]);
+                            const day = a.length > 2 ? Number(a[2]) : 1;
+                            const hr = a.length > 3 ? Number(a[3]) : 0;
+                            const min = a.length > 4 ? Number(a[4]) : 0;
+                            const sec = a.length > 5 ? Number(a[5]) : 0;
+                            const ms = a.length > 6 ? Number(a[6]) : 0;
+                            const utcMs = wallToUtcMs(year, month, day, hr, min, sec, ms);
+                            return isDirect ? new target(utcMs) : Reflect.construct(target, [utcMs], newTarget);
+                        } catch (err) {
+                            if (typeof scrubUserScriptStack === 'function') scrubUserScriptStack(err);
+                            throw err;
                         }
-                        const yRaw = Number(a[0]);
-                        const year = (yRaw >= 0 && yRaw <= 99) ? 1900 + Math.trunc(yRaw) : yRaw;
-                        const month = Number(a[1]);
-                        const day = a.length > 2 ? Number(a[2]) : 1;
-                        const hr = a.length > 3 ? Number(a[3]) : 0;
-                        const min = a.length > 4 ? Number(a[4]) : 0;
-                        const sec = a.length > 5 ? Number(a[5]) : 0;
-                        const ms = a.length > 6 ? Number(a[6]) : 0;
-                        const utcMs = wallToUtcMs(year, month, day, hr, min, sec, ms);
-                        return isDirect ? new target(utcMs) : Reflect.construct(target, [utcMs], newTarget);
                     },
                     apply() {
                         return new OrigDate().toString();

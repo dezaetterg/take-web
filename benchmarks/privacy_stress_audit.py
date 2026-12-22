@@ -1200,7 +1200,8 @@ def run_worker_http_and_csp_audit():
         "worker_strict_csp_fallback": {
             "csp_echo": csp_res.get("echo"),
             "csp_href": csp_res.get("href"),
-            "vulnerable": csp_res.get("echo") != "ok" or "error" in csp_res,
+            "csp_error": csp_res.get("error"),
+            "vulnerable": csp_res.get("echo") == "ok" or not csp_res.get("error"),
         },
         "shared_worker_location_and_stealth": {
             "href": sw_res.get("href"),
@@ -1215,7 +1216,8 @@ def run_worker_http_and_csp_audit():
         "shared_worker_strict_csp_fallback": {
             "csp_echo": csp_sw_res.get("echo"),
             "csp_href": csp_sw_res.get("href"),
-            "vulnerable": csp_sw_res.get("echo") != "ok" or "error" in csp_sw_res,
+            "csp_error": csp_sw_res.get("error"),
+            "vulnerable": csp_sw_res.get("echo") == "ok" or not csp_sw_res.get("error"),
         },
         "navigated_http_iframe_tostring": {
             "parentToChildMethod": iframe_res.get("parentToChildMethod"),

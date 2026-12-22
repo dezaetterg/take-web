@@ -295,6 +295,75 @@
         return ctorProxy;
     }
 
+    function scrubUserScriptStack(err) {
+        try {
+            if (!err || (typeof err !== 'object' && typeof err !== 'function')) return err;
+            const raw = err.stack;
+            if (typeof raw !== 'string' || raw.indexOf('user-script:') === -1) return err;
+            const lines = raw.split('\n');
+            const clean = [];
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                if (line.indexOf('user-script:') !== -1) {
+                    if (
+                        clean.length > 0 &&
+                        (clean[clean.length - 1] === 'construct@[native code]' ||
+                            clean[clean.length - 1] === 'apply@[native code]')
+                    ) {
+                        clean.pop();
+                    }
+                    continue;
+                }
+                clean.push(line);
+            }
+            nativeDefineProperty(err, 'stack', {
+                value: clean.join('\n'),
+                writable: true,
+                enumerable: false,
+                configurable: true
+            });
+        } catch (_) {}
+        return err;
+    }
+
+    const wrappedErrorScopes = new WeakSet();
+    function installErrorStackScrubber(scope) {
+        if (!scope || wrappedErrorScopes.has(scope)) return;
+        wrappedErrorScopes.add(scope);
+        const names = ['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'URIError', 'EvalError'];
+        for (let i = 0; i < names.length; i++) {
+            const name = names[i];
+            const OrigErr = scope[name];
+            if (typeof OrigErr !== 'function') continue;
+            try {
+                const errProxy = registerNativeCtor(new Proxy(OrigErr, {
+                    construct(target, args, newTarget) {
+                        const inst = Reflect.construct(target, args, newTarget === errProxy ? target : newTarget);
+                        return scrubUserScriptStack(inst);
+                    },
+                    apply(target, thisArg, args) {
+                        const inst = Reflect.apply(target, thisArg, args);
+                        return scrubUserScriptStack(inst);
+                    }
+                }), name);
+                if (OrigErr.prototype) {
+                    nativeDefineProperty(OrigErr.prototype, 'constructor', {
+                        value: errProxy,
+                        writable: true,
+                        configurable: true,
+                        enumerable: false
+                    });
+                }
+                nativeDefineProperty(scope, name, {
+                    value: errProxy,
+                    writable: true,
+                    configurable: true,
+                    enumerable: false
+                });
+            } catch (_) {}
+        }
+    }
+
     const installedToStrings = new WeakSet();
     const patchedNavigators = new WeakSet();
 
@@ -758,6 +827,9 @@
         const fallback = (typeof window !== 'undefined' && window.location && window.location.hostname) || getEffectiveHostname();
         return toRegistrableDomain(fallback);
     }
+
+    if (typeof window !== 'undefined') installErrorStackScrubber(window);
+    realmPatchers.push(installErrorStackScrubber);
 
     let cachedSeedHost = null;
     let cachedDomainSeed = 0;

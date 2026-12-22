@@ -1184,6 +1184,22 @@
                                 origWorkerTerminate.call(instance);
                             }
                         } catch (_) {}
+                        if (STRICT_FP_MODE) {
+                            const errEv = (typeof ErrorEvent === 'function')
+                                ? new ErrorEvent('error', { message: 'Worker blocked by strict privacy policy under CSP' })
+                                : { type: 'error', message: 'Worker blocked by strict privacy policy under CSP' };
+                            if (typeof state.onErr === 'function') {
+                                try { state.onErr.call(instance, errEv); } catch (_) {}
+                            }
+                            for (let li = 0; li < state.pendingListeners.length; li++) {
+                                const entry = state.pendingListeners[li];
+                                if (entry[0] === 'error' && typeof entry[1] === 'function') {
+                                    try { entry[1].call(instance, errEv); } catch (_) {}
+                                }
+                            }
+                            clearPending();
+                            return;
+                        }
                         try {
                             const fallback = constructNative(scriptURL);
                             workerStates.set(fallback, state);
@@ -1282,6 +1298,9 @@
                     );
                     if (isCspErr) {
                         cspBlocksBlobWorkers = true;
+                        if (STRICT_FP_MODE) {
+                            throw err;
+                        }
                         return constructNative(scriptURL);
                     }
                     throw err;
