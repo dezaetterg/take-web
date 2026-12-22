@@ -80,8 +80,8 @@
   - Маскирует WebRTC (`getStats()` с сохранением прототипа `RTCStatsReport`), `navigator.hardwareConcurrency`, согласованные `plugins`/`mimeTypes`/`pdfViewerEnabled`, WebIDL `MediaDeviceInfo.toJSON`, User-Agent / `platform`, форматирование `en-US` в `.toLocaleString()`, touch-API, прототипную изоляцию `Worker`/`SharedWorker`/вложенных воркеров (`srcdoc`/`about:blank` + навигации в iframe) и `FontFaceSet.prototype.check` / `queryLocalFonts`.
   - Сохраняет системный часовой пояс, нативные `screen` / `devicePixelRatio` / `matchMedia` и быстрый синхронный доступ к геометрии DOM (`offsetWidth`, `getBoundingClientRect`).
 - **Strict (`STRICT_FP_MODE = true`):**
-  - Переключает часовой пояс в `UTC` для `Date`, не-ISO строк в `Date.parse`, `Intl` и воркеров, а также нормализует `Screen` / `devicePixelRatio = 1` / `ScreenOrientation` / JS `window.matchMedia` (с ограничением снизу по размеру viewport).
-  - Расширяет `HW_CORE_POOL` до `[2, 4, 6, 8, 10, 12, 16, 24]` и включает доменную фильтрацию подмножества плагинов.
+  - Использует нативный `time-zone-override="UTC"` на `WebContext` WebKitGTK (без подмены `LC_ALL`), оборачивает `Temporal.*.prototype.toLocaleString()`, убирает `Proxy(Date)` (устраняя утечки `user-script` в стеке нативных исключений), приводит `Intl`/`Date`/`Temporal`/воркеры к `UTC`, огрубляет `performance.now()`, `Date.now()`, `Temporal.Now.instant()`, `PerformanceResourceTiming`, `PerformanceNavigationTiming`, `AnimationTimeline.currentTime` и `Date.now()` в воркерах до `20 мс` (примечание: `+new Date()` остаётся на `1 мс`), а также нормализует `Screen` / `devicePixelRatio = 1` / `ScreenOrientation` / JS `window.matchMedia` (с ограничением снизу по размеру viewport).
+  - Расширяет `HW_CORE_POOL` до `[2, 4, 6, 8, 10, 12, 16, 24]`, пересекает `getSupportedExtensions()` с реально поддерживаемыми GPU-расширениями WebGL (без `claimedButNull`), скрывает `AudioWorklet` и `AudioWorkletNode` и включает доменную фильтрацию подмножества плагинов.
   - Включает многописьменные и вертикальные пробы Font Shield (латиница, кириллица, CJK, арабский, математические символы, эмодзи) с событийной/DOM инвалидацией кэша (`DOMTokenList`, `dataset`, `className`/`id`, атрибуты, `<style>`, `CSSStyleSheet`, `document.fonts`) и `MutationObserver`-невидимой санитизацией `<style>` и inline-шрифтов для `offsetWidth`, `offsetHeight`, `clientWidth`, `clientHeight`, `getBoundingClientRect`, `getClientRects`, `Range.prototype` и `measureText`.
 
 ### Нативные флаги движка WebKitGTK (`WebKitFeature`)
@@ -110,15 +110,16 @@
 
 ## 3. Настройка TLS (`HARDENED_TLS_PRIORITY`)
 
-Для сетевого стека GIO / libsoup задаётся строка приоритетов GnuTLS в [`src/browser/network.rs`](src/browser/network.rs#L23-L24):
+Для сетевого стека GIO / libsoup задаётся строка приоритетов GnuTLS в [`src/browser/network.rs`](src/browser/network.rs#L19):
 
 ```text
-NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2
+SECURE128:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-CIPHER-ALL:+AES-256-GCM:+CHACHA20-POLY1305:+AES-128-GCM:-KX-ALL:+ECDHE-ECDSA:+ECDHE-RSA:-MAC-ALL:+AEAD:-SIGN-RSA-SHA1:-SIGN-ECDSA-SHA1
 ```
 
 - **Протоколы:** только `TLS 1.2` и `TLS 1.3` (`SSL 3.0`, `TLS 1.0`, `TLS 1.1` отключены).
 - **Шифры и обмен ключами:** строгий профиль приоритетов GnuTLS AEAD+PFS (`AES-256-GCM`, `CHACHA20-POLY1305`, `AES-128-GCM` с `ECDHE-ECDSA`/`ECDHE-RSA` и подписями SHA-2+; CBC, статический RSA и SHA-1 отключены).
-- **Дополнительная защита и пределы движка:** косметические правила применяются через нативный `UserStyleSheet` (без тега `<style data-take-cosmetic>` в DOM), `ws://`/`wss://` фильтруются `adblock-rust` и HTTPS-Only, подресурсы с публичных сайтов в локальную сеть блокируются, в Strict `domainSeed` привязан к `eTLD+1` верхнего уровня, шум Canvas/WebGL закреплён за координатами пикселей, `Temporal.Now` подменяется на `UTC`, `user-script:` вычищается из `Error.stack`, а при `CSP: worker-src 'self'` воркеры завершаются fail-closed. В настройках приватности доступны прокси (`HTTP`/`SOCKS5`/`socks5h`) и опциональный режим без JIT (`JSC_useJIT=0`). Ограничения самого WebKitGTK: узнаваемость сетевого стека GnuTLS/libsoup3, общее состояние HSTS/TLS tickets, нативные CSS `@media` и дефолтные исключения OAuth (`accounts.google.com`, `appleid.apple.com`), оставленные для совместимости входа.
+- **Прокси и песочница Flatpak:** настроенный прокси (`HTTP`/`SOCKS5`/`socks5h`) применяется и к WebKit-сессиям, и ко всем внутренним клиентам `libsoup` (проверка обновлений, списки фильтров, загрузка моделей Bergamot). Невалидный или пустой URL в режиме `custom` завершается fail-closed через `http://127.0.0.1:0` без отката на прямое соединение. В Flatpak-сборке загрузки идут в `~/Downloads`, у песочницы `rw`-доступ к этой директории (`--filesystem=xdg-download:create`), а интеграция с блокировкой экрана работает через `--system-talk-name=org.freedesktop.login1`.
+- **Дополнительная защита и пределы движка:** косметические правила применяются через нативный `UserStyleSheet` (без тега `<style data-take-cosmetic>` в DOM), `ws://`/`wss://` проходят через `adblock-rust`, HTTPS-Only и JS-защиту конструктора `WebSocket` (блокировка public→LAN и апгрейд `ws://` → `wss://` на `https:`-страницах). Подресурсы с публичных сайтов в локальную сеть блокируются; в `Strict` `domainSeed` привязан к `eTLD+1` верхнего уровня; шум Canvas/WebGL сохраняет сплошные одноцветные заливки и шумит только граничные/текстурированные пиксели с привязкой к координатам; аудио-шум затрагивает только активные сэмплы (`> 1e-12`); `outerWidth`/`outerHeight` у iframe совпадают с верхним окном; под `Strict` `CSP: worker-src 'self'` отдаётся стандартное пустое `ErrorEvent('error')`; доступен опциональный режим без JIT (`JSC_useJIT=0`). Ограничения самого WebKitGTK: узнаваемость сетевого стека GnuTLS/libsoup3, общее состояние HSTS/TLS tickets, нативные CSS `@media` и дефолтные исключения OAuth (`accounts.google.com`, `appleid.apple.com`), оставленные для совместимости входа.
 
 ---
 

@@ -80,8 +80,8 @@ TakeWeb generates a 256-bit CSPRNG session secret from `/dev/urandom` at startup
   - Masks WebRTC (`RTCStatsReport.prototype`-preserving `getStats()` redaction), `navigator.hardwareConcurrency`, coherent `plugins`/`mimeTypes`/`pdfViewerEnabled`, WebIDL `MediaDeviceInfo.toJSON`, `navigator.platform` / User-Agent, `en-US` `.toLocaleString()` formatting, touch APIs, prototype-isolated `Worker`/`SharedWorker`/nested-Worker realms (`srcdoc`/`about:blank` + navigated iframes), and `FontFaceSet.prototype.check` / `queryLocalFonts`.
   - Preserves host timezone, native `screen` / `devicePixelRatio` / `matchMedia`, and fast synchronous DOM geometry (`offsetWidth`, `getBoundingClientRect`).
 - **Strict (`STRICT_FP_MODE = true`):**
-  - Aligns timezone to `UTC` across `Date`, non-ISO `Date.parse`, `Intl`, and Workers, and normalizes `Screen` / `devicePixelRatio = 1` / `ScreenOrientation` / JS `window.matchMedia` (clamped `>=` viewport).
-  - Expands `HW_CORE_POOL` to `[2, 4, 6, 8, 10, 12, 16, 24]` and applies per-domain plugin subset farbling.
+  - Uses WebKitGTK's native `WebContext` `time-zone-override="UTC"` (without overriding `LC_ALL`), wraps `Temporal.*.prototype.toLocaleString()`, drops `Proxy(Date)` to avoid `user-script` stack leaks on native exceptions, aligns `Intl`/`Date`/`Temporal`/Workers to `UTC`, coarsens `performance.now()`, `Date.now()`, `Temporal.Now.instant()`, `PerformanceResourceTiming`, `PerformanceNavigationTiming`, `AnimationTimeline.currentTime`, and Worker `Date.now()` to `20 ms` (note: `+new Date()` stays at `1 ms`), and normalizes `Screen` / `devicePixelRatio = 1` / `ScreenOrientation` / JS `window.matchMedia` (clamped `>=` viewport).
+  - Expands `HW_CORE_POOL` to `[2, 4, 6, 8, 10, 12, 16, 24]`, intersects `getSupportedExtensions()` with real GPU-supported WebGL extensions (avoiding `claimedButNull` mismatches), hides `AudioWorklet` and `AudioWorkletNode`, and applies per-domain plugin subset farbling.
   - Enables multi-script/vertical-metric Font Shield probes (Latin, Cyrillic, CJK, Arabic, Math, Emoji) with event/DOM-driven cache invalidation (`DOMTokenList`, `dataset`, `className`/`id`, attributes, `<style>`, `CSSStyleSheet`, `document.fonts`) and `MutationObserver`-silent `<style>` + inline font sanitization across `offsetWidth`, `offsetHeight`, `clientWidth`, `clientHeight`, `getBoundingClientRect`, `getClientRects`, `Range.prototype`, and `measureText`.
 
 ### Native WebKitGTK Engine Features (`WebKitFeature`)
@@ -110,15 +110,16 @@ Where upstream WebKitGTK provides native C++ toggles in [`configure_engine_featu
 
 ## 3. TLS Transport Configuration
 
-GIO / libsoup networking enforces [`HARDENED_TLS_PRIORITY`](src/browser/network.rs#L23-L24) via `G_TLS_GNUTLS_PRIORITY`:
+GIO / libsoup networking enforces [`HARDENED_TLS_PRIORITY`](src/browser/network.rs#L19) via `G_TLS_GNUTLS_PRIORITY`:
 
 ```text
-NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2
+SECURE128:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2:-CIPHER-ALL:+AES-256-GCM:+CHACHA20-POLY1305:+AES-128-GCM:-KX-ALL:+ECDHE-ECDSA:+ECDHE-RSA:-MAC-ALL:+AEAD:-SIGN-RSA-SHA1:-SIGN-ECDSA-SHA1
 ```
 
 - **Protocols:** TLS 1.2 and TLS 1.3 only (`SSL 3.0`, `TLS 1.0`, `TLS 1.1` disabled).
 - **Ciphers and Key Exchange:** Explicit GnuTLS AEAD+PFS priority (`AES-256-GCM`, `CHACHA20-POLY1305`, `AES-128-GCM` with `ECDHE-ECDSA`/`ECDHE-RSA` and SHA-2+ signatures; CBC, static RSA, and SHA-1 disabled).
-- **Additional hardening & engine limits:** Cosmetic rules apply via native `UserStyleSheet` (no `<style data-take-cosmetic>` marker in page DOM), `ws://`/`wss://` pass through `adblock-rust` and HTTPS-Only, public-to-local subresources are blocked, Strict mode scopes `domainSeed` to top-level `eTLD+1`, anchors Canvas/WebGL noise to absolute pixel coordinates, spoofs `Temporal.Now` to `UTC`, scrubs `user-script:` frames from `Error.stack`, and fails closed under `CSP: worker-src 'self'`. Proxy (`HTTP`/`SOCKS5`/`socks5h`) and opt-in JSC no-JIT (`JSC_useJIT=0`) are configurable in Privacy Settings. Remaining upstream WebKitGTK limits include GnuTLS/libsoup3 network fingerprint uniqueness, unpartitioned HSTS/TLS session tickets, CSS `@media` viewport/DPR queries without JS, and default OAuth anti-FP exceptions (`accounts.google.com`, `appleid.apple.com`) kept for sign-in compatibility.
+- **Proxy & Flatpak sandbox:** Configured proxy settings (`HTTP`/`SOCKS5`/`socks5h`) apply to both WebKit browsing sessions and internal `libsoup` clients (update checks, filter list updates, and Bergamot model downloads). Invalid or empty URLs in `custom` proxy mode fail closed via `http://127.0.0.1:0` instead of falling back to direct connections. In Flatpak builds, downloads go to `~/Downloads` (`--filesystem=xdg-download:create` grants the sandbox `rw` access to that directory), and screen-lock integration uses `--system-talk-name=org.freedesktop.login1`.
+- **Additional hardening & engine limits:** Cosmetic rules apply via native `UserStyleSheet` (no `<style data-take-cosmetic>` marker in page DOM), `ws://`/`wss://` pass through `adblock-rust`, HTTPS-Only, and a JS `WebSocket` constructor guard that blocks public-to-local connections and upgrades public `ws://` on `https:` pages. Public-to-local subresources are blocked, Strict mode scopes `domainSeed` to top-level `eTLD+1`, preserves flat solid Canvas/WebGL fills while perturbing edge/textured pixels anchored to canvas coordinates, perturbs only active Audio samples (`> 1e-12`), matches iframe `outerWidth`/`outerHeight` to the top window, uses a standard empty `ErrorEvent('error')` under Strict `CSP: worker-src 'self'`, and offers opt-in JSC no-JIT (`JSC_useJIT=0`). Remaining upstream WebKitGTK limits include GnuTLS/libsoup3 network fingerprint uniqueness, unpartitioned HSTS/TLS session tickets, CSS `@media` viewport/DPR queries without JS, and default OAuth anti-FP exceptions (`accounts.google.com`, `appleid.apple.com`) kept for sign-in compatibility.
 
 ---
 
