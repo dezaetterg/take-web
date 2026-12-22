@@ -54,6 +54,8 @@ pub struct StartupPrivacyConfig {
     pub itp_enabled: bool,
     pub https_only_enabled: bool,
     pub cookie_policy: String,
+    pub proxy_mode: String,
+    pub proxy_url: String,
     pub exceptions: Vec<crate::storage::models::SitePrivacyException>,
     pub enabled_filter_lists: Vec<FilterListId>,
 }
@@ -81,6 +83,8 @@ impl Default for StartupPrivacyConfig {
             itp_enabled: true,
             https_only_enabled: true,
             cookie_policy: "no_third_party".to_string(),
+            proxy_mode: "default".to_string(),
+            proxy_url: String::new(),
             exceptions: Vec::new(),
             enabled_filter_lists: Self::default_filter_lists(),
         }
@@ -130,6 +134,8 @@ pub struct BrowserEngine {
     pub(super) itp_enabled: std::cell::Cell<bool>,
     pub(super) https_only_enabled: Rc<std::cell::Cell<bool>>,
     pub(super) cookie_policy: RefCell<String>,
+    pub(super) proxy_mode: RefCell<String>,
+    pub(super) proxy_url: RefCell<String>,
     pub(super) fp_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) private_fp_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) adblock_disabled_domains: Rc<RefCell<Vec<String>>>,
@@ -294,6 +300,7 @@ impl BrowserEngine {
         network_manager.set_itp_enabled(config.itp_enabled);
         network_manager.set_https_only(config.https_only_enabled);
         network_manager.set_cookie_policy(&config.cookie_policy);
+        network_manager.apply_proxy_settings(&config.proxy_mode, &config.proxy_url);
 
         let ipc_token = crate::privacy::anti_fingerprint::generate_csprng_uuid();
         let action_token = crate::privacy::anti_fingerprint::generate_csprng_uuid();
@@ -339,7 +346,7 @@ impl BrowserEngine {
             s.set_enable_2d_canvas_acceleration(true);
             s.set_enable_webgl(true);
             s.set_enable_javascript(true);
-            s.set_enable_developer_extras(true);
+            s.set_enable_developer_extras(false);
             s.set_enable_smooth_scrolling(true);
             s.set_enable_back_forward_navigation_gestures(true);
             s.set_enable_page_cache(Self::page_cache_enabled_from_env());
@@ -438,6 +445,8 @@ impl BrowserEngine {
             itp_enabled: std::cell::Cell::new(config.itp_enabled),
             https_only_enabled: Rc::new(std::cell::Cell::new(config.https_only_enabled)),
             cookie_policy: RefCell::new(config.cookie_policy),
+            proxy_mode: RefCell::new(config.proxy_mode),
+            proxy_url: RefCell::new(config.proxy_url),
             fp_disabled_domains: Rc::new(RefCell::new(fp_disabled)),
             private_fp_disabled_domains: Rc::new(RefCell::new(Vec::new())),
             adblock_disabled_domains: Rc::new(RefCell::new(adblock_disabled)),
@@ -845,11 +854,22 @@ impl BrowserEngine {
             nm.set_itp_enabled(self.itp_enabled.get());
             nm.set_https_only(self.https_only_enabled.get());
             nm.set_cookie_policy(&self.cookie_policy.borrow());
+            nm.apply_proxy_settings(&self.proxy_mode.borrow(), &self.proxy_url.borrow());
             if let Some(ref cb) = *self.ephemeral_session_callback.borrow() {
                 cb(nm.session());
             }
             *slot = Some(nm.clone());
             nm
+        }
+    }
+
+    /// Updates proxy settings on both normal and active private NetworkSessions.
+    pub fn set_proxy_settings(&self, mode: &str, url: &str) {
+        *self.proxy_mode.borrow_mut() = mode.to_string();
+        *self.proxy_url.borrow_mut() = url.to_string();
+        self.network_manager.apply_proxy_settings(mode, url);
+        if let Some(ref nm) = *self.ephemeral_network_manager.borrow() {
+            nm.apply_proxy_settings(mode, url);
         }
     }
 

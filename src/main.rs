@@ -137,6 +137,45 @@ fn has_safe_mode_flag(args: &[String]) -> bool {
     false
 }
 
+fn has_test_suite_flag(args: &[String]) -> bool {
+    for arg in args.iter().skip(1) {
+        if arg == "--" {
+            break;
+        }
+        if arg == "--test-suite" {
+            return true;
+        }
+    }
+    false
+}
+
+fn apply_jit_hardening_from_db() {
+    let db_path = glib::user_data_dir().join("takeweb/browser.db");
+    if !db_path.is_file() {
+        return;
+    }
+    let flags =
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let Ok(conn) = rusqlite::Connection::open_with_flags(&db_path, flags) else {
+        return;
+    };
+    let disable_jit = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = 'disable_jit'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .is_ok_and(|v| v == "true");
+    if disable_jit {
+        unsafe {
+            std::env::set_var("JSC_useJIT", "0");
+            std::env::set_var("JSC_useDFGJIT", "0");
+            std::env::set_var("JSC_useFTLJIT", "0");
+        }
+        log::info!("JSC JIT disabled via user setting");
+    }
+}
+
 fn should_reject_test_suite_flag(args: &[String], debug_build: bool) -> bool {
     if debug_build {
         return false;
@@ -251,8 +290,13 @@ fn main() -> glib::ExitCode {
     glib::set_prgname(Some("takeweb"));
     glib::set_application_name("TakeWeb");
 
-    // Enforce TLS 1.2+ across all GIO/GnuTLS/libsoup network operations
+    // Enforce TLS 1.2+ AEAD+PFS across all GIO/GnuTLS/libsoup network operations
     browser::network::apply_tls_hardening();
+
+    // Apply opt-in JSC no-JIT lockdown before GTK/WebKit initializes any WebProcess
+    if !has_test_suite_flag(&args) {
+        apply_jit_hardening_from_db();
+    }
 
     let is_safe_mode =
         has_safe_mode_flag(&args) || std::env::var("TAKEWEB_SAFE_MODE").is_ok_and(|v| v == "1");

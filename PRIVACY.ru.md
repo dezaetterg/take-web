@@ -117,7 +117,8 @@ NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2
 ```
 
 - **Протоколы:** только `TLS 1.2` и `TLS 1.3` (`SSL 3.0`, `TLS 1.0`, `TLS 1.1` отключены).
-- **Шифры и обмен ключами:** используется системный профиль приоритетов GnuTLS `NORMAL` для TLS 1.2 и TLS 1.3 без жёсткого переопределения списка шифров и эллиптических кривых.
+- **Шифры и обмен ключами:** строгий профиль приоритетов GnuTLS AEAD+PFS (`AES-256-GCM`, `CHACHA20-POLY1305`, `AES-128-GCM` с `ECDHE-ECDSA`/`ECDHE-RSA` и подписями SHA-2+; CBC, статический RSA и SHA-1 отключены).
+- **Дополнительная защита и пределы движка:** косметические правила применяются через нативный `UserStyleSheet` (без тега `<style data-take-cosmetic>` в DOM), `ws://`/`wss://` фильтруются `adblock-rust` и HTTPS-Only, подресурсы с публичных сайтов в локальную сеть блокируются, в Strict `domainSeed` привязан к `eTLD+1` верхнего уровня, шум Canvas/WebGL закреплён за координатами пикселей, `Temporal.Now` подменяется на `UTC`, `user-script:` вычищается из `Error.stack`, а при `CSP: worker-src 'self'` воркеры завершаются fail-closed. В настройках приватности доступны прокси (`HTTP`/`SOCKS5`/`socks5h`) и опциональный режим без JIT (`JSC_useJIT=0`). Ограничения самого WebKitGTK: узнаваемость сетевого стека GnuTLS/libsoup3, общее состояние HSTS/TLS tickets, нативные CSS `@media` и дефолтные исключения OAuth (`accounts.google.com`, `appleid.apple.com`), оставленные для совместимости входа.
 
 ---
 

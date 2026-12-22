@@ -455,7 +455,10 @@ mod tests {
     fn test_timer_coarsening_present() {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("TIMER_RESOLUTION_MS = STRICT_FP_MODE ? 20 : 2"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("performance.now"));
-        assert!(!ANTI_FINGERPRINT_SCRIPT.contains("requestAnimationFrame"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("quantizeMs"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("requestAnimationFrame"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("'timeStamp'"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("'timeOrigin'"));
     }
 
     #[test]

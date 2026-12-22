@@ -744,6 +744,9 @@ impl Inner {
             if inspector.is_attached() || inspector.web_view().is_some() {
                 inspector.close();
             } else {
+                if let Some(settings) = webkit6::prelude::WebViewExt::settings(&view) {
+                    settings.set_enable_developer_extras(true);
+                }
                 inspector.show();
             }
         }

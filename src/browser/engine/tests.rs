@@ -447,13 +447,13 @@ fn test_engine_webkit_profiles_and_sessions() {
         );
 
         let prod_like = BrowserEngine::new(false);
-        assert!(prod_like.web_settings.enables_developer_extras());
-        assert!(prod_like.compat_settings.enables_developer_extras());
+        assert!(!prod_like.web_settings.enables_developer_extras());
+        assert!(!prod_like.compat_settings.enables_developer_extras());
         assert_eq!(
             prod_like.internal_settings.enables_developer_extras(),
             cfg!(debug_assertions)
         );
-        assert!(prod_like
+        assert!(!prod_like
             .settings_for_uri("https://example.com")
             .enables_developer_extras());
         assert_eq!(
@@ -471,6 +471,8 @@ fn test_engine_webkit_profiles_and_sessions() {
             itp_enabled: false,
             https_only_enabled: false,
             cookie_policy: "never".to_string(),
+            proxy_mode: "default".to_string(),
+            proxy_url: String::new(),
             exceptions: vec![crate::storage::models::SitePrivacyException {
                 domain: "example.com".to_string(),
                 disable_adblock: true,

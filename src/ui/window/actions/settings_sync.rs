@@ -51,6 +51,7 @@ const BOOLEAN_SETTING_KEYS: &[&str] = &[
     "shield_standardize_language",
     "shield_itp",
     "shield_https_only",
+    "disable_jit",
     "adblock_auto_update",
     "adblock_list_easylist",
     "adblock_list_easyprivacy",
@@ -82,6 +83,7 @@ pub(crate) fn validate_enum_setting(key: &str, value: &str) -> Result<(), &'stat
         "theme" => Some(&["system", "light", "dark"]),
         "gtk_theme_mode" => Some(&["takeweb", "system"]),
         "cookie_policy" => Some(&["always", "no_third_party", "never"]),
+        "proxy_mode" => Some(&["default", "none", "custom"]),
         "startup_action" => Some(&["startpage", "restore", "blank"]),
         "tab_sleep_timeout_mins" => Some(&["5", "15", "30", "60"]),
         "privacy_level" => Some(&["1", "2", "3", "4", "custom"]),
@@ -442,6 +444,9 @@ impl Inner {
                 | "adblock_auto_update"
                 | "update_adblock_lists"
                 | "cookie_policy"
+                | "proxy_mode"
+                | "proxy_url"
+                | "disable_jit"
                 | "default_search_engine"
                 | "custom_search_engine_url"
                 | "startup_action"
@@ -722,6 +727,20 @@ impl Inner {
             return Ok(());
         }
 
+        if key == "proxy_url" {
+            let valid = crate::browser::network::NetworkManager::validate_proxy_url(value)
+                .map_err(|e| format!("{e}: {key}"))?;
+            let _ = self.db.set_setting(key, &valid);
+            let mode = self
+                .db
+                .get_setting("proxy_mode")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "default".to_string());
+            self.engine.borrow().set_proxy_settings(&mode, &valid);
+            return Ok(());
+        }
+
         let _ = self.db.set_setting(key, value);
 
         match key {
@@ -855,6 +874,18 @@ impl Inner {
             }
             "cookie_policy" => {
                 self.engine.borrow().set_cookie_policy(value);
+            }
+            "proxy_mode" => {
+                let url = self
+                    .db
+                    .get_setting("proxy_url")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                self.engine.borrow().set_proxy_settings(value, &url);
+            }
+            "disable_jit" => {
+                self.toast_settings_or_window(crate::i18n::tr("settings.toast_restart_required"));
             }
             "default_search_engine" => {
                 self.sync_chrome();
@@ -1015,6 +1046,12 @@ mod tests {
         for invalid in ["0", "999", "abc"] {
             assert!(validate_enum_setting("tab_sleep_timeout_mins", invalid).is_err());
         }
+        for valid in ["default", "none", "custom"] {
+            assert!(validate_enum_setting("proxy_mode", valid).is_ok());
+        }
+        for invalid in ["auto", "tor", ""] {
+            assert!(validate_enum_setting("proxy_mode", invalid).is_err());
+        }
     }
 
     #[test]
@@ -1035,6 +1072,7 @@ mod tests {
             "sidebar_default_visible",
             "hardware_acceleration",
             "smooth_scrolling",
+            "disable_jit",
         ] {
             assert!(validate_boolean_setting(key, "true").is_ok());
             assert!(validate_boolean_setting(key, "false").is_ok());

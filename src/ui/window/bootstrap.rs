@@ -75,6 +75,11 @@ pub(super) fn build_startup_privacy_config(
             .get("cookie_policy")
             .cloned()
             .unwrap_or_else(|| "no_third_party".to_string()),
+        proxy_mode: settings
+            .get("proxy_mode")
+            .cloned()
+            .unwrap_or_else(|| "default".to_string()),
+        proxy_url: settings.get("proxy_url").cloned().unwrap_or_default(),
         exceptions: db.get_all_site_privacy_exceptions().unwrap_or_default(),
         enabled_filter_lists,
     };

@@ -271,6 +271,7 @@ impl PrivateSessionGuard {
                 gio::Cancellable::NONE,
                 move |res| match res {
                     Ok(sys_bus) => {
+                        let cb_sleep_lock = Rc::clone(&cb_lock);
                         let _ = sys_bus.subscribe_to_signal(
                             Some("org.freedesktop.login1"),
                             Some("org.freedesktop.login1.Manager"),
@@ -286,13 +287,51 @@ impl PrivateSessionGuard {
                                         log::info!(
                                             "System sleep detected - locking private session"
                                         );
-                                        let cb = Rc::clone(&cb_lock);
+                                        let cb = Rc::clone(&cb_sleep_lock);
                                         glib::idle_add_local_once(move || cb());
                                     } else {
                                         log::info!(
                                             "System wake detected - restoring theme and rendering"
                                         );
                                         let cb = Rc::clone(&cb_wake);
+                                        glib::idle_add_local_once(move || cb());
+                                    }
+                                }
+                            },
+                        );
+                        let cb_logind_lock = Rc::clone(&cb_lock);
+                        let _ = sys_bus.subscribe_to_signal(
+                            Some("org.freedesktop.login1"),
+                            Some("org.freedesktop.login1.Session"),
+                            Some("Lock"),
+                            None,
+                            None,
+                            gio::DBusSignalFlags::NONE,
+                            move |_| {
+                                log::info!(
+                                    "logind session Lock detected - locking private session"
+                                );
+                                let cb = Rc::clone(&cb_logind_lock);
+                                glib::idle_add_local_once(move || cb());
+                            },
+                        );
+                        let cb_hint_lock = Rc::clone(&cb_lock);
+                        let _ = sys_bus.subscribe_to_signal(
+                            Some("org.freedesktop.login1"),
+                            Some("org.freedesktop.DBus.Properties"),
+                            Some("PropertiesChanged"),
+                            None,
+                            Some("org.freedesktop.login1.Session"),
+                            gio::DBusSignalFlags::NONE,
+                            move |signal| {
+                                if signal.parameters.n_children() >= 2 {
+                                    let changed = signal.parameters.child_value(1);
+                                    let dict = glib::VariantDict::new(Some(&changed));
+                                    if matches!(dict.lookup::<bool>("LockedHint"), Ok(Some(true))) {
+                                        log::info!(
+                                            "logind LockedHint=true - locking private session"
+                                        );
+                                        let cb = Rc::clone(&cb_hint_lock);
                                         glib::idle_add_local_once(move || cb());
                                     }
                                 }
@@ -319,6 +358,11 @@ impl PrivateSessionGuard {
                             (
                                 "org.freedesktop.ScreenSaver",
                                 "/org/freedesktop/ScreenSaver",
+                                "org.freedesktop.ScreenSaver",
+                            ),
+                            (
+                                "org.freedesktop.ScreenSaver",
+                                "/ScreenSaver",
                                 "org.freedesktop.ScreenSaver",
                             ),
                             (

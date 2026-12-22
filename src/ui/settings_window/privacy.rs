@@ -220,6 +220,81 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
     }
     page.add(&clear_group);
 
+    // Network & Hardening group (Proxy + optional no-JIT lockdown)
+    const PROXY_MODES: [&str; 3] = ["default", "none", "custom"];
+    let net_group = make_group(tr("settings.network_hardening_title"));
+    let proxy_mode_row = adw::ComboRow::new();
+    proxy_mode_row.set_use_markup(false);
+    proxy_mode_row.set_title(tr("settings.proxy_mode_title"));
+    proxy_mode_row.set_subtitle(tr("settings.proxy_mode_desc"));
+    let proxy_labels = [
+        tr("settings.proxy_mode_default"),
+        tr("settings.proxy_mode_none"),
+        tr("settings.proxy_mode_custom"),
+    ];
+    proxy_mode_row.set_model(Some(&gtk4::StringList::new(&proxy_labels)));
+    net_group.add(&proxy_mode_row);
+
+    let proxy_url_row = adw::EntryRow::new();
+    proxy_url_row.set_use_markup(false);
+    proxy_url_row.set_title(tr("settings.proxy_url_title"));
+    proxy_url_row.set_show_apply_button(true);
+    net_group.add(&proxy_url_row);
+
+    let sw_disable_jit = make_switch("settings.disable_jit_title", "settings.disable_jit_desc");
+    net_group.add(&sw_disable_jit);
+    page.add(&net_group);
+
+    {
+        let inner_w = Rc::downgrade(ctx.inner);
+        let hyd = Rc::clone(&is_hydrating);
+        let url_row_c = proxy_url_row.clone();
+        proxy_mode_row.connect_selected_notify(move |row| {
+            let idx = row.selected() as usize;
+            let mode = PROXY_MODES.get(idx).copied().unwrap_or("default");
+            url_row_c.set_visible(mode == "custom");
+            if hyd.get() {
+                return;
+            }
+            if let Some(inner) = inner_w.upgrade() {
+                let _ = inner.apply_setting("proxy_mode", mode);
+            }
+        });
+    }
+    {
+        let inner_w = Rc::downgrade(ctx.inner);
+        let win_w = ctx.win_weak.clone();
+        let hyd = Rc::clone(&is_hydrating);
+        proxy_url_row.connect_apply(move |row| {
+            if hyd.get() {
+                return;
+            }
+            let raw = row.text().to_string();
+            if let Some(inner) = inner_w.upgrade() {
+                if inner.apply_setting("proxy_url", &raw).is_err() {
+                    if let Some(win) = win_w.upgrade() {
+                        win.show_toast(tr("settings.proxy_url_invalid"));
+                    }
+                }
+            }
+        });
+    }
+    {
+        let inner_w = Rc::downgrade(ctx.inner);
+        let hyd = Rc::clone(&is_hydrating);
+        sw_disable_jit.connect_active_notify(move |row| {
+            if hyd.get() {
+                return;
+            }
+            if let Some(inner) = inner_w.upgrade() {
+                let _ = inner.apply_setting(
+                    "disable_jit",
+                    if row.is_active() { "true" } else { "false" },
+                );
+            }
+        });
+    }
+
     // Navigation wiring
     {
         let win_w = ctx.win_weak.clone();
@@ -593,6 +668,24 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
             row.set_active(enabled);
         }
         sw_auto_update.set_active(snap.bool_or("adblock_auto_update", false));
+
+        let p_mode = snap
+            .settings
+            .get("proxy_mode")
+            .map(String::as_str)
+            .unwrap_or("default");
+        let p_idx = PROXY_MODES.iter().position(|m| *m == p_mode).unwrap_or(0);
+        proxy_mode_row.set_selected(p_idx as u32);
+        proxy_url_row.set_visible(p_mode == "custom");
+        let p_url = snap
+            .settings
+            .get("proxy_url")
+            .map(String::as_str)
+            .unwrap_or("");
+        if proxy_url_row.text().as_str() != p_url {
+            proxy_url_row.set_text(p_url);
+        }
+        sw_disable_jit.set_active(snap.bool_or("disable_jit", false));
 
         if snap.site_exceptions.is_empty() {
             exceptions_count_label.set_text("0");

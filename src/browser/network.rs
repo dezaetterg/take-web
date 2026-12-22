@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gtk4::gio;
 use webkit6::{
-    CookieAcceptPolicy, CookiePersistentStorage, MemoryPressureSettings, NetworkSession,
-    TLSErrorsPolicy, WebsiteDataTypes,
+    CookieAcceptPolicy, CookiePersistentStorage, MemoryPressureSettings, NetworkProxyMode,
+    NetworkProxySettings, NetworkSession, TLSErrorsPolicy, WebsiteDataTypes,
 };
 
 /// Standard Accept-Encoding header supported by libsoup3 / WebKitGTK
@@ -287,6 +287,60 @@ impl NetworkManager {
         if let Some(cm) = self.session.cookie_manager() {
             cm.set_accept_policy(Self::parse_cookie_policy(policy_str));
             log::info!("Cookie accept policy updated to: {policy_str}");
+        }
+    }
+
+    /// Validates a custom HTTP/HTTPS/SOCKS proxy URL. Empty string clears the proxy.
+    pub fn validate_proxy_url(raw: &str) -> Result<String, &'static str> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Ok(String::new());
+        }
+        if trimmed.len() > 512 || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err("invalid proxy URL length or characters");
+        }
+        let parsed = url::Url::parse(trimmed).map_err(|_| "invalid proxy URL")?;
+        if !matches!(
+            parsed.scheme(),
+            "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h"
+        ) {
+            return Err("unsupported proxy scheme");
+        }
+        if parsed.host_str().is_none_or(str::is_empty) {
+            return Err("proxy URL must include a host");
+        }
+        Ok(trimmed.to_string())
+    }
+
+    /// Applies HTTP/SOCKS proxy configuration to this NetworkSession.
+    pub fn apply_proxy_settings(&self, mode: &str, url: &str) {
+        match mode {
+            "none" => {
+                self.session
+                    .set_proxy_settings(NetworkProxyMode::NoProxy, None);
+                log::info!("Proxy mode set to: none");
+            }
+            "custom" => match Self::validate_proxy_url(url) {
+                Ok(valid) if !valid.is_empty() => {
+                    let settings = NetworkProxySettings::new(Some(&valid), &[]);
+                    self.session
+                        .set_proxy_settings(NetworkProxyMode::Custom, Some(&settings));
+                    log::info!(
+                        "Proxy mode set to: custom ({})",
+                        sanitize_url_for_log(&valid)
+                    );
+                }
+                _ => {
+                    self.session
+                        .set_proxy_settings(NetworkProxyMode::Default, None);
+                    log::warn!("Custom proxy URL empty or invalid; falling back to system default");
+                }
+            },
+            _ => {
+                self.session
+                    .set_proxy_settings(NetworkProxyMode::Default, None);
+                log::info!("Proxy mode set to: default");
+            }
         }
     }
 
@@ -635,5 +689,24 @@ mod tests {
             sanitize_url_for_log_with_policy("https://example.com/a?b=c", false),
             "https://example.com"
         );
+    }
+
+    #[test]
+    fn validate_proxy_url_accepts_supported_schemes_and_rejects_bad_inputs() {
+        assert_eq!(NetworkManager::validate_proxy_url("  ").unwrap(), "");
+        assert_eq!(
+            NetworkManager::validate_proxy_url("socks5h://127.0.0.1:9050").unwrap(),
+            "socks5h://127.0.0.1:9050"
+        );
+        assert_eq!(
+            NetworkManager::validate_proxy_url("http://127.0.0.1:8080").unwrap(),
+            "http://127.0.0.1:8080"
+        );
+        assert!(NetworkManager::validate_proxy_url("javascript:alert(1)").is_err());
+        assert!(NetworkManager::validate_proxy_url("file:///etc/passwd").is_err());
+        assert!(NetworkManager::validate_proxy_url("http://bad host:8080").is_err());
+        assert!(NetworkManager::validate_proxy_url("socks5://").is_err());
+        let too_long = format!("http://127.0.0.1:8080/{}", "a".repeat(520));
+        assert!(NetworkManager::validate_proxy_url(&too_long).is_err());
     }
 }

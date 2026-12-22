@@ -117,7 +117,8 @@ NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2
 ```
 
 - **Protocols:** TLS 1.2 and TLS 1.3 only (`SSL 3.0`, `TLS 1.0`, `TLS 1.1` disabled).
-- **Ciphers and Key Exchange:** Uses the system GnuTLS `NORMAL` priority profile for TLS 1.2 and TLS 1.3 ciphers and key-exchange groups without pinning a custom subset.
+- **Ciphers and Key Exchange:** Explicit GnuTLS AEAD+PFS priority (`AES-256-GCM`, `CHACHA20-POLY1305`, `AES-128-GCM` with `ECDHE-ECDSA`/`ECDHE-RSA` and SHA-2+ signatures; CBC, static RSA, and SHA-1 disabled).
+- **Additional hardening & engine limits:** Cosmetic rules apply via native `UserStyleSheet` (no `<style data-take-cosmetic>` marker in page DOM), `ws://`/`wss://` pass through `adblock-rust` and HTTPS-Only, public-to-local subresources are blocked, Strict mode scopes `domainSeed` to top-level `eTLD+1`, anchors Canvas/WebGL noise to absolute pixel coordinates, spoofs `Temporal.Now` to `UTC`, scrubs `user-script:` frames from `Error.stack`, and fails closed under `CSP: worker-src 'self'`. Proxy (`HTTP`/`SOCKS5`/`socks5h`) and opt-in JSC no-JIT (`JSC_useJIT=0`) are configurable in Privacy Settings. Remaining upstream WebKitGTK limits include GnuTLS/libsoup3 network fingerprint uniqueness, unpartitioned HSTS/TLS session tickets, CSS `@media` viewport/DPR queries without JS, and default OAuth anti-FP exceptions (`accounts.google.com`, `appleid.apple.com`) kept for sign-in compatibility.
 
 ---
 
