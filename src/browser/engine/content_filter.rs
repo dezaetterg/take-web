@@ -436,6 +436,7 @@ impl BrowserEngine {
         let (fp_disabled, adblock_disabled) = Self::partition_privacy_exceptions(exceptions);
         *self.fp_disabled_domains.borrow_mut() = fp_disabled;
         *self.adblock_disabled_domains.borrow_mut() = adblock_disabled;
+        self.clear_cosmetic_sheets(Some(false));
         self.rebuild_user_scripts();
         self.broadcast_extension_config();
         self.rebuild_content_filter(on_done);
@@ -577,6 +578,7 @@ impl BrowserEngine {
             }
         }
 
+        self.clear_cosmetic_sheets(Some(true));
         self.rebuild_user_scripts();
         self.broadcast_extension_config();
         self.rebuild_private_content_filter(on_done);

@@ -15,7 +15,6 @@
         return;
     }
 
-    let styleEl = null;
     let generichide = false;
     let exceptions = [];
     let disabled = false;
@@ -32,34 +31,6 @@
     let surveyMicrotaskQueued = false;
     let lastFlushAt = 0;
     let observer = null;
-
-    function ensureStyleElement() {
-        if (styleEl && styleEl.isConnected) return styleEl;
-        const doc = document;
-        if (!doc) return null;
-        const parent = doc.head || doc.documentElement;
-        if (!parent) return null;
-        styleEl = doc.createElement('style');
-        styleEl.setAttribute('data-take-cosmetic', '1');
-        parent.appendChild(styleEl);
-        return styleEl;
-    }
-
-    function appendCss(cssText) {
-        if (!cssText) return;
-        const el = ensureStyleElement();
-        if (el) {
-            el.appendChild(document.createTextNode(cssText + '\n'));
-        } else if (document.documentElement) {
-            const onReady = function() {
-                const target = ensureStyleElement();
-                if (target) {
-                    target.appendChild(document.createTextNode(cssText + '\n'));
-                }
-            };
-            document.addEventListener('DOMContentLoaded', onReady, { once: true });
-        }
-    }
 
     function collectElementTokens(el) {
         if (!el || el.nodeType !== 1) return;
@@ -130,13 +101,7 @@
                 exceptions: exceptions
             }));
             if (res && typeof res.then === 'function') {
-                res.then(function(raw) {
-                    if (!raw) return;
-                    const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
-                    if (data && data.css) {
-                        appendCss(data.css);
-                    }
-                }).catch(function() {});
+                res.catch(function() {});
             }
         } catch (_) {}
     }
@@ -216,9 +181,6 @@
                 generichide = Boolean(data.generichide);
                 if (Array.isArray(data.exceptions)) {
                     exceptions = data.exceptions;
-                }
-                if (data.css) {
-                    appendCss(data.css);
                 }
                 if (!generichide) {
                     if (document.readyState === 'loading') {

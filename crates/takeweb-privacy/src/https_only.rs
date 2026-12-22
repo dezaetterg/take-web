@@ -11,24 +11,11 @@ fn is_local_ipv4(ip: std::net::Ipv4Addr) -> bool {
     ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified() || is_cgnat
 }
 
-/// Checks if a URL should be upgraded from `http://` to `https://`.
-/// Localhost, `.local`/`.lan`/`.internal` hosts, loopback, private, link-local,
-/// unspecified, CGNAT, and IPv4-mapped local IPs are spared while lookalike domains
-/// such as `localhost.evil.com` are still upgraded.
-pub fn enforce_https_upgrade(url: &str) -> Option<String> {
-    let trimmed = url.trim();
-    if !trimmed
-        .get(..7)
-        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
-    {
-        return None;
-    }
-    let rest = &trimmed[7..];
-    let parsed = url::Url::parse(trimmed).ok()?;
-    if parsed.scheme() != "http" {
-        return None;
-    }
-    let is_local_or_lan = match parsed.host()? {
+fn is_local_or_private_parsed(parsed: &url::Url) -> bool {
+    let Some(host) = parsed.host() else {
+        return false;
+    };
+    match host {
         url::Host::Domain(domain) => {
             let d = domain.trim_end_matches('.').to_ascii_lowercase();
             d == "localhost"
@@ -48,8 +35,78 @@ pub fn enforce_https_upgrade(url: &str) -> Option<String> {
                 || is_link_local
                 || ip.to_ipv4_mapped().is_some_and(is_local_ipv4)
         }
+    }
+}
+
+/// Returns true if `url` resolves syntactically to loopback, RFC1918, CGNAT,
+/// link-local, unspecified, IPv4-mapped local, or `.localhost`/`.local`/`.lan`/`.internal`.
+pub fn is_local_or_private_host(url: &str) -> bool {
+    url::Url::parse(url.trim())
+        .ok()
+        .is_some_and(|parsed| is_local_or_private_parsed(&parsed))
+}
+
+fn starts_with_scheme(url: &str, scheme: &str) -> bool {
+    let t = url.trim_start();
+    t.get(..scheme.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(scheme))
+}
+
+/// Returns true when a subresource request from a public `http(s)` page targets
+/// a loopback, link-local, cloud-metadata, or LAN host.
+pub fn is_public_to_local_subresource(page_uri: &str, req_uri: &str, is_doc_nav: bool) -> bool {
+    if is_doc_nav {
+        return false;
+    }
+    let page_is_http =
+        starts_with_scheme(page_uri, "http://") || starts_with_scheme(page_uri, "https://");
+    if !page_is_http {
+        return false;
+    }
+    let Ok(page_parsed) = url::Url::parse(page_uri.trim()) else {
+        return false;
     };
-    if is_local_or_lan {
+    if is_local_or_private_parsed(&page_parsed) {
+        return false;
+    }
+    is_local_or_private_host(req_uri)
+}
+
+/// Blocks insecure `ws://` connections to public hosts when HTTPS-Only is enabled
+/// or when initiated from an `https://` page.
+pub fn should_block_insecure_websocket(https_only: bool, page_uri: &str, req_uri: &str) -> bool {
+    if !starts_with_scheme(req_uri, "ws://") {
+        return false;
+    }
+    let target_is_local = is_local_or_private_host(req_uri);
+    let page_is_local = is_local_or_private_host(page_uri);
+    if target_is_local && page_is_local {
+        return false;
+    }
+    if https_only && !target_is_local {
+        return true;
+    }
+    starts_with_scheme(page_uri, "https://")
+}
+
+/// Checks if a URL should be upgraded from `http://` to `https://`.
+/// Localhost, `.local`/`.lan`/`.internal` hosts, loopback, private, link-local,
+/// unspecified, CGNAT, and IPv4-mapped local IPs are spared while lookalike domains
+/// such as `localhost.evil.com` are still upgraded.
+pub fn enforce_https_upgrade(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    if !trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+    {
+        return None;
+    }
+    let rest = &trimmed[7..];
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "http" {
+        return None;
+    }
+    if is_local_or_private_parsed(&parsed) {
         None
     } else {
         Some(format!("https://{rest}"))
@@ -160,5 +217,71 @@ mod tests {
             evaluate_https_only(true, "http://127.0.0.1:8080/api", "POST", None),
             (HttpsOnlyDecision::Allow, None)
         );
+    }
+
+    #[test]
+    fn blocks_public_to_local_subresources_and_insecure_websockets() {
+        assert!(is_public_to_local_subresource(
+            "https://evil.example/",
+            "http://127.0.0.1:8080/admin",
+            false
+        ));
+        assert!(is_public_to_local_subresource(
+            "https://evil.example/",
+            "http://192.168.1.1/status",
+            false
+        ));
+        assert!(is_public_to_local_subresource(
+            "https://evil.example/",
+            "http://169.254.169.254/latest/meta-data/",
+            false
+        ));
+        assert!(is_public_to_local_subresource(
+            "https://evil.example/",
+            "ws://127.0.0.1:9222/devtools",
+            false
+        ));
+        assert!(is_public_to_local_subresource(
+            "https://evil.example/",
+            "http://printer.local/info",
+            false
+        ));
+        // Direct user navigation and local-to-local subresources remain allowed.
+        assert!(!is_public_to_local_subresource(
+            "https://evil.example/",
+            "http://192.168.1.1/",
+            true
+        ));
+        assert!(!is_public_to_local_subresource(
+            "http://localhost:3000/",
+            "http://127.0.0.1:8080/api",
+            false
+        ));
+        assert!(!is_public_to_local_subresource(
+            "https://example.com/",
+            "https://cdn.example.com/app.js",
+            false
+        ));
+
+        assert!(should_block_insecure_websocket(
+            true,
+            "http://example.com/",
+            "ws://tracker.example/sock"
+        ));
+        assert!(should_block_insecure_websocket(
+            false,
+            "https://example.com/",
+            "ws://example.com/sock"
+        ));
+        assert!(!should_block_insecure_websocket(
+            true,
+            "https://example.com/",
+            "wss://example.com/sock"
+        ));
+        assert!(!should_block_insecure_websocket(
+            true,
+            "http://localhost:3000/",
+            "ws://localhost:3000/hmr"
+        ));
     }
 }

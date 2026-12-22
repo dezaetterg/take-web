@@ -10,7 +10,10 @@ use takeweb_privacy::headers::{
     compute_referer_action, infer_request_type, is_document_navigation, RefererAction,
     RefererPolicy, CLIENT_HINTS_CSTR, HARDENED_ACCEPT_ENCODING, HARDENED_ACCEPT_HEADER,
 };
-use takeweb_privacy::https_only::{evaluate_https_only, HttpsOnlyDecision};
+use takeweb_privacy::https_only::{
+    evaluate_https_only, is_public_to_local_subresource, should_block_insecure_websocket,
+    HttpsOnlyDecision,
+};
 use takeweb_privacy::tracker_classify::classify_tracker;
 use takeweb_privacy::url_cleaner::UrlCleaner;
 
@@ -24,6 +27,21 @@ fn matches_site_list(url: &str, public: &[String], private: &[String], is_priv: 
         host_matches_domain_list(url, private)
     } else {
         host_matches_domain_list(url, public)
+    }
+}
+
+fn is_scheme(uri: &str, scheme: &str) -> bool {
+    uri.get(..scheme.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(scheme))
+}
+
+fn normalize_ws_for_adblock(uri: &str) -> Option<String> {
+    if is_scheme(uri, "wss://") {
+        Some(format!("https://{}", &uri[6..]))
+    } else if is_scheme(uri, "ws://") {
+        Some(format!("http://{}", &uri[5..]))
+    } else {
+        None
     }
 }
 
@@ -102,7 +120,9 @@ pub(crate) unsafe extern "C" fn on_send_request(
     let Some(mut req_uri) = cstr_to_string(ffi::webkit_uri_request_get_uri(request)) else {
         return 0;
     };
-    if !req_uri.starts_with("http://") && !req_uri.starts_with("https://") {
+    let is_ws = is_scheme(&req_uri, "ws://") || is_scheme(&req_uri, "wss://");
+    let is_http = is_scheme(&req_uri, "http://") || is_scheme(&req_uri, "https://");
+    if !is_http && !is_ws {
         return 0;
     }
 
@@ -120,6 +140,66 @@ pub(crate) unsafe extern "C" fn on_send_request(
         .lock()
         .map(|guard| guard.config.https_only)
         .unwrap_or(true);
+
+    if is_ws {
+        if should_block_insecure_websocket(https_only, &page_uri, &req_uri)
+            || is_public_to_local_subresource(&page_uri, &req_uri, false)
+        {
+            return 1;
+        }
+        let Some(norm_uri) = normalize_ws_for_adblock(&req_uri) else {
+            return 0;
+        };
+        let (is_priv, ext_ptr, blocked) = {
+            let Ok(mut guard) = state().lock() else {
+                return 0;
+            };
+            let is_priv =
+                guard.config.is_private_context || guard.config.private_page_ids.contains(&page_id);
+            let ab_exc = !guard.config.adblock_enabled
+                || matches_site_list(
+                    &page_uri,
+                    &guard.config.adblock_disabled_domains,
+                    &guard.config.private_adblock_disabled_domains,
+                    is_priv,
+                );
+            let blocked = if !ab_exc {
+                reload_engine_if_needed(&mut guard);
+                guard.engine.as_ref().is_some_and(|eng| {
+                    let src = if page_uri.is_empty() {
+                        norm_uri.as_str()
+                    } else {
+                        page_uri.as_str()
+                    };
+                    eng.check_request(&norm_uri, src, "websocket", "GET")
+                        .blocked
+                })
+            } else {
+                false
+            };
+            (is_priv, guard.extension_ptr, blocked)
+        };
+        if blocked {
+            let (domain, rule) = classify_tracker(&norm_uri).unwrap_or_else(|| {
+                let h = normalize_host(&norm_uri);
+                (h, "AdBlock Filter".to_string())
+            });
+            emit_blocked_event(
+                ext_ptr,
+                &BlockedRequestEvent {
+                    page_id,
+                    url: req_uri,
+                    domain,
+                    rule,
+                    is_private: is_priv,
+                    redirected: false,
+                },
+            );
+            return 1;
+        }
+        return 0;
+    }
+
     match evaluate_https_only(https_only, &req_uri, &method, redirected_from.as_deref()) {
         (HttpsOnlyDecision::Allow, _) => {}
         (HttpsOnlyDecision::Block, _) => return 1,
@@ -144,6 +224,9 @@ pub(crate) unsafe extern "C" fn on_send_request(
         accept_hdr.as_deref(),
         &req_uri,
     );
+    if is_public_to_local_subresource(&page_uri, &req_uri, is_doc_nav) {
+        return 1;
+    }
     let ambiguous_http_cross_origin = is_ambiguous_plain_http_cross_origin(
         sec_fetch_dest.as_deref(),
         sec_fetch_mode.as_deref(),
@@ -835,5 +918,21 @@ mod tests {
         assert!(CLIENT_HINTS_CSTR.contains(&c"Sec-CH-UA-Form-Factors"));
         assert!(CLIENT_HINTS_CSTR.contains(&c"Sec-CH-Prefers-Color-Scheme"));
         assert!(CLIENT_HINTS_CSTR.contains(&c"Sec-CH-DPR"));
+    }
+
+    #[test]
+    fn websocket_normalization_and_scheme_checks_are_case_insensitive() {
+        assert!(is_scheme("WSS://tracker.example/ws", "wss://"));
+        assert!(is_scheme("ws://tracker.example/ws", "ws://"));
+        assert!(!is_scheme("https://example.com/", "ws://"));
+        assert_eq!(
+            normalize_ws_for_adblock("WSS://tracker.example/socket?a=1").as_deref(),
+            Some("https://tracker.example/socket?a=1")
+        );
+        assert_eq!(
+            normalize_ws_for_adblock("ws://tracker.example/s").as_deref(),
+            Some("http://tracker.example/s")
+        );
+        assert_eq!(normalize_ws_for_adblock("https://example.com/"), None);
     }
 }

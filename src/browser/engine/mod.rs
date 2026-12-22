@@ -134,6 +134,10 @@ pub struct BrowserEngine {
     pub(super) private_fp_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) adblock_disabled_domains: Rc<RefCell<Vec<String>>>,
     pub(super) private_adblock_disabled_domains: Rc<RefCell<Vec<String>>>,
+    pub(super) cosmetic_sheets:
+        Rc<RefCell<std::collections::HashMap<String, (String, webkit6::UserStyleSheet)>>>,
+    pub(super) private_cosmetic_sheets:
+        Rc<RefCell<std::collections::HashMap<String, (String, webkit6::UserStyleSheet)>>>,
     pub(super) filter_cancellable: Rc<RefCell<Option<gio::Cancellable>>>,
     pub(super) private_filter_cancellable: Rc<RefCell<Option<gio::Cancellable>>>,
     pub(super) filter_gen: Rc<std::cell::Cell<u64>>,
@@ -438,6 +442,8 @@ impl BrowserEngine {
             private_fp_disabled_domains: Rc::new(RefCell::new(Vec::new())),
             adblock_disabled_domains: Rc::new(RefCell::new(adblock_disabled)),
             private_adblock_disabled_domains: Rc::new(RefCell::new(Vec::new())),
+            cosmetic_sheets: Rc::new(RefCell::new(std::collections::HashMap::new())),
+            private_cosmetic_sheets: Rc::new(RefCell::new(std::collections::HashMap::new())),
             filter_cancellable: Rc::new(RefCell::new(None)),
             private_filter_cancellable: Rc::new(RefCell::new(None)),
             filter_gen: Rc::new(std::cell::Cell::new(0)),
@@ -579,7 +585,10 @@ impl BrowserEngine {
             | "ExposeDefaultSpeakerAsSpecificDevice"
             | "LinkPreconnect"
             | "LinkPreconnectEarlyHints"
-            | "SpeculationRulesPrefetch" => {
+            | "PrivateClickMeasurement"
+            | "PrivateTokenUsageByThirdParty"
+            | "SpeculationRulesPrefetch"
+            | "StorageAccessAPI" => {
                 matches!(profile, EngineFeatureProfile::Hardened { .. }).then_some(false)
             }
             // Extra fingerprinting / tracking surfaces stripped in Strict mode.
@@ -872,6 +881,7 @@ impl BrowserEngine {
             self.private_adblock_disabled_domains.borrow_mut().clear();
             self.reset_private_content_filter();
         }
+        self.clear_cosmetic_sheets(Some(true));
         self.private_page_ids.borrow_mut().clear();
         *self.private_session_secret.borrow_mut() =
             crate::privacy::anti_fingerprint::generate_session_secret();

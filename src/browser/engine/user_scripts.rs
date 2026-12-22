@@ -1,6 +1,77 @@
 use std::rc::Rc;
 use subtle::ConstantTimeEq;
-use webkit6::{UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime};
+use webkit6::{
+    UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime,
+    UserStyleLevel, UserStyleSheet,
+};
+
+const MAX_COSMETIC_ORIGINS: usize = 64;
+const MAX_COSMETIC_CSS_BYTES_PER_ORIGIN: usize = 256 * 1024;
+
+fn cosmetic_origin_pattern(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    let scheme = parsed.scheme();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    if host.is_empty() {
+        return None;
+    }
+    if let Some(port) = parsed.port() {
+        Some(format!("{scheme}://{host}:{port}/*"))
+    } else {
+        Some(format!("{scheme}://{host}/*"))
+    }
+}
+
+fn apply_cosmetic_stylesheet(
+    ucm: &UserContentManager,
+    sheets: &std::cell::RefCell<std::collections::HashMap<String, (String, UserStyleSheet)>>,
+    pattern: &str,
+    css_chunk: &str,
+) {
+    if css_chunk.is_empty() {
+        return;
+    }
+    let mut map = sheets.borrow_mut();
+    if let Some((existing_css, old_sheet)) = map.remove(pattern) {
+        if existing_css.contains(css_chunk)
+            || existing_css.len() >= MAX_COSMETIC_CSS_BYTES_PER_ORIGIN
+        {
+            map.insert(pattern.to_string(), (existing_css, old_sheet));
+            return;
+        }
+        ucm.remove_style_sheet(&old_sheet);
+        let merged = format!("{existing_css}\n{css_chunk}");
+        let sheet = UserStyleSheet::new(
+            &merged,
+            UserContentInjectedFrames::AllFrames,
+            UserStyleLevel::User,
+            &[pattern],
+            &[],
+        );
+        ucm.add_style_sheet(&sheet);
+        map.insert(pattern.to_string(), (merged, sheet));
+        return;
+    }
+    if map.len() >= MAX_COSMETIC_ORIGINS {
+        if let Some(evict_key) = map.keys().next().cloned() {
+            if let Some((_, old_sheet)) = map.remove(&evict_key) {
+                ucm.remove_style_sheet(&old_sheet);
+            }
+        }
+    }
+    let sheet = UserStyleSheet::new(
+        css_chunk,
+        UserContentInjectedFrames::AllFrames,
+        UserStyleLevel::User,
+        &[pattern],
+        &[],
+    );
+    ucm.add_style_sheet(&sheet);
+    map.insert(pattern.to_string(), (css_chunk.to_string(), sheet));
+}
 
 use super::{BrowserEngine, IPC_WORLD};
 
@@ -226,8 +297,26 @@ impl BrowserEngine {
         // through `settingsChange` with session token verification.
     }
 
+    /// Removes tracked cosmetic `UserStyleSheet`s from the normal and/or private UCMs.
+    pub fn clear_cosmetic_sheets(&self, private_only: Option<bool>) {
+        if private_only != Some(true) {
+            let mut map = self.cosmetic_sheets.borrow_mut();
+            for (_, (_, sheet)) in map.drain() {
+                self.hardened_user_content_manager
+                    .remove_style_sheet(&sheet);
+            }
+        }
+        if private_only != Some(false) {
+            let mut map = self.private_cosmetic_sheets.borrow_mut();
+            for (_, (_, sheet)) in map.drain() {
+                self.private_hardened_user_content_manager
+                    .remove_style_sheet(&sheet);
+            }
+        }
+    }
+
     /// Registers the `takeCosmetic` IPC handler (with reply) for isolated-world cosmetic CSS
-    /// and dynamic class/id hiding.
+    /// and dynamic class/id hiding applied via native `UserStyleSheet` (invisible in page DOM).
     pub(super) fn setup_cosmetic_handlers(&self) {
         for (ucm, is_private) in self.ucms_with_privacy() {
             ucm.register_script_message_handler_with_reply("takeCosmetic", Some(IPC_WORLD));
@@ -235,6 +324,12 @@ impl BrowserEngine {
             let engine_slot = self.adblock_engine.clone();
             let ab_disabled = self.adblock_disabled_domains.clone();
             let priv_ab_disabled = self.private_adblock_disabled_domains.clone();
+            let sheets_slot = if is_private {
+                self.private_cosmetic_sheets.clone()
+            } else {
+                self.cosmetic_sheets.clone()
+            };
+            let ucm_clone = ucm.clone();
             let rate = Rc::new(std::cell::Cell::new((std::time::Instant::now(), 0u32)));
             ucm.connect_script_message_with_reply_received(
                 Some("takeCosmetic"),
@@ -289,6 +384,7 @@ impl BrowserEngine {
                         .unwrap_or("")
                         .to_string();
                     let url_owned = url.to_string();
+                    let pattern_opt = cosmetic_origin_pattern(&url_owned);
                     let (classes, ids, exceptions) = if msg_type == "survey" {
                         (
                             bounded_cosmetic_tokens(req.get("classes"), MAX_COSMETIC_CLASSES),
@@ -300,31 +396,47 @@ impl BrowserEngine {
                     };
 
                     let engine_clone = engine_slot.clone();
+                    let sheets_async = sheets_slot.clone();
+                    let ucm_async = ucm_clone.clone();
                     let reply_clone = reply.clone();
                     let ctx_clone = ctx.clone();
                     glib::spawn_future_local(async move {
-                        let response_json = gtk4::gio::spawn_blocking(move || {
+                        let (css, response_json) = gtk4::gio::spawn_blocking(move || {
                             let guard = engine_clone.read().unwrap_or_else(|e| e.into_inner());
                             let Some(eng) = guard.as_ref() else {
-                                return "{}".to_string();
+                                return (String::new(), "{}".to_string());
                             };
                             if msg_type == "init" {
                                 let plan = eng.cosmetic_plan_for_url(&url_owned);
-                                serde_json::json!({
-                                    "css": plan.css,
+                                let json = serde_json::json!({
+                                    "applied": !plan.css.is_empty(),
                                     "generichide": plan.generichide,
                                     "exceptions": plan.exceptions,
                                 })
-                                .to_string()
+                                .to_string();
+                                (plan.css, json)
                             } else if msg_type == "survey" {
                                 let css = eng.hidden_class_id_css(&classes, &ids, &exceptions);
-                                serde_json::json!({ "css": css }).to_string()
+                                let json =
+                                    serde_json::json!({ "applied": !css.is_empty() }).to_string();
+                                (css, json)
                             } else {
-                                "{}".to_string()
+                                (String::new(), "{}".to_string())
                             }
                         })
                         .await
-                        .unwrap_or_else(|_| "{}".to_string());
+                        .unwrap_or_else(|_| (String::new(), "{}".to_string()));
+
+                        if let Some(pattern) = pattern_opt {
+                            if !css.is_empty() {
+                                apply_cosmetic_stylesheet(
+                                    &ucm_async,
+                                    &sheets_async,
+                                    &pattern,
+                                    &css,
+                                );
+                            }
+                        }
 
                         let jsc_val = webkit6::javascriptcore::Value::new_string(
                             &ctx_clone,
@@ -821,5 +933,16 @@ mod tests {
         assert_eq!(MAX_ACTION_IPC_BYTES, 16_384);
         assert_eq!(MAX_READER_IPC_BYTES, 4_096);
         assert_eq!(MAX_COSMETIC_IPC_BYTES, 65_536);
+
+        assert_eq!(
+            cosmetic_origin_pattern("https://example.com/news?a=1").as_deref(),
+            Some("https://example.com/*")
+        );
+        assert_eq!(
+            cosmetic_origin_pattern("http://localhost:8080/page").as_deref(),
+            Some("http://localhost:8080/*")
+        );
+        assert_eq!(cosmetic_origin_pattern("take://start/"), None);
+        assert_eq!(cosmetic_origin_pattern("file:///tmp/a.html"), None);
     }
 }

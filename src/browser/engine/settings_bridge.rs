@@ -93,6 +93,9 @@ impl BrowserEngine {
             return;
         }
         self.adblock_enabled.set(enabled);
+        if !enabled {
+            self.clear_cosmetic_sheets(None);
+        }
         let has_private_filter = self.private_content_filter.borrow().is_some();
         let has_normal_exceptions = !self.adblock_disabled_domains.borrow().is_empty();
         if let Some(filter) = self.content_filter.borrow().as_ref() {
