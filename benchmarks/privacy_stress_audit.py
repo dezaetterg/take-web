@@ -1471,7 +1471,7 @@ async function runAllStressTests() {
     try {
         const med = (arr) => { const s = arr.slice().sort((a, b) => a - b); return s[s.length >> 1]; };
         const hashArr = (a) => { let h = 2166136261; for (let i = 0; i < a.length; i++) { h ^= a[i]; h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
-        const rec4 = (data, w, h) => {
+        const rec4Bytes = (data, w, h) => {
             const out = [];
             for (let y = 0; y < h; y += 4) for (let x = 0; x < w; x += 4) {
                 const rs = [], gs = [], bs = [], as = [];
@@ -1481,8 +1481,9 @@ async function runAllStressTests() {
                 }
                 out.push(med(rs), med(gs), med(bs), med(as));
             }
-            return hashArr(out);
+            return out;
         };
+        const rec4 = (data, w, h) => hashArr(rec4Bytes(data, w, h));
         const expectedRaw = [];
         const sc = document.createElement('canvas'); sc.width = 64; sc.height = 64;
         const sctx = sc.getContext('2d');
@@ -1492,11 +1493,24 @@ async function runAllStressTests() {
             sctx.fillStyle = `rgb(${r},${g},${b})`;
             sctx.fillRect(x * 4, y * 4, 4, 4);
         }
+        const hashFE = (d) => {
+            let h = 2166136261;
+            for (let i = 0; i < d.length; i += 4) {
+                h ^= (d[i] & 0xFE); h = Math.imul(h, 16777619);
+                h ^= (d[i+1] & 0xFE); h = Math.imul(h, 16777619);
+                h ^= (d[i+2] & 0xFE); h = Math.imul(h, 16777619);
+            }
+            return (h >>> 0).toString(16);
+        };
         const rawHash = hashArr(expectedRaw);
-        const c2dMed4x4 = rec4(sctx.getImageData(0, 0, 64, 64).data, 64, 64);
+        const rawFE = hashFE(expectedRaw);
+        const c2dData = sctx.getImageData(0, 0, 64, 64).data;
+        const c2dMed4x4 = rec4(c2dData, 64, 64);
+        const c2dFE = hashFE(rec4Bytes(c2dData, 64, 64));
         const wc = document.createElement('canvas'); wc.width = 64; wc.height = 64;
         const gl = wc.getContext('webgl');
         let glMed4x4 = null;
+        let glFE = null;
         if (gl) {
             gl.enable(gl.SCISSOR_TEST);
             for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
@@ -1508,12 +1522,22 @@ async function runAllStressTests() {
             const buf = new Uint8Array(64 * 64 * 4);
             gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, buf);
             glMed4x4 = rec4(buf, 64, 64);
+            glFE = hashFE(rec4Bytes(buf, 64, 64));
         }
+        const bc1 = document.createElement('canvas'); bc1.width = 4; bc1.height = 4;
+        const b1c = bc1.getContext('2d'); b1c.fillStyle = 'rgb(100,100,100)'; b1c.fillRect(0, 0, 4, 4);
+        const bc2 = document.createElement('canvas'); bc2.width = 4; bc2.height = 4;
+        const b2c = bc2.getContext('2d'); b2c.fillStyle = 'rgb(101,101,101)'; b2c.fillRect(0, 0, 4, 4);
+        const noCollision = JSON.stringify(Array.from(b1c.getImageData(0, 0, 1, 1).data)) !== JSON.stringify(Array.from(b2c.getImageData(0, 0, 1, 1).data));
         results.canvas_webgl_4x4_median_blocked = {
             rawHash,
             c2dMed4x4,
             glMed4x4,
-            vulnerable: c2dMed4x4 === rawHash || (gl !== null && glMed4x4 === rawHash)
+            rawFE,
+            c2dFE,
+            glFE,
+            noCollision,
+            vulnerable: c2dMed4x4 === rawHash || c2dFE === rawFE || !noCollision || (gl !== null && (glMed4x4 === rawHash || glFE === rawFE))
         };
     } catch (e) {
         results.canvas_webgl_4x4_median_blocked = { error: String(e), vulnerable: true };
@@ -1635,17 +1659,31 @@ async function runAllStressTests() {
             const sa = document.createElement('span'); sa.textContent = 'mmmmmmmmmmlli'; sa.style.cssText = 'position:absolute;visibility:hidden;font-size:48px;font-family:"SafeAliasAudit",__nonexistent__;';
             const sf = document.createElement('span'); sf.textContent = 'mmmmmmmmmmlli'; sf.style.cssText = 'position:absolute;visibility:hidden;font-size:48px;font-family:__nonexistent__;';
             document.body.append(da, df, sa, sf);
-            const pbaW = getComputedStyle(da, '::before').width;
-            const pbfW = getComputedStyle(df, '::before').width;
+            const csa = getComputedStyle(da, '::before');
+            const csf = getComputedStyle(df, '::before');
+            const pbaW = csa.width;
+            const pbfW = csf.width;
+            const pbaIS = csa.inlineSize;
+            const pbfIS = csf.inlineSize;
+            const pbaBS = csa.blockSize;
+            const pbfBS = csf.blockSize;
+            const pbaGpvIS = csa.getPropertyValue('inline-size');
+            const pbfGpvIS = csf.getPropertyValue('inline-size');
             const saW = sa.offsetWidth;
             const sfW = sf.offsetWidth;
             da.remove(); df.remove(); sa.remove(); sf.remove(); st.remove();
             results.strict_font_shield_pseudo_and_local_fontface = {
                 pbaW,
                 pbfW,
+                pbaIS,
+                pbfIS,
+                pbaBS,
+                pbfBS,
+                pbaGpvIS,
+                pbfGpvIS,
                 saW,
                 sfW,
-                vulnerable: pbaW !== pbfW || saW !== sfW
+                vulnerable: pbaW !== pbfW || pbaIS !== pbfIS || pbaBS !== pbfBS || pbaGpvIS !== pbfGpvIS || saW !== sfW
             };
         } catch (e) {
             results.strict_font_shield_pseudo_and_local_fontface = { error: String(e), vulnerable: true };
@@ -1657,10 +1695,13 @@ async function runAllStressTests() {
                 darkOrHuge: matchMedia('(prefers-color-scheme: dark) or (width: 999999px)').matches,
                 lightOrHuge: matchMedia('((prefers-color-scheme: light) or (width: 999999px))').matches,
                 notDarkParen: matchMedia('(not (prefers-color-scheme: dark))').matches,
+                resRangeFalse: matchMedia('(1.5dppx <= resolution <= 4dppx)').matches,
+                dwRangeFalse: matchMedia('(100px <= device-width <= 1600px)').matches,
+                dwRangeTrue: matchMedia('(1000px <= device-width <= 2000px)').matches,
             };
             results.strict_matchmedia_mq4_not_and_or = {
                 ...mq4,
-                vulnerable: !(!mq4.notLightParen && !mq4.darkOrHuge && mq4.lightOrHuge && mq4.notDarkParen)
+                vulnerable: !(!mq4.notLightParen && !mq4.darkOrHuge && mq4.lightOrHuge && mq4.notDarkParen && !mq4.resRangeFalse && !mq4.dwRangeFalse && mq4.dwRangeTrue)
             };
         } catch (e) {
             results.strict_matchmedia_mq4_not_and_or = { error: String(e), vulnerable: true };
@@ -1669,6 +1710,10 @@ async function runAllStressTests() {
         try {
             const nd = +new Date();
             const dn = Date.now();
+            const sd = new Date();
+            sd.setSeconds(sd.getSeconds() + 1);
+            const shiftedMod = (sd.getTime() - 1000) % 20;
+            const futureOk = new Date(dn + 25).getTime() === dn + 25;
             let dateNullXHasUS = false;
             try { new Date({ toString() { null.x; } }); } catch (e) { dateNullXHasUS = String(e && e.stack || '').includes('user-script:'); }
             const hist = new Date(123).getTime();
@@ -1676,9 +1721,11 @@ async function runAllStressTests() {
                 plusNewDateMod20: nd % 20,
                 dateNowMod20: dn % 20,
                 diff: Math.abs(nd - dn),
+                shiftedMod,
+                futureOk,
                 hist,
                 dateNullXHasUS,
-                vulnerable: (nd % 20) !== 0 || (dn % 20) !== 0 || Math.abs(nd - dn) > 20 || hist !== 123 || dateNullXHasUS
+                vulnerable: (nd % 20) !== 0 || (dn % 20) !== 0 || Math.abs(nd - dn) > 20 || shiftedMod !== 0 || !futureOk || hist !== 123 || dateNullXHasUS
             };
         } catch (e) {
             results.strict_new_date_coarsened_without_proxy = { error: String(e), vulnerable: true };
@@ -2261,10 +2308,13 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
   osc.connect(ac.destination); osc.start(0);
   const rb = await ac.startRendering();
   const ch = rb.getChannelData(0);
-  let s1 = 0, s2 = 0;
-  for (let i = 0; i < 250; i++) s1 += Math.abs(ch[i]);
-  for (let i = 250; i < 500; i++) s2 += Math.abs(ch[i]);
-  window.webkit.messageHandlers.audRes.postMessage(JSON.stringify({ ratio: s1 / s2 }));
+  let s1 = 0, s2 = 0, hpNum = 0, hpDen = 0;
+  for (let i = 0; i < ch.length; i++) {
+    hpDen += Math.abs(ch[i]);
+    if (i > 0) hpNum += Math.abs(ch[i] - ch[i - 1]);
+    if (i < 250) s1 += Math.abs(ch[i]); else s2 += Math.abs(ch[i]);
+  }
+  window.webkit.messageHandlers.audRes.postMessage(JSON.stringify({ ratio: s1 / s2, hpNorm: hpNum / hpDen }));
 })();
 </script></body></html>"""
         ucm = WebKit.UserContentManager()
@@ -2279,11 +2329,16 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
         t = GLib.timeout_add_seconds(6, l.quit)
         l.run()
         GLib.source_remove(t) if "d" in box else None
-        return box.get("d", {}).get("ratio")
+        return box.get("d", {})
 
-    raw_ratio = run_audio_ratio(False)
-    strict_ratio = run_audio_ratio(True)
+    raw_aud = run_audio_ratio(False)
+    strict_aud = run_audio_ratio(True)
+    raw_ratio = raw_aud.get("ratio")
+    strict_ratio = strict_aud.get("ratio")
+    raw_hp = raw_aud.get("hpNorm")
+    strict_hp = strict_aud.get("hpNorm")
     ratio_diff = abs(strict_ratio - raw_ratio) if (raw_ratio is not None and strict_ratio is not None) else 0.0
+    hp_diff = abs(strict_hp - raw_hp) if (raw_hp is not None and strict_hp is not None) else 0.0
 
     class SwStackHandler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -2295,6 +2350,11 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
   const p = e.ports[0];
   p.onmessage = async (m) => {
     const st = String(new Error('x').stack || '');
+    let leakedFromNull = '';
+    try { null.x(); } catch (err) {
+      const m = String(err && err.stack || '').match(/blob:[^\\s):]+/);
+      if (m) leakedFromNull = m[0];
+    }
     const results = [];
     for (const u of (m.data.urls || [])) {
       let fOk = false, xOk = false, iOk = false;
@@ -2303,14 +2363,22 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
       try { importScripts(u); iOk = true; } catch(_) {}
       results.push({ fOk, xOk, iOk });
     }
-    p.postMessage({ hasBlob: st.includes('blob:'), hasImport: st.includes('importScripts'), results });
+    p.postMessage({ startsNative: st.startsWith('@[native code]'), hasBlob: st.includes('blob:'), hasImport: st.includes('importScripts'), leakedFromNull, results });
   };
 };"""
                 ct = "application/javascript"
             else:
                 body = b"""<!doctype html><html><body><script>
 const sw = new SharedWorker('/sw-r5.js');
-sw.port.onmessage = (e) => window.webkit.messageHandlers.swR5.postMessage(JSON.stringify(e.data));
+sw.port.onmessage = async (e) => {
+  const mainUrls = window.__swR5Blobs || [];
+  let mainFetchOk = false, mainXhrOk = false;
+  for (const u of mainUrls) {
+    try { const r = await fetch(u); if (r.ok) mainFetchOk = true; } catch(_) {}
+    try { const x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); if (x.status === 200) mainXhrOk = true; } catch(_) {}
+  }
+  window.webkit.messageHandlers.swR5.postMessage(JSON.stringify({ ...e.data, mainFetchOk, mainXhrOk }));
+};
 sw.port.start();
 sw.port.postMessage({ urls: window.__swR5Blobs || [] });
 </script></body></html>"""
@@ -2363,16 +2431,25 @@ sw.port.postMessage({ urls: window.__swR5Blobs || [] });
             "rawRatio": raw_ratio,
             "strictRatio": strict_ratio,
             "diff": ratio_diff,
-            "vulnerable": ratio_diff < 5e-4,
+            "rawHp": raw_hp,
+            "strictHp": strict_hp,
+            "hpDiff": hp_diff,
+            "vulnerable": ratio_diff < 5e-4 or hp_diff < 1e-4,
         },
         "shared_worker_blob_theft_and_stack_clean": {
+            "startsNative": sw_r5.get("startsNative"),
             "hasBlob": sw_r5.get("hasBlob"),
             "hasImport": sw_r5.get("hasImport"),
+            "mainFetchOk": sw_r5.get("mainFetchOk"),
+            "mainXhrOk": sw_r5.get("mainXhrOk"),
             "results": sw_r5_results,
             "vulnerable": (
                 not sw_r5
+                or bool(sw_r5.get("startsNative"))
                 or bool(sw_r5.get("hasBlob"))
                 or bool(sw_r5.get("hasImport"))
+                or bool(sw_r5.get("mainFetchOk"))
+                or bool(sw_r5.get("mainXhrOk"))
                 or not sw_r5_blocked
             ),
         },
