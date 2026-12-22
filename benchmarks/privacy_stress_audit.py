@@ -2303,18 +2303,39 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
     def run_audio_ratio(strict_mode):
         a_html = b"""<!doctype html><html><body><script>
 (async () => {
+  const measure = (ch, half) => {
+    let s1 = 0, s2 = 0, hpNum = 0, hpDen = 0;
+    for (let i = 0; i < ch.length; i++) {
+      hpDen += Math.abs(ch[i]);
+      if (i > 0) hpNum += Math.abs(ch[i] - ch[i - 1]);
+      if (i < half) s1 += Math.abs(ch[i]); else s2 += Math.abs(ch[i]);
+    }
+    return { ratio: s1 / s2, hpNorm: hpNum / hpDen };
+  };
   const ac = new OfflineAudioContext(1, 500, 44100);
   const osc = ac.createOscillator(); osc.type = 'sawtooth'; osc.frequency.value = 440;
   osc.connect(ac.destination); osc.start(0);
   const rb = await ac.startRendering();
-  const ch = rb.getChannelData(0);
-  let s1 = 0, s2 = 0, hpNum = 0, hpDen = 0;
-  for (let i = 0; i < ch.length; i++) {
-    hpDen += Math.abs(ch[i]);
-    if (i > 0) hpNum += Math.abs(ch[i] - ch[i - 1]);
-    if (i < 250) s1 += Math.abs(ch[i]); else s2 += Math.abs(ch[i]);
-  }
-  window.webkit.messageHandlers.audRes.postMessage(JSON.stringify({ ratio: s1 / s2, hpNorm: hpNum / hpDen }));
+  const saw = measure(rb.getChannelData(0), 250);
+
+  const ac2 = new OfflineAudioContext(1, 5000, 44100);
+  const osc2 = ac2.createOscillator(); osc2.type = 'triangle'; osc2.frequency.setValueAtTime(10000, 0);
+  const comp = ac2.createDynamicsCompressor();
+  comp.threshold.setValueAtTime(-50, 0);
+  comp.knee.setValueAtTime(40, 0);
+  comp.ratio.setValueAtTime(12, 0);
+  comp.attack.setValueAtTime(0, 0);
+  comp.release.setValueAtTime(0.25, 0);
+  osc2.connect(comp); comp.connect(ac2.destination); osc2.start(0);
+  const rb2 = await ac2.startRendering();
+  const cmp = measure(rb2.getChannelData(0), 2500);
+
+  window.webkit.messageHandlers.audRes.postMessage(JSON.stringify({
+    ratio: saw.ratio,
+    hpNorm: saw.hpNorm,
+    compRatio: cmp.ratio,
+    compHpNorm: cmp.hpNorm
+  }));
 })();
 </script></body></html>"""
         ucm = WebKit.UserContentManager()
@@ -2337,8 +2358,13 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
     strict_ratio = strict_aud.get("ratio")
     raw_hp = raw_aud.get("hpNorm")
     strict_hp = strict_aud.get("hpNorm")
+    raw_comp_ratio = raw_aud.get("compRatio")
+    strict_comp_ratio = strict_aud.get("compRatio")
+    raw_comp_hp = raw_aud.get("compHpNorm")
+    strict_comp_hp = strict_aud.get("compHpNorm")
     ratio_diff = abs(strict_ratio - raw_ratio) if (raw_ratio is not None and strict_ratio is not None) else 0.0
     hp_diff = abs(strict_hp - raw_hp) if (raw_hp is not None and strict_hp is not None) else 0.0
+    comp_hp_diff = abs(strict_comp_hp - raw_comp_hp) if (raw_comp_hp is not None and strict_comp_hp is not None) else 0.0
 
     class SwStackHandler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -2355,13 +2381,17 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
       const m = String(err && err.stack || '').match(/blob:[^\\s):]+/);
       if (m) leakedFromNull = m[0];
     }
+    const baseUrls = Array.from(new Set([...(m.data.urls || []), ...(leakedFromNull ? [leakedFromNull] : [])]));
     const results = [];
-    for (const u of (m.data.urls || [])) {
-      let fOk = false, xOk = false, iOk = false;
-      try { const r = await fetch(u); fOk = r.ok; } catch(_) {}
-      try { const x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); xOk = x.status === 200; } catch(_) {}
-      try { importScripts(u); iOk = true; } catch(_) {}
-      results.push({ fOk, xOk, iOk });
+    for (const u of baseUrls) {
+      for (const v of [u, u + '#frag', u + '?a=1#frag']) {
+        let fOk = false, rOk = false, xOk = false, iOk = false;
+        try { const r = await fetch(v); fOk = r.ok; } catch(_) {}
+        try { const r = await fetch(new Request(v)); rOk = r.ok; } catch(_) {}
+        try { const x = new XMLHttpRequest(); x.open('GET', v, false); x.send(); xOk = x.status === 200; } catch(_) {}
+        try { importScripts(v); iOk = true; } catch(_) {}
+        results.push({ fOk, rOk, xOk, iOk });
+      }
     }
     p.postMessage({ startsNative: st.startsWith('@[native code]'), hasBlob: st.includes('blob:'), hasImport: st.includes('importScripts'), leakedFromNull, results });
   };
@@ -2371,13 +2401,16 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
                 body = b"""<!doctype html><html><body><script>
 const sw = new SharedWorker('/sw-r5.js');
 sw.port.onmessage = async (e) => {
-  const mainUrls = window.__swR5Blobs || [];
-  let mainFetchOk = false, mainXhrOk = false;
+  const mainUrls = Array.from(new Set([...(window.__swR5Blobs || []), ...(e.data.leakedFromNull ? [e.data.leakedFromNull] : [])]));
+  let mainFetchOk = false, mainReqOk = false, mainXhrOk = false;
   for (const u of mainUrls) {
-    try { const r = await fetch(u); if (r.ok) mainFetchOk = true; } catch(_) {}
-    try { const x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); if (x.status === 200) mainXhrOk = true; } catch(_) {}
+    for (const v of [u, u + '#frag', u + '?a=1#frag']) {
+      try { const r = await fetch(v); if (r.ok) mainFetchOk = true; } catch(_) {}
+      try { const r = await fetch(new Request(v)); if (r.ok) mainReqOk = true; } catch(_) {}
+      try { const x = new XMLHttpRequest(); x.open('GET', v, false); x.send(); if (x.status === 200) mainXhrOk = true; } catch(_) {}
+    }
   }
-  window.webkit.messageHandlers.swR5.postMessage(JSON.stringify({ ...e.data, mainFetchOk, mainXhrOk }));
+  window.webkit.messageHandlers.swR5.postMessage(JSON.stringify({ ...e.data, mainFetchOk, mainReqOk, mainXhrOk }));
 };
 sw.port.start();
 sw.port.postMessage({ urls: window.__swR5Blobs || [] });
@@ -2408,7 +2441,7 @@ sw.port.postMessage({ urls: window.__swR5Blobs || [] });
     sw_r5 = r5_box.get("d", {})
     sw_r5_results = sw_r5.get("results") or []
     sw_r5_blocked = bool(sw_r5_results) and all(
-        not x.get("fOk") and not x.get("xOk") and not x.get("iOk") for x in sw_r5_results
+        not x.get("fOk") and not x.get("rOk") and not x.get("xOk") and not x.get("iOk") for x in sw_r5_results
     )
 
     return {
@@ -2434,13 +2467,19 @@ sw.port.postMessage({ urls: window.__swR5Blobs || [] });
             "rawHp": raw_hp,
             "strictHp": strict_hp,
             "hpDiff": hp_diff,
-            "vulnerable": ratio_diff < 5e-4 or hp_diff < 1e-4,
+            "rawCompRatio": raw_comp_ratio,
+            "strictCompRatio": strict_comp_ratio,
+            "rawCompHp": raw_comp_hp,
+            "strictCompHp": strict_comp_hp,
+            "compHpDiff": comp_hp_diff,
+            "vulnerable": ratio_diff < 5e-4 or hp_diff < 1e-4 or comp_hp_diff < 1e-3,
         },
         "shared_worker_blob_theft_and_stack_clean": {
             "startsNative": sw_r5.get("startsNative"),
             "hasBlob": sw_r5.get("hasBlob"),
             "hasImport": sw_r5.get("hasImport"),
             "mainFetchOk": sw_r5.get("mainFetchOk"),
+            "mainReqOk": sw_r5.get("mainReqOk"),
             "mainXhrOk": sw_r5.get("mainXhrOk"),
             "results": sw_r5_results,
             "vulnerable": (
@@ -2449,6 +2488,7 @@ sw.port.postMessage({ urls: window.__swR5Blobs || [] });
                 or bool(sw_r5.get("hasBlob"))
                 or bool(sw_r5.get("hasImport"))
                 or bool(sw_r5.get("mainFetchOk"))
+                or bool(sw_r5.get("mainReqOk"))
                 or bool(sw_r5.get("mainXhrOk"))
                 or not sw_r5_blocked
             ),
