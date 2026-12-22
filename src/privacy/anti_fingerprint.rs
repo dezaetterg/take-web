@@ -417,9 +417,8 @@ mod tests {
 
     #[test]
     fn test_hardware_concurrency_fixed_without_device_memory() {
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains(
-            "const HW_CORE_POOL = STRICT_FP_MODE ? [2, 4, 6, 8, 10, 12, 16, 24] : [4, 6, 8, 12, 16];"
-        ));
+        assert!(ANTI_FINGERPRINT_SCRIPT
+            .contains("const HW_CORE_POOL = STRICT_FP_MODE ? [4, 8] : [4, 6, 8];"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains(
             "const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getDomainSeed() % HW_CORE_POOL.length];"
         ));

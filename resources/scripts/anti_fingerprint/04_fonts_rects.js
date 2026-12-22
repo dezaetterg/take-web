@@ -1039,27 +1039,47 @@
                         });
                     }, 'getBBox', origGetBBox);
                 }
-                if (w.CanvasRenderingContext2D && w.CanvasRenderingContext2D.prototype && w.CanvasRenderingContext2D.prototype.measureText) {
+                if (w.CanvasRenderingContext2D && w.CanvasRenderingContext2D.prototype) {
                     const c2dProto = w.CanvasRenderingContext2D.prototype;
                     const cFontDesc = nativeGetOwnPropertyDescriptor(c2dProto, 'font');
-                    const origMT = c2dProto.measureText;
-                    c2dProto.measureText = registerNative(function() {
-                        try {
-                            if (cFontDesc && cFontDesc.get && cFontDesc.set) {
-                                const origFont = cFontDesc.get.call(this);
-                                if (origFont && hasDisallowedFont(origFont)) {
-                                    recordDefense('fonts', 1);
-                                    cFontDesc.set.call(this, sanitizeFontString(origFont));
-                                    try {
-                                        return origMT.apply(this, arguments);
-                                    } finally {
-                                        cFontDesc.set.call(this, origFont);
+                    if (cFontDesc && cFontDesc.get && cFontDesc.set && cFontDesc.configurable) {
+                        const origCFontGet = cFontDesc.get;
+                        const origCFontSet = cFontDesc.set;
+                        nativeDefineProperty(c2dProto, 'font', {
+                            get: registerNative(function() {
+                                return origCFontGet.call(this);
+                            }, 'get font', origCFontGet),
+                            set: registerNative(function(val) {
+                                const nextVal = (typeof val === 'string' && hasDisallowedFont(val))
+                                    ? (recordDefense('fonts', 1), sanitizeFontString(val))
+                                    : val;
+                                return origCFontSet.call(this, nextVal);
+                            }, 'set font', origCFontSet),
+                            enumerable: cFontDesc.enumerable,
+                            configurable: cFontDesc.configurable
+                        });
+                    }
+                    if (c2dProto.measureText) {
+                        const activeFontDesc = nativeGetOwnPropertyDescriptor(c2dProto, 'font');
+                        const origMT = c2dProto.measureText;
+                        c2dProto.measureText = registerNative(function() {
+                            try {
+                                if (activeFontDesc && activeFontDesc.get && activeFontDesc.set) {
+                                    const origFont = activeFontDesc.get.call(this);
+                                    if (origFont && hasDisallowedFont(origFont)) {
+                                        recordDefense('fonts', 1);
+                                        activeFontDesc.set.call(this, sanitizeFontString(origFont));
+                                        try {
+                                            return origMT.apply(this, arguments);
+                                        } finally {
+                                            activeFontDesc.set.call(this, origFont);
+                                        }
                                     }
                                 }
-                            }
-                        } catch (_) {}
-                        return origMT.apply(this, arguments);
-                    }, 'measureText', origMT);
+                            } catch (_) {}
+                            return origMT.apply(this, arguments);
+                        }, 'measureText', origMT);
+                    }
                 }
                 if (w.OffscreenCanvasRenderingContext2D && w.OffscreenCanvasRenderingContext2D.prototype) {
                     const oc2dProto = w.OffscreenCanvasRenderingContext2D.prototype;

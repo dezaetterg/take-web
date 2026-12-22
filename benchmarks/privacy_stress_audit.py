@@ -1736,6 +1736,15 @@ async function runAllStressTests() {
             const gctx = gc.getContext('2d'); gctx.fillStyle = 'rgb(128,128,128)'; gctx.fillRect(0, 0, 4, 4);
             const gd = gctx.getImageData(0, 0, 1, 1).data;
             const grayMed = [gd[0], gd[1], gd[2]].sort((a, b) => a - b)[1];
+            const fcA = document.createElement('canvas'); fcA.width = 240; fcA.height = 60;
+            const fctxA = fcA.getContext('2d'); fctxA.font = '32px "Liberation Mono", __nonexistent__'; fctxA.fillText('mmmmlli', 4, 40);
+            const fcB = document.createElement('canvas'); fcB.width = 240; fcB.height = 60;
+            const fctxB = fcB.getContext('2d'); fctxB.font = '32px __nonexistent__'; fctxB.fillText('mmmmlli', 4, 40);
+            const fDataA = fctxA.getImageData(0, 0, 240, 60).data;
+            const fDataB = fctxB.getImageData(0, 0, 240, 60).data;
+            let fillTextFontMatch = true;
+            for (let fi = 0; fi < fDataA.length; fi++) { if (fDataA[fi] !== fDataB[fi]) { fillTextFontMatch = false; break; } }
+            const coresInPool = navigator.hardwareConcurrency >= 4 && navigator.hardwareConcurrency <= 8;
             results.strict_new_date_coarsened_without_proxy = {
                 plusNewDateMod20: nd % 20,
                 dateNowMod20: dn % 20,
@@ -1749,6 +1758,8 @@ async function runAllStressTests() {
                 intlArrNf,
                 ptUnitMatch,
                 grayMed,
+                fillTextFontMatch,
+                coresInPool,
                 vulnerable: (
                     (nd % 20) !== 0
                     || (dn % 20) !== 0
@@ -1762,6 +1773,8 @@ async function runAllStressTests() {
                     || intlArrNf !== 'en-US'
                     || ptUnitMatch
                     || grayMed === 128
+                    || !fillTextFontMatch
+                    || !coresInPool
                 )
             };
         } catch (e) {
@@ -2235,7 +2248,11 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
         r"^https?://+localhost[:/]",
         r"^https?://+[^/:]+\.localhost[:/]",
         r"^https?://+[^/:]+\.local[:/]",
+        r"^https?://+[^/:]+\.internal[:/]",
+        r"^https?://+[^/:]+\.lan[:/]",
         r"^https?://+127\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
+        r"^https?://+127\.[0-9]+[:/]",
+        r"^https?://+0x7f[0-9a-f]+[:/]",
         r"^https?://+0\.0\.0\.0[:/]",
         r"^https?://+10\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
         r"^https?://+192\.168\.[0-9]+\.[0-9]+[:/]",

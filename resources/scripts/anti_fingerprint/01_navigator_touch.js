@@ -3,7 +3,7 @@
     const TARGET_APP_VERSION = "5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15";
     const TARGET_PLATFORM = 'Linux x86_64';
     const TARGET_VENDOR = 'Apple Computer, Inc.';
-    const HW_CORE_POOL = STRICT_FP_MODE ? [2, 4, 6, 8, 10, 12, 16, 24] : [4, 6, 8, 12, 16];
+    const HW_CORE_POOL = STRICT_FP_MODE ? [4, 8] : [4, 6, 8];
     const TARGET_HW_CONCURRENCY = HW_CORE_POOL[getDomainSeed() % HW_CORE_POOL.length];
 
     const TARGET_NAV_LANG = window.__TAKE_LANG__ || '/*__TAKE_NAV_LANG__*/' || 'en-US';

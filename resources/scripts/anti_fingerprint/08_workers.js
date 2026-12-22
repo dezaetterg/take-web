@@ -78,6 +78,8 @@
                 const HW_CONCURRENCY = ${Number(TARGET_HW_CONCURRENCY)};
                 const TIMER_MS = ${TIMER_RESOLUTION_MS};
                 const STRICT_MODE = ${STRICT_FP_MODE ? 'true' : 'false'};
+                const WORKER_CANONICAL_WEBGL1_EXTS = ${JSON.stringify(CANONICAL_WEBGL1_EXTS)};
+                const WORKER_CANONICAL_WEBGL2_EXTS = ${JSON.stringify(CANONICAL_WEBGL2_EXTS)};
 
                 const OrigBlob = self.Blob;
                 const OrigURL = self.URL;
@@ -729,7 +731,18 @@
                         const origExts = proto.getSupportedExtensions;
                         proto.getSupportedExtensions = wRegNative(function() {
                             const exts = origExts.apply(this, arguments);
-                            return Array.isArray(exts) ? exts.filter(function(e) { return !isBlockedWebGLExtension(e); }) : exts;
+                            if (!Array.isArray(exts)) return exts;
+                            if (STRICT_MODE) {
+                                const realSet = new Set();
+                                for (let i = 0; i < exts.length; i++) {
+                                    if (typeof exts[i] === 'string') {
+                                        realSet.add(exts[i].toLowerCase());
+                                    }
+                                }
+                                const canonical = isWebGL2 ? WORKER_CANONICAL_WEBGL2_EXTS : WORKER_CANONICAL_WEBGL1_EXTS;
+                                return canonical.filter(function(e) { return realSet.has(e.toLowerCase()); });
+                            }
+                            return exts.filter(function(e) { return !isBlockedWebGLExtension(e); });
                         }, 'getSupportedExtensions', origExts);
                     }
                     if (proto.getExtension) {
