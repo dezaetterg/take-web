@@ -18,7 +18,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm base-devel git rust gtk4 libadwaita webkitgtk-6.0 libsoup3 sqlite xorg-server-xvfb mesa nodejs python-gobject dbus
           rustup --version >/dev/null 2>&1 || true
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: ./scripts/check_js.sh
@@ -31,6 +31,6 @@ jobs:
     steps:
       - name: Install audit tooling
         run: pacman -Syu --noconfirm git rust cargo-audit cargo-deny
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: cargo audit
       - run: cargo deny check
