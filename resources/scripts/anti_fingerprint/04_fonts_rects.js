@@ -88,6 +88,8 @@
     let sanitizeRectTarget = (_owner, readFn) => readFn();
 
     if (STRICT_FP_MODE) {
+        const blockedLocalFontFamilies = new Set();
+        const normalizeLocalFontName = (raw) => String(raw || '').trim().replace(/^['"]|['"]$/g, '').toLowerCase();
         const FORBIDDEN_FONTS = new Set([
             'bookman old style', 'bookman', 'urw bookman',
             'century', 'century schoolbook', 'century gothic', 'c059',
@@ -102,7 +104,7 @@
 
         const isAllowedStrictFont = (fam, loadedSet) => {
             if (!fam) return false;
-            if (FORBIDDEN_FONTS.has(fam)) return false;
+            if (FORBIDDEN_FONTS.has(fam) || blockedLocalFontFamilies.has(fam)) return false;
             if (ALLOWED_STRICT_FONTS.has(fam)) return true;
             return loadedSet ? loadedSet.has(fam) : false;
         };
@@ -140,10 +142,38 @@
             return sanitizeFontFamilyList(fontStr, loaded);
         };
 
-        const sanitizeCssText = (cssText) => {
-            if (typeof cssText !== 'string') return cssText;
+        const stripLocalFromFontFaceCss = (cssText) => {
+            if (typeof cssText !== 'string' || !/font-face/i.test(cssText) || !/local\s*\(/i.test(cssText)) {
+                return { changed: false, cssText };
+            }
             let changed = false;
-            const replaced = cssText.replace(/(^|[;\s{])(font-family|font)\s*:\s*([^;!}]+)(!important)?/gi, (full, prefix, prop, val, imp) => {
+            const replaced = cssText.replace(/@font-face\s*\{([^}]*)\}/gi, (full, body) => {
+                if (!/local\s*\(/i.test(body)) return full;
+                const srcMatch = /(^|[;\s])src\s*:\s*([^;}]+)/i.exec(body);
+                if (!srcMatch || !/local\s*\(/i.test(srcMatch[2])) return full;
+                const origSrc = srcMatch[2];
+                const hasUrl = /\burl\s*\(/i.test(origSrc);
+                if (!hasUrl) {
+                    const famMatch = /(^|[;\s])font-family\s*:\s*([^;}]+)/i.exec(body);
+                    if (famMatch) {
+                        const fam = normalizeLocalFontName(famMatch[2]);
+                        if (fam) blockedLocalFontFamilies.add(fam);
+                    }
+                }
+                const nextBody = body.replace(/(^|[;\s])(src\s*:\s*)([^;}]+)/i, (_m, pre, key, val) => {
+                    return pre + key + val.replace(/local\s*\([^)]*\)/gi, 'url("data:,")');
+                });
+                changed = true;
+                return '@font-face{' + nextBody + '}';
+            });
+            return { changed, cssText: replaced };
+        };
+
+        const sanitizeCssText = (cssText) => {
+            if (typeof cssText !== 'string') return { changed: false, cssText };
+            const ffRes = stripLocalFromFontFaceCss(cssText);
+            let changed = ffRes.changed;
+            const replaced = ffRes.cssText.replace(/(^|[;\s{])(font-family|font)\s*:\s*([^;!}]+)(!important)?/gi, (full, prefix, prop, val, imp) => {
                 if (hasDisallowedFont(val)) {
                     changed = true;
                     return `${prefix}${prop}: ${sanitizeFontString(val)}${imp || ''}`;
@@ -308,6 +338,19 @@
                             const origMethod = sheetProto[methodName];
                             sheetProto[methodName] = registerNative(function() {
                                 bumpComputedFontEpoch();
+                                if (methodName === 'insertRule' || methodName === 'replace' || methodName === 'replaceSync') {
+                                    try {
+                                        if (arguments.length > 0 && typeof arguments[0] === 'string' && /@font-face/i.test(arguments[0]) && /local\s*\(/i.test(arguments[0])) {
+                                            const ffRes = stripLocalFromFontFaceCss(arguments[0]);
+                                            if (ffRes.changed) {
+                                                recordDefense('fonts', 1);
+                                                const args = Array.prototype.slice.call(arguments);
+                                                args[0] = ffRes.cssText;
+                                                return origMethod.apply(this, args);
+                                            }
+                                        }
+                                    } catch (_) {}
+                                }
                                 return origMethod.apply(this, arguments);
                             }, methodName, origMethod);
                         }
@@ -386,6 +429,13 @@
                                 get: desc.get,
                                 set: registerNative(function(v) {
                                     bumpComputedFontEpoch();
+                                    if ((elProp === 'innerHTML' || elProp === 'outerHTML') && this && this.tagName === 'STYLE' && typeof v === 'string' && /@font-face/i.test(v) && /local\s*\(/i.test(v)) {
+                                        const ffRes = stripLocalFromFontFaceCss(v);
+                                        if (ffRes.changed) {
+                                            recordDefense('fonts', 1);
+                                            return origSet.call(this, ffRes.cssText);
+                                        }
+                                    }
                                     return origSet.call(this, v);
                                 }, 'set ' + elProp, origSet),
                                 enumerable: desc.enumerable,
@@ -456,6 +506,13 @@
                             set: registerNative(function(v) {
                                 if (this && (this.tagName === 'STYLE' || (this.parentElement && this.parentElement.tagName === 'STYLE'))) {
                                     bumpComputedFontEpoch();
+                                    if (typeof v === 'string' && /@font-face/i.test(v) && /local\s*\(/i.test(v)) {
+                                        const ffRes = stripLocalFromFontFaceCss(v);
+                                        if (ffRes.changed) {
+                                            recordDefense('fonts', 1);
+                                            return origTcSet.call(this, ffRes.cssText);
+                                        }
+                                    }
                                 }
                                 return origTcSet.call(this, v);
                             }, 'set textContent', origTcSet),
@@ -726,7 +783,88 @@
             return raw;
         };
 
+        let lastScannedFontEpoch = -1;
+        let lastScannedSheetsLen = -1;
+        let lastScannedAdoptedLen = -1;
+        const scanAndNeutralizeLocalFontFaceRules = (doc) => {
+            if (!doc || !nativeSetProperty) return;
+            const sheets = doc.styleSheets;
+            const adopted = doc.adoptedStyleSheets;
+            const sLen = sheets ? sheets.length : 0;
+            const aLen = adopted ? adopted.length : 0;
+            if (lastScannedFontEpoch === computedFontEpoch && lastScannedSheetsLen === sLen && lastScannedAdoptedLen === aLen) {
+                return;
+            }
+            lastScannedFontEpoch = computedFontEpoch;
+            lastScannedSheetsLen = sLen;
+            lastScannedAdoptedLen = aLen;
+            const walkRules = (rules) => {
+                if (!rules) return;
+                for (let i = 0; i < rules.length; i++) {
+                    const rule = rules[i];
+                    if (!rule) continue;
+                    if (rule.type === 5 && rule.style) {
+                        const srcVal = nativeGetPropertyValue ? nativeGetPropertyValue.call(rule.style, 'src') : rule.style.getPropertyValue('src');
+                        if (srcVal && /local\s*\(/i.test(srcVal)) {
+                            const hasUrl = /\burl\s*\(/i.test(srcVal);
+                            if (!hasUrl) {
+                                const famVal = nativeGetPropertyValue ? nativeGetPropertyValue.call(rule.style, 'font-family') : rule.style.getPropertyValue('font-family');
+                                const fam = normalizeLocalFontName(famVal);
+                                if (fam) blockedLocalFontFamilies.add(fam);
+                            }
+                            try {
+                                nativeSetProperty.call(rule.style, 'src', srcVal.replace(/local\s*\([^)]*\)/gi, 'url("data:,")'), '');
+                            } catch (_) {}
+                            recordDefense('fonts', 1);
+                        }
+                    } else if (rule.cssRules) {
+                        walkRules(rule.cssRules);
+                    }
+                }
+            };
+            for (let i = 0; i < sLen; i++) {
+                try { walkRules(sheets[i].cssRules); } catch (_) {}
+            }
+            for (let i = 0; i < aLen; i++) {
+                try { walkRules(adopted[i].cssRules); } catch (_) {}
+            }
+        };
+
+        const patchStrictFontFaceCtor = (w) => {
+            if (!w || typeof w.FontFace !== 'function') return;
+            const OrigFF = w.FontFace;
+            try {
+                const ffProxy = registerNativeCtor(new Proxy(OrigFF, {
+                    construct(target, args, newTarget) {
+                        const nextArgs = Array.prototype.slice.call(args);
+                        if (nextArgs.length >= 2 && typeof nextArgs[1] === 'string' && /local\s*\(/i.test(nextArgs[1])) {
+                            const hasUrl = /\burl\s*\(/i.test(nextArgs[1]);
+                            if (!hasUrl) {
+                                const fam = normalizeLocalFontName(nextArgs[0]);
+                                if (fam) blockedLocalFontFamilies.add(fam);
+                            }
+                            nextArgs[1] = nextArgs[1].replace(/local\s*\([^)]*\)/gi, 'url("data:,")');
+                            recordDefense('fonts', 1);
+                        }
+                        return nativeReflectConstruct(target, nextArgs, newTarget === ffProxy ? target : newTarget);
+                    }
+                }), 'FontFace');
+                if (OrigFF.prototype) {
+                    nativeDefineProperty(OrigFF.prototype, 'constructor', {
+                        value: ffProxy, writable: true, configurable: true, enumerable: false
+                    });
+                }
+                nativeDefineProperty(w, 'FontFace', {
+                    value: ffProxy, writable: true, configurable: true, enumerable: false
+                });
+            } catch (_) {}
+        };
+
         const callWithSanitizedInlineFont = (el, owner, origFn) => {
+            try {
+                const oDoc = (el && el.ownerDocument) || (typeof document !== 'undefined' ? document : null);
+                if (oDoc) scanAndNeutralizeLocalFontFaceRules(oDoc);
+            } catch (_) {}
             const raw = getPendingInlineFontStyle(el);
             const hasVarInInline = raw !== null && /var\s*\(/i.test(raw);
             const st = el && el.style;
@@ -968,6 +1106,70 @@
                     const computedStyleElMap = new WeakMap();
                     const patchedCssDimProtos = new WeakSet();
                     let inComputedMetricRead = false;
+                    const runWithPseudoFontGuard = (entry, owner, origCall) => {
+                        const el = entry.el;
+                        const pseudoRaw = entry.pseudo;
+                        if (!pseudoRaw) {
+                            return callWithSanitizedInlineFont(el, owner, () => {
+                                inComputedMetricRead = true;
+                                try { return origCall(); }
+                                finally { inComputedMetricRead = false; }
+                            });
+                        }
+                        const oDoc = (el && el.ownerDocument) || (typeof document !== 'undefined' ? document : null);
+                        if (oDoc) scanAndNeutralizeLocalFontFaceRules(oDoc);
+                        const pName = pseudoRaw.toLowerCase().replace(/^:+/, '');
+                        const pRe = pName ? new RegExp(':{1,2}' + pName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i') : null;
+                        const saved = [];
+                        if (oDoc && pRe && nativeSetProperty && nativeGetPropertyValue) {
+                            const loaded = getLoadedFontFamilies();
+                            const collectRules = (rules) => {
+                                if (!rules) return;
+                                for (let i = 0; i < rules.length; i++) {
+                                    const rule = rules[i];
+                                    if (!rule) continue;
+                                    if (rule.type === 1 && rule.selectorText && pRe.test(rule.selectorText) && rule.style) {
+                                        const ff = nativeGetPropertyValue.call(rule.style, 'font-family');
+                                        if (ff && hasDisallowedFont(ff, loaded)) {
+                                            const pr = nativeGetPropertyPriority ? nativeGetPropertyPriority.call(rule.style, 'font-family') : '';
+                                            saved.push([rule.style, 'font-family', ff, pr]);
+                                            nativeSetProperty.call(rule.style, 'font-family', sanitizeFontFamilyList(ff, loaded), 'important');
+                                            recordDefense('fonts', 1);
+                                        }
+                                        const f = nativeGetPropertyValue.call(rule.style, 'font');
+                                        if (!ff && f && hasDisallowedFont(f, loaded)) {
+                                            const pr = nativeGetPropertyPriority ? nativeGetPropertyPriority.call(rule.style, 'font') : '';
+                                            saved.push([rule.style, 'font', f, pr]);
+                                            nativeSetProperty.call(rule.style, 'font', sanitizeFontString(f), 'important');
+                                            recordDefense('fonts', 1);
+                                        }
+                                    } else if (rule.cssRules) {
+                                        collectRules(rule.cssRules);
+                                    }
+                                }
+                            };
+                            const sheets = oDoc.styleSheets;
+                            for (let i = 0; sheets && i < sheets.length; i++) {
+                                try { collectRules(sheets[i].cssRules); } catch (_) {}
+                            }
+                            const adopted = oDoc.adoptedStyleSheets;
+                            for (let i = 0; adopted && i < adopted.length; i++) {
+                                try { collectRules(adopted[i].cssRules); } catch (_) {}
+                            }
+                        }
+                        try {
+                            return callWithSanitizedInlineFont(el, owner, () => {
+                                inComputedMetricRead = true;
+                                try { return origCall(); }
+                                finally { inComputedMetricRead = false; }
+                            });
+                        } finally {
+                            for (let i = saved.length - 1; i >= 0; i--) {
+                                const [st, prop, val, pr] = saved[i];
+                                try { nativeSetProperty.call(st, prop, val, pr); } catch (_) {}
+                            }
+                        }
+                    };
                     const patchCssDimProto = (proto) => {
                         if (!proto || patchedCssDimProtos.has(proto)) return;
                         patchedCssDimProtos.add(proto);
@@ -977,16 +1179,9 @@
                                 const origDimGet = dimDesc.get;
                                 nativeDefineProperty(proto, dimProp, {
                                     get: registerNative(function() {
-                                        const el = computedStyleElMap.get(this);
-                                        if (!el || inComputedMetricRead) return origDimGet.call(this);
-                                        return callWithSanitizedInlineFont(el, this, () => {
-                                            inComputedMetricRead = true;
-                                            try {
-                                                return origDimGet.call(this);
-                                            } finally {
-                                                inComputedMetricRead = false;
-                                            }
-                                        });
+                                        const entry = computedStyleElMap.get(this);
+                                        if (!entry || inComputedMetricRead) return origDimGet.call(this);
+                                        return runWithPseudoFontGuard(entry, this, () => origDimGet.call(this));
                                     }, 'get ' + dimProp, origDimGet),
                                     enumerable: dimDesc.enumerable,
                                     configurable: true
@@ -1002,8 +1197,8 @@
                     w.getComputedStyle = registerNative(function(el, pseudo) {
                         const cs = origGetCS.apply(this, arguments);
                         try {
-                            if (cs && el && el.nodeType === 1 && !pseudo) {
-                                computedStyleElMap.set(cs, el);
+                            if (cs && el && el.nodeType === 1) {
+                                computedStyleElMap.set(cs, { el, pseudo: pseudo ? String(pseudo) : '' });
                                 const proto = Object.getPrototypeOf(cs);
                                 if (proto && !patchedCssDimProtos.has(proto)) {
                                     patchCssDimProto(proto);
@@ -1016,27 +1211,23 @@
                     if (typeof cssProto.getPropertyValue === 'function') {
                         const origGPV = cssProto.getPropertyValue;
                         cssProto.getPropertyValue = registerNative(function(prop) {
-                            const el = computedStyleElMap.get(this);
+                            const entry = computedStyleElMap.get(this);
                             const p = typeof prop === 'string' ? prop.toLowerCase() : '';
-                            if (!el || inComputedMetricRead || (p !== 'width' && p !== 'height')) {
+                            if (!entry || inComputedMetricRead || (p !== 'width' && p !== 'height')) {
                                 return origGPV.apply(this, arguments);
                             }
                             const args = arguments;
-                            return callWithSanitizedInlineFont(el, this, () => {
-                                inComputedMetricRead = true;
-                                try {
-                                    return origGPV.apply(this, args);
-                                } finally {
-                                    inComputedMetricRead = false;
-                                }
-                            });
+                            return runWithPseudoFontGuard(entry, this, () => origGPV.apply(this, args));
                         }, 'getPropertyValue', origGPV);
                     }
                 }
             } catch (_) {}
         };
 
-        if (typeof window !== 'undefined') patchStrictMetricsOnWindow(window);
+        if (typeof window !== 'undefined') {
+            patchStrictFontFaceCtor(window);
+            patchStrictMetricsOnWindow(window);
+        }
 
         const getRangeEl = (r) => {
             try {
@@ -1084,6 +1275,7 @@
                     }, 'queryLocalFonts');
                 }
             } catch (_) {}
+            patchStrictFontFaceCtor(w);
             patchStrictMetricsOnWindow(w);
             patchStrictFontFaceSet(w);
         });

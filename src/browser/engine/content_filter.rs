@@ -70,7 +70,7 @@ impl BrowserEngine {
     ) -> String {
         let mut h1: u64 = 0xcbf29ce484222325;
         let mut h2: u64 = 0x9e3779b97f4a7c15;
-        Self::hash_fnv_pair(&mut h1, &mut h2, b"pna-v1\0");
+        Self::hash_fnv_pair(&mut h1, &mut h2, b"pna-v2\0");
         Self::hash_fnv_pair(&mut h1, &mut h2, data);
         if exceptions.is_empty() {
             return format!("{h1:016x}-{h2:016x}-{}", data.len());
@@ -118,6 +118,7 @@ impl BrowserEngine {
             const PNA_PATTERNS: &[&str] = &[
                 r"^https?://+localhost[:/]",
                 r"^https?://+[^/:]+\.localhost[:/]",
+                r"^https?://+[^/:]+\.local[:/]",
                 r"^https?://+127\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
                 r"^https?://+0\.0\.0\.0[:/]",
                 r"^https?://+10\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
@@ -126,8 +127,15 @@ impl BrowserEngine {
                 r"^https?://+172\.1[6-9]\.[0-9]+\.[0-9]+[:/]",
                 r"^https?://+172\.2[0-9]\.[0-9]+\.[0-9]+[:/]",
                 r"^https?://+172\.3[0-1]\.[0-9]+\.[0-9]+[:/]",
+                r"^https?://+100\.6[4-9]\.[0-9]+\.[0-9]+[:/]",
+                r"^https?://+100\.[7-9][0-9]\.[0-9]+\.[0-9]+[:/]",
+                r"^https?://+100\.1[0-1][0-9]\.[0-9]+\.[0-9]+[:/]",
+                r"^https?://+100\.12[0-7]\.[0-9]+\.[0-9]+[:/]",
                 r"^https?://+\[::1\][:/]",
                 r"^https?://+\[::\][:/]",
+                r"^https?://+\[fe[89ab][0-9a-f]:",
+                r"^https?://+\[f[cd][0-9a-f][0-9a-f]:",
+                r"^https?://+\[::ffff:",
             ];
             for pattern in PNA_PATTERNS {
                 arr.push(serde_json::json!({

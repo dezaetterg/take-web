@@ -529,6 +529,17 @@ fn test_engine_webkit_profiles_and_sessions() {
             })
             .expect("PNA block rule present");
         assert!(pna_block_idx > ignore_idx);
+        for needle in [r"\.local[:/]", r"100\.6[4-9]", "fe[89ab]", "f[cd]", "::ffff:"] {
+            assert!(
+                parsed[ignore_idx + 1..].iter().any(|v| {
+                    v["action"]["type"] == "block"
+                        && v["trigger"]["url-filter"]
+                            .as_str()
+                            .is_some_and(|s| s.contains(needle))
+                }),
+                "missing PNA rule containing {needle}"
+            );
+        }
         assert_eq!(
             batched.resolve_url_for("http://example.com/path?utm_source=x"),
             "http://example.com/path"
