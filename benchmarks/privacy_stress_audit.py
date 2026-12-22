@@ -331,10 +331,15 @@ async function runAllStressTests() {
         if (gl) {
             gl.clearColor(0.2, 0.4, 0.6, 1.0);
             gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.enable(gl.SCISSOR_TEST);
+            gl.scissor(0, 0, 8, 16);
+            gl.clearColor(0.8, 0.2, 0.3, 1.0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.disable(gl.SCISSOR_TEST);
             const px1 = new Uint8Array(4);
-            gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1);
-            // Original unperturbed: 0.2*255=51, 0.4*255=102, 0.6*255=153, 255
-            const hasNoise1 = (px1[0] !== 51 || px1[1] !== 102 || px1[2] !== 153);
+            gl.readPixels(7, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1);
+            // Original unperturbed edge pixel: (204, 51, 77, 255)
+            const hasNoise1 = (px1[0] !== 204 || px1[1] !== 51 || px1[2] !== 77);
 
             const c4 = document.createElement('canvas');
             c4.width = 4; c4.height = 4;
@@ -1299,6 +1304,113 @@ async function runAllStressTests() {
         results.websocket_public_to_local_blocked = { error: String(e), vulnerable: true };
     }
 
+    // All Temporal.Now clock methods must stay quantized to 20ms in Strict
+    try {
+        if (STRICT_MODE && typeof Temporal !== 'undefined') {
+            const zdtMod = Number(Temporal.Now.zonedDateTimeISO().epochNanoseconds % 20000000n);
+            const pt = Temporal.Now.plainTimeISO();
+            const ptNs = pt.nanosecond;
+            const ptUs = pt.microsecond;
+            const ptMsMod = pt.millisecond % 20;
+            results.temporal_now_all_coarsened = {
+                zdtMod,
+                ptNs,
+                ptUs,
+                ptMsMod,
+                vulnerable: zdtMod !== 0 || ptNs !== 0 || ptUs !== 0 || ptMsMod !== 0
+            };
+        } else {
+            results.temporal_now_all_coarsened = { mode: STRICT_MODE ? 'no_temporal' : 'balanced_skipped', vulnerable: false };
+        }
+    } catch (e) {
+        results.temporal_now_all_coarsened = { error: String(e), vulnerable: true };
+    }
+
+    // Native Intl.DateTimeFormat options getter must not expose user-script in Error.stack
+    try {
+        if (STRICT_MODE) {
+            let cap = '';
+            new Intl.DateTimeFormat('en-US', {
+                get timeZone() {
+                    try { null.x; } catch (e) { cap = e.stack || ''; }
+                    return 'UTC';
+                }
+            });
+            results.intl_options_native_error_stack = {
+                hasUserScript: cap.includes('user-script'),
+                vulnerable: cap.includes('user-script')
+            };
+        } else {
+            results.intl_options_native_error_stack = { mode: 'balanced_skipped', vulnerable: false };
+        }
+    } catch (e) {
+        results.intl_options_native_error_stack = { error: String(e), vulnerable: true };
+    }
+
+    // Canvas subrect boundary and 1x1 vs 2x2 solid-fill consistency (1px halo)
+    try {
+        const sc = document.createElement('canvas');
+        sc.width = 20; sc.height = 20;
+        const sctx = sc.getContext('2d');
+        sctx.fillStyle = '#808080'; sctx.fillRect(0, 0, 10, 20);
+        sctx.fillStyle = '#c8c8c8'; sctx.fillRect(10, 0, 10, 20);
+        const sub10 = sctx.getImageData(0, 0, 10, 20).data;
+        const sub11 = sctx.getImageData(0, 0, 11, 20).data;
+        const p10 = Array.from(sub10.slice((5 * 10 + 9) * 4, (5 * 10 + 9) * 4 + 4));
+        const p11 = Array.from(sub11.slice((5 * 11 + 9) * 4, (5 * 11 + 9) * 4 + 4));
+        const subrectMatch = JSON.stringify(p10) === JSON.stringify(p11);
+
+        const solid = document.createElement('canvas');
+        solid.width = 20; solid.height = 20;
+        const solCtx = solid.getContext('2d');
+        solCtx.fillStyle = 'rgb(128,128,128)'; solCtx.fillRect(0, 0, 20, 20);
+        const sol2 = Array.from(solCtx.getImageData(5, 5, 2, 2).data.slice(0, 4));
+        let sol1Clean = true;
+        for (let k = 0; k < 5; k++) {
+            const p = solCtx.getImageData(5, 5, 1, 1).data;
+            if (p[0] !== 128 || p[1] !== 128 || p[2] !== 128 || p[3] !== 255) sol1Clean = false;
+        }
+        results.canvas_subrect_and_1x1_consistency = {
+            subrectMatch,
+            p10,
+            p11,
+            sol2,
+            sol1Clean,
+            vulnerable: !subrectMatch || !sol1Clean
+        };
+    } catch (e) {
+        results.canvas_subrect_and_1x1_consistency = { error: String(e), vulnerable: true };
+    }
+
+    // Worker WebSocket guard and IPv6 fe80::/10 link-local coverage
+    try {
+        let winFe90Blocked = false;
+        try { new WebSocket('ws://[fe90::1]:9222'); } catch (e) { winFe90Blocked = (e && e.name === 'SecurityError'); }
+        const blob = new Blob([`self.onmessage = () => {
+            const chk = (u) => { try { const ws = new WebSocket(u); ws.close(); return false; } catch (e) { return Boolean(e && e.name === 'SecurityError'); } };
+            self.postMessage({
+                localBlocked: chk('ws://127.0.0.1:9222'),
+                fe90Blocked: chk('ws://[fe90::1]:9222'),
+                fc00Blocked: chk('ws://[fc00::1]:9222')
+            });
+        };`], { type: 'application/javascript' });
+        const bUrl = URL.createObjectURL(blob);
+        const wRes = await new Promise((res, rej) => {
+            const t = setTimeout(() => rej('timeout'), 1500);
+            const wk = new Worker(bUrl);
+            wk.onmessage = e => { clearTimeout(t); wk.terminate(); URL.revokeObjectURL(bUrl); res(e.data); };
+            wk.onerror = e => { clearTimeout(t); wk.terminate(); URL.revokeObjectURL(bUrl); rej(e.message || 'err'); };
+            wk.postMessage('go');
+        });
+        results.worker_websocket_guard_and_ipv6_link_local = {
+            winFe90Blocked,
+            worker: wRes,
+            vulnerable: !winFe90Blocked || !wRes.localBlocked || !wRes.fe90Blocked || !wRes.fc00Blocked
+        };
+    } catch (e) {
+        results.worker_websocket_guard_and_ipv6_link_local = { error: String(e), vulnerable: true };
+    }
+
     return results;
 }
 </script>
@@ -1354,11 +1466,12 @@ _WEB_CONTEXTS = {}
 
 def get_web_context(strict_mode=False):
     if strict_mode not in _WEB_CONTEXTS:
-        _WEB_CONTEXTS[strict_mode] = (
-            WebKit.WebContext(time_zone_override="UTC")
-            if strict_mode
-            else WebKit.WebContext.get_default()
-        )
+        if strict_mode:
+            ctx = WebKit.WebContext(time_zone_override="UTC")
+            ctx.set_preferred_languages(["en-US", "en"])
+            _WEB_CONTEXTS[strict_mode] = ctx
+        else:
+            _WEB_CONTEXTS[strict_mode] = WebKit.WebContext.get_default()
     return _WEB_CONTEXTS[strict_mode]
 
 
@@ -1467,7 +1580,7 @@ def run_worker_http_and_csp_audit():
                 self.send_header("Content-Type", "application/javascript")
                 self.end_headers()
                 self.wfile.write(
-                    b"self.onmessage = e => self.postMessage({echo: e.data, href: self.location.href, dateNowMod20: Date.now() % 20, temporalTz: typeof Temporal !== 'undefined' ? Temporal.Now.timeZoneId() : 'UTC', noGlobals: !('__takeBaseHref' in self) && !('__takeScriptHref' in self)});"
+                    b"self.onmessage = e => self.postMessage({echo: e.data, href: self.location.href, dateNowMod20: Date.now() % 20, temporalTz: typeof Temporal !== 'undefined' ? Temporal.Now.timeZoneId() : 'UTC', zdtMod20: typeof Temporal !== 'undefined' ? Number(Temporal.Now.zonedDateTimeISO().epochNanoseconds % 20000000n) : 0, noGlobals: !('__takeBaseHref' in self) && !('__takeScriptHref' in self)});"
                 )
             elif self.path == "/fp-frame":
                 self.send_response(200)
@@ -1703,7 +1816,12 @@ def run_worker_http_and_csp_audit():
         "worker_temporal_strict_utc": {
             "temporalTz": http_res.get("temporalTz"),
             "dateNowMod20": http_res.get("dateNowMod20"),
-            "vulnerable": http_res.get("temporalTz") != "UTC" or http_res.get("dateNowMod20") != 0,
+            "zdtMod20": http_res.get("zdtMod20"),
+            "vulnerable": (
+                http_res.get("temporalTz") != "UTC"
+                or http_res.get("dateNowMod20") != 0
+                or http_res.get("zdtMod20") != 0
+            ),
         },
         "third_party_iframe_seed_isolation": {
             "siteA": fp_site_a,
