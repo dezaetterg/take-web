@@ -1,12 +1,67 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{OnceLock, RwLock};
 
 use gtk4::gio;
+use gtk4::prelude::Cast;
+use soup::prelude::SessionExt;
 use webkit6::{
     CookieAcceptPolicy, CookiePersistentStorage, MemoryPressureSettings, NetworkProxyMode,
     NetworkProxySettings, NetworkSession, TLSErrorsPolicy, WebsiteDataTypes,
 };
+
+const FAIL_CLOSED_PROXY_URL: &str = "http://127.0.0.1:0";
+
+fn active_proxy_slot() -> &'static RwLock<(String, String)> {
+    static ACTIVE_PROXY: OnceLock<RwLock<(String, String)>> = OnceLock::new();
+    ACTIVE_PROXY.get_or_init(|| RwLock::new(("default".to_string(), String::new())))
+}
+
+pub(crate) fn set_active_proxy_config(mode: &str, url: &str) {
+    if let Ok(mut slot) = active_proxy_slot().write() {
+        slot.0 = mode.to_string();
+        slot.1 = url.to_string();
+    }
+}
+
+pub(crate) fn active_proxy_config() -> (String, String) {
+    active_proxy_slot()
+        .read()
+        .map(|g| (g.0.clone(), g.1.clone()))
+        .unwrap_or_else(|_| ("default".to_string(), String::new()))
+}
+
+pub fn build_soup_proxy_resolver(mode: &str, url: &str) -> Option<gio::ProxyResolver> {
+    match mode {
+        "none" => Some(gio::SimpleProxyResolver::new(
+            Some("direct://"),
+            &[] as &[&str],
+        )),
+        "custom" => match NetworkManager::validate_proxy_url(url) {
+            Ok(valid) if !valid.is_empty() => {
+                Some(gio::SimpleProxyResolver::new(Some(&valid), &[] as &[&str]))
+            }
+            _ => Some(gio::SimpleProxyResolver::new(
+                Some(FAIL_CLOSED_PROXY_URL),
+                &[] as &[&str],
+            )),
+        },
+        _ => None,
+    }
+}
+
+pub fn create_hardened_soup_session(timeout_secs: u32) -> soup::Session {
+    let session = soup::Session::new();
+    session.set_timeout(timeout_secs);
+    session.set_user_agent(HARDENED_USER_AGENT);
+    let (mode, url) = active_proxy_config();
+    if let Some(resolver) = build_soup_proxy_resolver(&mode, &url) {
+        let proxy_resolver = resolver.upcast::<gio::ProxyResolver>();
+        session.set_proxy_resolver(Some(&proxy_resolver));
+    }
+    session
+}
 
 /// Standard Accept-Encoding header supported by libsoup3 / WebKitGTK
 #[allow(dead_code)]
@@ -314,6 +369,7 @@ impl NetworkManager {
 
     /// Applies HTTP/SOCKS proxy configuration to this NetworkSession.
     pub fn apply_proxy_settings(&self, mode: &str, url: &str) {
+        set_active_proxy_config(mode, url);
         match mode {
             "none" => {
                 self.session
@@ -331,9 +387,10 @@ impl NetworkManager {
                     );
                 }
                 _ => {
+                    let settings = NetworkProxySettings::new(Some(FAIL_CLOSED_PROXY_URL), &[]);
                     self.session
-                        .set_proxy_settings(NetworkProxyMode::Default, None);
-                    log::warn!("Custom proxy URL empty or invalid; falling back to system default");
+                        .set_proxy_settings(NetworkProxyMode::Custom, Some(&settings));
+                    log::warn!("Custom proxy URL empty or invalid; failing closed via local dead proxy");
                 }
             },
             _ => {
@@ -708,5 +765,34 @@ mod tests {
         assert!(NetworkManager::validate_proxy_url("socks5://").is_err());
         let too_long = format!("http://127.0.0.1:8080/{}", "a".repeat(520));
         assert!(NetworkManager::validate_proxy_url(&too_long).is_err());
+    }
+
+    #[test]
+    fn build_soup_proxy_resolver_handles_all_modes_and_fails_closed() {
+        use gtk4::gio::prelude::ProxyResolverExt;
+
+        assert!(build_soup_proxy_resolver("default", "").is_none());
+
+        let direct = build_soup_proxy_resolver("none", "").expect("none uses direct://");
+        let direct_res = direct
+            .lookup("https://example.com", None::<&gio::Cancellable>)
+            .unwrap();
+        assert_eq!(direct_res.as_slice(), &["direct://"]);
+
+        let custom = build_soup_proxy_resolver("custom", "socks5h://127.0.0.1:9050")
+            .expect("valid custom proxy");
+        let custom_res = custom
+            .lookup("https://example.com", None::<&gio::Cancellable>)
+            .unwrap();
+        assert_eq!(custom_res.as_slice(), &["socks5h://127.0.0.1:9050"]);
+
+        for bad in ["", "   ", "javascript:alert(1)", "http://bad host:8080"] {
+            let fc = build_soup_proxy_resolver("custom", bad)
+                .expect("invalid custom proxy must fail closed");
+            let fc_res = fc
+                .lookup("https://example.com", None::<&gio::Cancellable>)
+                .unwrap();
+            assert_eq!(fc_res.as_slice(), &[FAIL_CLOSED_PROXY_URL]);
+        }
     }
 }

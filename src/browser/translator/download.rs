@@ -427,9 +427,7 @@ where
     let total_plan_bytes: u64 = tasks.iter().map(|(_, a)| a.size).sum();
     let mut completed_bytes: u64 = 0;
 
-    let session = soup::Session::new();
-    session.set_timeout(30);
-    session.set_user_agent(crate::browser::network::HARDENED_USER_AGENT);
+    let session = crate::browser::network::create_hardened_soup_session(30);
 
     for (dest_path, asset) in tasks {
         if cancellable.is_cancelled() {

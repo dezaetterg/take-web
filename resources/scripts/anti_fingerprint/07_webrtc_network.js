@@ -520,3 +520,114 @@
         }
     } catch (_) {}
 
+    // --- 17b. Guard WebSocket against public-to-local leaks and HTTPS ws:// downgrades ---
+    (function installWebSocketGuard(w) {
+        if (!w || typeof w.WebSocket !== 'function') return;
+        const OrigWS = w.WebSocket;
+        const OrigURL = w.URL || (typeof URL !== 'undefined' ? URL : null);
+        if (!OrigURL) return;
+
+        function isPrivateOrLocalHost(rawHost) {
+            if (!rawHost || typeof rawHost !== 'string') return false;
+            let h = nativeStrToLower.call(rawHost).trim();
+            while (h.endsWith('.')) h = h.slice(0, -1);
+            if (!h) return false;
+            if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.internal')) {
+                return true;
+            }
+            if (h.startsWith('[') && h.endsWith(']')) {
+                const v6 = h.slice(1, -1);
+                if (v6 === '::1' || v6 === '::' || v6.startsWith('fe80:') || v6.startsWith('fc') || v6.startsWith('fd')) {
+                    return true;
+                }
+                if (v6.startsWith('::ffff:')) {
+                    const mapped = v6.slice(7);
+                    if (/^\d+\.\d+\.\d+\.\d+$/.test(mapped)) {
+                        return isPrivateOrLocalHost(mapped);
+                    }
+                    const parts = mapped.split(':');
+                    if (parts.length === 2) {
+                        const hi = parseInt(parts[0], 16);
+                        const lo = parseInt(parts[1], 16);
+                        if (Number.isFinite(hi) && Number.isFinite(lo)) {
+                            const ip = `${(hi >>> 8) & 255}.${hi & 255}.${(lo >>> 8) & 255}.${lo & 255}`;
+                            return isPrivateOrLocalHost(ip);
+                        }
+                    }
+                    return true;
+                }
+                return false;
+            }
+            const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+            if (!m) return false;
+            const a = Number(m[1]);
+            const b = Number(m[2]);
+            if (a === 0 || a === 10 || a === 127) return true;
+            if (a === 169 && b === 254) return true;
+            if (a === 172 && b >= 16 && b <= 31) return true;
+            if (a === 192 && b === 168) return true;
+            if (a === 100 && b >= 64 && b <= 127) return true;
+            return false;
+        }
+
+        function WrappedWebSocket(url, protocols) {
+            if (!(this instanceof WrappedWebSocket)) {
+                throw new TypeError("Failed to construct 'WebSocket': Please use the 'new' operator.");
+            }
+            let targetUrl = url;
+            try {
+                const pageLoc = w.location;
+                if (pageLoc && (pageLoc.protocol === 'http:' || pageLoc.protocol === 'https:')) {
+                    const pageHost = pageLoc.hostname || '';
+                    const pageIsLocal = isPrivateOrLocalHost(pageHost);
+                    const parsed = new OrigURL(String(url), pageLoc.href);
+                    if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') {
+                        const targetIsLocal = isPrivateOrLocalHost(parsed.hostname);
+                        if (!pageIsLocal && targetIsLocal) {
+                            const DOMExc = w.DOMException || (typeof DOMException !== 'undefined' ? DOMException : null);
+                            if (DOMExc) {
+                                throw new DOMExc('The operation is insecure.', 'SecurityError');
+                            }
+                            const err = new Error('The operation is insecure.');
+                            err.name = 'SecurityError';
+                            throw err;
+                        }
+                        if (pageLoc.protocol === 'https:' && parsed.protocol === 'ws:' && !targetIsLocal) {
+                            parsed.protocol = 'wss:';
+                            targetUrl = parsed.href;
+                        }
+                    }
+                }
+            } catch (err) {
+                if (err && err.name === 'SecurityError') {
+                    throw err;
+                }
+            }
+            return arguments.length >= 2 ? new OrigWS(targetUrl, protocols) : new OrigWS(targetUrl);
+        }
+
+        try {
+            WrappedWebSocket.prototype = OrigWS.prototype;
+            nativeDefineProperty(OrigWS.prototype, 'constructor', {
+                value: WrappedWebSocket,
+                writable: true,
+                enumerable: false,
+                configurable: true
+            });
+            for (const c of [['CONNECTING', 0], ['OPEN', 1], ['CLOSING', 2], ['CLOSED', 3]]) {
+                nativeDefineProperty(WrappedWebSocket, c[0], {
+                    value: c[1],
+                    writable: false,
+                    enumerable: true,
+                    configurable: false
+                });
+            }
+            nativeDefineProperty(w, 'WebSocket', {
+                value: registerNativeCtor(WrappedWebSocket, 'WebSocket'),
+                writable: true,
+                enumerable: false,
+                configurable: true
+            });
+        } catch (_) {}
+    })(typeof window !== 'undefined' ? window : null);
+

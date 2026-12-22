@@ -165,9 +165,7 @@ pub async fn update_enabled_lists(
     .map_err(|e| format!("spawn_blocking failed: {e:?}"))?
     .map_err(|e| format!("Failed to create {}: {e}", lists_dir.display()))?;
 
-    let session = soup::Session::new();
-    session.set_timeout(30);
-    session.set_user_agent(crate::browser::network::HARDENED_USER_AGENT);
+    let session = crate::browser::network::create_hardened_soup_session(30);
 
     let mut updated_count = 0usize;
     let mut last_err = None;
