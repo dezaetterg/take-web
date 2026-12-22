@@ -616,7 +616,7 @@ mod tests {
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("isPointInStroke"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("getShaderPrecisionFormat"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("webgl_debug_shaders"));
-        assert!(ANTI_FINGERPRINT_SCRIPT.contains("haloData"));
+        assert!(ANTI_FINGERPRINT_SCRIPT.contains("hashPixelCoord"));
         assert!(ANTI_FINGERPRINT_SCRIPT.contains("isTinyCanary"));
 
         // Cross-realm iframe hooks

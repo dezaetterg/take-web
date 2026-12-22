@@ -557,8 +557,7 @@
                             try {
                                 const isTiny = (this.drawingBufferWidth <= 0 || this.drawingBufferHeight <= 0);
                                 if (!isTiny && pixels && ArrayBuffer.isView(pixels)) {
-                                    const seed = (DOMAIN_SEED ^ nativeImul(x | 0, 19) ^ nativeImul(y | 0, 43) ^ nativeImul(width | 0, 109) ^ nativeImul(height | 0, 307)) >>> 0;
-                                    applyWebGLReadbackNoise(pixels, format, seed, 0, undefined);
+                                    applyWebGLReadbackNoise(pixels, format, DOMAIN_SEED, 0, undefined, x | 0, y | 0, width | 0, height | 0);
                                 }
                             } catch (_) {}
                         }, 'readPixels', origReadPixels);
@@ -590,8 +589,15 @@
                         try {
                             const d = res && res.data;
                             if (d && d.length >= 4) {
-                                const seed = (DOMAIN_SEED ^ nativeImul(sx | 0, 17) ^ nativeImul(sy | 0, 37) ^ nativeImul(sw | 0, 131) ^ nativeImul(sh | 0, 7919)) >>> 0;
-                                applyRgbaPixelNoise(d, seed);
+                                const dw = res.width || nativeAbs(sw | 0) || 1;
+                                const dh = res.height || nativeAbs(sh | 0) || 1;
+                                const rawSx = sx | 0;
+                                const rawSy = sy | 0;
+                                const rawSw = sw | 0;
+                                const rawSh = sh | 0;
+                                const nx = rawSw < 0 ? (rawSx + rawSw) : rawSx;
+                                const ny = rawSh < 0 ? (rawSy + rawSh) : rawSy;
+                                applyRgbaPixelNoise(d, DOMAIN_SEED, dw, dh, nx, ny);
                             }
                         } catch (_) {}
                         return res;
@@ -607,8 +613,7 @@
                                         cctx.drawImage(this, 0, 0);
                                         const img = origOffGetImg.call(cctx, 0, 0, clone.width, clone.height);
                                         if (img && img.data && img.data.length >= 4) {
-                                            const seed = (DOMAIN_SEED ^ (clone.width * 131) ^ (clone.height * 7919)) >>> 0;
-                                            applyRgbaPixelNoise(img.data, seed);
+                                            applyRgbaPixelNoise(img.data, DOMAIN_SEED, img.width || clone.width, img.height || clone.height, 0, 0);
                                             origOffPutImg.call(cctx, img, 0, 0);
                                             return origConvToBlob.apply(clone, arguments);
                                         }

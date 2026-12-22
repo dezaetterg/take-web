@@ -116,23 +116,71 @@
                     }, 'setLocalDescription', origSetLocalDesc);
                 }
 
-                if (w.RTCIceTransport && w.RTCIceTransport.prototype && typeof w.RTCIceTransport.prototype.getSelectedCandidatePair === 'function') {
-                    const origGetPair = w.RTCIceTransport.prototype.getSelectedCandidatePair;
-                    w.RTCIceTransport.prototype.getSelectedCandidatePair = registerNative(function() {
-                        const pair = origGetPair.apply(this, arguments);
-                        if (!pair || typeof pair !== 'object') return pair;
-                        const redactCand = (cand) => {
-                            if (!cand || typeof cand !== 'object') return cand;
-                            const addr = cand.address || cand.ip || '';
-                            if (typeof addr === 'string' && (/\.local$/i.test(addr) || /^(?:10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[0-1])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(addr))) {
-                                return null;
+                const isPrivateCandidateAddr = (addr) => {
+                    if (typeof addr !== 'string' || !addr) return false;
+                    const trimmed = addr.trim();
+                    const hostLike = (trimmed.indexOf(':') !== -1 && !trimmed.startsWith('['))
+                        ? ('[' + trimmed + ']')
+                        : trimmed;
+                    return isPrivateOrLocalHost(hostLike) || isSensitiveIceText(trimmed);
+                };
+
+                const redactCand = (cand) => {
+                    if (!cand || typeof cand !== 'object') return cand;
+                    const addr = cand.address || cand.ip || '';
+                    if (isHostIceCandidateObj(cand) || isPrivateCandidateAddr(addr) || isSensitiveIceText(cand.candidate)) {
+                        return null;
+                    }
+                    return cand;
+                };
+
+                function shouldDropIceErrorEvent(event) {
+                    if (!event || typeof event !== 'object') return false;
+                    if (event.address && isPrivateCandidateAddr(String(event.address))) {
+                        recordDefense('webrtc', 1);
+                        return true;
+                    }
+                    if (typeof event.url === 'string' && event.url) {
+                        if (isSensitiveIceText(event.url)) {
+                            recordDefense('webrtc', 1);
+                            return true;
+                        }
+                        try {
+                            const m = /^[a-z0-9+.-]+:(?:\/\/)?(\[[^\]]+\]|[^/:?#]+)/i.exec(event.url);
+                            if (m && m[1] && isPrivateOrLocalHost(m[1])) {
+                                recordDefense('webrtc', 1);
+                                return true;
                             }
-                            return cand;
-                        };
-                        const local = redactCand(pair.local);
-                        if (!local) return null;
-                        return { local: local, remote: pair.remote };
-                    }, 'getSelectedCandidatePair', origGetPair);
+                        } catch (_) {}
+                    }
+                    return false;
+                }
+
+                if (w.RTCIceTransport && w.RTCIceTransport.prototype) {
+                    if (typeof w.RTCIceTransport.prototype.getSelectedCandidatePair === 'function') {
+                        const origGetPair = w.RTCIceTransport.prototype.getSelectedCandidatePair;
+                        w.RTCIceTransport.prototype.getSelectedCandidatePair = registerNative(function() {
+                            const pair = origGetPair.apply(this, arguments);
+                            if (!pair || typeof pair !== 'object') return pair;
+                            const local = redactCand(pair.local);
+                            if (!local) return null;
+                            return { local: local, remote: pair.remote };
+                        }, 'getSelectedCandidatePair', origGetPair);
+                    }
+                    if (typeof w.RTCIceTransport.prototype.getLocalCandidates === 'function') {
+                        const origGetLocalCands = w.RTCIceTransport.prototype.getLocalCandidates;
+                        w.RTCIceTransport.prototype.getLocalCandidates = registerNative(function() {
+                            const list = origGetLocalCands.apply(this, arguments);
+                            if (!Array.isArray(list)) return list;
+                            const filtered = [];
+                            for (let i = 0; i < list.length; i++) {
+                                if (redactCand(list[i])) {
+                                    filtered.push(list[i]);
+                                }
+                            }
+                            return filtered;
+                        }, 'getLocalCandidates', origGetLocalCands);
+                    }
                 }
 
                 const sdpProps = ['localDescription', 'currentLocalDescription', 'pendingLocalDescription'];
@@ -177,33 +225,62 @@
                     });
                 }
 
+                const iceCandidateErrorDesc = nativeGetOwnPropertyDescriptor(rpcProto, 'onicecandidateerror');
+                const iceCandidateErrorHandlers = new WeakMap();
+                if (iceCandidateErrorDesc && iceCandidateErrorDesc.set) {
+                    const origGetIceCandidateErr = iceCandidateErrorDesc.get;
+                    const origSetIceCandidateErr = iceCandidateErrorDesc.set;
+                    nativeDefineProperty(rpcProto, 'onicecandidateerror', {
+                        get: registerNative(function() {
+                            if (origGetIceCandidateErr) origGetIceCandidateErr.call(this);
+                            return iceCandidateErrorHandlers.has(this) ? iceCandidateErrorHandlers.get(this) : null;
+                        }, 'get onicecandidateerror', origGetIceCandidateErr),
+                        set: registerNative(function(handler) {
+                            iceCandidateErrorHandlers.set(this, typeof handler === 'function' ? handler : null);
+                            if (typeof handler === 'function') {
+                                const wrappedHandler = function(event) {
+                                    if (shouldDropIceErrorEvent(event)) return;
+                                    return handler.apply(this, arguments);
+                                };
+                                return origSetIceCandidateErr.call(this, wrappedHandler);
+                            }
+                            return origSetIceCandidateErr.call(this, handler);
+                        }, 'set onicecandidateerror', origSetIceCandidateErr),
+                        enumerable: iceCandidateErrorDesc.enumerable,
+                        configurable: iceCandidateErrorDesc.configurable
+                    });
+                }
+
                 const listenerTargetProto = (w.EventTarget && w.EventTarget.prototype) ? w.EventTarget.prototype : rpcProto;
                 const origTargetAddEventListener = listenerTargetProto.addEventListener;
                 const origTargetRemoveEventListener = listenerTargetProto.removeEventListener;
                 const iceListenerWrappers = new WeakMap();
+                const iceErrorListenerWrappers = new WeakMap();
                 const isRtcInst = (obj) => (w.RTCPeerConnection && obj instanceof w.RTCPeerConnection) ||
                     (typeof RTCPeerConnection !== 'undefined' && obj instanceof RTCPeerConnection);
 
                 if (origTargetAddEventListener) {
                     listenerTargetProto.addEventListener = registerNative(function(type, listener, options) {
                         const typeStr = String(type);
-                        if (typeStr === 'icecandidate' && isRtcInst(this) && listener && (typeof listener === 'function' || typeof listener === 'object')) {
-                            let wrapped = iceListenerWrappers.get(listener);
+                        if ((typeStr === 'icecandidate' || typeStr === 'icecandidateerror') && isRtcInst(this) && listener && (typeof listener === 'function' || typeof listener === 'object')) {
+                            const map = typeStr === 'icecandidateerror' ? iceErrorListenerWrappers : iceListenerWrappers;
+                            const dropFn = typeStr === 'icecandidateerror' ? shouldDropIceErrorEvent : shouldDropIceEvent;
+                            let wrapped = map.get(listener);
                             if (!wrapped) {
                                 wrapped = typeof listener === 'function'
                                     ? function(event) {
-                                        if (shouldDropIceEvent(event)) return;
+                                        if (dropFn(event)) return;
                                         return listener.apply(this, arguments);
                                     }
                                     : {
                                         handleEvent: function(event) {
-                                            if (shouldDropIceEvent(event)) return;
+                                            if (dropFn(event)) return;
                                             if (typeof listener.handleEvent === 'function') {
                                                 return listener.handleEvent(event);
                                             }
                                         }
                                     };
-                                iceListenerWrappers.set(listener, wrapped);
+                                map.set(listener, wrapped);
                             }
                             return origTargetAddEventListener.call(this, typeStr, wrapped, options);
                         }
@@ -214,8 +291,9 @@
                 if (origTargetRemoveEventListener) {
                     listenerTargetProto.removeEventListener = registerNative(function(type, listener, options) {
                         const typeStr = String(type);
-                        if (typeStr === 'icecandidate' && isRtcInst(this) && listener) {
-                            const wrapped = iceListenerWrappers.get(listener);
+                        if ((typeStr === 'icecandidate' || typeStr === 'icecandidateerror') && isRtcInst(this) && listener) {
+                            const map = typeStr === 'icecandidateerror' ? iceErrorListenerWrappers : iceListenerWrappers;
+                            const wrapped = map.get(listener);
                             if (wrapped) {
                                 return origTargetRemoveEventListener.call(this, typeStr, wrapped, options);
                             }

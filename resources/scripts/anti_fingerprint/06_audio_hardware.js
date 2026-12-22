@@ -174,7 +174,7 @@
                         const v = clone[i];
                         const absV = nativeAbs(v);
                         if (absV > 1e-12) {
-                            clone[i] = v * audioScale + (prng() - 0.5) * 1e-7 * nativeMin(1, absV);
+                            clone[i] = v * audioScale * (1 + (prng() - 0.5) * 4e-4);
                             anyModified = true;
                         }
                     }
@@ -213,6 +213,25 @@
                             }
                         } catch (_) {}
                     }, 'copyFromChannel', origCopyFromChannel);
+                }
+            }
+
+            if (w.DynamicsCompressorNode && w.DynamicsCompressorNode.prototype) {
+                const redDesc = nativeGetOwnPropertyDescriptor(w.DynamicsCompressorNode.prototype, 'reduction');
+                if (redDesc && typeof redDesc.get === 'function') {
+                    const origRedGet = redDesc.get;
+                    nativeDefineProperty(w.DynamicsCompressorNode.prototype, 'reduction', {
+                        get: registerNative(function() {
+                            const origVal = origRedGet.call(this);
+                            if (typeof origVal === 'number' && Number.isFinite(origVal) && origVal !== 0) {
+                                const prng = createPrng((getDomainSeed() ^ 0x44434D50) >>> 0);
+                                return origVal + (prng() - 0.5) * 2e-2;
+                            }
+                            return origVal;
+                        }, 'get reduction', origRedGet),
+                        enumerable: redDesc.enumerable,
+                        configurable: redDesc.configurable
+                    });
                 }
             }
 
