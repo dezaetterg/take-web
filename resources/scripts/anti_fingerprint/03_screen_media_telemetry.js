@@ -1,19 +1,25 @@
-    try {
-        nativeDefineProperty(window, 'outerWidth', {
-            get: registerNative(function() { return window.innerWidth || 1920; }, 'get outerWidth'),
-            enumerable: true,
-            configurable: true
-        });
-        nativeDefineProperty(window, 'outerHeight', {
-            get: registerNative(function() { return window.innerHeight || 1080; }, 'get outerHeight'),
-            enumerable: true,
-            configurable: true
-        });
-        definePropertyStealth(window, 'screenX', 0);
-        definePropertyStealth(window, 'screenY', 0);
-        definePropertyStealth(window, 'screenLeft', 0);
-        definePropertyStealth(window, 'screenTop', 0);
-    } catch (_) {}
+    const OUTER_CHROME_HEIGHT_OFFSET = 88;
+    const applyWindowGeometryPatch = (w) => {
+        if (!w) return;
+        try {
+            nativeDefineProperty(w, 'outerWidth', {
+                get: registerNative(function() { return w.innerWidth || 1920; }, 'get outerWidth'),
+                enumerable: true,
+                configurable: true
+            });
+            nativeDefineProperty(w, 'outerHeight', {
+                get: registerNative(function() { return (w.innerHeight || 1080) + OUTER_CHROME_HEIGHT_OFFSET; }, 'get outerHeight'),
+                enumerable: true,
+                configurable: true
+            });
+            definePropertyStealth(w, 'screenX', 0);
+            definePropertyStealth(w, 'screenY', 0);
+            definePropertyStealth(w, 'screenLeft', 0);
+            definePropertyStealth(w, 'screenTop', 0);
+        } catch (_) {}
+    };
+    if (typeof window !== 'undefined') applyWindowGeometryPatch(window);
+    realmPatchers.push(applyWindowGeometryPatch);
 
     if (STRICT_FP_MODE) {
         const getSpoofScreenWidth = (w) => {
@@ -66,8 +72,18 @@
                     defineScreenMetricGetter(scrProto, 'height', () => getSpoofScreenHeight(w), ScrCtor);
                     defineScreenMetricGetter(scrProto, 'availWidth', () => getSpoofScreenWidth(w), ScrCtor);
                     defineScreenMetricGetter(scrProto, 'availHeight', () => getSpoofScreenHeight(w), ScrCtor);
+                    definePropertyStealth(scrProto, 'availLeft', 0, ScrCtor);
+                    definePropertyStealth(scrProto, 'availTop', 0, ScrCtor);
                     definePropertyStealth(scrProto, 'colorDepth', 24, ScrCtor);
                     definePropertyStealth(scrProto, 'pixelDepth', 24, ScrCtor);
+                }
+                if (w.VisualViewport && w.VisualViewport.prototype) {
+                    const vvProto = w.VisualViewport.prototype;
+                    definePropertyStealth(vvProto, 'scale', 1, w.VisualViewport);
+                    definePropertyStealth(vvProto, 'offsetLeft', 0, w.VisualViewport);
+                    definePropertyStealth(vvProto, 'offsetTop', 0, w.VisualViewport);
+                    definePropertyStealth(vvProto, 'pageLeft', 0, w.VisualViewport);
+                    definePropertyStealth(vvProto, 'pageTop', 0, w.VisualViewport);
                 }
                 if (w) {
                     definePropertyStealth(w, 'devicePixelRatio', 1);
@@ -82,8 +98,17 @@
             defineScreenMetricGetter(Screen.prototype, 'height', () => getSpoofScreenHeight(window));
             defineScreenMetricGetter(Screen.prototype, 'availWidth', () => getSpoofScreenWidth(window));
             defineScreenMetricGetter(Screen.prototype, 'availHeight', () => getSpoofScreenHeight(window));
+            definePropertyStealth(Screen.prototype, 'availLeft', 0);
+            definePropertyStealth(Screen.prototype, 'availTop', 0);
             definePropertyStealth(Screen.prototype, 'colorDepth', 24);
             definePropertyStealth(Screen.prototype, 'pixelDepth', 24);
+        }
+        if (typeof VisualViewport !== 'undefined' && VisualViewport.prototype) {
+            definePropertyStealth(VisualViewport.prototype, 'scale', 1, VisualViewport);
+            definePropertyStealth(VisualViewport.prototype, 'offsetLeft', 0, VisualViewport);
+            definePropertyStealth(VisualViewport.prototype, 'offsetTop', 0, VisualViewport);
+            definePropertyStealth(VisualViewport.prototype, 'pageLeft', 0, VisualViewport);
+            definePropertyStealth(VisualViewport.prototype, 'pageTop', 0, VisualViewport);
         }
 
         try {

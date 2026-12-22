@@ -166,6 +166,17 @@
                     const F32Ctor = w.Float32Array || NativeFloat32Array;
                     const clone = new F32Ctor(rawBuffer);
                     const len = clone.length;
+                    let hasSignal = false;
+                    for (let i = 0; i < len; i++) {
+                        if (clone[i] !== 0) {
+                            hasSignal = true;
+                            break;
+                        }
+                    }
+                    if (!hasSignal) {
+                        perBufferMap.set(chIdx, clone);
+                        return clone;
+                    }
                     const seed = (getDomainSeed() ^ 0xA5A5A5A5 ^ nativeImul(chIdx, 997)) >>> 0;
                     const prng = createPrng(seed);
                     const audioScale = getDomainAudioScale();
@@ -325,6 +336,144 @@
                     const raw = origPerfNow.call(w.performance);
                     return nativeFloor(raw / TIMER_RESOLUTION_MS) * TIMER_RESOLUTION_MS;
                 }, 'now', origPerfNow);
+            }
+
+            const quantizeMs = (v) => (typeof v === 'number' && Number.isFinite(v))
+                ? nativeFloor(v / TIMER_RESOLUTION_MS) * TIMER_RESOLUTION_MS
+                : v;
+
+            if (w.Event && w.Event.prototype) {
+                const tsDesc = nativeGetOwnPropertyDescriptor(w.Event.prototype, 'timeStamp');
+                if (tsDesc && tsDesc.get && tsDesc.configurable) {
+                    const origTs = tsDesc.get;
+                    nativeDefineProperty(w.Event.prototype, 'timeStamp', {
+                        get: registerNative(function() {
+                            return quantizeMs(origTs.call(this));
+                        }, 'get timeStamp', origTs),
+                        enumerable: tsDesc.enumerable,
+                        configurable: true
+                    });
+                }
+            }
+
+            if (w.PerformanceEntry && w.PerformanceEntry.prototype) {
+                for (const prop of ['startTime', 'duration']) {
+                    const pDesc = nativeGetOwnPropertyDescriptor(w.PerformanceEntry.prototype, prop);
+                    if (pDesc && pDesc.get && pDesc.configurable) {
+                        const origP = pDesc.get;
+                        nativeDefineProperty(w.PerformanceEntry.prototype, prop, {
+                            get: registerNative(function() {
+                                return quantizeMs(origP.call(this));
+                            }, 'get ' + prop, origP),
+                            enumerable: pDesc.enumerable,
+                            configurable: true
+                        });
+                    }
+                }
+            }
+
+            if (typeof w.requestAnimationFrame === 'function') {
+                const origRaf = w.requestAnimationFrame;
+                w.requestAnimationFrame = registerNative(function(cb) {
+                    if (typeof cb !== 'function') return origRaf.apply(this, arguments);
+                    return origRaf.call(this, function(ts) {
+                        return cb.call(this, quantizeMs(ts));
+                    });
+                }, 'requestAnimationFrame', origRaf);
+            }
+
+            if (STRICT_FP_MODE) {
+                if (w.Date && typeof w.Date.now === 'function') {
+                    const origDateNow = w.Date.now;
+                    w.Date.now = registerNative(function() {
+                        return quantizeMs(origDateNow.call(this));
+                    }, 'now', origDateNow);
+                }
+                if (w.Performance && w.Performance.prototype) {
+                    const toDesc = nativeGetOwnPropertyDescriptor(w.Performance.prototype, 'timeOrigin');
+                    if (toDesc && toDesc.get && toDesc.configurable) {
+                        const origTo = toDesc.get;
+                        nativeDefineProperty(w.Performance.prototype, 'timeOrigin', {
+                            get: registerNative(function() {
+                                return quantizeMs(origTo.call(this));
+                            }, 'get timeOrigin', origTo),
+                            enumerable: toDesc.enumerable,
+                            configurable: true
+                        });
+                    }
+                }
+                if (w.BaseAudioContext && w.BaseAudioContext.prototype) {
+                    const bacProto = w.BaseAudioContext.prototype;
+                    const ctDesc = nativeGetOwnPropertyDescriptor(bacProto, 'currentTime');
+                    if (ctDesc && ctDesc.get && ctDesc.configurable) {
+                        const origCt = ctDesc.get;
+                        nativeDefineProperty(bacProto, 'currentTime', {
+                            get: registerNative(function() {
+                                const step = TIMER_RESOLUTION_MS / 1000;
+                                return nativeFloor(origCt.call(this) / step) * step;
+                            }, 'get currentTime', origCt),
+                            enumerable: ctDesc.enumerable,
+                            configurable: true
+                        });
+                    }
+                    const awDesc = nativeGetOwnPropertyDescriptor(bacProto, 'audioWorklet');
+                    if (awDesc && awDesc.configurable) {
+                        nativeDefineProperty(bacProto, 'audioWorklet', {
+                            get: registerNative(function() {
+                                return undefined;
+                            }, 'get audioWorklet'),
+                            enumerable: awDesc.enumerable,
+                            configurable: true
+                        });
+                    }
+                    const srDesc = nativeGetOwnPropertyDescriptor(bacProto, 'sampleRate');
+                    if (srDesc && srDesc.get && srDesc.configurable) {
+                        const origSr = srDesc.get;
+                        nativeDefineProperty(bacProto, 'sampleRate', {
+                            get: registerNative(function() {
+                                if (typeof w.OfflineAudioContext !== 'undefined' && this instanceof w.OfflineAudioContext) {
+                                    return origSr.call(this);
+                                }
+                                return 48000;
+                            }, 'get sampleRate', origSr),
+                            enumerable: srDesc.enumerable,
+                            configurable: true
+                        });
+                    }
+                }
+                if (w.AudioContext && w.AudioContext.prototype) {
+                    const acProto = w.AudioContext.prototype;
+                    for (const latProp of ['baseLatency', 'outputLatency']) {
+                        const lDesc = nativeGetOwnPropertyDescriptor(acProto, latProp);
+                        if (lDesc && lDesc.get && lDesc.configurable) {
+                            nativeDefineProperty(acProto, latProp, {
+                                get: registerNative(function() { return 0.01; }, 'get ' + latProp, lDesc.get),
+                                enumerable: lDesc.enumerable,
+                                configurable: true
+                            });
+                        }
+                    }
+                }
+                if (w.AudioDestinationNode && w.AudioDestinationNode.prototype) {
+                    const mcDesc = nativeGetOwnPropertyDescriptor(w.AudioDestinationNode.prototype, 'maxChannelCount');
+                    if (mcDesc && mcDesc.get && mcDesc.configurable) {
+                        nativeDefineProperty(w.AudioDestinationNode.prototype, 'maxChannelCount', {
+                            get: registerNative(function() { return 2; }, 'get maxChannelCount', mcDesc.get),
+                            enumerable: mcDesc.enumerable,
+                            configurable: true
+                        });
+                    }
+                }
+                try {
+                    if ('AudioWorklet' in w) {
+                        nativeDefineProperty(w, 'AudioWorklet', {
+                            value: undefined,
+                            writable: true,
+                            enumerable: false,
+                            configurable: true
+                        });
+                    }
+                } catch (_) {}
             }
 
             if (w.MediaDevices && w.MediaDevices.prototype && w.MediaDevices.prototype.enumerateDevices) {

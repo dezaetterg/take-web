@@ -857,6 +857,46 @@
                             configurable: true,
                         });
                     }
+                    const swDesc = nativeGetOwnPropertyDescriptor(w.Element.prototype, 'scrollWidth');
+                    if (swDesc && swDesc.get && swDesc.configurable) {
+                        const origSW = swDesc.get;
+                        nativeDefineProperty(w.Element.prototype, 'scrollWidth', {
+                            get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origSW); }, 'get scrollWidth', origSW),
+                            enumerable: swDesc.enumerable,
+                            configurable: true,
+                        });
+                    }
+                    const shDesc = nativeGetOwnPropertyDescriptor(w.Element.prototype, 'scrollHeight');
+                    if (shDesc && shDesc.get && shDesc.configurable) {
+                        const origSH = shDesc.get;
+                        nativeDefineProperty(w.Element.prototype, 'scrollHeight', {
+                            get: registerNative(function() { return callWithSanitizedInlineFont(this, this, origSH); }, 'get scrollHeight', origSH),
+                            enumerable: shDesc.enumerable,
+                            configurable: true,
+                        });
+                    }
+                }
+                if (w.SVGTextContentElement && w.SVGTextContentElement.prototype) {
+                    const stProto = w.SVGTextContentElement.prototype;
+                    for (const mName of ['getComputedTextLength', 'getSubStringLength', 'getExtentOfChar']) {
+                        const origSvgFn = stProto[mName];
+                        if (typeof origSvgFn !== 'function') continue;
+                        stProto[mName] = registerNative(function() {
+                            const args = arguments;
+                            return callWithSanitizedInlineFont(this, this, function() {
+                                return origSvgFn.apply(this, args);
+                            });
+                        }, mName, origSvgFn);
+                    }
+                }
+                if (w.SVGGraphicsElement && w.SVGGraphicsElement.prototype && typeof w.SVGGraphicsElement.prototype.getBBox === 'function') {
+                    const origGetBBox = w.SVGGraphicsElement.prototype.getBBox;
+                    w.SVGGraphicsElement.prototype.getBBox = registerNative(function() {
+                        const args = arguments;
+                        return callWithSanitizedInlineFont(this, this, function() {
+                            return origGetBBox.apply(this, args);
+                        });
+                    }, 'getBBox', origGetBBox);
                 }
                 if (w.CanvasRenderingContext2D && w.CanvasRenderingContext2D.prototype && w.CanvasRenderingContext2D.prototype.measureText) {
                     const c2dProto = w.CanvasRenderingContext2D.prototype;

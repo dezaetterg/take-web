@@ -104,6 +104,37 @@
                 wrapSdpMethod(rpcProto, 'createOffer');
                 wrapSdpMethod(rpcProto, 'createAnswer');
 
+                if (typeof rpcProto.setLocalDescription === 'function') {
+                    const origSetLocalDesc = rpcProto.setLocalDescription;
+                    rpcProto.setLocalDescription = registerNative(function(desc) {
+                        if (desc && typeof desc === 'object' && typeof desc.sdp === 'string') {
+                            const args = Array.prototype.slice.call(arguments);
+                            args[0] = sanitizeSessionDesc(desc);
+                            return origSetLocalDesc.apply(this, args);
+                        }
+                        return origSetLocalDesc.apply(this, arguments);
+                    }, 'setLocalDescription', origSetLocalDesc);
+                }
+
+                if (w.RTCIceTransport && w.RTCIceTransport.prototype && typeof w.RTCIceTransport.prototype.getSelectedCandidatePair === 'function') {
+                    const origGetPair = w.RTCIceTransport.prototype.getSelectedCandidatePair;
+                    w.RTCIceTransport.prototype.getSelectedCandidatePair = registerNative(function() {
+                        const pair = origGetPair.apply(this, arguments);
+                        if (!pair || typeof pair !== 'object') return pair;
+                        const redactCand = (cand) => {
+                            if (!cand || typeof cand !== 'object') return cand;
+                            const addr = cand.address || cand.ip || '';
+                            if (typeof addr === 'string' && (/\.local$/i.test(addr) || /^(?:10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[0-1])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(addr))) {
+                                return null;
+                            }
+                            return cand;
+                        };
+                        const local = redactCand(pair.local);
+                        if (!local) return null;
+                        return { local: local, remote: pair.remote };
+                    }, 'getSelectedCandidatePair', origGetPair);
+                }
+
                 const sdpProps = ['localDescription', 'currentLocalDescription', 'pendingLocalDescription'];
                 for (let i = 0; i < sdpProps.length; i++) {
                     const propName = sdpProps[i];
