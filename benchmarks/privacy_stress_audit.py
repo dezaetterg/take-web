@@ -69,16 +69,14 @@ async function runAllStressTests() {
         solidCtx.fillStyle = 'rgb(128,128,128)';
         solidCtx.fillRect(0, 0, 20, 20);
         const solidData = solidCtx.getImageData(0, 0, 20, 20).data;
-        let solidExact = 0;
+        const solidColors = new Set();
         for (let i = 0; i < solidData.length; i += 4) {
-            if (solidData[i] === 128 && solidData[i + 1] === 128 && solidData[i + 2] === 128 && solidData[i + 3] === 255) {
-                solidExact++;
-            }
+            solidColors.add(`${solidData[i]},${solidData[i + 1]},${solidData[i + 2]},${solidData[i + 3]}`);
         }
         results.canvas_solid_fill_stealth = {
-            exactPixels: solidExact,
+            uniqueColors: solidColors.size,
             totalPixels: 400,
-            vulnerable: solidExact < 250
+            vulnerable: solidColors.size !== 1
         };
 
         const c = document.createElement('canvas');
@@ -1442,7 +1440,7 @@ async function runAllStressTests() {
                 try { const r = await fetch(self.location.href); const tx = await r.text(); fetchSelfOk = r.ok && tx.length > 0; } catch (_) {}
                 let stackLeak = false;
                 try { Object.getOwnPropertyDescriptor(WorkerNavigator.prototype, 'hardwareConcurrency').get.call({}); }
-                catch (e) { const s = String(e && e.stack || ''); stackLeak = s.includes('user-script:') || s.includes('blob:'); }
+                catch (e) { const s = String(e && e.stack || ''); stackLeak = s.includes('user-script:') || s.includes('importScripts') || (self.location.href.startsWith('blob:') && s.includes(self.location.href)); }
                 self.postMessage({ fetchSelfOk, stackLeak });
             })();
         `], { type: 'application/javascript' });
@@ -1469,36 +1467,56 @@ async function runAllStressTests() {
         results.worker_blob_self_decompile_blocked = { error: String(e), vulnerable: true };
     }
 
-    // Sparse 25% grid defeats Canvas 2D & WebGL 3x3 recovery on solid fills
+    // Non-invertible color-bucket farbling defeats 4x4 median recovery with zero flat-fill speckles
     try {
-        const sc = document.createElement('canvas'); sc.width = 20; sc.height = 20;
-        const sctx = sc.getContext('2d');
-        sctx.fillStyle = 'rgb(128,128,128)'; sctx.fillRect(0, 0, 20, 20);
-        const d = sctx.getImageData(0, 0, 20, 20).data;
-        let c2dPerturbed = 0;
-        for (let i = 0; i < d.length; i += 4) {
-            if (d[i] !== 128 || d[i + 1] !== 128 || d[i + 2] !== 128) c2dPerturbed++;
-        }
-        const wc = document.createElement('canvas'); wc.width = 20; wc.height = 20;
-        const gl = wc.getContext('webgl');
-        let glPerturbed = -1;
-        if (gl) {
-            gl.clearColor(128 / 255, 128 / 255, 128 / 255, 1.0);
-            gl.clear(gl.COLOR_BUFFER_BIT);
-            const buf = new Uint8Array(20 * 20 * 4);
-            gl.readPixels(0, 0, 20, 20, gl.RGBA, gl.UNSIGNED_BYTE, buf);
-            glPerturbed = 0;
-            for (let i = 0; i < buf.length; i += 4) {
-                if (buf[i] !== 128 || buf[i + 1] !== 128 || buf[i + 2] !== 128) glPerturbed++;
+        const med = (arr) => { const s = arr.slice().sort((a, b) => a - b); return s[s.length >> 1]; };
+        const hashArr = (a) => { let h = 2166136261; for (let i = 0; i < a.length; i++) { h ^= a[i]; h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
+        const rec4 = (data, w, h) => {
+            const out = [];
+            for (let y = 0; y < h; y += 4) for (let x = 0; x < w; x += 4) {
+                const rs = [], gs = [], bs = [], as = [];
+                for (let dy = 0; dy < 4; dy++) for (let dx = 0; dx < 4; dx++) {
+                    const i = ((y + dy) * w + (x + dx)) * 4;
+                    rs.push(data[i]); gs.push(data[i+1]); bs.push(data[i+2]); as.push(data[i+3]);
+                }
+                out.push(med(rs), med(gs), med(bs), med(as));
             }
+            return hashArr(out);
+        };
+        const expectedRaw = [];
+        const sc = document.createElement('canvas'); sc.width = 64; sc.height = 64;
+        const sctx = sc.getContext('2d');
+        for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+            const r = 20 + x * 12, g = 30 + y * 11, b = 100 + ((x * 7 + y * 5) % 120);
+            expectedRaw.push(r, g, b, 255);
+            sctx.fillStyle = `rgb(${r},${g},${b})`;
+            sctx.fillRect(x * 4, y * 4, 4, 4);
         }
-        results.canvas_webgl_3x3_bypass_blocked = {
-            c2dPerturbed,
-            glPerturbed,
-            vulnerable: c2dPerturbed < 60 || c2dPerturbed > 150 || (gl !== null && (glPerturbed < 60 || glPerturbed > 150))
+        const rawHash = hashArr(expectedRaw);
+        const c2dMed4x4 = rec4(sctx.getImageData(0, 0, 64, 64).data, 64, 64);
+        const wc = document.createElement('canvas'); wc.width = 64; wc.height = 64;
+        const gl = wc.getContext('webgl');
+        let glMed4x4 = null;
+        if (gl) {
+            gl.enable(gl.SCISSOR_TEST);
+            for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+                const r = 20 + x * 12, g = 30 + y * 11, b = 100 + ((x * 7 + y * 5) % 120);
+                gl.scissor(x * 4, y * 4, 4, 4);
+                gl.clearColor(r / 255, g / 255, b / 255, 1.0);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+            }
+            const buf = new Uint8Array(64 * 64 * 4);
+            gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+            glMed4x4 = rec4(buf, 64, 64);
+        }
+        results.canvas_webgl_4x4_median_blocked = {
+            rawHash,
+            c2dMed4x4,
+            glMed4x4,
+            vulnerable: c2dMed4x4 === rawHash || (gl !== null && glMed4x4 === rawHash)
         };
     } catch (e) {
-        results.canvas_webgl_3x3_bypass_blocked = { error: String(e), vulnerable: true };
+        results.canvas_webgl_4x4_median_blocked = { error: String(e), vulnerable: true };
     }
 
     // Audio active-sample scale jitter defeats max-normalization & DynamicsCompressorNode.reduction
@@ -1606,6 +1624,64 @@ async function runAllStressTests() {
             };
         } catch (e) {
             results.strict_file_last_modified_coarsened = { error: String(e), vulnerable: true };
+        }
+
+        try {
+            const st = document.createElement('style');
+            st.textContent = '@font-face{font-family:"SafeAliasAudit";src:local("Nimbus Sans");}#pba::before{content:"mmmmmmmmmmlli";font-size:48px;font-family:"Nimbus Sans",__nonexistent__;display:inline-block;}#pbf::before{content:"mmmmmmmmmmlli";font-size:48px;font-family:__nonexistent__;display:inline-block;}';
+            document.head.appendChild(st);
+            const da = document.createElement('div'); da.id = 'pba';
+            const df = document.createElement('div'); df.id = 'pbf';
+            const sa = document.createElement('span'); sa.textContent = 'mmmmmmmmmmlli'; sa.style.cssText = 'position:absolute;visibility:hidden;font-size:48px;font-family:"SafeAliasAudit",__nonexistent__;';
+            const sf = document.createElement('span'); sf.textContent = 'mmmmmmmmmmlli'; sf.style.cssText = 'position:absolute;visibility:hidden;font-size:48px;font-family:__nonexistent__;';
+            document.body.append(da, df, sa, sf);
+            const pbaW = getComputedStyle(da, '::before').width;
+            const pbfW = getComputedStyle(df, '::before').width;
+            const saW = sa.offsetWidth;
+            const sfW = sf.offsetWidth;
+            da.remove(); df.remove(); sa.remove(); sf.remove(); st.remove();
+            results.strict_font_shield_pseudo_and_local_fontface = {
+                pbaW,
+                pbfW,
+                saW,
+                sfW,
+                vulnerable: pbaW !== pbfW || saW !== sfW
+            };
+        } catch (e) {
+            results.strict_font_shield_pseudo_and_local_fontface = { error: String(e), vulnerable: true };
+        }
+
+        try {
+            const mq4 = {
+                notLightParen: matchMedia('(not (prefers-color-scheme: light))').matches,
+                darkOrHuge: matchMedia('(prefers-color-scheme: dark) or (width: 999999px)').matches,
+                lightOrHuge: matchMedia('((prefers-color-scheme: light) or (width: 999999px))').matches,
+                notDarkParen: matchMedia('(not (prefers-color-scheme: dark))').matches,
+            };
+            results.strict_matchmedia_mq4_not_and_or = {
+                ...mq4,
+                vulnerable: !(!mq4.notLightParen && !mq4.darkOrHuge && mq4.lightOrHuge && mq4.notDarkParen)
+            };
+        } catch (e) {
+            results.strict_matchmedia_mq4_not_and_or = { error: String(e), vulnerable: true };
+        }
+
+        try {
+            const nd = +new Date();
+            const dn = Date.now();
+            let dateNullXHasUS = false;
+            try { new Date({ toString() { null.x; } }); } catch (e) { dateNullXHasUS = String(e && e.stack || '').includes('user-script:'); }
+            const hist = new Date(123).getTime();
+            results.strict_new_date_coarsened_without_proxy = {
+                plusNewDateMod20: nd % 20,
+                dateNowMod20: dn % 20,
+                diff: Math.abs(nd - dn),
+                hist,
+                dateNullXHasUS,
+                vulnerable: (nd % 20) !== 0 || (dn % 20) !== 0 || Math.abs(nd - dn) > 20 || hist !== 123 || dateNullXHasUS
+            };
+        } catch (e) {
+            results.strict_new_date_coarsened_without_proxy = { error: String(e), vulnerable: true };
         }
     }
 
@@ -2074,6 +2150,7 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
     for pat in [
         r"^https?://+localhost[:/]",
         r"^https?://+[^/:]+\.localhost[:/]",
+        r"^https?://+[^/:]+\.local[:/]",
         r"^https?://+127\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
         r"^https?://+0\.0\.0\.0[:/]",
         r"^https?://+10\.[0-9]+\.[0-9]+\.[0-9]+[:/]",
@@ -2082,8 +2159,15 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
         r"^https?://+172\.1[6-9]\.[0-9]+\.[0-9]+[:/]",
         r"^https?://+172\.2[0-9]\.[0-9]+\.[0-9]+[:/]",
         r"^https?://+172\.3[0-1]\.[0-9]+\.[0-9]+[:/]",
+        r"^https?://+100\.6[4-9]\.[0-9]+\.[0-9]+[:/]",
+        r"^https?://+100\.[7-9][0-9]\.[0-9]+\.[0-9]+[:/]",
+        r"^https?://+100\.1[0-1][0-9]\.[0-9]+\.[0-9]+[:/]",
+        r"^https?://+100\.12[0-7]\.[0-9]+\.[0-9]+[:/]",
         r"^https?://+\[::1\][:/]",
         r"^https?://+\[::\][:/]",
+        r"^https?://+\[fe[89ab][0-9a-f]:",
+        r"^https?://+\[f[cd][0-9a-f][0-9a-f]:",
+        r"^https?://+\[::ffff:",
     ]:
         rules.append({
             "trigger": {
@@ -2168,6 +2252,97 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
     sw_res = sw_box.get("res", {})
     tracker_hit = "/blocked-tracker.js" in hits
 
+    # 3. Audio half-sum ratio warp & SharedWorker wrapper blob stack/theft block
+    def run_audio_ratio(strict_mode):
+        a_html = b"""<!doctype html><html><body><script>
+(async () => {
+  const ac = new OfflineAudioContext(1, 500, 44100);
+  const osc = ac.createOscillator(); osc.type = 'sawtooth'; osc.frequency.value = 440;
+  osc.connect(ac.destination); osc.start(0);
+  const rb = await ac.startRendering();
+  const ch = rb.getChannelData(0);
+  let s1 = 0, s2 = 0;
+  for (let i = 0; i < 250; i++) s1 += Math.abs(ch[i]);
+  for (let i = 250; i < 500; i++) s2 += Math.abs(ch[i]);
+  window.webkit.messageHandlers.audRes.postMessage(JSON.stringify({ ratio: s1 / s2 }));
+})();
+</script></body></html>"""
+        ucm = WebKit.UserContentManager()
+        if strict_mode:
+            ucm.add_script(WebKit.UserScript.new(build_audit_script(strict_mode=True), WebKit.UserContentInjectedFrames.ALL_FRAMES, WebKit.UserScriptInjectionTime.START, None, None))
+        l = GLib.MainLoop()
+        box = {}
+        ucm.register_script_message_handler("audRes", None)
+        ucm.connect("script-message-received::audRes", lambda _u, v: (box.setdefault("d", json.loads(v.to_string())), l.quit()))
+        view = WebKit.WebView(web_context=get_web_context(strict_mode), user_content_manager=ucm)
+        view.load_html(a_html.decode("utf-8"), "https://example.com/")
+        t = GLib.timeout_add_seconds(6, l.quit)
+        l.run()
+        GLib.source_remove(t) if "d" in box else None
+        return box.get("d", {}).get("ratio")
+
+    raw_ratio = run_audio_ratio(False)
+    strict_ratio = run_audio_ratio(True)
+    ratio_diff = abs(strict_ratio - raw_ratio) if (raw_ratio is not None and strict_ratio is not None) else 0.0
+
+    class SwStackHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path == "/sw-r5.js":
+                body = b"""onconnect = (e) => {
+  const p = e.ports[0];
+  p.onmessage = async (m) => {
+    const st = String(new Error('x').stack || '');
+    const results = [];
+    for (const u of (m.data.urls || [])) {
+      let fOk = false, xOk = false, iOk = false;
+      try { const r = await fetch(u); fOk = r.ok; } catch(_) {}
+      try { const x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); xOk = x.status === 200; } catch(_) {}
+      try { importScripts(u); iOk = true; } catch(_) {}
+      results.push({ fOk, xOk, iOk });
+    }
+    p.postMessage({ hasBlob: st.includes('blob:'), hasImport: st.includes('importScripts'), results });
+  };
+};"""
+                ct = "application/javascript"
+            else:
+                body = b"""<!doctype html><html><body><script>
+const sw = new SharedWorker('/sw-r5.js');
+sw.port.onmessage = (e) => window.webkit.messageHandlers.swR5.postMessage(JSON.stringify(e.data));
+sw.port.start();
+sw.port.postMessage({ urls: window.__swR5Blobs || [] });
+</script></body></html>"""
+                ct = "text/html"
+            self.send_response(200)
+            self.send_header("Content-Type", ct)
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv_r5 = ThreadingHTTPServer(("127.0.0.1", 0), SwStackHandler)
+    port_r5 = srv_r5.server_address[1]
+    threading.Thread(target=srv_r5.serve_forever, daemon=True).start()
+    cap_prefix = """(function(){const _co=URL.createObjectURL.bind(URL);window.__swR5Blobs=[];URL.createObjectURL=function(b){const u=_co(b);window.__swR5Blobs.push(u);return u;};})();\n"""
+    ucm_r5 = WebKit.UserContentManager()
+    ucm_r5.add_script(WebKit.UserScript.new(cap_prefix + build_audit_script(strict_mode=True), WebKit.UserContentInjectedFrames.ALL_FRAMES, WebKit.UserScriptInjectionTime.START, None, None))
+    l_r5 = GLib.MainLoop()
+    r5_box = {}
+    ucm_r5.register_script_message_handler("swR5", None)
+    ucm_r5.connect("script-message-received::swR5", lambda _u, v: (r5_box.setdefault("d", json.loads(v.to_string())), l_r5.quit()))
+    v_r5 = WebKit.WebView(web_context=get_web_context(True), user_content_manager=ucm_r5)
+    v_r5.load_uri(f"http://127.0.0.1:{port_r5}/")
+    t_r5 = GLib.timeout_add_seconds(8, l_r5.quit)
+    l_r5.run()
+    GLib.source_remove(t_r5) if "d" in r5_box else None
+    srv_r5.shutdown()
+    srv_r5.server_close()
+    sw_r5 = r5_box.get("d", {})
+    sw_r5_results = sw_r5.get("results") or []
+    sw_r5_blocked = bool(sw_r5_results) and all(
+        not x.get("fOk") and not x.get("xOk") and not x.get("iOk") for x in sw_r5_results
+    )
+
     return {
         "psl_multitenant_domain_seed_isolation": {
             **psl_data,
@@ -2182,6 +2357,23 @@ console.log(JSON.stringify({ ok, sample: pairs.map(([x, y]) => [fn(x), fn(y)]) }
                 or not sw_res.get("mainBlocked")
                 or not (sw_res.get("swRes") or {}).get("swBlocked")
                 or tracker_hit
+            ),
+        },
+        "audio_half_sum_ratio_protected": {
+            "rawRatio": raw_ratio,
+            "strictRatio": strict_ratio,
+            "diff": ratio_diff,
+            "vulnerable": ratio_diff < 5e-4,
+        },
+        "shared_worker_blob_theft_and_stack_clean": {
+            "hasBlob": sw_r5.get("hasBlob"),
+            "hasImport": sw_r5.get("hasImport"),
+            "results": sw_r5_results,
+            "vulnerable": (
+                not sw_r5
+                or bool(sw_r5.get("hasBlob"))
+                or bool(sw_r5.get("hasImport"))
+                or not sw_r5_blocked
             ),
         },
     }

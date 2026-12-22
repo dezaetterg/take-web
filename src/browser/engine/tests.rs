@@ -529,7 +529,13 @@ fn test_engine_webkit_profiles_and_sessions() {
             })
             .expect("PNA block rule present");
         assert!(pna_block_idx > ignore_idx);
-        for needle in [r"\.local[:/]", r"100\.6[4-9]", "fe[89ab]", "f[cd]", "::ffff:"] {
+        for needle in [
+            r"\.local[:/]",
+            r"100\.6[4-9]",
+            "fe[89ab]",
+            "f[cd]",
+            "::ffff:",
+        ] {
             assert!(
                 parsed[ignore_idx + 1..].iter().any(|v| {
                     v["action"]["type"] == "block"
