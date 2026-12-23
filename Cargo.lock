@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "adblock"
-version = "0.13.7"
+version = "0.13.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c8c9cc951cbdcb3a8687dc2d604e8faa1cec36adadb119ff90ee005b594c7e3"
+checksum = "000657b0a6737091abf8680409a9382b6074bc047c54903cf9aaf1f05c967e76"
 dependencies = [
  "addr",
  "arrayvec",
