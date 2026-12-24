@@ -2,7 +2,7 @@
 
 [Русская версия](BENCHMARKS.ru.md)
 
-These measurements compare `TakeWeb 0.2.0-beta` against Google Chrome and LibreWolf on Linux. Numbers come from the two test machines listed below, so RAM usage and rendering behavior can differ on other hardware, drivers, or websites.
+These measurements compare `TakeWeb 0.2.0-beta` against Google Chrome and LibreWolf on GNU/Linux. Numbers come from the two test machines listed below, so RAM usage and rendering behavior can differ on other hardware, drivers, or websites.
 
 ---
 

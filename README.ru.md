@@ -4,7 +4,7 @@
 
 # TakeWeb
 
-Браузер для Linux на GTK4, Libadwaita и WebKitGTK. Вертикальные вкладки, блокировка трекеров на уровне движка и локальный перевод страниц.
+Браузер для GNU/Linux на GTK4, Libadwaita и WebKitGTK. Вертикальные вкладки, блокировка трекеров на уровне движка и локальный перевод страниц.
 
 [![Version](https://img.shields.io/badge/version-0.2.1--beta-blue.svg?style=flat-square)](https://github.com/dezaetterg/take-web/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green.svg?style=flat-square)](LICENSE)
@@ -16,9 +16,9 @@
 
 ## Назначение
 
-TakeWeb — нативный браузер для Linux на GTK4 и Libadwaita без телеметрии и облачных зависимостей: с вертикальной панелью вкладок, блокировкой трекеров на уровне движка, локальным переводом страниц через Bergamot и ленивой загрузкой / гибернацией вкладок для сдерживания ОЗУ (особенно на встроенной графике и ноутбуках). На проприетарном драйвере NVIDIA у WebKitGTK более высокий базовый оверхед RAM/VRAM по сравнению с Chromium, что честно отражено в замерах ниже.
+TakeWeb — нативный браузер для GNU/Linux на GTK4 и Libadwaita без телеметрии и облачных зависимостей: с вертикальной панелью вкладок, блокировкой трекеров на уровне движка, локальным переводом страниц через Bergamot и ленивой загрузкой / гибернацией вкладок для сдерживания ОЗУ (особенно на встроенной графике и ноутбуках). На проприетарном драйвере NVIDIA у WebKitGTK более высокий базовый оверхед RAM/VRAM по сравнению с Chromium, что честно отражено в замерах ниже.
 
-**Статус: бета (`0.2.1-beta`).** Используется ежедневно, вручную проверялся на пяти конфигурациях Linux:
+**Статус: бета (`0.2.1-beta`).** Используется ежедневно, вручную проверялся на пяти конфигурациях GNU/Linux:
 - Intel Core i7-3520M + Intel HD Graphics 4000 (Linux Mint Cinnamon, X11)
 - Intel Core i5-5300U + Intel HD Graphics 5500, 16 ГБ DDR3 RAM (Arch Linux, GNOME 51.1 на Wayland)
 - AMD Radeon R7 360 (Debian 13 Trixie, GNOME на Wayland)
@@ -81,7 +81,7 @@ TakeWeb — нативный браузер для Linux на GTK4 и Libadwaita
 
 ## Требования
 
-- Linux x86_64.
+- GNU/Linux x86_64.
 - **Wayland или X11.** Ручная проверка проводилась на GNOME (Wayland) с Intel HD Graphics 5500, AMD Radeon R7 360, NVIDIA RTX 3070 / RTX 4060 и на Linux Mint Cinnamon (X11) с Intel HD Graphics 4000. На проприетарном драйвере NVIDIA в Wayland-сессиях по умолчанию используется нативный Wayland (`GDK_BACKEND=wayland`, `GSK_RENDERER=gl` на GTK 4.16+ или `ngl` на GTK 4.14-4.15, `WEBKIT_FORCE_DMABUF_RENDERER=1`, `EGL_PLATFORM=wayland`), с фолбэком совместимости на X11/XWayland (`--x11` или `graphics_backend = x11`).
 - GTK >= 4.12, Libadwaita >= 1.5, WebKitGTK 6.0 (>= 2.52), SQLite >= 3.40, GStreamer >= 1.22 (`good`, `bad`, `ugly`, `libav`). Для установки готового `.deb` и сборки из исходников нужен дистрибутив с `WebKitGTK >= 2.52`.
 - Для сборки: Rust 1.92+ и заголовочные файлы библиотек выше.

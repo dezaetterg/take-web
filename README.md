@@ -4,7 +4,7 @@
 
 # TakeWeb
 
-A Linux browser built with GTK4, Libadwaita, and WebKitGTK. Vertical tabs, engine-level tracker blocking, and local page translation.
+A GNU/Linux browser built with GTK4, Libadwaita, and WebKitGTK. Vertical tabs, engine-level tracker blocking, and local page translation.
 
 [![Version](https://img.shields.io/badge/version-0.2.1--beta-blue.svg?style=flat-square)](https://github.com/dezaetterg/take-web/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green.svg?style=flat-square)](LICENSE)
@@ -16,9 +16,9 @@ A Linux browser built with GTK4, Libadwaita, and WebKitGTK. Vertical tabs, engin
 
 ## Motivation
 
-TakeWeb is a native GTK4/Libadwaita browser for Linux with zero telemetry or cloud dependencies, vertical tab management, engine-level tracker blocking, offline Bergamot page translation, and lazy tab loading / hibernation to bound RAM across many open tabs (especially on integrated GPUs and constrained laptops). On proprietary NVIDIA drivers, WebKitGTK carries higher baseline VRAM/RAM overhead than Chromium, as shown in the benchmarks below.
+TakeWeb is a native GTK4/Libadwaita browser for GNU/Linux with zero telemetry or cloud dependencies, vertical tab management, engine-level tracker blocking, offline Bergamot page translation, and lazy tab loading / hibernation to bound RAM across many open tabs (especially on integrated GPUs and constrained laptops). On proprietary NVIDIA drivers, WebKitGTK carries higher baseline VRAM/RAM overhead than Chromium, as shown in the benchmarks below.
 
-**Status: Beta (`0.2.1-beta`).** Used daily, tested manually across five Linux setups:
+**Status: Beta (`0.2.1-beta`).** Used daily, tested manually across five GNU/Linux setups:
 - Intel Core i7-3520M + Intel HD Graphics 4000 (Linux Mint, Cinnamon on X11)
 - Intel Core i5-5300U + Intel HD Graphics 5500, 16 GiB DDR3 RAM (Arch Linux, GNOME 51.1 on Wayland)
 - AMD Radeon R7 360 (Debian 13 Trixie, GNOME on Wayland)
@@ -81,7 +81,7 @@ Detailed specifications are in [PRIVACY.md](PRIVACY.md), storage and process iso
 
 ## Requirements
 
-- Linux x86_64.
+- GNU/Linux x86_64.
 - **Wayland or X11.** Tested on GNOME (Wayland) with Intel HD Graphics 5500, AMD Radeon R7 360, NVIDIA RTX 3070 / RTX 4060, and on Linux Mint Cinnamon (X11) with Intel HD Graphics 4000. On NVIDIA proprietary drivers in Wayland sessions, TakeWeb defaults to native Wayland (`GDK_BACKEND=wayland`, `GSK_RENDERER=gl` on GTK 4.16+ or `ngl` on GTK 4.14-4.15, `WEBKIT_FORCE_DMABUF_RENDERER=1`, `EGL_PLATFORM=wayland`), with X11/XWayland compatibility fallback (`--x11` or `graphics_backend = x11`).
 - GTK >= 4.12, Libadwaita >= 1.5, WebKitGTK 6.0 (>= 2.52), SQLite >= 3.40, GStreamer >= 1.22 (`good`, `bad`, `ugly`, `libav`). Prebuilt `.deb` packages and source builds require a distribution shipping `WebKitGTK >= 2.52`.
 - Build dependencies: Rust 1.92+ and development headers for the libraries above.

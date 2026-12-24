@@ -10,7 +10,7 @@ Short description of the problem and expected behavior.
 
 ## Environment
 - TakeWeb version / commit (`takeweb --version` or `git rev-parse --short HEAD`):
-- Linux distribution and kernel (`uname -r`):
+- GNU/Linux distribution and kernel (`uname -r`):
 - Desktop environment / window manager:
 - Display server (`Wayland`, `XWayland`, or `X11`):
 - GPU and driver (`lspci -k | grep -EA3 'VGA|3D'`):
