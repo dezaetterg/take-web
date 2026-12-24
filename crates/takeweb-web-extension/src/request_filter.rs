@@ -3,8 +3,8 @@ use std::sync::Mutex;
 
 use glib::translate::ToGlibPtr;
 use takeweb_privacy::ext_protocol::{
-    extract_http_origin, host_matches_domain_list, normalize_host, BlockedRequestEvent,
-    ExtensionConfig, MSG_BLOCKED_EVENT,
+    extract_http_origin, extract_process_origin, host_matches_domain_list, normalize_host,
+    BlockedRequestEvent, ExtensionConfig, MSG_BLOCKED_EVENT,
 };
 use takeweb_privacy::headers::{
     compute_referer_action, infer_request_type, is_document_navigation, RefererAction,
@@ -258,7 +258,7 @@ pub(crate) unsafe extern "C" fn on_send_request(
             return 0;
         };
         if is_doc_nav && !ambiguous_http_cross_origin {
-            let nav_origin = extract_http_origin(&req_uri);
+            let nav_origin = extract_process_origin(&req_uri);
             if !nav_origin.is_empty() {
                 guard.page_origins.insert(page_id, nav_origin);
             }

@@ -957,7 +957,7 @@ pub(crate) fn active_page_origin_for_reap(is_private: bool, uri: &str) -> String
     if is_private {
         String::new()
     } else {
-        takeweb_privacy::ext_protocol::extract_http_origin(uri)
+        takeweb_privacy::ext_protocol::extract_process_origin(uri)
     }
 }
 
@@ -1140,7 +1140,12 @@ mod tests {
             active_page_origin_for_reap(false, "https://Public.Example:8443/path"),
             "https://public.example:8443"
         );
-        assert_eq!(active_page_origin_for_reap(false, "take://start/"), "");
+        assert_eq!(
+            active_page_origin_for_reap(false, "take://start/"),
+            "take://start"
+        );
+        assert_eq!(active_page_origin_for_reap(false, "about:blank"), "");
+        assert_eq!(active_page_origin_for_reap(true, "take://start/"), "");
     }
 
     #[test]

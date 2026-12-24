@@ -16,6 +16,8 @@ pub struct ActivePageRef {
 pub struct ReapIdleRequest {
     pub active_pages: Vec<ActivePageRef>,
     pub trim_memory: bool,
+    #[serde(default)]
+    pub reap_prewarmed: bool,
 }
 
 /// Extracts a normalized lowercase `scheme://host[:port]` origin for `http://` and `https://` URIs.
@@ -41,18 +43,45 @@ pub fn extract_http_origin(uri: &str) -> String {
     }
 }
 
+/// Extracts a normalized lowercase origin for WebProcess reaping (`http://`, `https://`,
+/// `take://`, and `take-bergamot://`). Returns an empty string for `about:blank`, `data:`,
+/// `blob:`, empty, or invalid URIs.
+pub fn extract_process_origin(uri: &str) -> String {
+    let http = extract_http_origin(uri);
+    if !http.is_empty() {
+        return http;
+    }
+    let trimmed = uri.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let Ok(parsed) = url::Url::parse(trimmed) else {
+        return String::new();
+    };
+    let scheme = parsed.scheme();
+    if scheme != "take" && scheme != "take-bergamot" {
+        return String::new();
+    }
+    let Some(host) = parsed.host_str().filter(|h| !h.is_empty()) else {
+        return String::new();
+    };
+    format!("{scheme}://{}", host.to_ascii_lowercase())
+}
+
 /// Returns `true` when a WebProcess is stale/idle in `WebProcessCache` and can safely exit:
-/// - Never reaps a fresh prewarmed WebProcess (`!ever_hosted_page`).
+/// - Reaps a fresh prewarmed WebProcess (`!ever_hosted_page`) only when `reap_prewarmed` is set
+///   and it hosts no live pages.
 /// - Reaps if all `WebKitWebPage` objects it hosted were finalized (`hosted_pages.is_empty()`).
 /// - Otherwise reaps only if none of its hosted `(page_id, origin)` pairs match any active view.
-///   Empty origins (e.g. `about:blank`, `take://`, or mid-transition loads) conservatively match.
+///   Empty origins (e.g. `about:blank` or mid-transition loads) conservatively match.
 pub fn should_reap_web_process(
     ever_hosted_page: bool,
     hosted_pages: &[(u64, String)],
     active_pages: &[ActivePageRef],
+    reap_prewarmed: bool,
 ) -> bool {
     if !ever_hosted_page {
-        return false;
+        return reap_prewarmed && hosted_pages.is_empty();
     }
     if hosted_pages.is_empty() {
         return true;
@@ -340,44 +369,80 @@ mod tests {
     }
 
     #[test]
+    fn test_extract_process_origin() {
+        assert_eq!(
+            extract_process_origin("HTTPS://Example.COM:8443/path?x=1"),
+            "https://example.com:8443"
+        );
+        assert_eq!(
+            extract_process_origin("http://127.0.0.1:8080/a"),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(extract_process_origin("take://start"), "take://start");
+        assert_eq!(extract_process_origin("take://START/"), "take://start");
+        assert_eq!(
+            extract_process_origin("take://start/custom_wallpaper"),
+            "take://start"
+        );
+        assert_eq!(
+            extract_process_origin("take-bergamot://models/foo"),
+            "take-bergamot://models"
+        );
+        assert_eq!(extract_process_origin("about:blank"), "");
+        assert_eq!(extract_process_origin("data:text/html,hi"), "");
+        assert_eq!(extract_process_origin(""), "");
+    }
+
+    #[test]
     fn test_should_reap_web_process_cases() {
         let active = vec![ActivePageRef {
             page_id: 10,
             origin: "https://example.com".to_string(),
         }];
 
-        // 1. Fresh prewarmed empty WebProcess -> never reap
-        assert!(!should_reap_web_process(false, &[], &active));
+        // 1. Fresh prewarmed empty WebProcess -> kept for active context, reaped for inactive
+        assert!(!should_reap_web_process(false, &[], &active, false));
+        assert!(should_reap_web_process(false, &[], &active, true));
+        assert!(!should_reap_web_process(
+            false,
+            &[(10, "https://example.com".to_string())],
+            &active,
+            true
+        ));
 
         // 2. Previously hosted a page, now finalized in WebProcessCache -> reap
-        assert!(should_reap_web_process(true, &[], &active));
+        assert!(should_reap_web_process(true, &[], &active, false));
 
         // 3. Closed tab (page_id no longer in active_pages) -> reap
         assert!(should_reap_web_process(
             true,
             &[(99, "https://closed.org".to_string())],
-            &active
+            &active,
+            false
         ));
 
         // 4. Stale PSON cached origin (same page_id swapped to another origin) -> reap
         assert!(should_reap_web_process(
             true,
             &[(10, "https://old-origin.org".to_string())],
-            &active
+            &active,
+            false
         ));
 
         // 5. Active matching page & origin -> keep
         assert!(!should_reap_web_process(
             true,
             &[(10, "https://example.com".to_string())],
-            &active
+            &active,
+            false
         ));
 
-        // 6. Mid-transition or internal URI (empty origin) -> conservatively keep
+        // 6. Mid-transition or unknown URI (empty origin) -> conservatively keep
         assert!(!should_reap_web_process(
             true,
             &[(10, String::new())],
-            &active
+            &active,
+            false
         ));
         assert!(!should_reap_web_process(
             true,
@@ -385,17 +450,44 @@ mod tests {
             &[ActivePageRef {
                 page_id: 10,
                 origin: String::new(),
-            }]
+            }],
+            false
         ));
 
-        // 7. Shared process hosting one closed page and one active page -> keep
+        // 7. Last tab switched to take://start -> reap cached HTTP process; keep take://start
+        let active_start = vec![ActivePageRef {
+            page_id: 10,
+            origin: "take://start".to_string(),
+        }];
+        assert!(should_reap_web_process(
+            true,
+            &[(10, "https://example.com".to_string())],
+            &active_start,
+            false
+        ));
+        assert!(!should_reap_web_process(
+            true,
+            &[(10, "take://start".to_string())],
+            &active_start,
+            false
+        ));
+        // Navigating away from take://start to HTTP -> reap cached take://start process
+        assert!(should_reap_web_process(
+            true,
+            &[(10, "take://start".to_string())],
+            &active,
+            false
+        ));
+
+        // 8. Shared process hosting one closed page and one active page -> keep
         assert!(!should_reap_web_process(
             true,
             &[
                 (99, "https://closed.org".to_string()),
                 (10, "https://example.com".to_string()),
             ],
-            &active
+            &active,
+            false
         ));
     }
 
@@ -407,9 +499,14 @@ mod tests {
                 origin: "https://example.org".to_string(),
             }],
             trim_memory: true,
+            reap_prewarmed: true,
         };
         let json = serde_json::to_string(&req).unwrap();
         let parsed: ReapIdleRequest = serde_json::from_str(&json).unwrap();
         assert_eq!(req, parsed);
+
+        let legacy_json = r#"{"active_pages":[{"page_id":42,"origin":"https://example.org"}],"trim_memory":false}"#;
+        let legacy: ReapIdleRequest = serde_json::from_str(legacy_json).unwrap();
+        assert!(!legacy.reap_prewarmed);
     }
 }

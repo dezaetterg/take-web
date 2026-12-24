@@ -10,7 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use glib::translate::from_glib_none;
 use takeweb_privacy::adblock_engine::AdblockEngine;
 use takeweb_privacy::ext_protocol::{
-    extract_http_origin, should_reap_web_process, ExtensionConfig, ReapIdleRequest,
+    extract_process_origin, should_reap_web_process, ExtensionConfig, ReapIdleRequest,
     MSG_CONFIG_UPDATE, MSG_REAP_IDLE,
 };
 
@@ -212,7 +212,7 @@ unsafe extern "C" fn on_user_message_received(
                 let raw_uri =
                     cstr_to_string(ffi::webkit_web_page_get_uri(ptr as *mut ffi::WebKitWebPage))
                         .unwrap_or_default();
-                let origin = extract_http_origin(&raw_uri);
+                let origin = extract_process_origin(&raw_uri);
                 let eff_origin = if origin.is_empty() {
                     guard.page_origins.get(&pid).cloned().unwrap_or_default()
                 } else {
@@ -224,7 +224,12 @@ unsafe extern "C" fn on_user_message_received(
         };
 
         if (stale_env && hosted_pages.is_empty())
-            || should_reap_web_process(ever_hosted, &hosted_pages, &req.active_pages)
+            || should_reap_web_process(
+                ever_hosted,
+                &hosted_pages,
+                &req.active_pages,
+                req.reap_prewarmed,
+            )
         {
             ffi::_exit(0);
         } else if req.trim_memory {

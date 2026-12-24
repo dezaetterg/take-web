@@ -445,8 +445,8 @@ impl BrowserEngine {
 
     /// Asks child `WebKitWebProcess` extensions to exit gracefully (`_exit(0)`) when their
     /// hosted `WebKitWebPage` instances are no longer active (closed tabs or stale PSON
-    /// `WebProcessCache` origins), while leaving live active tabs and empty prewarmed helpers
-    /// untouched. Optionally calls `malloc_trim(0)` inside active WebProcesses.
+    /// `WebProcessCache` origins), or when an inactive `WebContext` still holds an empty
+    /// prewarmed helper. Optionally calls `malloc_trim(0)` inside active WebProcesses.
     pub fn reap_idle_web_processes(
         &self,
         normal_pages: &[ActivePageRef],
@@ -458,27 +458,33 @@ impl BrowserEngine {
             return false;
         }
 
+        let use_strict = self.anti_fp_enabled.get() && self.strict_fp_enabled.get();
+        let send = |ctx: &WebContext, active_pages: &[ActivePageRef], reap_prewarmed: bool| {
+            let Ok(json) = serde_json::to_string(&ReapIdleRequest {
+                active_pages: active_pages.to_vec(),
+                trim_memory,
+                reap_prewarmed,
+            }) else {
+                return false;
+            };
+            let msg = UserMessage::new(MSG_REAP_IDLE, Some(&glib::Variant::from(json)));
+            ctx.send_message_to_all_extensions(&msg);
+            true
+        };
+
         let mut sent = false;
-        if let Ok(json) = serde_json::to_string(&ReapIdleRequest {
-            active_pages: normal_pages.to_vec(),
-            trim_memory,
-        }) {
-            let msg = UserMessage::new(MSG_REAP_IDLE, Some(&glib::Variant::from(json)));
-            self.web_context.send_message_to_all_extensions(&msg);
-            self.strict_web_context.send_message_to_all_extensions(&msg);
-            sent = true;
-        }
-        if let Ok(json) = serde_json::to_string(&ReapIdleRequest {
-            active_pages: private_pages.to_vec(),
-            trim_memory,
-        }) {
-            let msg = UserMessage::new(MSG_REAP_IDLE, Some(&glib::Variant::from(json)));
-            self.private_web_context
-                .send_message_to_all_extensions(&msg);
-            self.strict_private_web_context
-                .send_message_to_all_extensions(&msg);
-            sent = true;
-        }
+        sent |= send(&self.web_context, normal_pages, use_strict);
+        sent |= send(&self.strict_web_context, normal_pages, !use_strict);
+        sent |= send(
+            &self.private_web_context,
+            private_pages,
+            private_pages.is_empty() || use_strict,
+        );
+        sent |= send(
+            &self.strict_private_web_context,
+            private_pages,
+            private_pages.is_empty() || !use_strict,
+        );
         sent
     }
 
