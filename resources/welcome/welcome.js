@@ -204,6 +204,7 @@
         enable_javascript: true,
         theme: document.documentElement.getAttribute('data-theme') || 'dark',
         gtk_theme_mode: 'takeweb',
+        adaptive_chrome_color: 'full',
         tab_bar_mode: 'auto',
         sidebar_default_visible: true,
         hardware_acceleration: true,
@@ -248,6 +249,7 @@
         setGroupActive('cookie-policy-options', state.cookie_policy);
         setGroupActive('theme-options', state.theme);
         setGroupActive('gtk-theme-options', state.gtk_theme_mode);
+        setGroupActive('adaptive-color-options', state.adaptive_chrome_color);
         setGroupActive('tab-bar-options', state.tab_bar_mode);
 
         for (const [elId, key] of PRIVACY_SWITCH_IDS) {
@@ -499,6 +501,7 @@
             }
         });
         bindRadioGroup('gtk-theme-options', 'gtk_theme_mode');
+        bindRadioGroup('adaptive-color-options', 'adaptive_chrome_color');
         bindRadioGroup('tab-bar-options', 'tab_bar_mode');
 
         const sidebarCb = document.getElementById('sidebar-default-visible');
@@ -605,6 +608,7 @@
             }
         }
         if (payload.gtk_theme_mode) state.gtk_theme_mode = payload.gtk_theme_mode;
+        if (payload.adaptive_chrome_color) state.adaptive_chrome_color = payload.adaptive_chrome_color;
         if (payload.tab_bar_mode) state.tab_bar_mode = payload.tab_bar_mode;
         state.sidebar_default_visible = readBool(payload, 'sidebar_default_visible', state.sidebar_default_visible);
         state.hardware_acceleration = readBool(payload, 'hardware_acceleration', state.hardware_acceleration);

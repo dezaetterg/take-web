@@ -11,14 +11,22 @@ const POPOVERS_CSS: &str = include_str!("../../resources/css/popovers.css");
 const OVERLAYS_CSS: &str = include_str!("../../resources/css/overlays.css");
 const SETTINGS_WINDOW_CSS: &str = include_str!("../../resources/css/settings_window.css");
 
+use crate::ui::adaptive_color::{self, AdaptiveColorMode, Rgb};
+
 struct ActiveStyleState {
     provider: CssProvider,
     mode: String,
     is_dark: bool,
 }
 
+struct ActiveAdaptiveState {
+    provider: CssProvider,
+    key: (Rgb, AdaptiveColorMode, bool),
+}
+
 thread_local! {
     static ACTIVE_STYLE: RefCell<Option<ActiveStyleState>> = const { RefCell::new(None) };
+    static ADAPTIVE_STYLE: RefCell<Option<ActiveAdaptiveState>> = const { RefCell::new(None) };
 }
 
 static ACTIVE_THEME_DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -96,6 +104,65 @@ pub(crate) fn apply_style(mode: &str, is_dark: bool) {
         });
 
         crate::ui::icons::apply_icon_theme_mode(&display, normalized);
+    });
+
+    if normalized == "system" {
+        clear_adaptive_provider(&display);
+    }
+}
+
+fn clear_adaptive_provider(display: &Display) {
+    ADAPTIVE_STYLE.with(|cell| {
+        if let Some(old) = cell.borrow_mut().take() {
+            gtk4::style_context_remove_provider_for_display(display, &old.provider);
+        }
+    });
+}
+
+/// Installs or removes the adaptive chrome palette provider above the base stylesheet.
+pub(crate) fn apply_adaptive_color(
+    color: Option<Rgb>,
+    mode: AdaptiveColorMode,
+    base_is_dark: bool,
+    gtk_theme_mode: &str,
+) {
+    let Some(display) = Display::default() else {
+        return;
+    };
+    if gtk_theme_mode == "system" || mode == AdaptiveColorMode::Off {
+        clear_adaptive_provider(&display);
+        return;
+    }
+    let Some(rgb) = color else {
+        clear_adaptive_provider(&display);
+        return;
+    };
+
+    let next_key = (rgb, mode, base_is_dark);
+    ADAPTIVE_STYLE.with(|cell| {
+        if let Some(current) = cell.borrow().as_ref() {
+            if current.key == next_key {
+                return;
+            }
+        }
+        if let Some(old) = cell.borrow_mut().take() {
+            gtk4::style_context_remove_provider_for_display(&display, &old.provider);
+        }
+        let css = adaptive_color::build_adaptive_palette_css(rgb, mode, base_is_dark);
+        if css.is_empty() {
+            return;
+        }
+        let provider = CssProvider::new();
+        provider.load_from_string(&css);
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_USER + 51,
+        );
+        *cell.borrow_mut() = Some(ActiveAdaptiveState {
+            provider,
+            key: next_key,
+        });
     });
 }
 

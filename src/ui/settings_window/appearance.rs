@@ -13,6 +13,7 @@ use crate::i18n::tr;
 
 const THEME_VALUES: [&str; 3] = ["system", "light", "dark"];
 const GTK_THEME_VALUES: [&str; 2] = ["takeweb", "system"];
+const ADAPTIVE_COLOR_VALUES: [&str; 3] = ["full", "tinted", "off"];
 const TAB_BAR_VALUES: [&str; 3] = ["auto", "always", "never"];
 const ZOOM_PRESETS: [(&str, &str); 9] = [
     ("50", "50%"),
@@ -58,6 +59,17 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
         tr("settings.gtk_theme_mode_system"),
     ])));
     ui_group.add(&gtk_row);
+
+    let adaptive_color_row = adw::ComboRow::new();
+    adaptive_color_row.set_use_markup(false);
+    adaptive_color_row.set_title(tr("settings.adaptive_chrome_title"));
+    adaptive_color_row.set_subtitle(tr("settings.adaptive_chrome_desc"));
+    adaptive_color_row.set_model(Some(&StringList::new(&[
+        tr("settings.adaptive_chrome_full"),
+        tr("settings.adaptive_chrome_tinted"),
+        tr("settings.adaptive_chrome_off"),
+    ])));
+    ui_group.add(&adaptive_color_row);
 
     let sidebar_row = adw::SwitchRow::new();
     sidebar_row.set_use_markup(false);
@@ -140,6 +152,21 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
             if let Some(val) = GTK_THEME_VALUES.get(row.selected() as usize) {
                 if let Some(inner) = inner_w.upgrade() {
                     let _ = inner.apply_setting("gtk_theme_mode", val);
+                }
+            }
+        });
+    }
+
+    {
+        let inner_w = Rc::downgrade(ctx.inner);
+        let hyd = Rc::clone(&is_hydrating);
+        adaptive_color_row.connect_selected_notify(move |row| {
+            if hyd.get() {
+                return;
+            }
+            if let Some(val) = ADAPTIVE_COLOR_VALUES.get(row.selected() as usize) {
+                if let Some(inner) = inner_w.upgrade() {
+                    let _ = inner.apply_setting("adaptive_chrome_color", val);
                 }
             }
         });
@@ -256,6 +283,13 @@ pub(super) fn build_page(ctx: &mut SectionBuildContext<'_>) -> adw::PreferencesP
             .position(|&v| v == snap.str_or("gtk_theme_mode", "takeweb"))
             .unwrap_or(0) as u32;
         gtk_row.set_selected(gtk_idx);
+
+        let adaptive_idx = ADAPTIVE_COLOR_VALUES
+            .iter()
+            .position(|&v| v == snap.str_or("adaptive_chrome_color", "full"))
+            .unwrap_or(0) as u32;
+        adaptive_color_row.set_selected(adaptive_idx);
+        adaptive_color_row.set_sensitive(gtk_idx == 0);
 
         sidebar_row.set_active(snap.bool_or("sidebar_default_visible", true));
 

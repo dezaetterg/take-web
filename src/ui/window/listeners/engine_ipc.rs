@@ -30,6 +30,41 @@ pub(super) fn connect_engine_ipc(inner: &Rc<Inner>) {
             }
         });
 
+    let weak_theme_color = Rc::downgrade(inner);
+    inner
+        .engine
+        .borrow()
+        .setup_theme_color_listener(move |color, href, is_private| {
+            let Some(this) = weak_theme_color.upgrade() else {
+                return;
+            };
+            let matched_tabs: Vec<_> = this
+                .tabs
+                .borrow()
+                .iter()
+                .filter(|t| {
+                    t.is_private == is_private
+                        && !t.is_discarded()
+                        && !t.is_error_page.get()
+                        && t.view()
+                            .and_then(|v| v.uri())
+                            .is_some_and(|u| u.as_str().split('#').next() == href.split('#').next())
+                })
+                .cloned()
+                .collect();
+            let current = this.current_tab();
+            let mut sync_needed = false;
+            for tab in matched_tabs {
+                tab.theme_color.set(color);
+                if current.as_ref().is_some_and(|cur| Rc::ptr_eq(cur, &tab)) {
+                    sync_needed = true;
+                }
+            }
+            if sync_needed {
+                this.sync_adaptive_chrome_color();
+            }
+        });
+
     let weak_settings = Rc::downgrade(inner);
     inner
         .engine

@@ -1,3 +1,4 @@
+pub mod adaptive_color;
 pub mod app_menu;
 pub mod downloads_popover;
 pub mod find_bar;

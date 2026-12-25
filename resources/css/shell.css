@@ -76,7 +76,7 @@ headerbar.take-headerbar {
     border-bottom: none;
     min-height: 50px;
     padding: 0 8px;
-    transition: background-color 220ms ease, color 180ms ease;
+    transition: background-color 130ms ease, color 120ms ease;
 }
 
 window.take-browser-window.takeweb-system-theme headerbar.take-headerbar {
@@ -382,7 +382,7 @@ tabbar.take-tab-bar > revealer > box {
     border-right: none;
     outline: none;
     margin: 0;
-    transition: background-color 220ms ease;
+    transition: background-color 130ms ease;
 }
 
 tabbar.take-tab-bar > revealer > box {
@@ -400,7 +400,7 @@ toolbarview > top-bar {
     box-shadow: none;
     padding: 0;
     margin: 0;
-    transition: background-color 220ms ease, border-color 180ms ease;
+    transition: background-color 130ms ease, border-color 120ms ease;
 }
 
 tabview,

@@ -46,7 +46,7 @@ popover.take-downloads-popover > contents {
     box-shadow: 0 16px 36px @take_popover_shadow;
     padding: 0;
     margin: 0;
-    transition: background-color 200ms ease, color 180ms ease, border-color 180ms ease;
+    transition: background-color 130ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 popover.take-app-menu-popover scrolledwindow,
@@ -75,7 +75,7 @@ popover.menu > contents,
     border: 1px solid @take_border_medium;
     box-shadow: 0 10px 30px @take_popover_shadow_soft;
     color: @take_text_primary;
-    transition: background-color 200ms ease, color 180ms ease, border-color 180ms ease;
+    transition: background-color 130ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 popover.menu modelbutton,
@@ -439,7 +439,7 @@ popover.take-sleeping-tabs-popover > contents {
     border-radius: 16px;
     box-shadow: 0 16px 36px @take_popover_shadow_deep;
     padding: 14px;
-    transition: background-color 200ms ease, color 180ms ease, border-color 180ms ease;
+    transition: background-color 130ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 .take-sleeping-title {
@@ -522,7 +522,7 @@ popover.take-search-engine-popover > contents {
     padding: 8px;
     margin: 0;
     min-width: 320px;
-    transition: background-color 200ms ease, color 180ms ease, border-color 180ms ease;
+    transition: background-color 130ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 popover.take-search-engine-popover box,
@@ -607,7 +607,7 @@ popover.take-shield-popover > contents {
     border: 1px solid @take_border_medium;
     box-shadow: 0 16px 36px @take_popover_shadow;
     color: @take_text_primary;
-    transition: background-color 200ms ease, color 180ms ease, border-color 180ms ease;
+    transition: background-color 130ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 .take-shield-header-row {
@@ -762,7 +762,7 @@ popover.take-translate-popover > contents {
     border: 1px solid @take_border_medium;
     box-shadow: 0 12px 32px @take_popover_shadow_soft;
     color: @take_text_primary;
-    transition: background-color 200ms ease, color 180ms ease, border-color 180ms ease;
+    transition: background-color 130ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 .take-translate-title {

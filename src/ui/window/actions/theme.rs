@@ -176,6 +176,25 @@ impl Inner {
             view.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
             BrowserTab::apply_raw_document_theme(view, is_dark);
         }
+        self.sync_adaptive_chrome_color();
+    }
+
+    pub(crate) fn sync_adaptive_chrome_color(&self) {
+        let mode = self.prefs.adaptive_chrome_color.get();
+        let gtk_mode = self.prefs.gtk_theme_mode.borrow();
+        let is_dark = self.prefs.theme_dark.get();
+        let color = self.current_tab().and_then(|tab| {
+            if tab.is_discarded() || tab.is_error_page.get() {
+                return None;
+            }
+            let url = tab.logical_url();
+            if url.starts_with("http://") || url.starts_with("https://") {
+                tab.theme_color.get()
+            } else {
+                None
+            }
+        });
+        crate::ui::styles::apply_adaptive_color(color, mode, is_dark, &gtk_mode);
     }
 
     pub(crate) fn toggle_theme(self: &Rc<Self>) {

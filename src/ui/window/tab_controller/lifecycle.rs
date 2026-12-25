@@ -590,6 +590,7 @@ impl Inner {
         self.purge_private_translator_state();
         self.download_manager.clear_private_downloads();
         self.sync_downloads_ui_for_mode();
+        self.sync_adaptive_chrome_color();
 
         self.toast(crate::i18n::tr("app.private_session_ended"));
     }
@@ -680,6 +681,7 @@ impl Inner {
         let media_url = tab.last_media_url.borrow().clone();
 
         self.memory_manager.unregister_tab(tab.id);
+        tab.theme_color.set(None);
         tab.container.remove(&view);
 
         let terminate_process =

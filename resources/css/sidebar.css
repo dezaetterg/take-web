@@ -16,7 +16,7 @@ overlaysplitview > sidebar {
 .take-sidebar {
     background-color: @take_bg_sidebar;
     padding: 10px 8px 16px 8px;
-    transition: background-color 220ms ease, border-color 180ms ease;
+    transition: background-color 130ms ease, border-color 120ms ease;
 }
 
 .take-sidebar-container,
@@ -27,7 +27,7 @@ scrolledwindow.take-sidebar-container,
     background-image: none;
     border-right: 1px solid @take_border_subtle;
     box-shadow: none;
-    transition: background-color 220ms ease, border-color 180ms ease;
+    transition: background-color 130ms ease, border-color 120ms ease;
 }
 
 .take-sidebar-container scrolledwindow,

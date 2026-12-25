@@ -244,6 +244,17 @@ impl Inner {
                     {
                         tab_load.set_requested_url(&logical);
                     }
+                    let is_http =
+                        logical.starts_with("http://") || logical.starts_with("https://");
+                    let origin_changed =
+                        takeweb_privacy::ext_protocol::extract_http_origin(&prev_req)
+                            != takeweb_privacy::ext_protocol::extract_http_origin(&logical);
+                    if !is_http || origin_changed {
+                        tab_load.theme_color.set(None);
+                        if let Some(this) = if_selected(&weak, &page_load) {
+                            this.sync_adaptive_chrome_color();
+                        }
+                    }
                 }
                 if let Some(this) = weak.upgrade() {
                     if let Some(uri) = view.uri() {
@@ -330,6 +341,45 @@ impl Inner {
                         let had_translator = tab_load.translator_injected.get();
                         this.trigger_auto_translate_if_needed(&tab_load, &logical);
                         this.schedule_excess_webprocess_reclaim();
+                        if !tab_load.is_error_page.get()
+                            && this.prefs.adaptive_chrome_color.get()
+                                != crate::ui::adaptive_color::AdaptiveColorMode::Off
+                        {
+                            let expected_nav_id = tab_load.navigation_id.get();
+                            let weak_color = Rc::downgrade(&this);
+                            let tab_color = Rc::clone(&tab_load);
+                            let page_color = page_load.clone();
+                            view.evaluate_javascript(
+                                crate::ui::adaptive_color::extract_script(),
+                                Some(crate::browser::engine::IPC_WORLD),
+                                None,
+                                None::<&gio::Cancellable>,
+                                move |res| {
+                                    if tab_color.navigation_id.get() != expected_nav_id
+                                        || tab_color.is_error_page.get()
+                                    {
+                                        return;
+                                    }
+                                    let Ok(val) = res else {
+                                        return;
+                                    };
+                                    let json = val.to_str();
+                                    let json_str = json.as_str();
+                                    if json_str.is_empty() {
+                                        tab_color.theme_color.set(None);
+                                    } else if let Some((color, _)) =
+                                        crate::ui::adaptive_color::parse_theme_color_payload(
+                                            json_str,
+                                        )
+                                    {
+                                        tab_color.theme_color.set(color);
+                                    }
+                                    if let Some(win) = if_selected(&weak_color, &page_color) {
+                                        win.sync_adaptive_chrome_color();
+                                    }
+                                },
+                            );
+                        }
                         if had_translator && !this.has_auto_translate_enabled() {
                             view.evaluate_javascript(
                                 "if (window.__TakeTranslator && window.__TakeTranslator.detectPageLanguage) { window.__TakeTranslator.detectPageLanguage(); }",

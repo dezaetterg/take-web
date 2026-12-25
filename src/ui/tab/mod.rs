@@ -60,6 +60,7 @@ pub struct BrowserTab {
     pub translator_user_initiated: Cell<bool>,
     pub navigation_id: Cell<u64>,
     pub opened_by_web: Cell<bool>,
+    pub theme_color: Cell<Option<crate::ui::adaptive_color::Rgb>>,
 }
 
 impl BrowserTab {
@@ -187,6 +188,7 @@ impl BrowserTab {
             translator_user_initiated: Cell::new(false),
             navigation_id: Cell::new(0),
             opened_by_web: Cell::new(false),
+            theme_color: Cell::new(None),
         }
     }
 
@@ -270,6 +272,7 @@ impl BrowserTab {
             translator_user_initiated: Cell::new(false),
             navigation_id: Cell::new(0),
             opened_by_web: Cell::new(false),
+            theme_color: Cell::new(None),
         }
     }
 
@@ -369,6 +372,7 @@ impl BrowserTab {
             translator_user_initiated: Cell::new(false),
             navigation_id: Cell::new(0),
             opened_by_web: Cell::new(false),
+            theme_color: Cell::new(None),
         }
     }
 

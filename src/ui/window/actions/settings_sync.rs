@@ -25,6 +25,7 @@ pub(crate) const WELCOME_ALLOWED_WEB_KEYS: &[&str] = &[
     "enable_javascript",
     "theme",
     "gtk_theme_mode",
+    "adaptive_chrome_color",
     "tab_bar_mode",
     "sidebar_default_visible",
     "hardware_acceleration",
@@ -82,6 +83,7 @@ pub(crate) fn validate_enum_setting(key: &str, value: &str) -> Result<(), &'stat
         "ui_language" => Some(&["auto", "en", "ru"]),
         "theme" => Some(&["system", "light", "dark"]),
         "gtk_theme_mode" => Some(&["takeweb", "system"]),
+        "adaptive_chrome_color" => Some(&["full", "tinted", "off"]),
         "cookie_policy" => Some(&["always", "no_third_party", "never"]),
         "proxy_mode" => Some(&["default", "none", "custom"]),
         "startup_action" => Some(&["startpage", "restore", "blank"]),
@@ -774,6 +776,12 @@ impl Inner {
                 self.apply_gtk_theme_mode(mode);
                 self.refresh_settings_pages();
             }
+            "adaptive_chrome_color" => {
+                self.prefs.adaptive_chrome_color.set(
+                    crate::ui::adaptive_color::AdaptiveColorMode::from_setting(value),
+                );
+                self.sync_adaptive_chrome_color();
+            }
             "default_zoom" => {
                 if let Ok(zoom_num) = value.parse::<f64>() {
                     let zoom_level = (zoom_num.clamp(30.0, 300.0) / 100.0 * 100.0).round() / 100.0;
@@ -1062,6 +1070,10 @@ mod tests {
         for removed in ["google", "yandex", "bing"] {
             assert!(validate_enum_setting("default_search_engine", removed).is_err());
         }
+        for valid in ["full", "tinted", "off"] {
+            assert!(validate_enum_setting("adaptive_chrome_color", valid).is_ok());
+        }
+        assert!(validate_enum_setting("adaptive_chrome_color", "rainbow").is_err());
         for valid in ["5", "15", "30", "60"] {
             assert!(validate_enum_setting("tab_sleep_timeout_mins", valid).is_ok());
         }

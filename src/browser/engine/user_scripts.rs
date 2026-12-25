@@ -168,6 +168,19 @@ impl BrowserEngine {
             ucm.add_script(&media_script);
         }
 
+        let theme_color_src = crate::ui::adaptive_color::build_observer_script();
+        let theme_color_script = UserScript::for_world(
+            &theme_color_src,
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::Start,
+            IPC_WORLD,
+            &["http://*/*", "https://*/*"],
+            &[],
+        );
+        for ucm in self.all_ucms() {
+            ucm.add_script(&theme_color_script);
+        }
+
         // Bridge scripts running in IPC_WORLD with separate normal vs private channel tokens
         let token_prefix = |tok: &str| -> String {
             if tok.len() >= 24 {
@@ -722,6 +735,43 @@ impl BrowserEngine {
                     let position = obj.get("position").and_then(|v| v.as_f64());
                     let dirty = obj.get("dirty").and_then(|v| v.as_bool());
                     cb(event, title, artist, url, position, dirty, is_private);
+                }
+            });
+        }
+    }
+
+    /// Registers the `takeThemeColor` IPC handler in `IPC_WORLD` for adaptive chrome colors.
+    pub fn setup_theme_color_listener<
+        F: Fn(Option<crate::ui::adaptive_color::Rgb>, &str, bool) + 'static,
+    >(
+        &self,
+        callback: F,
+    ) {
+        let callback = Rc::new(callback);
+        *self.theme_color_callback.borrow_mut() = Some(callback.clone());
+        for (ucm, is_private) in self.ucms_with_privacy() {
+            ucm.register_script_message_handler("takeThemeColor", Some(IPC_WORLD));
+            let cb = callback.clone();
+            let rate = Rc::new(std::cell::Cell::new((std::time::Instant::now(), 0u32)));
+            ucm.connect_script_message_received(Some("takeThemeColor"), move |_, val| {
+                let raw = val.to_str();
+                let json_str = raw.as_str();
+                if json_str.len() > 2048 {
+                    return;
+                }
+                let now = std::time::Instant::now();
+                let (win_start, count) = rate.get();
+                if now.duration_since(win_start) >= std::time::Duration::from_secs(1) {
+                    rate.set((now, 1));
+                } else if count >= 5 {
+                    return;
+                } else {
+                    rate.set((win_start, count + 1));
+                }
+                if let Some((color, href)) =
+                    crate::ui::adaptive_color::parse_theme_color_payload(json_str)
+                {
+                    cb(color, &href, is_private);
                 }
             });
         }

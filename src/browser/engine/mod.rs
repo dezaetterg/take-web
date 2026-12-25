@@ -38,6 +38,7 @@ pub type TranslatorHostCallback = Rc<dyn Fn(&str, bool, u64)>;
 pub type ReaderModeCallback = Rc<dyn Fn(bool, &str, Option<&str>, Option<u32>, bool)>;
 pub type ActionCallback = Rc<dyn Fn(&str, bool)>;
 pub type MediaIpcCallback = Rc<dyn Fn(&str, &str, &str, &str, Option<f64>, Option<bool>, bool)>;
+pub type ThemeColorCallback = Rc<dyn Fn(Option<crate::ui::adaptive_color::Rgb>, &str, bool)>;
 pub type EphemeralSessionCallback = Rc<dyn Fn(&webkit6::NetworkSession)>;
 
 /// Dedicated isolated world name for TakeWeb internal IPC, media listeners, and extensions.
@@ -120,6 +121,7 @@ pub struct BrowserEngine {
     pub(super) reader_mode_callback: Rc<RefCell<Option<ReaderModeCallback>>>,
     pub(super) action_callback: Rc<RefCell<Option<ActionCallback>>>,
     pub(super) media_callback: Rc<RefCell<Option<MediaIpcCallback>>>,
+    pub(super) theme_color_callback: Rc<RefCell<Option<ThemeColorCallback>>>,
     pub(super) ephemeral_session_callback: Rc<RefCell<Option<EphemeralSessionCallback>>>,
     pub(super) ipc_token: String,
     pub(super) action_token: String,
@@ -445,6 +447,7 @@ impl BrowserEngine {
             reader_mode_callback: Rc::new(RefCell::new(None)),
             action_callback: Rc::new(RefCell::new(None)),
             media_callback: Rc::new(RefCell::new(None)),
+            theme_color_callback: Rc::new(RefCell::new(None)),
             ephemeral_session_callback: Rc::new(RefCell::new(None)),
             ipc_token,
             action_token,

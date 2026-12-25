@@ -325,6 +325,7 @@ impl Inner {
             self.refresh_shield_popover();
         }
         self.update_compat_banner();
+        self.sync_adaptive_chrome_color();
     }
 
     pub(super) fn update_security_popover(&self, url: &str) {

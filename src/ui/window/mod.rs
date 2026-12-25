@@ -244,6 +244,7 @@ pub(super) struct WindowPrefs {
     pub(super) default_zoom: Cell<f64>,
     pub(super) theme_dark: Cell<bool>,
     pub(super) gtk_theme_mode: RefCell<String>,
+    pub(super) adaptive_chrome_color: Cell<crate::ui::adaptive_color::AdaptiveColorMode>,
     pub(super) tab_bar_mode: Cell<TabBarMode>,
 }
 
@@ -388,6 +389,10 @@ impl BrowserWindow {
             .get("gtk_theme_mode")
             .cloned()
             .unwrap_or_else(|| "takeweb".to_string());
+        let adaptive_chrome_color = settings
+            .get("adaptive_chrome_color")
+            .map(|v| crate::ui::adaptive_color::AdaptiveColorMode::from_setting(v))
+            .unwrap_or(crate::ui::adaptive_color::AdaptiveColorMode::Full);
         crate::ui::styles::apply_style(&gtk_theme_mode, initial_is_dark);
 
         let fb_compat_dismissed = settings
@@ -513,6 +518,7 @@ impl BrowserWindow {
                 default_zoom: Cell::new(1.0),
                 theme_dark: Cell::new(true),
                 gtk_theme_mode: RefCell::new(gtk_theme_mode),
+                adaptive_chrome_color: Cell::new(adaptive_chrome_color),
                 tab_bar_mode: Cell::new(TabBarMode::Auto),
             },
             suppress_omnibox_search: Cell::new(false),
@@ -724,6 +730,7 @@ impl Inner {
             self.window.remove_css_class("takeweb-system-theme");
             self.window.add_css_class("takeweb-standalone");
         }
+        self.sync_adaptive_chrome_color();
     }
 
     pub(super) fn toast(&self, text: &str) {
