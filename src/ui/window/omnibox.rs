@@ -206,6 +206,14 @@ impl Inner {
         });
     }
 
+    fn sync_page_action_buttons(&self, url: &str) {
+        let is_web = url.starts_with("http://") || url.starts_with("https://");
+        self.header.reader_button.set_visible(is_web);
+        self.header.translate_button.set_visible(is_web);
+        self.header.bookmark_button.set_visible(is_web);
+        self.header.reading_list_button.set_visible(is_web);
+    }
+
     pub(super) fn sync_chrome(&self) {
         if self.split.active.get() && self.split.focused.get() {
             if let Some(ref split_view) = *self.split.web_view.borrow() {
@@ -217,6 +225,7 @@ impl Inner {
                         self.header.set_address(&url);
                         self.update_security_popover(&url);
                         self.suppress_omnibox_search.set(false);
+                        self.sync_page_action_buttons(&url);
                         self.header
                             .back_button
                             .set_sensitive(split_view.can_go_back());
@@ -250,6 +259,7 @@ impl Inner {
         self.header.set_address(&url);
         self.update_security_popover(&url);
         self.suppress_omnibox_search.set(false);
+        self.sync_page_action_buttons(&url);
         self.header.back_button.set_sensitive(
             maybe_view
                 .as_ref()

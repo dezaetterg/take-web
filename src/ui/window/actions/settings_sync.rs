@@ -522,6 +522,8 @@ impl Inner {
                         navigate_tab(&welcome_tab);
                     }
                 }
+                set_sidebar_visible(&self.split_view, self.prefs.sidebar_default_visible.get());
+                self.sync_tab_bar_visibility();
             }
             return Ok(());
         }

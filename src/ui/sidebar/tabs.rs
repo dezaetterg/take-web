@@ -309,6 +309,7 @@ impl BrowserSidebar {
 
         let ungrouped = GtkBox::new(Orientation::Horizontal, 8);
         ungrouped.add_css_class("take-sidebar-item");
+        ungrouped.add_css_class("take-sidebar-group-item");
         if active.is_none() {
             ungrouped.add_css_class("active");
         }
@@ -326,6 +327,7 @@ impl BrowserSidebar {
         for group in groups {
             let row = GtkBox::new(Orientation::Horizontal, 8);
             row.add_css_class("take-sidebar-item");
+            row.add_css_class("take-sidebar-group-item");
             if active == Some(group.id.as_str()) {
                 row.add_css_class("active");
             }

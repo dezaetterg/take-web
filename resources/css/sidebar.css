@@ -16,6 +16,7 @@ overlaysplitview > sidebar {
 .take-sidebar {
     background-color: @take_bg_sidebar;
     padding: 10px 8px 16px 8px;
+    transition: background-color 220ms ease, border-color 180ms ease;
 }
 
 .take-sidebar-container,
@@ -26,6 +27,7 @@ scrolledwindow.take-sidebar-container,
     background-image: none;
     border-right: 1px solid @take_border_subtle;
     box-shadow: none;
+    transition: background-color 220ms ease, border-color 180ms ease;
 }
 
 .take-sidebar-container scrolledwindow,
@@ -91,6 +93,13 @@ overlaysplitview > separator {
     color: @take_sidebar_active_fg;
     font-weight: 600;
     box-shadow: inset 2px 0 0 @take_accent;
+}
+
+.take-sidebar-item.take-sidebar-group-item.active {
+    background-color: @take_surface_pill;
+    color: @take_text_primary;
+    font-weight: 600;
+    box-shadow: none;
 }
 
 .take-sidebar-item.take-dragging,

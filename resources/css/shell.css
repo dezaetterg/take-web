@@ -76,6 +76,7 @@ headerbar.take-headerbar {
     border-bottom: none;
     min-height: 50px;
     padding: 0 8px;
+    transition: background-color 220ms ease, color 180ms ease;
 }
 
 window.take-browser-window.takeweb-system-theme headerbar.take-headerbar {
@@ -139,7 +140,7 @@ menubutton.take-downloads-button > button:checked {
 menubutton.take-nav-button > button:disabled,
 menubutton.take-burger-button > button:disabled,
 menubutton.take-downloads-button > button:disabled {
-    opacity: 0.32;
+    opacity: 0.48;
     background: transparent;
 }
 
@@ -381,6 +382,7 @@ tabbar.take-tab-bar > revealer > box {
     border-right: none;
     outline: none;
     margin: 0;
+    transition: background-color 220ms ease;
 }
 
 tabbar.take-tab-bar > revealer > box {
@@ -394,10 +396,11 @@ toolbarview > .top-bar,
 toolbarview > top-bar {
     background-color: @take_bg_header;
     border: none;
-    border-bottom: none;
+    border-bottom: 1px solid @take_border_faint;
     box-shadow: none;
     padding: 0;
     margin: 0;
+    transition: background-color 220ms ease, border-color 180ms ease;
 }
 
 tabview,

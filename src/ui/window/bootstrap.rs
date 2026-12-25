@@ -338,6 +338,10 @@ pub(super) fn open_initial_tabs_and_timers(
                 },
             };
             inner.open_tab(&initial_url, None, true);
+            if show_onboarding && initial_url == WELCOME_URL {
+                super::set_sidebar_visible(&inner.split_view, false);
+                inner.sync_tab_bar_visibility();
+            }
 
             if start_urls.len() > 1 {
                 for extra_url in &start_urls[1..] {
