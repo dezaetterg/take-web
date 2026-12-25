@@ -398,7 +398,6 @@
     "restart_required": "Language changed. Please restart TakeWeb for all changes to take full effect.",
     "search_engine_title": "Search Engine",
     "search_engine_desc": "Default search engine for omnibox queries",
-    "search_engine_yandex": "Yandex",
     "search_engine_custom": "Custom Search Engine",
     "custom_search_url_title": "Custom Search URL",
     "custom_search_url_desc": "Enter search URL with %s placeholder (e.g. https://duckduckgo.com/?q=%s)",

@@ -196,16 +196,16 @@ mod tests {
 
     #[test]
     fn test_search_engines_definition() {
-        assert!(SEARCH_ENGINES.len() >= 8);
+        assert!(SEARCH_ENGINES.len() >= 5);
         let ids: Vec<&str> = SEARCH_ENGINES.iter().map(|e| e.id).collect();
         assert!(ids.contains(&"duckduckgo"));
-        assert!(ids.contains(&"google"));
-        assert!(ids.contains(&"yandex"));
         assert!(ids.contains(&"brave"));
-        assert!(ids.contains(&"bing"));
         assert!(ids.contains(&"startpage"));
         assert!(ids.contains(&"ecosia"));
         assert!(ids.contains(&"qwant"));
+        assert!(!ids.contains(&"google"));
+        assert!(!ids.contains(&"yandex"));
+        assert!(!ids.contains(&"bing"));
 
         for engine in picker_engines() {
             assert!(!engine.name.is_empty());

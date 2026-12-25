@@ -141,18 +141,6 @@ fn test_url_resolution_with_various_engines() {
         "https://www.startpage.com/do/dsearch?q=arch+linux&cat=web&language=english"
     );
     assert_eq!(
-        BrowserEngine::resolve_url_with_engine("arch linux", "google"),
-        "https://www.google.com/search?q=arch+linux&hl=en"
-    );
-    assert_eq!(
-        BrowserEngine::resolve_url_with_engine("arch linux", "yandex"),
-        "https://yandex.ru/search/?text=arch+linux"
-    );
-    assert_eq!(
-        BrowserEngine::resolve_url_with_engine("arch linux", "bing"),
-        "https://www.bing.com/search?q=arch+linux&setlang=en"
-    );
-    assert_eq!(
         BrowserEngine::resolve_url_with_engine("arch linux", "brave"),
         "https://search.brave.com/search?q=arch+linux"
     );
@@ -164,6 +152,12 @@ fn test_url_resolution_with_various_engines() {
         BrowserEngine::resolve_url_with_engine("arch linux", "qwant"),
         "https://www.qwant.com/?q=arch+linux"
     );
+    for legacy in ["google", "yandex", "bing"] {
+        assert_eq!(
+            BrowserEngine::resolve_url_with_engine("arch linux", legacy),
+            "https://duckduckgo.com/?q=arch+linux&kl=us-en"
+        );
+    }
     assert_eq!(
         BrowserEngine::resolve_url_with_engine("arch linux", "perplexity"),
         "https://www.perplexity.ai/search?q=arch+linux"

@@ -398,7 +398,6 @@
     "restart_required": "Язык изменен. Перезапустите TakeWeb для применения ко всему интерфейсу.",
     "search_engine_title": "Поиск в интернете",
     "search_engine_desc": "Поисковая система по умолчанию в адресной строке",
-    "search_engine_yandex": "Яндекс",
     "search_engine_custom": "Свой поисковик",
     "custom_search_url_title": "URL своего поисковика",
     "custom_search_url_desc": "Введите URL поиска с подстановкой %s (например, https://duckduckgo.com/?q=%s)",

@@ -403,6 +403,8 @@ impl Inner {
                     return trimmed.to_string();
                 }
             }
+        } else if !crate::browser::search_engines::is_builtin_id(&engine) {
+            return "duckduckgo".to_string();
         }
         engine
     }

@@ -22,24 +22,6 @@ pub const SEARCH_ENGINES: &[SearchEngineInfo] = &[
         show_in_picker: true,
     },
     SearchEngineInfo {
-        id: "google",
-        name: "Google",
-        short_name: "Google",
-        monogram: "G",
-        description_ru: "Мировой эталон полноты и точности",
-        description_en: "Global standard for search accuracy",
-        show_in_picker: true,
-    },
-    SearchEngineInfo {
-        id: "yandex",
-        name: "Yandex",
-        short_name: "Yandex",
-        monogram: "Y",
-        description_ru: "Поиск для рунета и локальных сервисов",
-        description_en: "Optimized for Russian language and services",
-        show_in_picker: true,
-    },
-    SearchEngineInfo {
         id: "brave",
         name: "Brave Search",
         short_name: "Brave",
@@ -55,15 +37,6 @@ pub const SEARCH_ENGINES: &[SearchEngineInfo] = &[
         monogram: "S",
         description_ru: "Конфиденциальные результаты Google",
         description_en: "Private Google search results",
-        show_in_picker: true,
-    },
-    SearchEngineInfo {
-        id: "bing",
-        name: "Microsoft Bing",
-        short_name: "Bing",
-        monogram: "M",
-        description_ru: "Интеллектуальный поиск Microsoft",
-        description_en: "Microsoft search engine",
         show_in_picker: true,
     },
     SearchEngineInfo {
@@ -104,33 +77,28 @@ pub const SEARCH_ENGINES: &[SearchEngineInfo] = &[
     },
 ];
 
+pub fn is_builtin_id(id: &str) -> bool {
+    SEARCH_ENGINES.iter().any(|e| e.id.eq_ignore_ascii_case(id))
+}
+
 pub fn picker_engines() -> impl Iterator<Item = &'static SearchEngineInfo> {
     SEARCH_ENGINES.iter().filter(|e| e.show_in_picker)
 }
 
 impl SearchEngineInfo {
     /// Returns engine display name localized for `lang`.
-    pub fn localized_name(&self, lang: crate::i18n::UiLanguage) -> &'static str {
-        match (self.id, lang) {
-            ("yandex", crate::i18n::UiLanguage::Ru) => "Яндекс",
-            _ => self.name,
-        }
+    pub fn localized_name(&self, _lang: crate::i18n::UiLanguage) -> &'static str {
+        self.name
     }
 
     /// Returns short engine name localized for `lang`.
-    pub fn localized_short_name(&self, lang: crate::i18n::UiLanguage) -> &'static str {
-        match (self.id, lang) {
-            ("yandex", crate::i18n::UiLanguage::Ru) => "Яндекс",
-            _ => self.short_name,
-        }
+    pub fn localized_short_name(&self, _lang: crate::i18n::UiLanguage) -> &'static str {
+        self.short_name
     }
 
     /// Returns single-character monogram localized for `lang`.
-    pub fn localized_monogram(&self, lang: crate::i18n::UiLanguage) -> &'static str {
-        match (self.id, lang) {
-            ("yandex", crate::i18n::UiLanguage::Ru) => "Я",
-            _ => self.monogram,
-        }
+    pub fn localized_monogram(&self, _lang: crate::i18n::UiLanguage) -> &'static str {
+        self.monogram
     }
 }
 
@@ -157,18 +125,15 @@ pub fn build_search_url(engine: &str, encoded_query: &str, lang: UiLanguage) -> 
         return format!("{engine}?q={encoded_query}");
     }
 
-    let (google_hl, startpage_lang, bing_lang, ddg_kl, wp_sub) = match lang {
-        UiLanguage::Ru => ("ru", "russian", "ru", "ru-ru", "ru"),
-        UiLanguage::En => ("en", "english", "en", "us-en", "en"),
+    let (startpage_lang, ddg_kl, wp_sub) = match lang {
+        UiLanguage::Ru => ("russian", "ru-ru", "ru"),
+        UiLanguage::En => ("english", "us-en", "en"),
     };
 
     match engine.to_lowercase().as_str() {
-        "google" => format!("https://www.google.com/search?q={encoded_query}&hl={google_hl}"),
         "startpage" => {
             format!("https://www.startpage.com/do/dsearch?q={encoded_query}&cat=web&language={startpage_lang}")
         }
-        "yandex" => format!("https://yandex.ru/search/?text={encoded_query}"),
-        "bing" => format!("https://www.bing.com/search?q={encoded_query}&setlang={bing_lang}"),
         "brave" => format!("https://search.brave.com/search?q={encoded_query}"),
         "ecosia" => format!("https://www.ecosia.org/search?q={encoded_query}"),
         "qwant" => format!("https://www.qwant.com/?q={encoded_query}"),
@@ -187,24 +152,40 @@ mod tests {
     #[test]
     fn registry_builds_builtin_and_custom_urls() {
         assert_eq!(
-            build_search_url("google", "rust", UiLanguage::En),
-            "https://www.google.com/search?q=rust&hl=en"
-        );
-        assert_eq!(
             build_search_url("duckduckgo", "privacy", UiLanguage::Ru),
             "https://duckduckgo.com/?q=privacy&kl=ru-ru"
+        );
+        assert_eq!(
+            build_search_url("brave", "rust", UiLanguage::En),
+            "https://search.brave.com/search?q=rust"
+        );
+        assert_eq!(
+            build_search_url("startpage", "rust", UiLanguage::En),
+            "https://www.startpage.com/do/dsearch?q=rust&cat=web&language=english"
+        );
+        assert_eq!(
+            build_search_url("ecosia", "rust", UiLanguage::En),
+            "https://www.ecosia.org/search?q=rust"
+        );
+        assert_eq!(
+            build_search_url("qwant", "rust", UiLanguage::En),
+            "https://www.qwant.com/?q=rust"
         );
         assert_eq!(
             build_search_url("https://kagi.com/search?q=%s", "takeweb", UiLanguage::En),
             "https://kagi.com/search?q=takeweb"
         );
+        for legacy in ["google", "yandex", "bing"] {
+            assert!(!is_builtin_id(legacy));
+            assert_eq!(
+                build_search_url(legacy, "rust", UiLanguage::En),
+                "https://duckduckgo.com/?q=rust&kl=us-en"
+            );
+        }
+        assert!(is_builtin_id("duckduckgo"));
+        assert!(is_builtin_id("startpage"));
         assert_eq!(display_name("brave"), "Brave");
-        assert_eq!(display_name_lang("yandex", UiLanguage::En), "Yandex");
-        assert_eq!(display_name_lang("yandex", UiLanguage::Ru), "Яндекс");
-        let yandex = SEARCH_ENGINES.iter().find(|e| e.id == "yandex").unwrap();
-        assert_eq!(yandex.localized_monogram(UiLanguage::En), "Y");
-        assert_eq!(yandex.localized_monogram(UiLanguage::Ru), "Я");
         assert_eq!(display_name("custom-engine"), "custom-engine");
-        assert_eq!(picker_engines().count(), 8);
+        assert_eq!(picker_engines().count(), 5);
     }
 }

@@ -89,11 +89,8 @@ pub(crate) fn validate_enum_setting(key: &str, value: &str) -> Result<(), &'stat
         "privacy_level" => Some(&["1", "2", "3", "4", "custom"]),
         "default_search_engine" => Some(&[
             "duckduckgo",
-            "google",
-            "yandex",
             "brave",
             "startpage",
-            "bing",
             "ecosia",
             "qwant",
             "custom",
@@ -1060,6 +1057,9 @@ mod tests {
         assert!(validate_enum_setting("privacy_level", "99").is_err());
         assert!(validate_enum_setting("default_search_engine", "duckduckgo").is_ok());
         assert!(validate_enum_setting("default_search_engine", "evil").is_err());
+        for removed in ["google", "yandex", "bing"] {
+            assert!(validate_enum_setting("default_search_engine", removed).is_err());
+        }
         for valid in ["5", "15", "30", "60"] {
             assert!(validate_enum_setting("tab_sleep_timeout_mins", valid).is_ok());
         }

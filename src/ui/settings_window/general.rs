@@ -14,13 +14,10 @@ use super::SectionBuildContext;
 use crate::i18n::tr;
 
 const LANG_VALUES: [&str; 3] = ["auto", "en", "ru"];
-const ENGINE_VALUES: [&str; 9] = [
+const ENGINE_VALUES: [&str; 6] = [
     "duckduckgo",
-    "google",
-    "yandex",
     "brave",
     "startpage",
-    "bing",
     "ecosia",
     "qwant",
     "custom",
@@ -62,11 +59,8 @@ pub(super) fn build_page(
     engine_row.set_subtitle(tr("settings.search_engine_desc"));
     engine_row.set_model(Some(&StringList::new(&[
         "DuckDuckGo",
-        "Google",
-        tr("settings.search_engine_yandex"),
         "Brave Search",
         "Startpage",
-        "Microsoft Bing",
         "Ecosia",
         "Qwant",
         tr("settings.search_engine_custom"),
