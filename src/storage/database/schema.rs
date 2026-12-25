@@ -7,7 +7,7 @@ const DEFAULTS_SEEDED_KEY: &str = "defaults_seeded";
 
 pub(crate) const DEFAULT_FAVORITES: [(&str, &str); 4] = [
     ("Wikipedia", "https://en.wikipedia.org"),
-    ("Google", "https://google.com"),
+    ("Startpage", "https://www.startpage.com"),
     ("GitHub", "https://github.com"),
     ("DuckDuckGo", "https://duckduckgo.com"),
 ];
